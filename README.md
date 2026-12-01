@@ -56,12 +56,14 @@ It has **two modes**, side by side in the same board:
 - **Chess.com auto-sync.** If your Chess.com username is set, your latest games will be fetched
  and analyzed (alternatively you can use the ⟳ Sync button on the Chess.com tab).
 - **Insights panel.** Recurring themes and stats aggregated across every analyzed game in a chosen
-  period (today / past 7 days / past 30 days / all time). Insights include record, average accuracy, your most common mistake motifs, weakest phase, and most-played openings.
+  period (today / past 7 days / past 30 days / all time). Insights include record, average accuracy,
+  your costliest mistake themes (each with its win% cost per game, n and 95% CI), weakest phase, and
+  most-played openings.
 - **In-browser AI coach (Snowie).** A "why? / what now?" chat powered by headless `claude -p`
   (your Claude subscription), fed pre-computed engine facts so answers are grounded, not estimated.
-- **Cross-game history + coaching profile.** Every reviewed game is saved locally, tagged with
-  recurring mistake motifs (hung pieces, missed forks, back-rank, time trouble…), and rolled up
-  into a per-player profile. With **"Personalize AI coach with my history"** on (in **⚙ Settings**),
+- **Cross-game history + coaching profile.** Every reviewed game is saved locally, each flagged move
+  tagged from the engine's own lines (hung piece, walked into a fork, missed tactic, allowed mate,
+  time trouble…), and rolled up into a per-player profile. With **"Personalize AI coach with my history"** on (in **⚙ Settings**),
   Claude can draw on your recurring patterns, but only when they actually bear on the position at hand.
 - **Puzzle trainer.** A second mode alongside Analyze: solve tactical puzzles with a faithful
   **Glicko-2** rating, a timed **Storm** rush, a **daily streak**, and a **"train my weaknesses"**
@@ -398,8 +400,22 @@ opt in).
 
 - **What's saved.** One compact record per reviewed game, in a per-user app-data folder shared by
   Claude Code and the app. Re-analyzing a game supersedes the old record rather than duplicating it.
-- **Mistake motifs.** Each flagged mistake is tagged with engine-free heuristics (hung pieces,
-  missed forks, back-rank, time trouble, …) that build up your profile.
+- **Mistake tags.** Each flagged mistake gets one engine-confirmed tag, read from the engine lines the
+  review already computed (no extra engine time): `allowed_mate`, `allowed_fork`, `hung_piece`,
+  `missed_tactic` (with its kind: mate, fork, pin, discovery, capture…), `delayed_material`,
+  `king_safety`, or a "no tactical motif" bucket for opening, positional and endgame slips. The quick
+  static motifs are kept too, as a fallback for games recorded without engine tags (older records:
+  run `retag` to add the tags from their cached reviews).
+- **Recurring themes, ranked by cost.** Tactical themes are ranked by the win% they cost you per game,
+  and every line shows its n (moves and games), its window and a 95% bootstrap interval, or "not
+  enough data" below 5 games or 30 moves. The "no tactical motif" and time-trouble lines are shown
+  beside the ranking. The end-of-game summary calls a theme recurring only when it ranks in your top 5
+  over your recent games, not counting the game you're looking at.
+- **One save path.** Every way a game gets analyzed (the board, a multi-game upload, Claude Code's
+  `analyze_game`, and `scripts/run_web.py` with a PGN) saves the review to the analysis cache and the
+  history the same way, and so does opening a stored analysis from the Cloud tab. A game from a
+  multi-game upload is saved as soon as its analysis finishes, even if you opened another game
+  meanwhile.
 - **Game-mode aware.** Games are tagged bullet / blitz / rapid / classical, and the flagging
   thresholds scale by mode and by your skill level, so a bullet blunder is judged more leniently
   than a classical one.
@@ -408,6 +424,31 @@ opt in).
   `mcp__chess__get_player_profile`, or fed to the board's chat.
 - **Personalized chat.** The **"Personalize AI coach with my history"** setting (on by default) lets
   Claude connect the position to your recurring patterns, subtly, only when it sharpens the answer.
+
+### Command-line tools (`python -m server.insights`)
+
+Engine-free tools over the same history and analysis cache. A run that writes must name its data
+folder with `--data-dir`, and writing the board's own data folder also needs `--yes`, so a forgotten
+setting can never touch your real history:
+
+```bash
+DATA="<your data folder>"   # shown under ⚙ Settings → About
+uv run python -m server.insights retag --dry-run --data-dir "$DATA"    # count what would change
+uv run python -m server.insights retag --data-dir "$DATA" --yes        # store engine tags on older records
+uv run python -m server.insights retag --dry-run --data-dir "$DATA" --last-games 60   # tag counts, last 60 rapid games
+uv run python -m server.insights import-review-cache <folder> --data-dir "$DATA" --yes   # import {game, session} JSON files
+uv run python -m server.insights explain --fen "<FEN>" e4 e5    # what each move does (piece, purpose)
+```
+
+- `retag` rewrites `history/games.jsonl` atomically, after copying it to a timestamped
+  `games.jsonl.<time>.bak`. Records without a cached review keep their static motifs. The filter flags
+  (`--last-games`, `--days`, `--since`, `--until`, `--time-class` (rapid by default), `--time-control`,
+  `--color`, `--opening`, `--line`) only choose the games the printed counts cover.
+- `import-review-cache` copies the history to a timestamped `.bak` before appending, takes rapid games
+  unless you pass `--time-class` (`blitz`, …, or `all`), skips games already in your history (run
+  `retag` for those), never replaces a cache entry, and stops if the import would push older reviews
+  out of the cache (`CHESS_ANALYSIS_CACHE_MAX`).
+- `explain --batch` reads a JSON list of `{fen, moves, recapture_square?, id?}` from stdin.
 
 ### Who is "you"? (identity & aliases)
 
@@ -432,6 +473,8 @@ for any game; they use your local engine only when you turn them on.
   run of characters and `_` matches any single character.
 - A game stored without an analysis shows **Not analysed yet** and an **Analyze** button. The local
   engine runs only when you click it.
+- Opening a stored analysis also saves it to your local analysis cache and game history when they
+  don't have that game yet, so the Insights panel and the mistake puzzles count it.
 - The board only reads from Supabase; it never writes to it.
 
 **Point it at your own Supabase project:**
@@ -543,10 +586,13 @@ server/
   core/              # engine pool, evaluation math, game analysis, session, engine_line,
                      #   history (game records + motifs + coaching profile), lifecycle watchdog,
                      #   puzzles (Glicko-2 rating, shard fetch, mistake puzzles, storm)
+  insights/          # engine-confirmed tagger, cost tables (bootstrap CI), move explainer,
+                     #   the shared ranking formatter, and the `python -m server.insights` CLI
   mcp_server.py      # MCP tools; boots the web server in a background thread
   claude_bridge.py   # headless `claude -p` for the chat + puzzle coach (subscription)
   web/               # FastAPI app + board/chat/puzzle routes + uvicorn runner
-frontend/            # no-build single page (index.html + main.js + styles.css, vendored chessground)
+frontend/            # no-build single page (index.html + main.js and its ES modules notes.js and
+                     #   insights.js + styles.css, vendored chessground)
 scripts/             # run_web.py (standalone board), validation/smoke scripts
 example_pgns/        # sample games (game1.pgn White, game2.pgn Black)
 tests/               # pytest suite

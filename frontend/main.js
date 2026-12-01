@@ -1,15 +1,17 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
+import { initInsights, loadInsights } from "/insights.js";
+import { renderComment, renderMoveBadge, renderVerdict, updateStatus } from "/notes.js";
 
 // --- state ---------------------------------------------------------------
-const chess = new Chess();
+export const chess = new Chess();
 let ground = null;
 
-let timeline = []; // nodes 0..N for the whole game
+export let timeline = []; // nodes 0..N for the whole game
 let mistakes = [];
 let player = "white"; // the reviewed side (drives the header label)
-let orient = "white"; // board orientation; starts at `player` but the `f` hotkey flips it
+export let orient = "white"; // board orientation; starts at `player` but the `f` hotkey flips it
 // Current game's PGN + player names, so "Review other side" can re-open the same game reviewing
 // the opponent without a refetch. Set when a game is opened (provisional) and on /session.
 let currentPgn = null;
@@ -19,18 +21,18 @@ let gameBlack = "";
 // in the board header. Null when the PGN carried no such URL (e.g. an offline/local PGN).
 let currentGameUrl = null;
 
-let cur = 0; // current timeline node (valid when !exploring)
-let anchorNode = 0; // the review (mistake) node we started from
+export let cur = 0; // current timeline node (valid when !exploring)
+export let anchorNode = 0; // the review (mistake) node we started from
 let currentMistake = -1;
-let currentPrompt = "";
+export let currentPrompt = "";
 
-let exploring = false; // off the game line, free-playing variations
+export let exploring = false; // off the game line, free-playing variations
 let exploreBaseNode = 0; // node we left the timeline from
 // Verdict for the move just tried in explore mode, surfaced in the (always-visible) status
 // banner under the board — the full #verdict panel lives far down the scrolling side column,
 // so without this you'd never see "good / mistake / blunder" for a variation you played.
 // null = none, "pending" = evaluating, move dict = result, {error:true} = failed.
-let exploreVerdict = null;
+export let exploreVerdict = null;
 
 let bestArrowOn = false;
 // Live best-move arrows: progressively deepen and refine while you sit on a position,
@@ -120,7 +122,7 @@ let settingsLanIp = null; // this computer's LAN address (from /api/settings), f
 // `puzzleMode` is on the analysis layout is hidden (body.puzzle-mode) and onUserMove routes to the
 // puzzle handler. `puzzleData` is the active puzzle from /api/puzzle/next; `puzzleSolveColor` is the
 // side the user plays; `puzzleShapes` are the post-solve solution/refutation arrows.
-let puzzleMode = false;
+export let puzzleMode = false;
 let puzzleConfigCache = null; // /api/puzzle/config result (rating, has_engine, has_llm)
 let puzzleData = null; // current puzzle {id, fen, moves(not sent), side_to_move, ...}
 let puzzleSolveColor = "white";
@@ -188,12 +190,12 @@ let inStormReview = false; // true while reviewing one finished storm puzzle on 
 let solutionPlay = null; // {fens, ucis, sans, lastMoves, idx, yourMove, solved}
 let solutionGen = 0; // bumped to cancel an in-flight fetch/animation (leaving, new puzzle, manual scrub)
 
-const $ = (id) => document.getElementById(id);
+export const $ = (id) => document.getElementById(id);
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 // Phone layout (the "Phone layout" block at the end of styles.css). Only for behaviour CSS can't
 // express; it's false at desktop widths, so every desktop code path stays exactly as it was.
 const PHONE_MQ = window.matchMedia("(max-width: 640px)");
-const isPhone = () => PHONE_MQ.matches;
+export const isPhone = () => PHONE_MQ.matches;
 
 // --- chess helpers -------------------------------------------------------
 function computeDests() {
@@ -239,14 +241,14 @@ function arrowShape(uci, brush) {
 }
 // True when we're parked on a selected mistake's anchor: the position BEFORE your move, with you
 // to move. Free browsing (no mistake selected, or scrubbed away) sits AFTER the last move instead.
-function atMistakeAnchor() {
+export function atMistakeAnchor() {
   return currentMistake >= 0 && cur === anchorNode;
 }
 
 // The timeline node whose move is "under review" at the cursor: at a mistake anchor it's this
 // node's own OUTGOING move (you're before it, playing it back); while browsing it's the move that
 // just landed us here (cur - 1). Returns -1 at the very start (no move to show).
-function reviewedMoveNode() {
+export function reviewedMoveNode() {
   return atMistakeAnchor() ? cur : cur - 1;
 }
 
@@ -407,106 +409,6 @@ function mateWhiteFromEval(evalStr, sideToMove) {
   return sideToMove === "white" ? n : -n;
 }
 
-// --- verdict / status ----------------------------------------------------
-function renderVerdict(payload) {
-  delete $("verdict").dataset.cls; // colour key for the phone verdict card (unused by desktop CSS)
-  if (!payload) return void ($("verdict").innerHTML = "");
-  if (payload.error) return void ($("verdict").innerHTML = `<span class="line">${payload.error}</span>`);
-  const m = payload.move;
-  const refute = m.refutation_line_san.slice(0, 6).join(" ");
-  const better = m.is_engine_best ? "Engine's top choice." : `Best was <b>${m.better_move_san}</b>.`;
-  // "best" classification = within BEST_EPS of the top move. If it's NOT literally the engine's
-  // top choice, show it as "good" so the badge doesn't contradict the "Best was …" text.
-  const label = m.classification === "best" && !m.is_engine_best ? "good" : m.classification;
-  $("verdict").dataset.cls = label;
-  $("verdict").innerHTML =
-    `<span class="tag ${label}">${label}</span>` +
-    `<b>${m.move_san}</b> — win ${m.win_before}% → ${m.win_after}% ` +
-    `(swing ${m.win_swing}, eval ${m.eval_after}). ${better}` +
-    (refute ? `<div class="line">Reply: ${refute}</div>` : "");
-}
-
-function nodeLabel(i) {
-  const n = timeline[i];
-  if (!n || i === 0) return "the start";
-  const prev = timeline[i - 1];
-  return `${prev.move_number}${prev.color === "white" ? "." : "…"} ${prev.move_san}`;
-}
-
-// Compact verdict for the move just tried in explore mode, shown inline in the status banner.
-// Wrapped in .ev so the phone layout can hide it there (its verdict card shows the same thing).
-function exploreVerdictHtml() {
-  if (exploreVerdict === "pending") return `<span class="ev"> <span class="line">evaluating…</span></span>`;
-  if (!exploreVerdict) return "";
-  if (exploreVerdict.error) return `<span class="ev"> <span class="line">couldn't evaluate that move</span></span>`;
-  const m = exploreVerdict;
-  // Mirror renderVerdict: a "best" that isn't literally the engine's #1 reads as "good".
-  const label = m.classification === "best" && !m.is_engine_best ? "good" : m.classification;
-  return (
-    `<span class="ev"> <span class="tag ${label}">${label}</span>` +
-    `<b>${escapeHtml(m.move_san)}</b> — win ${m.win_before}% → ${m.win_after}%` +
-    (m.is_engine_best ? "" : ` · best was <b>${escapeHtml(m.better_move_san || "")}</b>`) +
-    `</span>`
-  );
-}
-
-function updateStatus() {
-  const el = $("status");
-  if (exploring) {
-    el.className = "status away";
-    el.innerHTML =
-      `🔍 Exploring a variation.${exploreVerdictHtml()} ` +
-      `<button id="ret">Back to review move</button>`;
-    $("ret").onclick = returnToReview;
-  } else if (cur !== anchorNode) {
-    el.className = "status away";
-    el.innerHTML = `Viewing ${nodeLabel(cur)} — not the review move. <button id="ret">Back to review move</button>`;
-    $("ret").onclick = returnToReview;
-  } else {
-    el.className = "status";
-    // Grade the move under review (the mistake's own move at an anchor, else the last move played).
-    const mv = reviewedMoveNode();
-    const g = mv >= 0 && timeline[mv] ? classGlyph(timeline[mv].classification) : "";
-    el.innerHTML = g + escapeHtml(currentPrompt || nodeLabel(cur));
-  }
-  renderMoveBadge();
-}
-
-// Phone only: a chess-app-style badge on the square a move landed on, so good vs. blunder is
-// readable on the board itself (the text verdict sits below it on a small screen). Covers a move you
-// tried (pulsing "…" until the engine answers) and, while stepping through the game, the reviewed
-// player's graded moves. A no-op on desktop, where the badge layer is display:none anyway.
-const MOVE_BADGES = { best: "★", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??", pending: "…" };
-function renderMoveBadge() {
-  const layer = $("move-badge-layer");
-  if (!layer) return;
-  layer.innerHTML = "";
-  if (!isPhone() || puzzleMode || !timeline.length) return;
-  let square = null;
-  let cls = null;
-  if (exploring) {
-    const last = chess.history({ verbose: true }).pop();
-    if (!last) return;
-    square = last.to;
-    if (exploreVerdict === "pending") cls = "pending";
-    else if (exploreVerdict && !exploreVerdict.error) {
-      const m = exploreVerdict;
-      cls = m.classification === "best" && !m.is_engine_best ? "good" : m.classification;
-    }
-  } else if (!atMistakeAnchor() && cur > 0 && timeline[cur - 1] && timeline[cur - 1].move_uci) {
-    square = timeline[cur - 1].move_uci.slice(2, 4);
-    cls = timeline[cur - 1].classification;
-  }
-  if (!square || !MOVE_BADGES[cls]) return;
-  const xy = squareXY(square, orient);
-  const badge = document.createElement("div");
-  badge.className = `move-badge ${cls}`;
-  badge.style.left = xy.left;
-  badge.style.top = xy.top;
-  badge.innerHTML = `<span><b>${MOVE_BADGES[cls]}</b></span>`;
-  layer.appendChild(badge);
-}
-
 // --- navigation ----------------------------------------------------------
 function gotoNode(n) {
   exploring = false;
@@ -533,7 +435,7 @@ function gotoNode(n) {
   refreshBestMoves();
 }
 
-function returnToReview() {
+export function returnToReview() {
   gotoNode(anchorNode);
 }
 
@@ -767,7 +669,7 @@ function classColor(cls) {
 // A small graded badge for a move's classification (only the reviewed player's moves carry one).
 // `good` and opponent moves (null) get no glyph so the notation stays readable.
 const GLYPHS = { blunder: "??", mistake: "?", inaccuracy: "?!", best: "✓" };
-function classGlyph(cls) {
+export function classGlyph(cls) {
   const g = GLYPHS[cls];
   return g ? `<span class="glyph ${cls}">${g}</span>` : "";
 }
@@ -825,7 +727,7 @@ async function selectMistake(i) {
     li.classList.toggle("active", Number(li.dataset.index) === i)
   );
   gotoNode(anchorNode);
-  $("comment").textContent = mistakes[i].comment || "";
+  renderComment(mistakes[i]);
 }
 
 // --- scoreboard (game report header) -------------------------------------
@@ -947,7 +849,7 @@ function updateNav() {
 }
 
 // --- chat ("why?") -------------------------------------------------------
-const escapeHtml = (s) =>
+export const escapeHtml = (s) =>
   s.replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
 
 // Themes that describe a puzzle's length/format/phase/outcome, not a tactical motif — mirrors
@@ -965,7 +867,7 @@ function motifThemes(themes) {
 }
 
 // Minimal, safe markdown → HTML: escape first, then bold / italic / code / lists / paragraphs.
-function renderMarkdown(text) {
+export function renderMarkdown(text) {
   const lines = escapeHtml(text).split("\n");
   let html = "";
   let inList = false;
@@ -1083,7 +985,7 @@ function applySession(session) {
     ` — ${session.result} · reviewing ${session.player} ` +
       `(acc W ${session.accuracy_white} / B ${session.accuracy_black}) · ${session.num_mistakes} mistakes${sens}`
   );
-  mistakes = session.mistakes;
+  mistakes = session.mistakes.map((m, i) => ({ ...m, explain: (session.explain || [])[i] }));
   // Remember the game (PGN + names) so "Review other side" can re-open it for the opponent.
   if (session.pgn) currentPgn = session.pgn;
   gameWhite = session.white || gameWhite;
@@ -1894,7 +1796,7 @@ function beginProvisional(pgn, side, metaText) {
   gameWhite = "";
   gameBlack = "";
   currentPrompt = "";
-  $("comment").textContent = "";
+  renderComment(null);
   $("verdict").innerHTML = "";
   setAnalyzingUI(true);
   renderMistakeList();
@@ -2408,82 +2310,6 @@ function pgnHeaders(pgn) {
   } catch (_) {
     return {};
   }
-}
-
-// --- insights panel --------------------------------------------------------
-// Cross-game themes + stats for the configured user over a chosen time window, aggregated
-// server-side from the analyzed-games history (GET /api/insights). Refreshed whenever the
-// history list reloads (i.e. as new games are analyzed) and when the period changes.
-let insightsDays = 30;
-
-async function loadInsights() {
-  const body = $("insights-body");
-  if (!body) return;
-  let data;
-  try {
-    data = await fetch(`/api/insights?days=${insightsDays}`).then((r) => r.json());
-  } catch (_) {
-    body.innerHTML = `<p class="muted">Could not load insights.</p>`;
-    return;
-  }
-  renderInsights(data);
-}
-
-function renderInsights(d) {
-  const body = $("insights-body");
-  if (!d || d.error) {
-    body.innerHTML = `<p class="muted">${escapeHtml((d && d.error) || "No data.")}</p>`;
-    return;
-  }
-  if (!d.games) {
-    body.innerHTML = `<p class="muted">No analyzed games in this period yet.</p>`;
-    return;
-  }
-  const r = d.results || {};
-  const mt = d.mistake_totals || {};
-  const parts = [];
-  parts.push(
-    `<div class="ins-stat"><b>${d.games}</b> game${d.games === 1 ? "" : "s"} · ` +
-      `${r.win || 0}W–${r.loss || 0}L–${r.draw || 0}D` +
-      (d.avg_accuracy != null ? ` · <b>${d.avg_accuracy}%</b> avg accuracy` : "") +
-      `</div>`
-  );
-  parts.push(
-    `<div class="ins-stat muted">${mt.blunder || 0} blunders · ${mt.mistake || 0} mistakes · ` +
-      `${mt.inaccuracy || 0} inaccuracies</div>`
-  );
-  const motifs = (d.top_motifs || []).slice(0, 5);
-  if (motifs.length) {
-    parts.push(
-      `<h3>Recurring themes</h3><ul class="ins-list">` +
-        motifs
-          .map(
-            (m) =>
-              `<li>${escapeHtml(m.label || m.motif)} <span class="muted">×${m.count}</span></li>`
-          )
-          .join("") +
-        `</ul>`
-    );
-  }
-  if (d.weakest_phase) {
-    parts.push(`<div class="ins-stat">Weakest phase: <b>${escapeHtml(d.weakest_phase)}</b></div>`);
-  }
-  const ops = (d.openings || []).slice(0, 3);
-  if (ops.length) {
-    parts.push(
-      `<h3>Most played openings</h3><ul class="ins-list">` +
-        ops
-          .map(
-            (o) =>
-              `<li>${escapeHtml(o.opening)} <span class="muted">×${o.games}` +
-              (o.avg_accuracy != null ? ` · ${o.avg_accuracy}%` : "") +
-              `</span></li>`
-          )
-          .join("") +
-        `</ul>`
-    );
-  }
-  body.innerHTML = parts.join("");
 }
 
 // Just the tab chrome (active button + which form/list is shown), no data fetch.
@@ -3190,7 +3016,7 @@ function initBoardResizer() {
 // --- puzzle mode ---------------------------------------------------------
 
 // 'e4' -> {left,top} as board-percent, respecting orientation (the board flips for Black).
-function squareXY(square, orientation) {
+export function squareXY(square, orientation) {
   let f = square.charCodeAt(0) - 97; // file a..h -> 0..7
   let r = 8 - parseInt(square[1], 10); // rank 8..1 -> 0..7 (row from top)
   if (orientation === "black") {
@@ -4973,6 +4799,9 @@ function init() {
     opacity: 0.9,
     lineWidth: 10,
   };
+  for (const press of ["mousedown", "touchstart"]) {
+    $("board").addEventListener(press, () => ground.state.dom.bounds.clear(), { capture: true, passive: true });
+  }
 
   // Board-resize handle: apply any saved board size now that Chessground exists, then wire drag.
   restoreBoardSize();
@@ -5099,11 +4928,7 @@ function init() {
     $("firstrun").hidden = true;
     maybeAutoload();
   });
-  // Insights panel: re-aggregate when the time period changes.
-  $("insights-period").addEventListener("change", (e) => {
-    insightsDays = Number(e.target.value) || 0;
-    loadInsights();
-  });
+  initInsights();
   // Puzzle mode: top-level Analyze/Puzzles switch + the rail controls.
   $("mode-analyze").addEventListener("click", () => setPuzzleMode(false));
   $("mode-puzzles").addEventListener("click", () => setPuzzleMode(true));

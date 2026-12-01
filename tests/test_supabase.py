@@ -17,6 +17,7 @@ from fastapi.testclient import TestClient
 from server import config
 from server.core import analysis_cache
 from server.core import game_analysis
+from server.core import history
 from server.core import session as session_mod
 from server.core import settings as settings_mod
 from server.core import supabase
@@ -329,6 +330,27 @@ def test_a_cloud_game_reviews_exactly_like_the_same_game_opened_locally(
     session_mod.clear_session()
     assert client.post("/api/analyze", json={"pgn": PGN, "player": "white"}).json()["status"] == "ready"
     assert _review(client) == cloud
+    assert no_engine == []
+
+
+def test_opening_a_stored_analysis_saves_it_to_the_cache_and_history_once(
+    fake_supabase, stored_session, monkeypatch, no_engine
+):
+    # A Cloud open runs the record half of the shared analyse -> cache -> record path, so Insights
+    # and the mistake puzzles count the game; reopening it never appends a second history line.
+    monkeypatch.setattr(config, "HISTORY_ENABLED", True)
+    fake_supabase["rpc"]["chess_get_game"] = _game(stored_session)
+    client = _client()
+    for _ in range(2):
+        assert client.post("/api/supabase/open", json={"game_id": GAME_ID}).json()["analysed"] is True
+    sess = analysis_cache.restore(stored_session)
+    key = (history._game_id(sess), "white")
+    assert analysis_cache.read(*key) is not None
+    (record,) = history.load_records()
+    assert (record["game_id"], record["reviewed_side"]) == key
+    assert record["schema_version"] == history.SCHEMA_VERSION
+    with open(history._history_path(), encoding="utf-8") as fh:
+        assert len(fh.readlines()) == 1
     assert no_engine == []
 
 

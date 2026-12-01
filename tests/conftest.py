@@ -11,6 +11,7 @@ and `ensure_band` early-returns when the flag is off, so any already-running wor
 `test_puzzle_shards` re-enables downloads in its own module fixture to exercise the real path."""
 from __future__ import annotations
 
+import chess.engine
 import pytest
 
 from server import config
@@ -19,3 +20,19 @@ from server import config
 @pytest.fixture(autouse=True)
 def _no_background_puzzle_download(monkeypatch):
     monkeypatch.setattr(config, "PUZZLE_DOWNLOAD", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_engine(monkeypatch):
+    # The suite runs without Stockfish: every engine call is faked. A machine with Stockfish on PATH
+    # (the auto-detected default) would otherwise start a real engine for any unfaked call, so a
+    # launch attempt is refused like a missing binary and fails the test that made it.
+    attempts: list = []
+
+    def refuse(command, *args, **kwargs):
+        attempts.append(command)
+        raise FileNotFoundError(f"a test tried to start the engine: {command}")
+
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", refuse)
+    yield
+    assert attempts == [], f"the engine was started: {attempts}"

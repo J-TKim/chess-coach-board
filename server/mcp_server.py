@@ -11,21 +11,18 @@ Run as the MCP stdio server:
 from __future__ import annotations
 
 import re
-import sys
 from typing import Optional
 
 from mcp.server.fastmcp import FastMCP
 
 from server import claude_bridge
 from server import config
-from server.core import analysis_cache
 from server.core import chesscom
 from server.core import engine
 from server.core import history
 from server.core import lichess
 from server.core import lifecycle
 from server.core import lines
-from server.core.game_analysis import analyze_game as _analyze_game
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
@@ -33,6 +30,7 @@ from server.core import puzzle_session
 from server.core import puzzles as puzzles_mod
 from server.core import session as session_mod
 from server.core import settings
+from server.web import jobs
 from server.web import runner as web_runner
 from server.web.routes_puzzles import _has_engine
 
@@ -68,9 +66,8 @@ def analyze_game(
     The full result is stored in the shared session the web board reads.
     """
     lifecycle.touch()
-    sess = _analyze_game(pgn, player=player, elo=elo, sensitivity=sensitivity)
+    sess, rec = jobs.analyze(pgn, player=player, elo=elo, sensitivity=sensitivity)
     session_mod.set_session(sess)
-    analysis_cache.store(sess)  # so reopening this game on the board is instant
 
     summary = session_mod.summarize_session(sess)
     board_url = config.board_url()
@@ -80,13 +77,8 @@ def analyze_game(
         summary["board_lan_url"] = lan_url
     # Auto-open the board so a first-time user never depends on the URL being printed.
     web_runner.open_board_once()
-    # Persist the game for personalised coaching. Best-effort: history must never break a review.
-    if config.HISTORY_ENABLED:
-        try:
-            rec = history.record_game(sess)
-            summary["player_id"] = rec.get("player_id")
-        except Exception as exc:  # pragma: no cover - defensive
-            print(f"[chess-history] could not record game: {exc}", file=sys.stderr, flush=True)
+    if rec:
+        summary["player_id"] = rec.get("player_id")
     if sess.review_elo is not None:
         t = sess.thresholds or []
         sens = (
@@ -215,8 +207,10 @@ def get_player_profile(player_id: Optional[str] = None) -> dict:
     """Return a player's saved coaching profile: recurring patterns across all analysed games.
 
     Aggregates the persisted game history into accuracy, win/loss/draw counts, mistake rates,
-    the most common mistake *motifs* (e.g. hung_piece, pawn_grab, missed_capture), which game
-    phase leaks the most win%, per-opening results, and the most recent games. Use this to give
+    the costliest mistake *themes* from engine-confirmed tags (e.g. missed_tactic, hung_piece,
+    allowed_mate), each ranked by win% lost per game with its n, window and 95% CI (quote each
+    theme's `text` as is), which game phase costs the most win% (`weakest_phase_text`),
+    per-opening results, and the most recent games. Use this to give
     personalised, trend-aware coaching ("you keep hanging pieces in the endgame") instead of
     judging a single game in isolation.
 
