@@ -62,7 +62,10 @@ def analyze_game(
     Returns a summary with per-side accuracy and an ordered list of the player's
     inaccuracies/mistakes/blunders. Each mistake has an `index` usable with `goto_mistake`,
     and a `fen_before` usable with `get_engine_line`. `review_elo`/`thresholds` show the
-    sensitivity used. The full result is stored in the shared session the web board reads.
+    sensitivity used. When the PGN has clocks, each mistake also has `seconds_spent`,
+    `clock_after` and `rushed` (played fast with plenty of clock left); `time_usage`
+    summarises the player's clock use and is null without clocks or a TimeControl.
+    The full result is stored in the shared session the web board reads.
     """
     lifecycle.touch()
     sess = _analyze_game(pgn, player=player, elo=elo, sensitivity=sensitivity)

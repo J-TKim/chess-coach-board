@@ -5,13 +5,21 @@ the future FastAPI board will *read* it. Keeping this a single in-memory singlet
 explicit design choice from the plan (one process, one session)."""
 from __future__ import annotations
 
+import statistics
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
 from server import config
 from server.core import openings
-from server.core.evaluation import Classification
+from server.core.evaluation import (
+    CLOCK_CHECKPOINT_MOVES,
+    FAST_MOVE_SECONDS,
+    MIDDLEGAME_MOVES,
+    Classification,
+    is_rushed,
+    time_control_clock,
+)
 
 
 class MoveReview(BaseModel):
@@ -109,12 +117,41 @@ def resolve_opening(sess: ReviewSession) -> str:
     return classified or (sess.headers.get("ECO") or "").strip()
 
 
+def time_usage(sess: ReviewSession) -> Optional[dict]:
+    clock = time_control_clock(sess.headers.get("TimeControl"))
+    timed = [m for m in sess.all_moves if m.clock_after is not None]
+    if clock is None or not timed:
+        return None
+    base = clock[0]
+    spents = [m.seconds_spent for m in timed if m.seconds_spent is not None]
+    first, last = MIDDLEGAME_MOVES
+    middlegame = [
+        m.seconds_spent
+        for m in timed
+        if m.seconds_spent is not None and first <= m.move_number <= last
+    ]
+    return {
+        "checkpoints": [
+            {"move_number": m.move_number, "clock_after": m.clock_after}
+            for m in timed
+            if m.move_number in CLOCK_CHECKPOINT_MOVES
+        ],
+        "base_used_percent": round(max(0.0, base - timed[-1].clock_after) / base * 100.0, 1),
+        "median_seconds_spent": round(statistics.median(spents), 1) if spents else None,
+        "avg_seconds_spent": round(sum(spents) / len(spents), 1) if spents else None,
+        "fast_middlegame_moves": sum(1 for s in middlegame if s < FAST_MOVE_SECONDS),
+        "middlegame_moves": len(middlegame),
+    }
+
+
 def summarize_session(sess: ReviewSession) -> dict:
     """Compact, JSON-friendly summary of a session.
 
     Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
     surfaces present an identical mistake list.
     """
+    clock = time_control_clock(sess.headers.get("TimeControl"))
+    base = clock[0] if clock else None
     mistakes = [
         {
             "index": i,
@@ -131,6 +168,9 @@ def summarize_session(sess: ReviewSession) -> dict:
             "move_uci": m.move_uci,
             "comment": m.comment,
             "node_index": m.ply - 1,  # the timeline node whose outgoing move is this mistake
+            "seconds_spent": m.seconds_spent,
+            "clock_after": m.clock_after,
+            "rushed": is_rushed(m.seconds_spent, m.clock_after, base),
         }
         for i, m in enumerate(sess.mistakes)
     ]
@@ -156,6 +196,7 @@ def summarize_session(sess: ReviewSession) -> dict:
         "num_my_moves": len(sess.all_moves),
         "num_mistakes": len(sess.mistakes),
         "mistakes": mistakes,
+        "time_usage": time_usage(sess),
         "coach_summary": coach,
         "current_index": sess.current_index,
         "review_elo": sess.review_elo,

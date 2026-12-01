@@ -197,3 +197,16 @@ def classify_speed(time_control: str | None, event: str | None = None) -> Speed:
         if kw in blob:
             return kw  # type: ignore[return-value]
     return "unknown"
+
+
+RUSHED_SECONDS = 10.0
+RUSHED_CLOCK_SHARE = 0.5
+FAST_MOVE_SECONDS = 5.0
+CLOCK_CHECKPOINT_MOVES = (10, 20, 30)
+MIDDLEGAME_MOVES = (10, 40)
+
+
+def is_rushed(seconds_spent: float | None, clock_after: float | None, base: float | None) -> bool:
+    if seconds_spent is None or clock_after is None or not base:
+        return False
+    return seconds_spent <= RUSHED_SECONDS and clock_after > RUSHED_CLOCK_SHARE * base

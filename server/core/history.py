@@ -29,7 +29,12 @@ import chess
 from server import config
 from server.core import openings
 from server.core import session as session_mod
-from server.core.evaluation import classify_speed
+from server.core.evaluation import (
+    RUSHED_CLOCK_SHARE,
+    RUSHED_SECONDS,
+    classify_speed,
+    is_rushed,
+)
 from server.core.session import ReviewSession
 
 SCHEMA_VERSION = 1
@@ -613,6 +618,16 @@ def coach_summary(sess: ReviewSession, data_dir: Optional[str] = None) -> Option
         label = _MOTIF_LABELS.get(motif, motif)
         tie = " — also a recurring theme across your recent games" if _is_recurring(motif, data_dir) else ""
         parts.append(f"The thread to watch: {label}{tie}.")
+
+    base = _time_control_base(sess.headers.get("TimeControl", ""))
+    rushed = [m for m in mistakes if is_rushed(m.seconds_spent, m.clock_after, base)]
+    if rushed:
+        noun = "move" if len(mistakes) == 1 else "moves"
+        verb = "was" if len(rushed) == 1 else "were"
+        parts.append(
+            f"{len(rushed)} of {len(mistakes)} flagged {noun} {verb} played in "
+            f"{RUSHED_SECONDS:g}s or less with over {RUSHED_CLOCK_SHARE:.0%} of your clock left."
+        )
 
     return " ".join(parts)
 
