@@ -117,15 +117,29 @@ def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
         path = _path(_game_id(ucis), side)
         if not os.path.exists(path):
             return None
-        with open(path, "r", encoding="utf-8") as fh:
-            payload = json.load(fh)
-        if payload.get("version") != CACHE_VERSION:
-            return None
-        sess = restore(payload["session"])
-        os.utime(path, None)  # mark as recently used for LRU pruning
+        sess = _read(path)
+        if sess is not None:
+            os.utime(path, None)  # mark as recently used for LRU pruning
         return sess
     except Exception:  # pragma: no cover - a bad cache file just means "miss"
         return None
+
+
+def read(game_id: str, side: str) -> Optional[ReviewSession]:
+    if not config.ANALYSIS_CACHE_ENABLED:
+        return None
+    try:
+        return _read(_path(game_id, side))
+    except Exception:
+        return None
+
+
+def _read(path: str) -> Optional[ReviewSession]:
+    with open(path, "r", encoding="utf-8") as fh:
+        payload = json.load(fh)
+    if payload.get("version") != CACHE_VERSION:
+        return None
+    return restore(payload["session"])
 
 
 def _prune() -> None:

@@ -13,8 +13,10 @@ minus the browser-open (the board is already open).
 """
 from __future__ import annotations
 
+import sys
 import threading
 import time
+from typing import Optional
 
 from server import config
 from server.core import analysis_cache
@@ -76,16 +78,33 @@ def _run(pgn: str, player: str, token: int) -> None:
         if token != _state["token"]:
             return  # superseded; drop this result
         session_mod.set_session(sess)
-    analysis_cache.store(sess)  # so the next reopen is instant; best-effort, never raises
-    # Persist for coaching — best-effort, exactly like the MCP path; never fail the job over it.
-    if config.HISTORY_ENABLED:
-        try:
-            history.record_game(sess)
-        except Exception:  # pragma: no cover - defensive
-            pass
+    save(sess)
     with _lock:
         if token == _state["token"]:
             _state.update(status="ready", error=None)
+
+
+def record(sess: session_mod.ReviewSession, *, if_missing: bool = False) -> Optional[dict]:
+    if not config.HISTORY_ENABLED:
+        return None
+    try:
+        if if_missing and history.has_record(sess):
+            return None
+        return history.record_game(sess)
+    except Exception as exc:
+        print(f"[chess-history] could not record game: {exc}", file=sys.stderr, flush=True)
+        return None
+
+
+def save(sess: session_mod.ReviewSession, *, if_missing: bool = False) -> Optional[dict]:
+    if not if_missing or analysis_cache.read(history._game_id(sess), sess.player) is None:
+        analysis_cache.store(sess)
+    return record(sess, if_missing=if_missing)
+
+
+def analyze(pgn: str, player: str = "auto", **kwargs) -> tuple[session_mod.ReviewSession, Optional[dict]]:
+    sess = _analyze_game(pgn, player=player, **kwargs)
+    return sess, save(sess)
 
 
 def start(pgn: str, player: str = "auto") -> dict:
@@ -97,7 +116,7 @@ def start(pgn: str, player: str = "auto") -> dict:
     cached = analysis_cache.load(pgn, player)
     if cached is not None:
         result = show(cached)
-        _record_if_missing(cached)
+        record(cached, if_missing=True)
         return result
     with _lock:
         _state["token"] += 1
@@ -121,19 +140,6 @@ def show(sess: session_mod.ReviewSession) -> dict:
         )
         session_mod.set_session(sess)
         return dict(_state)
-
-
-def _record_if_missing(sess) -> None:
-    """Record a cache-hit game that history lacks (history wiped or disabled when it was analysed,
-    so the cache outlived it). Otherwise it never reappears in "My games", and Chess.com sync, which
-    dedupes against history, re-finds it as "new" and re-opens it on every launch."""
-    if not config.HISTORY_ENABLED:
-        return
-    try:
-        if not history.has_record(sess):
-            history.record_game(sess)
-    except Exception:  # pragma: no cover - history is best-effort
-        pass
 
 
 def _run_batch(
@@ -168,13 +174,12 @@ def _run_batch(
         was_cached = sess is not None
         if sess is None:
             try:
-                sess = _analyze_game(pgn, player=side, on_progress=_progress)
+                sess, _ = analyze(pgn, player=side, on_progress=_progress)
             except Exception as exc:  # skip a bad game, keep going, remember the last error
                 with _lock:
                     if token == _state["token"]:
                         _state.update(error=str(exc))
                 continue
-            analysis_cache.store(sess)  # cache the fresh sweep for next time
         with _lock:
             if token != _state["token"]:
                 return
@@ -185,12 +190,7 @@ def _run_batch(
         # it would append a duplicate line to games.jsonl on every re-sync/re-upload, so only record
         # it if history lacks it. Matches the single-game `start()` path.
         if was_cached:
-            _record_if_missing(sess)
-        elif config.HISTORY_ENABLED:
-            try:
-                history.record_game(sess)
-            except Exception:  # pragma: no cover - history is best-effort
-                pass
+            record(sess, if_missing=True)
         with _lock:
             if token == _state["token"]:
                 _state.update(done_games=i + 1)
