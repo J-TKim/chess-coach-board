@@ -448,6 +448,7 @@ main {
   gap: 18px;
   flex-wrap: wrap;
 }
+.scoreboard[hidden] { display: none; }
 .sb-opening {
   font-size: 13.5px;
   color: var(--muted);
