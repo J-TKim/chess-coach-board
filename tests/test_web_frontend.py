@@ -148,6 +148,37 @@ def test_the_comment_shows_the_best_and_played_line_explanations():
     assert "session.explain" in _body(_served_main_js(), "function applySession(")
 
 
+def test_the_note_box_sits_under_the_comment_and_talks_only_to_the_note_routes():
+    # P1b: "Why did you play this?" on the reviewed player's moves, between the comment and the verdict.
+    index = TestClient(app_module.create_app()).get("/").text
+    for element in ('id="note"', 'id="note-text"', 'id="note-save"', 'id="note-check"', "Check my reasoning"):
+        assert element in index, element
+    assert index.index('id="comment"') < index.index('id="note"') < index.index('id="verdict"')
+    main_js, notes_js = _served_main_js(), _served_js("notes.js")
+    for route in ('"/api/notes"', '"/api/note"', '"/api/note/check"'):
+        assert route in notes_js, route
+    assert "/api/note" not in main_js, "the note box is written only by notes.js"
+    assert "loadNotes()" in _body(main_js, "function applySession(")
+    # The box follows the cursor: every status refresh re-targets it.
+    assert "renderNote()" in _body(notes_js, "export function updateStatus(")
+
+
+def test_a_tried_move_shows_its_line_facts_and_feeds_the_check():
+    main_js, notes_js = _served_main_js(), _served_js("notes.js")
+    body = _body(main_js, "async function onUserMove(")
+    assert "recordTriedLine(" in body and "renderVerdict(res, line)" in body
+    assert "factsHtml(payload.facts, line" in _body(notes_js, "export function renderVerdict(")
+    # The game move it is compared with comes back from /api/evaluate at the tried move's depth, not
+    # from the timeline's sweep numbers.
+    assert "move: uci, played })" in body
+    game_line = _body(notes_js, "function gameMoveLine(")
+    assert "facts.game_move" in game_line and "win_white" not in game_line
+    check = _body(notes_js, "async function checkNote(")
+    assert "triedLines.get(nd.fen)" in check
+    # A follow-up question in Snowie's chat threads onto the check, like the puzzle chat does.
+    assert "setChatSession(res.session_id)" in check
+
+
 def test_the_insights_panel_lives_in_insights_js_and_shows_the_formatter_text():
     # P1 changes what the panel shows (ranked themes with n, window and CI), so the panel moved out of
     # main.js into insights.js. The text comes from the server's formatter as is; no JS formatter.

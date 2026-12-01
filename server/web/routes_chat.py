@@ -10,10 +10,13 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from server import claude_bridge, config
-from server.core import analysis_cache, chat_store
+from server.core import analysis_cache, chat_store, note_store
 from server.core import session as session_mod
+from server.insights import principles
 
 router = APIRouter()
+
+NOTE_MAX_CHARS = 2000
 
 
 class ChatBody(BaseModel):
@@ -27,6 +30,16 @@ class ChatBody(BaseModel):
 
 class CoachBody(BaseModel):
     force: bool = False  # regenerate even if a summary already exists (the ⟳ refresh)
+
+
+class NoteBody(BaseModel):
+    ply: int
+    note: str
+
+
+class NoteCheckBody(BaseModel):
+    ply: int
+    tried: list[list[str]] = []
 
 
 @router.post("/chat")
@@ -105,3 +118,65 @@ def coach(body: CoachBody | None = None) -> JSONResponse:
     if config.COACH_AI_PERSIST:
         analysis_cache.store(sess)
     return JSONResponse({"summary": text})
+
+
+def _note_refusal(sess, ply: int) -> JSONResponse | None:
+    if sess is None:
+        return JSONResponse({"error": "No game analysed yet."}, status_code=400)
+    node = sess.timeline[ply - 1] if 1 <= ply < len(sess.timeline) else {}
+    if not node.get("move_uci") or node.get("color") != sess.player:
+        return JSONResponse({"error": "Notes are for the reviewed player's own moves."}, status_code=400)
+    return None
+
+
+def _catalog() -> tuple[list[dict], str | None]:
+    try:
+        return principles.load_catalog(), None
+    except FileNotFoundError:
+        return [], None
+    except ValueError as exc:
+        return [], str(exc)
+
+
+@router.get("/notes")
+def get_notes() -> JSONResponse:
+    sess = session_mod.get_session()
+    return JSONResponse({"notes": note_store.get(sess) if sess is not None else []})
+
+
+@router.post("/note")
+def post_note(body: NoteBody) -> JSONResponse:
+    sess = session_mod.get_session()
+    refused = _note_refusal(sess, body.ply)
+    if refused is not None:
+        return refused
+    text = body.note.strip()
+    if len(text) > NOTE_MAX_CHARS:
+        return JSONResponse({"error": f"Keep the note under {NOTE_MAX_CHARS} characters."}, status_code=400)
+    return JSONResponse({"note": note_store.record(sess, body.ply, text)})
+
+
+@router.post("/note/check")
+def post_note_check(body: NoteCheckBody) -> JSONResponse:
+    sess = session_mod.get_session()
+    refused = _note_refusal(sess, body.ply)
+    if refused is not None:
+        return refused
+    saved = next((note for note in note_store.get(sess) if note["ply"] == body.ply), None)
+    if saved is None:
+        return JSONResponse({"error": "Write and save a note first."}, status_code=400)
+    catalog, catalog_error = _catalog()
+    try:
+        result = claude_bridge.check_note(sess, body.ply, saved["note"], body.tried, catalog)
+    except claude_bridge.ChatError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=503)
+    checked = note_store.record(
+        sess,
+        body.ply,
+        saved["note"],
+        feedback=result["feedback"],
+        covered=result["covered"],
+        skipped=result["skipped"],
+        facts=result["facts"],
+    )
+    return JSONResponse({"note": checked, "session_id": result["session_id"], "catalog_error": catalog_error})

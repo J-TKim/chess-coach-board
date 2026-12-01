@@ -274,6 +274,20 @@
         <!-- Per-move feedback: the mistake explanation (#comment) + technical verdict (#verdict),
              between Moves and Mistakes. Both update as you step through the moves. -->
         <div id="comment" class="comment"></div>
+        <section id="note" class="note" hidden>
+          <div id="note-facts" class="note-facts"></div>
+          <label id="note-label" class="note-label" for="note-text">Why did you play this?</label>
+          <textarea id="note-text" rows="3" maxlength="2000" placeholder="Why did you play this?"></textarea>
+          <div class="note-actions">
+            <button type="button" id="note-save">Save note</button>
+            <button type="button" id="note-check" class="note-check"
+              title="Snowie checks your reason against the engine facts (uses your Claude subscription)">
+              Check my reasoning
+            </button>
+            <span id="note-status" class="note-status"></span>
+          </div>
+          <div id="note-feedback" class="note-feedback" hidden></div>
+        </section>
         <div id="verdict" class="verdict"></div>
         <h2>Mistakes</h2>
         <ol id="mistakes" class="mistakes"></ol>

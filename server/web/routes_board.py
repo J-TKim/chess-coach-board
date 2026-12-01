@@ -17,6 +17,8 @@ from server.core import lines
 from server.core import local_llm
 from server.core import history as history_mod
 from server.core import session as session_mod
+from server.core.evaluation import DEFAULT_THRESHOLDS
+from server.insights import dataset
 from server.insights import explainer
 from server.web.local_client import is_local_client
 
@@ -89,6 +91,7 @@ class FenBody(BaseModel):
 class EvaluateBody(BaseModel):
     fen: str
     move: str
+    played: str | None = None
 
 
 class BestMovesBody(BaseModel):
@@ -301,4 +304,25 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
         chess.Board(body.fen)  # validate before handing to the engine
     except ValueError as exc:
         return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
-    return JSONResponse(lines.engine_line(body.fen, move=body.move))
+    info = lines.engine_line(body.fen, move=body.move, settle_material=True)
+    if info.get("move"):
+        sess = session_mod.get_session()
+        threshold = dataset.thresholds_of(sess)[1] if sess is not None else DEFAULT_THRESHOLDS[1]
+        try:
+            info["facts"] = explainer.engine_facts(body.fen, info, threshold)
+        except Exception:
+            info["facts"] = None
+        if info["facts"] is not None and body.played:
+            info["facts"]["game_move"] = _game_move(body.fen, body.played, info)
+    return JSONResponse(info)
+
+
+def _game_move(fen: str, played: str, info: dict) -> dict | None:
+    try:
+        game = lines.engine_line(fen, move=played, depth=info["depth"])
+    except Exception:
+        return None
+    move = game.get("move")
+    if not move or move["move_uci"] == info["move"]["move_uci"]:
+        return None
+    return {"move_san": move["move_san"], "win_after": move["win_after"], "depth": game["depth"]}

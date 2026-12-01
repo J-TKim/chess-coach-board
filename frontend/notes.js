@@ -1,5 +1,7 @@
+import { Chess } from "/vendor/chess.min.js";
 import {
   $,
+  analyzing,
   anchorNode,
   atMistakeAnchor,
   chess,
@@ -7,19 +9,23 @@ import {
   cur,
   currentPrompt,
   escapeHtml,
+  exploreLine,
   exploreVerdict,
   exploring,
   isPhone,
+  mistakes,
   orient,
   puzzleMode,
+  renderMarkdown,
   returnToReview,
   reviewedMoveNode,
+  setChatSession,
   squareXY,
   timeline,
 } from "/main.js";
 
 // --- verdict / status ----------------------------------------------------
-export function renderVerdict(payload) {
+export function renderVerdict(payload, line) {
   delete $("verdict").dataset.cls; // colour key for the phone verdict card (unused by desktop CSS)
   if (!payload) return void ($("verdict").innerHTML = "");
   if (payload.error) return void ($("verdict").innerHTML = `<span class="line">${payload.error}</span>`);
@@ -34,7 +40,9 @@ export function renderVerdict(payload) {
     `<span class="tag ${label}">${label}</span>` +
     `<b>${m.move_san}</b> — win ${m.win_before}% → ${m.win_after}% ` +
     `(swing ${m.win_swing}, eval ${m.eval_after}). ${better}` +
-    (refute ? `<div class="line">Reply: ${refute}</div>` : "");
+    (refute ? `<div class="line">Reply: ${refute}</div>` : "") +
+    (payload.facts && line ? gameMoveLine(payload.facts) + factsHtml(payload.facts, line, true) : "");
+  if (payload.facts && line) wireSteps($("verdict"), payload.facts, line);
 }
 
 function nodeLabel(i) {
@@ -81,6 +89,7 @@ export function updateStatus() {
     el.innerHTML = g + escapeHtml(currentPrompt || nodeLabel(cur));
   }
   renderMoveBadge();
+  renderNote();
 }
 
 // Phone only: a chess-app-style badge on the square a move landed on, so good vs. blunder is
@@ -119,6 +128,8 @@ export function renderMoveBadge() {
 }
 
 export function renderComment(mistake) {
+  commented = mistake;
+  if (noteNode >= 0) renderNoteFacts(noteNode);
   const el = $("comment");
   if (!mistake) return void (el.innerHTML = "");
   const explain = mistake.explain || {};
@@ -135,4 +146,307 @@ function explainLines(title, lines) {
     lines.map((line) => `<div class="explain-move">${escapeHtml(line)}</div>`).join("") +
     `</div>`
   );
+}
+
+let notes = new Map();
+let notesGen = 0;
+let noteNode = -1;
+let commented = null;
+const drafts = new Map();
+const triedLines = new Map();
+const playedFacts = new Map();
+const stepEvals = new Map();
+
+const isPrefix = (a, b) => a.length <= b.length && a.every((uci, i) => uci === b[i]);
+const moveOf = (uci) => ({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+const signed = (n) => (n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "=");
+
+export function recordTriedLine(fen, ucis) {
+  const kept = (triedLines.get(fen) || []).filter((line) => !isPrefix(line, ucis));
+  if (!kept.some((line) => isPrefix(ucis, line))) kept.push(ucis.slice());
+  triedLines.set(fen, kept);
+}
+
+export async function loadNotes() {
+  const gen = ++notesGen;
+  notes = new Map();
+  drafts.clear();
+  triedLines.clear();
+  playedFacts.clear();
+  noteNode = -1;
+  let res = null;
+  try {
+    res = await fetch("/api/notes").then((r) => r.json());
+  } catch (_) {}
+  if (gen !== notesGen) return;
+  for (const note of (res && res.notes) || []) notes.set(note.ply, note);
+  noteNode = -1;
+  renderNote();
+}
+
+export function initNotes() {
+  $("note-text").addEventListener("input", () => {
+    if (noteNode >= 0) drafts.set(timeline[noteNode].ply, $("note-text").value);
+  });
+  $("note-save").addEventListener("click", saveNote);
+  $("note-check").addEventListener("click", checkNote);
+}
+
+function ownMoveNode() {
+  if (analyzing || puzzleMode || !timeline.length) return -1;
+  const here = timeline[cur];
+  if (here && here.move_uci && here.is_my_move) return cur;
+  const before = timeline[cur - 1];
+  return before && before.is_my_move ? cur - 1 : -1;
+}
+
+function renderNote() {
+  const box = $("note");
+  if (!box) return;
+  const node = ownMoveNode();
+  if (node < 0) {
+    box.hidden = true;
+    noteNode = -1;
+    return;
+  }
+  box.hidden = false;
+  if (node === noteNode) return;
+  noteNode = node;
+  const nd = timeline[node];
+  const saved = notes.get(nd.ply);
+  $("note-label").textContent = `Why did you play ${nodeLabel(node + 1)}?`;
+  $("note-text").value = drafts.has(nd.ply) ? drafts.get(nd.ply) : saved ? saved.note : "";
+  $("note-status").textContent = "";
+  renderNoteFacts(node);
+  renderFeedback(saved);
+}
+
+function renderNoteFacts(node) {
+  const el = $("note-facts");
+  const nd = timeline[node];
+  const line = { node, prefix: [], color: nd.color };
+  const flagged = nd.mistake_index != null ? mistakes[nd.mistake_index] : null;
+  const facts = flagged ? flagged.explain : playedFacts.get(nd.ply);
+  if (facts && facts.played_line) {
+    el.innerHTML = factsHtml(facts, line, !flagged || flagged !== commented);
+    wireSteps(el, facts, line);
+    return;
+  }
+  el.onclick = null;
+  el.innerHTML = `<button type="button" class="facts-btn" id="note-facts-btn">Show line facts</button>`;
+  $("note-facts-btn").addEventListener("click", () => fetchPlayedFacts(node));
+}
+
+async function fetchPlayedFacts(node) {
+  const nd = timeline[node];
+  $("note-facts").innerHTML = `<span class="muted">Evaluating…</span>`;
+  let res = null;
+  try {
+    res = await fetch("/api/evaluate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fen: nd.fen, move: nd.move_uci }),
+    }).then((r) => r.json());
+  } catch (_) {}
+  if (res && res.facts) playedFacts.set(nd.ply, { ...res.facts, move: res.move });
+  if (noteNode !== node) return;
+  renderNoteFacts(node);
+  if (!res || !res.facts) $("note-status").textContent = "Couldn't evaluate that move. Try again.";
+}
+
+function gameMoveLine(facts) {
+  const game = facts.game_move;
+  if (!game) return "";
+  return `<div class="line">In the game: <b>${escapeHtml(game.move_san)}</b> — win ${game.win_after}%</div>`;
+}
+
+function stepFens(line, steps) {
+  const board = new Chess(timeline[line.node].fen);
+  const fens = [];
+  try {
+    for (const uci of line.prefix) board.move(moveOf(uci));
+    for (const step of steps) {
+      board.move(moveOf(step.uci));
+      fens.push(board.fen());
+    }
+  } catch (_) {}
+  return fens;
+}
+
+function winText(fen, color) {
+  if (!stepEvals.has(fen)) return "";
+  const white = stepEvals.get(fen);
+  return ` ${Math.round(color === "white" ? white : 100 - white)}%`;
+}
+
+function stepsHtml(title, key, steps, line) {
+  if (!steps || !steps.length) return "";
+  const fens = stepFens(line, steps);
+  return (
+    `<div class="facts-line"><span class="facts-title">${title}</span>` +
+    steps
+      .slice(0, fens.length)
+      .map(
+        (step, i) =>
+          `<button type="button" class="step" data-line="${key}" data-i="${i}" data-fen="${fens[i]}" ` +
+          `data-color="${line.color}" title="Show the position after ${escapeHtml(step.san)}">` +
+          `${escapeHtml(step.san)}<span class="step-mat">${signed(step.material)}</span>` +
+          `<span class="step-win">${winText(fens[i], line.color)}</span></button>`
+      )
+      .join("") +
+    `</div>`
+  );
+}
+
+function textLines(lines) {
+  return (lines || []).map((text) => `<div class="explain-move">${escapeHtml(text)}</div>`).join("");
+}
+
+function factsHtml(facts, line, withTexts) {
+  const head = facts.move
+    ? `<div class="facts-row"><b>${escapeHtml(facts.move.move_san)}</b> — win ${facts.move.win_before}% → ` +
+      `${facts.move.win_after}%` +
+      (facts.move.is_engine_best ? " · the engine's top choice" : ` · best was <b>${escapeHtml(facts.move.better_move_san || "")}</b>`) +
+      `</div>`
+    : "";
+  const played = facts.played_line[0];
+  return (
+    `<div class="facts">` +
+    head +
+    (facts.why ? `<div class="facts-row"><span class="facts-title">Why</span>${escapeHtml(facts.why)}</div>` : "") +
+    (facts.material_delta ? `<div class="facts-row">Material once the line settles: <b>${signed(facts.material_delta)}</b></div>` : "") +
+    stepsHtml("Best line", "best", facts.best_line, line) +
+    (withTexts ? textLines(facts.best) : "") +
+    stepsHtml(played ? `After ${escapeHtml(played.san)}` : "Played line", "played", facts.played_line, line) +
+    (withTexts ? textLines(facts.played) : "") +
+    `</div>`
+  );
+}
+
+function setStepEval(fen, info) {
+  stepEvals.set(fen, info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent);
+  document.querySelectorAll(".step[data-fen]").forEach((chip) => {
+    if (chip.dataset.fen === fen) chip.querySelector(".step-win").textContent = winText(fen, chip.dataset.color);
+  });
+}
+
+async function fetchStepEval(fen) {
+  try {
+    const info = await fetch("/api/best-move", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ fen }),
+    }).then((r) => r.json());
+    if (info && info.side_to_move) setStepEval(fen, info);
+  } catch (_) {}
+}
+
+function wireSteps(el, facts, line) {
+  let prefetched = false;
+  el.onclick = async (ev) => {
+    const chip = ev.target.closest(".step");
+    if (!chip || !el.contains(chip)) return;
+    const steps = chip.dataset.line === "best" ? facts.best_line : facts.played_line;
+    el.querySelectorAll(".step.on").forEach((other) => other.classList.remove("on"));
+    chip.classList.add("on");
+    const ucis = steps.slice(0, Number(chip.dataset.i) + 1).map((step) => step.uci);
+    const info = await exploreLine(line.node, line.prefix.concat(ucis));
+    if (info && info.side_to_move) setStepEval(chip.dataset.fen, info);
+    if (prefetched) return;
+    prefetched = true;
+    for (const first of el.querySelectorAll(`.step[data-line="${chip.dataset.line}"]`)) {
+      if (Number(first.dataset.i) > 2) break;
+      if (!stepEvals.has(first.dataset.fen)) await fetchStepEval(first.dataset.fen);
+    }
+  };
+}
+
+function tagsHtml(title, ids, cls) {
+  if (!ids || !ids.length) return "";
+  return `<span class="facts-title">${title}</span>` + ids.map((id) => `<span class="note-tag ${cls}">${escapeHtml(id)}</span>`).join("");
+}
+
+function renderFeedback(note, message = "", fresh = false) {
+  const el = $("note-feedback");
+  const parts = [];
+  if (note && note.feedback) {
+    parts.push(renderMarkdown(note.feedback));
+    const tags = tagsHtml("Covered", note.covered, "covered") + tagsHtml("Skipped", note.skipped, "skipped");
+    if (tags) parts.push(`<div class="note-tags">${tags}</div>`);
+    const when = note.checked_at ? new Date(note.checked_at).toLocaleString() : "";
+    parts.push(
+      `<div class="note-meta">Checked by Snowie ${escapeHtml(when)}` +
+        (fresh ? " · ask Snowie below to follow up." : "") +
+        `</div>`
+    );
+  }
+  if (message) parts.push(`<div class="note-error">${escapeHtml(message)}</div>`);
+  el.innerHTML = parts.join("");
+  el.hidden = !parts.length;
+}
+
+function setNoteBusy(busy, status) {
+  $("note-save").disabled = busy;
+  $("note-check").disabled = busy;
+  $("note-status").textContent = status;
+}
+
+async function storeNote(node) {
+  const nd = timeline[node];
+  const res = await fetch("/api/note", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ply: nd.ply, note: $("note-text").value }),
+  }).then((r) => r.json());
+  if (res.error) throw new Error(res.error);
+  drafts.delete(nd.ply);
+  if (res.note && res.note.note) notes.set(nd.ply, res.note);
+  else notes.delete(nd.ply);
+  return res.note;
+}
+
+async function saveNote() {
+  const node = noteNode;
+  if (node < 0) return;
+  setNoteBusy(true, "Saving…");
+  let status = "";
+  try {
+    const saved = await storeNote(node);
+    status = saved && saved.note ? "Saved." : "Note cleared.";
+    if (noteNode === node) renderFeedback(saved);
+  } catch (err) {
+    status = `Couldn't save the note: ${err.message}`;
+  }
+  setNoteBusy(false, noteNode === node ? status : "");
+}
+
+async function checkNote() {
+  const node = noteNode;
+  if (node < 0) return;
+  if (!$("note-text").value.trim()) {
+    $("note-status").textContent = "Write why you played the move first.";
+    return;
+  }
+  const nd = timeline[node];
+  setNoteBusy(true, "Snowie is checking your reasoning…");
+  let res = null;
+  let failure = "";
+  try {
+    await storeNote(node);
+    res = await fetch("/api/note/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ply: nd.ply, tried: triedLines.get(nd.fen) || [] }),
+    }).then((r) => r.json());
+    if (res.error) failure = res.error;
+  } catch (err) {
+    failure = err.message;
+  }
+  if (res && res.note) notes.set(nd.ply, res.note);
+  if (res && res.session_id) setChatSession(res.session_id);
+  setNoteBusy(false, "");
+  if (noteNode !== node) return;
+  if (failure) return renderFeedback(notes.get(nd.ply), `The check failed: ${failure}`);
+  const catalogNote = res.catalog_error ? `No tags: your principles.json has problems. ${res.catalog_error}` : "";
+  renderFeedback(res.note, catalogNote, true);
 }

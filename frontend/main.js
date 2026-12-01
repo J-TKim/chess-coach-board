@@ -2,14 +2,22 @@
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
 import { initInsights, loadInsights } from "/insights.js";
-import { renderComment, renderMoveBadge, renderVerdict, updateStatus } from "/notes.js";
+import {
+  initNotes,
+  loadNotes,
+  recordTriedLine,
+  renderComment,
+  renderMoveBadge,
+  renderVerdict,
+  updateStatus,
+} from "/notes.js";
 
 // --- state ---------------------------------------------------------------
 export const chess = new Chess();
 let ground = null;
 
 export let timeline = []; // nodes 0..N for the whole game
-let mistakes = [];
+export let mistakes = [];
 let player = "white"; // the reviewed side (drives the header label)
 export let orient = "white"; // board orientation; starts at `player` but the `f` hotkey flips it
 // Current game's PGN + player names, so "Review other side" can re-open the same game reviewing
@@ -28,6 +36,7 @@ export let currentPrompt = "";
 
 export let exploring = false; // off the game line, free-playing variations
 let exploreBaseNode = 0; // node we left the timeline from
+let exploreUcis = [];
 // Verdict for the move just tried in explore mode, surfaced in the (always-visible) status
 // banner under the board — the full #verdict panel lives far down the scrolling side column,
 // so without this you'd never see "good / mistake / blunder" for a variation you played.
@@ -56,7 +65,7 @@ let chatSession = null; // claude -p session id, threaded across questions
 let chatGen = 0; // bumped on each game open; invalidates an in-flight restoreChat for the old game
 
 // History panel + progressive (navigate-while-analyzing) open.
-let analyzing = false; // true during phase 1: provisional PGN timeline, no engine evals yet
+export let analyzing = false; // true during phase 1: provisional PGN timeline, no engine evals yet
 let historyMode = "normal"; // "normal" (local games) | "lichess" | "chesscom" | "paste"
 let myPlayerId = ""; // configured user's id, for inferring side on lichess lookups
 let pollTimer = null; // analysis-status poller
@@ -412,6 +421,7 @@ function mateWhiteFromEval(evalStr, sideToMove) {
 // --- navigation ----------------------------------------------------------
 function gotoNode(n) {
   exploring = false;
+  exploreUcis = [];
   cur = clamp(n, 0, timeline.length - 1);
   evalShapes = [];
   // chat context: the "move in question" is the reviewed move for this cursor (the mistake's own
@@ -477,6 +487,7 @@ function stepForward() {
 
 function undoOne() {
   chess.undo();
+  exploreUcis.pop();
   if (samePosition(chess.fen(), timeline[exploreBaseNode].fen)) {
     gotoNode(exploreBaseNode); // rejoined the game line
     return;
@@ -503,7 +514,31 @@ async function syncExplore() {
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
     );
-  } catch (_) {}
+    return info;
+  } catch (_) {
+    return null;
+  }
+}
+
+export function exploreLine(node, ucis) {
+  exploring = true;
+  exploreBaseNode = node;
+  cur = node;
+  exploreUcis = ucis.slice();
+  chess.load(timeline[node].fen);
+  for (const uci of ucis) chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] });
+  const last = chess.history({ verbose: true }).pop();
+  chatFen = last ? last.before : chess.fen();
+  chatMove = last ? last.san : null;
+  exploreVerdict = null;
+  evalShapes = [];
+  renderBoard();
+  updateStatus();
+  updateNav();
+  renderGraph();
+  highlightCurrentMove();
+  refreshBestMoves();
+  return syncExplore();
 }
 
 // --- user moves ----------------------------------------------------------
@@ -536,8 +571,13 @@ async function onUserMove(orig, dest) {
   if (!exploring) {
     exploring = true;
     exploreBaseNode = cur;
+    exploreUcis = [];
   }
   const moveObj = chess.move({ from: orig, to: dest, promotion: promo });
+  exploreUcis.push(uci);
+  recordTriedLine(timeline[exploreBaseNode].fen, exploreUcis);
+  const line = { node: exploreBaseNode, prefix: exploreUcis.slice(0, -1), color: moverColor };
+  const played = line.prefix.length ? null : timeline[exploreBaseNode].move_uci || null;
   chatFen = fenBefore; // position before the move in question (consistent in explore mode)
   chatMove = (moveObj && moveObj.san) || null;
   evalShapes = [];
@@ -554,7 +594,7 @@ async function onUserMove(orig, dest) {
     const r = await fetch("/api/evaluate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ fen: fenBefore, move: uci }),
+      body: JSON.stringify({ fen: fenBefore, move: uci, played }),
     });
     if (!r.ok) throw new Error(`engine error (${r.status})`);
     res = await r.json();
@@ -568,7 +608,7 @@ async function onUserMove(orig, dest) {
   }
   exploreVerdict = res.move || (res.error ? { error: true } : null);
   updateStatus(); // surface good/mistake/blunder in the always-visible banner under the board
-  renderVerdict(res);
+  renderVerdict(res, line);
   if (res.move) {
     setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
     evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
@@ -926,6 +966,10 @@ async function restoreChat() {
   chatSession = (hist && hist.session_id) || null;
 }
 
+export function setChatSession(sessionId) {
+  chatSession = sessionId;
+}
+
 async function sendChat(ev) {
   ev.preventDefault();
   const input = $("chat-input");
@@ -994,6 +1038,7 @@ function applySession(session) {
   renderMistakeList();
   renderScoreboard(session);
   renderCoach(session);
+  loadNotes();
   // NB: prepareCoachAI() is intentionally NOT called here — it's run by the caller AFTER
   // applyTimeline(), so it sees the new game's timeline (applySession runs before applyTimeline).
 }
@@ -4929,6 +4974,7 @@ function init() {
     maybeAutoload();
   });
   initInsights();
+  initNotes();
   // Puzzle mode: top-level Analyze/Puzzles switch + the rail controls.
   $("mode-analyze").addEventListener("click", () => setPuzzleMode(false));
   $("mode-puzzles").addEventListener("click", () => setPuzzleMode(true));
