@@ -19,6 +19,7 @@ from mcp.server.fastmcp import FastMCP
 from server import claude_bridge
 from server import config
 from server.core import analysis_cache
+from server.core import chesscom
 from server.core import engine
 from server.core import history
 from server.core import lichess
@@ -115,44 +116,59 @@ def fetch_games(
     perf: Optional[str] = None,
     color: Optional[str] = None,
     since_days: Optional[int] = None,
+    platform: str = "lichess",
 ) -> dict:
-    """Fetch a Lichess user's recent games (newest first) so the user doesn't paste PGNs.
+    """Fetch a Lichess/Chess.com user's recent games (newest first) so the user doesn't paste PGNs.
 
     Returns a list of games with `game_id`, players, ratings, `result`, `speed`, `opening`,
-    `date`, and the full `pgn`. Show the user the list and let them pick one, then call
-    `analyze_game` with the chosen game's `pgn`. Public games need no auth; heavy users can set
-    LICHESS_TOKEN to avoid IP rate limits.
+    `date`, and the full `pgn`; Chess.com games also carry `accuracies` ({white, black}) when
+    Chess.com has computed them. Show the user the list and let them pick one, then call
+    `analyze_game` with the chosen game's `pgn`. Public games need no auth; heavy Lichess users
+    can set LICHESS_TOKEN to avoid IP rate limits.
 
     Args:
-        username: Lichess handle. Defaults to "me" / empty -> the configured CHESS_USERNAME,
-            so "analyze my recent games" works without typing a name.
+        username: Lichess or Chess.com handle. Defaults to "me" / empty -> the configured
+            CHESS_USERNAME (Lichess) or CHESS_CHESSCOM_USERNAME (Chess.com), so "analyze my
+            recent games" works without typing a name.
         max: How many recent games to fetch (default 3).
         rated: True = rated only, False = casual only, None = both.
-        perf: Comma-separated speed filter, e.g. "blitz,rapid" (bullet/blitz/rapid/classical).
+        perf: Comma-separated speed filter, e.g. "blitz,rapid" (Lichess: bullet/blitz/rapid/
+            classical; Chess.com: bullet/blitz/rapid/daily).
         color: "white" or "black" to only return games the user played that color.
         since_days: Only games from the last N days.
+        platform: "lichess" (default) or "chesscom".
     """
     lifecycle.touch()
     try:
-        games = lichess.fetch_user_games(
-            username, max=max, rated=rated, perf=perf, color=color, since_days=since_days
-        )
-    except lichess.LichessError as exc:
+        if history._norm_platform(platform) == "chesscom":
+            games = chesscom.fetch_user_games(
+                username, max=max, rated=rated, perf=perf, color=color, since_days=since_days
+            )
+        else:
+            games = lichess.fetch_user_games(
+                username, max=max, rated=rated, perf=perf, color=color, since_days=since_days
+            )
+    except (lichess.LichessError, chesscom.ChesscomError) as exc:
         return {"error": str(exc)}
     return {"count": len(games), "games": [g.to_dict() for g in games]}
 
 
 @mcp.tool()
 def fetch_game(game_id: str) -> dict:
-    """Fetch one Lichess game by its id or URL; returns its `pgn` (+ metadata) for analyze_game.
+    """Fetch one Lichess or Chess.com game by id or URL; returns its `pgn` (+ metadata).
 
-    Accepts a bare game id ("abcd1234") or a full URL (e.g. https://lichess.org/abcd1234/black).
-    Hand the returned `pgn` to `analyze_game` to review it.
+    Accepts a bare Lichess game id ("abcd1234"), a Lichess URL (e.g.
+    https://lichess.org/abcd1234/black), or a Chess.com game URL (e.g.
+    https://www.chess.com/game/live/123456789012). A Chess.com game is looked up in the configured
+    Chess.com user's (CHESS_CHESSCOM_USERNAME) games from the last 12 months. Hand the returned
+    `pgn` to `analyze_game` to review it.
     """
     lifecycle.touch()
     try:
+        if history._norm_platform(game_id) == "chesscom":
+            return chesscom.fetch_game(game_id).to_dict()
         return lichess.fetch_game(game_id).to_dict()
-    except lichess.LichessError as exc:
+    except (lichess.LichessError, chesscom.ChesscomError) as exc:
         return {"error": str(exc)}
 
 

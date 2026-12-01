@@ -1,10 +1,11 @@
 """Fetch games from the public Chess.com API so users don't have to paste PGNs.
 
-Mirrors `server.core.lichess`: one entry point returning data that flows straight into
+Mirrors `server.core.lichess`: two entry points returning data that flows straight into
 `analyze_game` (each game's `pgn` is exactly what Chess.com serves — full headers including a
 `Link`/`Site` for platform normalisation, plus `[%clk]` comments so time-trouble motifs work):
 
-  - fetch_user_games(username, max=5, since_days=None) -> list[GameSummary]  (newest first)
+  - fetch_user_games(username, max=5, ...) -> list[GameSummary]  (newest first)
+  - fetch_game(game_id_or_url)             -> GameSummary  (from the configured user's archives)
 
 The published-data API (https://api.chess.com/pub/...) is public and needs no auth. Games are
 organised into monthly archives, so we walk the archive list newest-first until we have enough.
@@ -13,6 +14,7 @@ from __future__ import annotations
 
 import datetime
 import json
+import re
 from dataclasses import asdict, dataclass
 
 import httpx
@@ -42,10 +44,15 @@ class GameSummary:
     date: str | None
     pgn: str
     end_time: int = 0  # epoch seconds; used to sort newest-first across archives
+    rated: bool | None = None
+    accuracies: dict | None = None
 
     def to_dict(self) -> dict:
         d = asdict(self)
         d.pop("end_time", None)
+        d.pop("rated", None)
+        if d["accuracies"] is None:
+            d.pop("accuracies")
         return d
 
 
@@ -92,19 +99,15 @@ def _result_from(white_result: str, black_result: str) -> str:
     return "*"
 
 
+_MOVE_LIST_SUFFIX = re.compile(r"(?:-\d+)?\.\.\.|-\d+\.")
+
+
 def _opening_from_pgn(pgn: str) -> str | None:
     """A readable opening name from the PGN's ECOUrl (bulk exports omit an Opening header)."""
     for line in pgn.splitlines():
         if line.startswith('[ECOUrl "'):
             tail = line.split('"')[1].rstrip("/").rsplit("/", 1)[-1]
-            name = tail.replace("-", " ").strip()
-            # Trim the move-list suffix some ECOUrls carry ("...Defense 3.Nc3-a6" -> "...Defense").
-            words = []
-            for w in name.split():
-                if w[:1].isdigit() and "." in w:
-                    break
-                words.append(w)
-            return " ".join(words) or None
+            return _MOVE_LIST_SUFFIX.split(tail, 1)[0].replace("-", " ").strip() or None
         if not line.startswith("["):
             break
     return None
@@ -128,6 +131,8 @@ def _summary_from_json(g: dict) -> GameSummary:
         date=_date_from(g.get("end_time")),
         pgn=pgn,
         end_time=int(g.get("end_time") or 0),
+        rated=g.get("rated"),
+        accuracies=g.get("accuracies") or None,
     )
 
 
@@ -250,6 +255,9 @@ def fetch_user_games(
     username: str,
     max: int | None = None,
     *,
+    rated: bool | None = None,
+    perf: str | None = None,
+    color: str | None = None,
     since_days: int | None = None,
 ) -> list[GameSummary]:
     """Fetch a user's most recent games (newest first) as GameSummary objects.
@@ -262,6 +270,7 @@ def fetch_user_games(
     cutoff = None
     if since_days and since_days > 0:
         cutoff = datetime.datetime.now(tz=datetime.timezone.utc).timestamp() - since_days * 86400
+    speeds = {s.strip().lower() for s in (perf or "").split(",") if s.strip()}
 
     base = config.CHESSCOM_API_BASE
     # A 404 on the archives *index* means the username really doesn't exist; let it propagate.
@@ -276,7 +285,37 @@ def fetch_user_games(
         for g in month:
             if cutoff is not None and g.end_time and g.end_time < cutoff:
                 return games  # rest of history is older than the window
+            if rated is not None and g.rated is not rated:
+                continue
+            if speeds and g.speed not in speeds:
+                continue
+            if color in ("white", "black") and getattr(g, color).lower() != name.lower():
+                continue
             games.append(g)
             if len(games) >= n:
                 return games
     return games
+
+
+_GAME_LOOKUP_MONTHS = 12
+
+
+def _extract_game_id(raw: str) -> str:
+    return (raw or "").strip().split("?")[0].split("#")[0].rstrip("/").rsplit("/", 1)[-1]
+
+
+def fetch_game(game_id_or_url: str) -> GameSummary:
+    gid = _extract_game_id(game_id_or_url)
+    if not gid:
+        raise ChesscomError("A Chess.com game id or URL is required.")
+    name = _resolve_username("")
+    base = config.CHESSCOM_API_BASE
+    archives = _get_json(f"{base}/pub/player/{name}/games/archives").get("archives", [])
+    for archive_url in list(reversed(archives))[:_GAME_LOOKUP_MONTHS]:
+        for g in _fetch_month_games(archive_url):
+            if g.game_id == gid:
+                return g
+    raise ChesscomError(
+        f"Chess.com game {gid} was not found in {name}'s games from the last "
+        f"{_GAME_LOOKUP_MONTHS} months."
+    )
