@@ -134,3 +134,95 @@ def test_coach_summary_call_denies_builtin_tools(monkeypatch, no_byo):
     cb.coach_summary_ai(object())
     _denied(captured[0])
     assert "<untrusted_data" in captured[0][2]
+
+
+# --- safe mode: every claude -p call without tools skips the user's own Claude Code setup ---------
+# `--safe-mode` keeps the login and model but loads none of the user's CLAUDE.md, memory, hooks,
+# skills or plugins, so a public app's answers don't depend on whoever's config happens to load.
+# Each prompt therefore states its own language and style.
+
+_TACTIC = {
+    "id": "z1",
+    "fen": "7k/5ppp/8/8/8/8/8/RR4K1 b - - 0 1",
+    "solve_fen": "6k1/5ppp/8/8/8/8/8/RR4K1 w - - 0 1",
+    "moves": ["h8g8", "a1a8"],
+    "side_to_move": "white",
+    "rating": 1100,
+    "themes": ["backRankMate", "mateIn1"],
+}
+
+
+def _safe_mode_call(cmd):
+    _denied(cmd)
+    assert "--safe-mode" in cmd
+    assert "--mcp-config" not in cmd and "--allowedTools" not in cmd and "--resume" not in cmd
+
+
+@pytest.fixture
+def captured(monkeypatch, no_byo):
+    calls = []
+    monkeypatch.setattr(cb.subprocess, "run", _fake_run(calls))
+    monkeypatch.setattr(cb.lines, "engine_line", lambda *a, **k: {})
+    return calls
+
+
+def test_the_puzzle_explanation_runs_in_safe_mode_in_english(captured):
+    cb.explain_puzzle(_TACTIC, "solved_first_try")
+    (cmd,) = captured
+    _safe_mode_call(cmd)
+    assert "Write in English." in cmd[2]
+
+
+def test_the_mistake_puzzle_explanation_runs_in_safe_mode_in_english(captured):
+    mistake = {"source": "your_games", "fen": _TACTIC["solve_fen"], "side_to_move": "white", "played_san": "Kf1"}
+    cb.explain_puzzle(mistake, "failed")
+    (cmd,) = captured
+    _safe_mode_call(cmd)
+    assert "Write in English." in cmd[2]
+
+
+def test_the_storm_recap_runs_in_safe_mode_in_english(captured):
+    cb.summarize_storm_run([{"id": "a", "solved": False, "themes": ["fork"]}, {"id": "b", "solved": True, "themes": ["pin"]}])
+    (cmd,) = captured
+    _safe_mode_call(cmd)
+    assert "Write in English." in cmd[2]
+
+
+def test_the_ai_summary_runs_in_safe_mode_in_english(captured, monkeypatch):
+    monkeypatch.setattr(cb, "_profile_facts", lambda: None)
+    monkeypatch.setattr(cb, "_game_facts", lambda s: "facts")
+    assert cb.coach_summary_ai(object()) == "ok"
+    (cmd,) = captured
+    _safe_mode_call(cmd)
+    assert "Write in English:" in cmd[2]
+
+
+@pytest.fixture
+def summary_facts(monkeypatch):
+    monkeypatch.setattr(cb, "_byo_backend", lambda: None)
+    monkeypatch.setattr(cb, "_profile_facts", lambda: None)
+    monkeypatch.setattr(cb, "_game_facts", lambda s: "facts")
+    monkeypatch.setattr(cb.lines, "engine_line", lambda *a, **k: {})
+
+
+def test_without_the_cli_the_ai_summary_points_back_to_the_free_summary(monkeypatch, summary_facts):
+    # The summary runs on the shared coach runner but keeps its own message: the templated summary
+    # above it still works without the `claude` CLI.
+    monkeypatch.setattr(cb.shutil, "which", lambda name: None)
+    with pytest.raises(cb.ChatError) as caught:
+        cb.coach_summary_ai(object())
+    assert "The free summary above still works" in str(caught.value)
+    with pytest.raises(cb.ChatError) as puzzle:
+        cb.explain_puzzle(_TACTIC, "solved_first_try")
+    assert "free summary" not in str(puzzle.value) and "isn't on PATH" in str(puzzle.value)
+
+
+def test_a_slow_ai_summary_says_so_in_its_own_words(monkeypatch, summary_facts):
+    monkeypatch.setattr(cb.shutil, "which", lambda name: "/usr/bin/claude")
+
+    def slow(cmd, **kwargs):
+        raise subprocess.TimeoutExpired(cmd, kwargs.get("timeout"))
+
+    monkeypatch.setattr(cb.subprocess, "run", slow)
+    with pytest.raises(cb.ChatError, match="took too long to write the summary"):
+        cb.coach_summary_ai(object())

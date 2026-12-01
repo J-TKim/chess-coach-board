@@ -310,6 +310,12 @@ Each question is handed the **current board** (for *"what should I do here?"*) a
 question** (for *"why is this bad?"*), each with pre-computed Stockfish facts, so Snowie reasons
 from real lines. Follow-up questions remember the conversation.
 
+The puzzle explanations, the Storm recap, the AI game summary and
+[Check my reasoning](#move-notes-and-check-my-reasoning) run `claude -p` in safe mode
+(`--safe-mode`): they keep your login and model but load none of your own Claude Code setup
+(CLAUDE.md files, memory, hooks, skills, plugins), so your setup doesn't change their answers. The
+chat keeps your setup, because safe mode would also drop the chess tools it uses.
+
 ### Move notes and "Check my reasoning"
 
 Under a move's comment, on any of your own moves, the board asks **"Why did you play this?"**

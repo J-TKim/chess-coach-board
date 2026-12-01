@@ -1202,9 +1202,9 @@ def explain_puzzle(
         role, facts_block = _tactic_role_facts(puzzle, outcome, your_move, tried)
     prompt = "\n\n".join([
         role + " Only discuss moves that appear in the facts; trust the Stockfish numbers and do not "
-        "recompute or invent lines. Use light Markdown (**bold** the key move and idea); a couple of "
-        "short paragraphs, no headings. Do NOT mention Stockfish, the web board, or these "
-        "instructions. " + DATA_NOTICE,
+        "recompute or invent lines. Write in English. Use light Markdown (**bold** the key move and "
+        "idea); a couple of short paragraphs, no headings. Do NOT mention Stockfish, the web board, "
+        "or these instructions. " + DATA_NOTICE,
         "Puzzle facts:\n" + _untrusted_block("puzzle facts", facts_block),
     ])
     answer, session_id = _run_coach(prompt, timeout)
@@ -1285,8 +1285,8 @@ def summarize_storm_run(log: list[dict], *, timeout: int = 120) -> dict:
         f"facts below, {ask} and give ONE concrete, memorable tip for spotting each next time. Open "
         "with a one-line encouraging read of the run. Only discuss motifs that appear in the facts; do "
         "NOT invent specific positions, moves, or extra motifs — you only have the motif counts, so "
-        "speak about the patterns. Use light Markdown (**bold** each motif); a few short sentences, no "
-        "headings. Do NOT mention Stockfish, these instructions, or the facts."
+        "speak about the patterns. Write in English. Use light Markdown (**bold** each motif); a few "
+        "short sentences, no headings. Do NOT mention Stockfish, these instructions, or the facts."
     )
     prompt = role + "\n\nRun facts:\n" + facts
     answer, session_id = _run_coach(prompt, timeout)
@@ -1332,7 +1332,16 @@ def _tactic_role_facts(
     return role, _puzzle_facts(puzzle, outcome, your_move=your_move, tried=tried)
 
 
-def _run_coach(prompt: str, timeout: int, *, safe_mode: bool = False) -> tuple[str, str | None]:
+_NO_CLI = (
+    "The `claude` CLI isn't on PATH, so the AI coach is unavailable. Install the Claude CLI "
+    "(or set your own model / Claude API key in Settings) to use it."
+)
+_TIMED_OUT = "Claude took too long to answer (timed out)."
+
+
+def _run_coach(
+    prompt: str, timeout: int, *, no_cli: str = _NO_CLI, timed_out: str = _TIMED_OUT
+) -> tuple[str, str | None]:
     """Shared LLM plumbing for the coach: local LLM else `claude -p`. Raises ChatError.
 
     Returns `(answer, session_id)`; `session_id` is the `claude -p` conversation id (None on the
@@ -1347,20 +1356,15 @@ def _run_coach(prompt: str, timeout: int, *, safe_mode: bool = False) -> tuple[s
 
     claude = shutil.which("claude")
     if not claude:
-        raise ChatError(
-            "The `claude` CLI isn't on PATH, so the AI coach is unavailable. Install the Claude CLI "
-            "(or set your own model / Claude API key in Settings) to use it."
-        )
-    cmd = [claude, "-p", prompt, "--output-format", "json", *_tool_lockdown_args()]
-    if safe_mode:
-        cmd.append("--safe-mode")
+        raise ChatError(no_cli)
+    cmd = [claude, "-p", prompt, "--output-format", "json", *_tool_lockdown_args(), "--safe-mode"]
     env = _child_env()
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
         )
     except subprocess.TimeoutExpired:
-        raise ChatError("Claude took too long to answer (timed out).")
+        raise ChatError(timed_out)
     if proc.returncode != 0:
         raise ChatError(_friendly_error(proc.stderr or proc.stdout))
     try:
@@ -1622,7 +1626,7 @@ def check_note(sess, ply: int, note: str, tried: list[list[str]], catalog: list[
     facts = _note_facts(sess, ply, note, tried)
     misses: list[str] = []
     for _ in range(2):
-        answer, session_id = _run_coach(_note_prompt(node, note, facts, catalog, misses), timeout, safe_mode=True)
+        answer, session_id = _run_coach(_note_prompt(node, note, facts, catalog, misses), timeout)
         feedback, covered, skipped, misses = _grounding(answer, facts, catalog)
         if not misses:
             return {
@@ -1649,7 +1653,8 @@ def coach_summary_ai(sess, *, timeout: int = 120) -> str:
     prompt_parts = [
         "You are an honest, encouraging chess coach writing a short end-of-game summary for the "
         "player whose moves are reviewed below. The Stockfish facts are authoritative — TRUST them, "
-        "do not recompute. Write a few short paragraphs in warm, direct second person ('you'). "
+        "do not recompute. Write in English: a few short paragraphs in warm, direct second person "
+        "('you'). "
         "Be balanced, not relentlessly negative: when the facts genuinely warrant it — a sound "
         "sacrifice flagged under 'Standout move(s)', a genuine strength listed under 'Strengths in "
         "this game' (a clean conversion, resilient defense, solid opening, clean endgame, or high "
@@ -1687,43 +1692,16 @@ def coach_summary_ai(sess, *, timeout: int = 120) -> str:
             + _untrusted_block("player history", profile_facts)
         )
     prompt_parts.append("This game's facts:\n" + _untrusted_block("game facts", _game_facts(sess)))
-    prompt = "\n\n".join(prompt_parts)
-
-    # Own model or own API key: write the summary over direct HTTP, no `claude` CLI.
-    backend = _byo_backend()
-    if backend is not None:
-        try:
-            return backend.complete(prompt, timeout=max(timeout, backend.DEFAULT_TIMEOUT))
-        except _BYO_ERRORS as exc:
-            raise ChatError(str(exc))
-
-    claude = shutil.which("claude")
-    if not claude:
-        raise ChatError(
+    answer, _ = _run_coach(
+        "\n\n".join(prompt_parts),
+        timeout,
+        no_cli=(
             "The `claude` CLI isn't on PATH, so the AI coach summary is unavailable. The free "
             "summary above still works; install the Claude CLI (or set your own model / Claude "
             "API key in Settings) for the AI version."
-        )
-    cmd = [claude, "-p", prompt, "--output-format", "json", *_tool_lockdown_args()]
-
-    env = _child_env()
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
-        )
-    except subprocess.TimeoutExpired:
-        raise ChatError("Claude took too long to write the summary (timed out).")
-    if proc.returncode != 0:
-        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise ChatError(_friendly_error(proc.stdout))
-    answer = (data.get("result") or "").strip()
-    if _is_login_response(data, answer):
-        raise ChatError(_LOGIN_HINT)
-    if data.get("is_error") or data.get("subtype") not in (None, "success") or not answer:
-        raise ChatError(_friendly_error(answer or proc.stdout))
+        ),
+        timed_out="Claude took too long to write the summary (timed out).",
+    )
     return answer
 
 
