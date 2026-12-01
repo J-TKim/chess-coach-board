@@ -20,6 +20,8 @@ from typing import Optional
 import chess
 import chess.pgn
 
+from server.insights.report import TOP
+
 from . import history
 from . import puzzle_rating
 
@@ -107,6 +109,7 @@ def _candidate_mistakes(data_dir: Optional[str] = None) -> list[dict]:
                 "best_san": m.get("best_san"),
                 "classification": m.get("classification"),
                 "motifs": m.get("motifs", []) or [],
+                "tag": m.get("tag"),
                 # Badge metadata ("From your game · vs X · blitz · Mar 3").
                 "white": rec.get("white"),
                 "black": rec.get("black"),
@@ -194,13 +197,10 @@ def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None) -> Optional
     swings = sorted(c["win_drop"] for c in candidates)
     target = _percentile(swings, _target_percentile(skill))
 
-    # Each `_is_recurring` check rebuilds the profile from the whole history, so ask once per
-    # distinct motif (a handful) rather than once per candidate (hundreds).
-    recurring_by_motif: dict[str, bool] = {}
+    recurring = _recurring_tags(data_dir)
 
     def sort_key(c: dict) -> tuple:
-        recurring = _recurring(c["motifs"], data_dir, recurring_by_motif)
-        return (round(abs(c["win_drop"] - target), 1), 0 if recurring else 1, -c["win_drop"])
+        return (round(abs(c["win_drop"] - target), 1), 0 if c.get("tag") in recurring else 1, -c["win_drop"])
 
     candidates.sort(key=sort_key)
     chosen = dict(candidates[0])
@@ -214,20 +214,16 @@ def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None) -> Optional
     return chosen
 
 
-def _recurring(
-    motifs: list[str], data_dir: Optional[str], memo: Optional[dict[str, bool]] = None
-) -> bool:
-    """Does this mistake carry a motif the player repeats (per the coaching profile)?"""
-    memo = {} if memo is None else memo
+def _recurring_tags(data_dir: Optional[str]) -> set[str]:
     try:
-        for mo in motifs or []:
-            if mo not in memo:
-                memo[mo] = history._is_recurring(mo, data_dir)
-            if memo[mo]:
-                return True
-        return False
-    except Exception:  # noqa: BLE001
-        return False
+        recent = history.get_my_profile(data_dir).get("recent") or {}
+        return {
+            entry["motif"]
+            for entry in recent.get("top_motifs", [])
+            if entry.get("source") == "engine" and entry.get("rank") and entry["rank"] <= TOP
+        }
+    except Exception:
+        return set()
 
 
 def record_practice_result(state: dict, key: str, solved: bool) -> None:

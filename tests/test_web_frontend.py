@@ -61,16 +61,32 @@ def test_packaged_frontend_location_matches_pyproject_force_include():
 # --- Offline-capable frontend (vendored chessground/chess.js, no CDN) -----------------------------
 
 
+def _first_party_modules() -> list[str]:
+    """Every first-party ES module of the board (main.js and the modules it imports), not vendor/."""
+    return sorted(p.name for p in app_module._resolve_frontend_dir().glob("*.js"))
+
+
 def test_frontend_has_no_cdn_dependencies():
     # The board must render fully offline: chessground + chess.js (JS and CSS) are vendored under
     # frontend/vendor and referenced by relative path. A reintroduced CDN URL would silently break
-    # offline use, so guard index.html + main.js against the old hosts.
+    # offline use, so guard index.html + every first-party module against the old hosts.
     client = TestClient(app_module.create_app())
     index = client.get("/").text
-    main_js = client.get("/main.js").text
+    modules = _first_party_modules()
+    assert {"main.js", "notes.js", "insights.js"} <= set(modules)
     for ref in ("cdn.jsdelivr.net", "esm.sh", "unpkg.com"):
         assert ref not in index, f"index.html still references {ref} (breaks offline use)"
-        assert ref not in main_js, f"main.js still references {ref} (breaks offline use)"
+        for name in modules:
+            assert ref not in client.get(f"/{name}").text, f"{name} still references {ref} (breaks offline use)"
+
+
+def test_first_party_modules_are_served_as_javascript():
+    # main.js imports notes.js and insights.js as ES modules; a wrong MIME type blanks the board.
+    client = TestClient(app_module.create_app())
+    for name in _first_party_modules():
+        r = client.get(f"/{name}")
+        assert r.status_code == 200, name
+        assert r.headers["content-type"].startswith(("text/javascript", "application/javascript")), name
 
 
 def test_vendored_assets_are_served():
@@ -92,15 +108,56 @@ def test_vendored_assets_are_served():
     assert ct.startswith(("text/javascript", "application/javascript")), ct
 
 
-def _served_main_js() -> str:
-    """main.js as served, with line endings normalised to \n.
+def _served_js(name: str = "main.js") -> str:
+    """A first-party module as served, with line endings normalised to \n.
 
     On Windows git checks the file out with CRLF (core.autocrlf), so the function-body scans below
     would look for "\n}\n" in text that actually contains "\r\n}\r\n" and raise ValueError. The
     browser doesn't care either way; only these string searches do.
     """
-    text = TestClient(app_module.create_app()).get("/main.js").text
+    text = TestClient(app_module.create_app()).get(f"/{name}").text
     return text.replace("\r\n", "\n")
+
+
+def _served_main_js() -> str:
+    return _served_js("main.js")
+
+
+def _body(module: str, signature: str) -> str:
+    start = module.index(signature)
+    return module[start : module.index("\n}\n", start)]
+
+
+def test_the_verdict_status_and_comment_block_live_in_notes_js():
+    # P1 extends the comment block with the explainer lines, so the verdict / status section and the
+    # comment line moved out of main.js into notes.js in the same change (no deferred refactor).
+    main_js, notes_js = _served_main_js(), _served_js("notes.js")
+    for name in ("renderVerdict", "updateStatus", "renderMoveBadge", "renderComment"):
+        assert f"export function {name}(" in notes_js, name
+        assert f"function {name}(" not in main_js, f"{name} is still defined in main.js"
+    assert 'from "/notes.js"' in main_js
+    assert '$("comment")' not in main_js, "the comment block is written only by notes.js"
+    assert "renderComment(mistakes[i])" in _body(main_js, "async function selectMistake(")
+
+
+def test_the_comment_shows_the_best_and_played_line_explanations():
+    body = _body(_served_js("notes.js"), "export function renderComment(")
+    assert "escapeHtml(mistake.comment" in body
+    assert '"Better line", explain.best' in body and '"Played line", explain.played' in body
+    # applySession keeps each mistake's explanation from /api/session (index-aligned `explain`).
+    assert "session.explain" in _body(_served_main_js(), "function applySession(")
+
+
+def test_the_insights_panel_lives_in_insights_js_and_shows_the_formatter_text():
+    # P1 changes what the panel shows (ranked themes with n, window and CI), so the panel moved out of
+    # main.js into insights.js. The text comes from the server's formatter as is; no JS formatter.
+    main_js, insights_js = _served_main_js(), _served_js("insights.js")
+    assert "function renderInsights(" not in main_js and "insightsDays" not in main_js
+    assert 'import { initInsights, loadInsights } from "/insights.js"' in main_js
+    body = _body(insights_js, "function renderInsights(")
+    assert "renderMarkdown(m.text)" in body and "d.themes_window" in body
+    assert "renderMarkdown(d.weakest_phase_text)" in body
+    assert "m.count" not in body
 
 
 def test_review_other_side_rechecked_after_timeline_loads():

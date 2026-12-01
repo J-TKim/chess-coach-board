@@ -17,6 +17,7 @@ from server.core import lines
 from server.core import local_llm
 from server.core import history as history_mod
 from server.core import session as session_mod
+from server.insights import explainer
 from server.web.local_client import is_local_client
 
 router = APIRouter()
@@ -155,6 +156,10 @@ def get_session() -> dict:
     # An already-generated AI coach summary (from this session or restored from cache), so reopening
     # a game shows it immediately instead of making the user press "Generate". Web-only.
     summary["coach_ai_text"] = sess.coach_ai_text
+    try:
+        summary["explain"] = explainer.mistake_lines(sess)
+    except Exception:
+        summary["explain"] = []
     return summary
 
 

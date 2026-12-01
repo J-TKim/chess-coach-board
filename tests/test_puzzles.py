@@ -151,16 +151,33 @@ def test_weakness_themes_from_puzzle_stats():
     assert "pin" not in themes and "skewer" not in themes
 
 
-def test_weakness_themes_maps_game_motifs(monkeypatch):
+def _engine(motif, rank, subs=()):
+    return {"motif": motif, "source": "engine", "rank": rank, "subs": list(subs)}
+
+
+def test_weakness_themes_maps_ranked_engine_themes(monkeypatch):
     from server.core import history
     monkeypatch.setattr(history, "get_my_profile", lambda *a, **k: {
         "recent": {"games": 20,  # enough analysed games that motif weaknesses are trusted
-                   "top_motifs": [{"motif": "missed_fork", "count": 3},
-                                  {"motif": "back_rank", "count": 2},
-                                  {"motif": "pawn_grab", "count": 5}]}})  # pawn_grab -> None (dropped)
-    themes = puzzles.weakness_themes({})
-    assert "fork" in themes and "backRankMate" in themes
-    assert None not in themes
+                   "top_motifs": [
+                       # missed_tactic maps through its costliest mappable sub-type (capture has none).
+                       _engine("missed_tactic", 1, subs=("capture", "pin", "fork")),
+                       _engine("allowed_mate", 2, subs=("back_rank",)),
+                       _engine("delayed_material", 3),  # no clean puzzle theme -> dropped
+                       _engine("king_safety", 6),  # ranked, but below the top 5 -> not a weakness
+                       _engine("hung_piece", None),  # not enough data -> not a weakness yet
+                       {"motif": "no_tactical_motif", "source": "engine", "rank": None},
+                       {"motif": "static_estimate", "source": "static", "rank": None},
+                   ]}})
+    assert puzzles.weakness_themes({}) == ["pin", "backRankMate"]
+
+
+def test_weakness_themes_ignore_static_motif_counts(monkeypatch):
+    # The old count >= 2 floor on static motifs is gone: unranked lines never bias selection.
+    from server.core import history
+    monkeypatch.setattr(history, "get_my_profile", lambda *a, **k: {
+        "recent": {"games": 20, "top_motifs": [{"motif": "missed_fork", "count": 9}]}})
+    assert puzzles.weakness_themes({}) == []
 
 
 def test_weakness_themes_held_back_until_enough_games(monkeypatch):
@@ -168,7 +185,7 @@ def test_weakness_themes_held_back_until_enough_games(monkeypatch):
     from server.core import history
     monkeypatch.setattr(history, "get_my_profile", lambda *a, **k: {
         "recent": {"games": 1,  # below _MIN_HISTORY_GAMES -> no motif bias yet
-                   "top_motifs": [{"motif": "missed_fork", "count": 3}]}})
+                   "top_motifs": [_engine("allowed_fork", 1)]}})
     assert puzzles.weakness_themes({}) == []
 
 

@@ -171,6 +171,7 @@ def post_supabase_open(body: SupabaseOpenBody) -> JSONResponse:
             {"error": "The analysis stored for this game could not be read."}, status_code=502
         )
     jobs.show(sess)
+    jobs.save(sess, if_missing=True)
     return JSONResponse({"analysed": True, "pgn": sess.pgn, "side": sess.player})
 
 

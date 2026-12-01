@@ -408,6 +408,11 @@ main {
   margin-bottom: 12px;
 }
 .comment:empty { display: none; }
+.comment .explain { margin-top: 8px; }
+.comment .explain-title {
+  font-size: 11.5px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.4px;
+}
+.comment .explain-move { font-size: 13px; }
 
 .verdict {
   background: var(--panel);
@@ -986,6 +991,9 @@ body.history-hidden .history-col { display: none; }
   background: var(--panel); border-radius: 5px; padding: 5px 8px; margin-bottom: 4px;
   display: flex; justify-content: space-between; gap: 8px;
 }
+.insights-body .ins-themes li { display: block; }
+.insights-body .ins-themes p, .insights-body .ins-phase p { margin: 0; }
+.insights-body .ins-phase p { display: inline; }
 
 /* --- responsive: smaller laptops / windows -------------------------------------------------
    The third (Games) column needs ~1400px to sit beside the board + analysis columns. Below that

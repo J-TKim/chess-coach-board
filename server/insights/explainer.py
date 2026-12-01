@@ -1,0 +1,305 @@
+from collections import Counter
+
+import chess
+
+from server.core import history
+from server.core.lines import parse_move
+
+from server.insights.dataset import flagged_move, thresholds_of
+from server.insights.filters import MOVE_NUMBER
+from server.insights.tagger import MINOR_PIECE, hanging_targets, pin_victims, play
+
+MAX_PLIES = 6
+LINE_PLIES = 3
+STOPS = "stops"
+RULES_OUT = "rules out"
+HEAD_JOIN = " · "
+TAG_JOIN = " + "
+SQUARE_JOIN = "·"
+CHECK_BLOCKED = "blocks the check"
+CHECK_ESCAPED = "escapes check"
+ESCAPED = "escapes"
+ORDINALS = ("1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th")
+
+
+def piece_name(piece_type):
+    return chess.piece_name(piece_type)
+
+
+def line_name(origin, target):
+    if chess.square_file(origin) == chess.square_file(target):
+        return f"{chess.FILE_NAMES[chess.square_file(target)]}-file"
+    if chess.square_rank(origin) == chess.square_rank(target):
+        return f"{ORDINALS[chess.square_rank(target)]} rank"
+    return f"{chess.square_name(target)} diagonal"
+
+
+def strictly_between(origin, target):
+    return chess.SquareSet(chess.between(origin, target))
+
+
+def by_value(board, squares):
+    return sorted(squares, key=lambda square: (-history._val(board.piece_at(square)), square))
+
+
+def piece_labels(board, squares):
+    names = {square: piece_name(board.piece_type_at(square)) for square in squares}
+    repeated = Counter(names.values())
+    return {square: f"{chess.square_name(square)} {name}" if repeated[name] > 1 else name for square, name in names.items()}
+
+
+def listed(words):
+    return words[0] if len(words) == 1 else f"{', '.join(words[:-1])} and {words[-1]}"
+
+
+def new_attackers(board, after, move, color, square):
+    before = board.attackers(color, square)
+    found = after.attackers(color, square) - before
+    if move.from_square in before:
+        found.discard(move.to_square)
+    return found
+
+
+def new_attacks(board, after, move):
+    us = board.turn
+    winning, pressing = [], []
+    for target in chess.SquareSet(after.occupied_co[not us]):
+        victim = after.piece_at(target)
+        if victim.piece_type == chess.KING or history._val(victim) < MINOR_PIECE:
+            continue
+        attackers = new_attackers(board, after, move, us, target)
+        if not attackers:
+            continue
+        cheaper = any(history._val(after.piece_at(attacker)) < history._val(victim) for attacker in attackers)
+        (winning if cheaper or not after.attackers(not us, target) else pressing).append(target)
+    return winning, pressing
+
+
+def fork_targets(board, move):
+    if not history._is_fork(board, move):
+        return []
+    after = play(board, [move])
+    forker = after.piece_at(move.to_square)
+    return [
+        target
+        for target in after.attacks(move.to_square)
+        if after.color_at(target) == (not forker.color)
+        and (after.piece_type_at(target) == chess.KING or history._val(after.piece_at(target)) >= history._val(forker))
+    ]
+
+
+def trade_offers(after, move):
+    square = move.to_square
+    piece = after.piece_at(square)
+    if history._val(piece) < MINOR_PIECE or not after.attackers(piece.color, square):
+        return []
+    offers = []
+    for target in after.attacks(square):
+        other = after.piece_at(target)
+        if other and other.color != piece.color and other.piece_type == piece.piece_type and square in after.attacks(target):
+            offers.append(target)
+    return offers
+
+
+def escaped(board, after, move):
+    if board.is_check():
+        return CHECK_ESCAPED if move.from_square == board.king(board.turn) else None
+    if history._val(board.piece_at(move.from_square)) < MINOR_PIECE or board.is_castling(move):
+        return None
+    if history._is_hanging(board, move.from_square) and not history._is_hanging(after, move.to_square):
+        return ESCAPED
+    return None
+
+
+def mate_reasons(board, after, move, null, threat):
+    us = board.turn
+    target = threat.to_square
+    if move.to_square in strictly_between(threat.from_square, target):
+        return [("block", f"blocks the {line_name(threat.from_square, target)}")]
+    reasons = []
+    if new_attackers(board, after, move, us, target):
+        reasons.append(("guard", target))
+    for supporter in null.attackers(not us, target):
+        if supporter != threat.from_square and move.to_square in strictly_between(supporter, target):
+            owner = f"{chess.square_name(supporter)} {piece_name(null.piece_type_at(supporter))}'s"
+            reasons.append(("block", f"blocks the {owner} {line_name(supporter, target)}"))
+    return reasons
+
+
+def guards(board, after, move, null):
+    us = board.turn
+    covered, blocks = [], []
+    for target in by_value(board, hanging_targets(board, not us) - hanging_targets(after, not us)):
+        if target == move.from_square or after.color_at(target) != us:
+            continue
+        if after.attackers(not us, target) and new_attackers(board, after, move, us, target):
+            covered.append(target)
+        for attacker in board.attackers(not us, target):
+            capture = chess.Move(attacker, target)
+            if move.to_square in strictly_between(attacker, target) and capture in null.legal_moves:
+                blocks.append(f"blocks the {line_name(attacker, target)} ({RULES_OUT} {null.san(capture)})")
+    return covered, blocks
+
+
+def check_blocked(board, move):
+    king = board.king(board.turn)
+    return any(move.to_square in strictly_between(checker, king) for checker in board.checkers())
+
+
+def stopped_threat(after, null):
+    threat = history._allowed_mate_in_1(null)
+    if threat is None or after.is_check() or history._allowed_mate_in_1(after) is not None:
+        return None, None
+    return threat, f"{STOPS if threat in after.legal_moves else RULES_OUT} {null.san(threat)}"
+
+
+def defence_tags(board, after, move, null, threat):
+    reasons = mate_reasons(board, after, move, null, threat) if threat else []
+    covered, blocks = guards(board, after, move, null)
+    mate_squares = [square for kind, square in reasons if kind == "guard"]
+    guarded = mate_squares + [square for square in covered if square not in mate_squares]
+    tags = []
+    if guarded:
+        tags.append(["guard", f"guards {SQUARE_JOIN.join(chess.square_name(square) for square in guarded)}", bool(mate_squares)])
+    tags += [["block", text, True] for kind, text in reasons if kind == "block"]
+    tags += [["block", text, False] for text in blocks]
+    return tags
+
+
+def capture_tag(board, move, recapture_square, hosts_threat):
+    captured = chess.PAWN if board.is_en_passant(move) else board.piece_type_at(move.to_square)
+    again = recapture_square is not None and move.to_square == chess.parse_square(recapture_square)
+    kind = "recapture" if again else "capture"
+    return [kind, f"{kind}s the {piece_name(captured)}", hosts_threat]
+
+
+def target_tags(board, after, move):
+    forked = fork_targets(board, move)
+    pinned = pin_victims(after, move.to_square)
+    offers = [target for target in trade_offers(after, move) if target not in pinned and target not in forked]
+    named = set(forked) | set(pinned) | set(offers)
+    winning, pressing = new_attacks(board, after, move)
+    groups = (
+        ("fork", "forks the", forked),
+        ("attack", "attacks the", [target for target in winning if target not in named]),
+        ("pin", "pins the", pinned),
+        ("aim", "aims at the", [target for target in pressing if target not in named]),
+    )
+    labels = piece_labels(after, {square for _, _, squares in groups for square in squares})
+    tags = [
+        [kind, f"{verb} {listed([labels[square] for square in by_value(after, squares)])}", False]
+        for kind, verb, squares in groups
+        if squares
+    ]
+    if offers:
+        tags.insert(len([tag for tag in tags if tag[0] in ("fork", "attack", "pin")]), ["trade", f"offers a {piece_name(after.piece_type_at(move.to_square))} trade", False])
+    return tags
+
+
+def purpose_tags(board, move, recapture_square=None):
+    after = play(board, [move])
+    null = None if board.is_check() else play(board, [chess.Move.null()])
+    threat, note = stopped_threat(after, null) if null else (None, None)
+    takes_threat = threat is not None and move.to_square == threat.from_square
+    tags = []
+    if board.is_castling(move):
+        tags.append(["castling", "castles", False])
+    if board.is_capture(move):
+        tags.append(capture_tag(board, move, recapture_square, takes_threat))
+    if move.promotion:
+        tags.append(["promotion", f"promotes to a {piece_name(move.promotion)}", False])
+    if after.is_checkmate():
+        return tags + [["mate", "mate", False]]
+    if after.is_check():
+        tags.append(["check", "check", False])
+    tags += target_tags(board, after, move)
+    escape = escaped(board, after, move)
+    if escape:
+        tags.append(["escape", escape, False])
+    if null is None:
+        return tags + ([["block", CHECK_BLOCKED, False]] if check_blocked(board, move) else [])
+    tags += defence_tags(board, after, move, null, None if takes_threat else threat)
+    if note:
+        hosts = [tag for tag in tags if tag[2]]
+        if hosts:
+            hosts[-1][1] = f"{hosts[-1][1]} ({note})"
+        else:
+            tags.append(["block", note, True])
+    return tags
+
+
+def explain_move(board, move, recapture_square=None):
+    piece = piece_name(board.piece_type_at(move.from_square))
+    square = chess.square_name(move.to_square)
+    san = board.san(move)
+    tags = [{"tag": kind, "text": text} for kind, text, _ in purpose_tags(board, move, recapture_square)]
+    head = f"{piece.capitalize()} {square} ({san})"
+    return {
+        "san": san,
+        "uci": move.uci(),
+        "color": "white" if board.turn == chess.WHITE else "black",
+        "piece": piece,
+        "square": square,
+        "tags": tags,
+        "text": head + (HEAD_JOIN + TAG_JOIN.join(tag["text"] for tag in tags) if tags else ""),
+    }
+
+
+def move_tokens(moves):
+    tokens = []
+    for text in [moves] if isinstance(moves, str) else moves:
+        tokens += [MOVE_NUMBER.sub("", token) for token in str(text).split()]
+    return [token for token in tokens if token]
+
+
+def explain_line(fen, moves, recapture_square=None):
+    try:
+        board = chess.Board(fen)
+    except ValueError as exc:
+        raise ValueError(f"bad FEN {fen!r}: {exc}") from None
+    if not board.is_valid():
+        raise ValueError(f"bad FEN {fen!r}: {board.status()!r}")
+    if recapture_square is not None and recapture_square not in chess.SQUARE_NAMES:
+        raise ValueError(f"bad recapture square {recapture_square!r}")
+    tokens = move_tokens(moves)
+    if not tokens:
+        raise ValueError("no moves given")
+    if len(tokens) > MAX_PLIES:
+        raise ValueError(f"at most {MAX_PLIES} plies, got {len(tokens)}: {' '.join(tokens)}")
+    explained = []
+    for token in tokens:
+        try:
+            move = parse_move(board, token)
+        except chess.AmbiguousMoveError:
+            raise ValueError(f"{token!r} is ambiguous in {board.fen()}") from None
+        except ValueError:
+            raise ValueError(f"{token!r} is not a legal move in {board.fen()}") from None
+        explained.append(explain_move(board, move, recapture_square))
+        recapture_square = chess.square_name(move.to_square) if board.is_capture(move) else None
+        board.push(move)
+    return explained
+
+
+def described(fen, moves, recapture_square):
+    try:
+        return [move["text"] for move in explain_line(fen, list(moves), recapture_square)]
+    except ValueError:
+        return []
+
+
+def mistake_lines(sess):
+    mistake_threshold = thresholds_of(sess)[1]
+    lines = []
+    for review in sess.mistakes:
+        flagged = flagged_move(sess, review, mistake_threshold)
+        lines.append(
+            {
+                "best": described(flagged.fen_before, flagged.best_line[:LINE_PLIES], flagged.recapture_square),
+                "played": described(
+                    flagged.fen_before,
+                    (flagged.move_uci,) + flagged.reply_line[: LINE_PLIES - 1],
+                    flagged.recapture_square,
+                ),
+            }
+        )
+    return lines

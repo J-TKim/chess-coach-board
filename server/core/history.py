@@ -15,11 +15,13 @@ so history is essentially free to record and trivial to backfill when the heuris
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
 import re
 import sys
+import threading
 from collections import Counter
 from datetime import datetime, timedelta, timezone
 from typing import Optional
@@ -37,7 +39,7 @@ from server.core.evaluation import (
 )
 from server.core.session import ReviewSession
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 # Static piece values for the "is this piece hanging" heuristic (king effectively infinite).
 _PIECE_VALUE = {
@@ -255,6 +257,10 @@ _MOTIF_LABELS = {
     "back_rank": "back-rank weaknesses",
     "missed_mate": "missing forced mates",
     "time_trouble": "blundering in time pressure (low clock)",
+    "missed_tactic": "missing tactics (a forcing best move)",
+    "delayed_material": "losing material a few moves later",
+    "king_safety": "exposing your king",
+    "no_tactical_motif": "no tactical motif (opening, positional and endgame slips)",
 }
 
 
@@ -484,14 +490,13 @@ def _view_summary(agg: dict) -> str:
             f"accuracy {agg['avg_accuracy']}% "
             f"({r.get('win', 0)}W-{r.get('loss', 0)}L-{r.get('draw', 0)}D)"
         )
-    motifs = agg.get("top_motifs", [])
-    if motifs:
-        named = ", ".join(
-            f"{_MOTIF_LABELS.get(m['motif'], m['motif'])} (×{m['count']})" for m in motifs[:4]
-        )
-        bits.append(f"recurring: {named}")
-    if agg.get("weakest_phase"):
-        bits.append(f"weakest phase {agg['weakest_phase']}")
+    themes = agg.get("top_motifs", [])
+    ranked = [m["text"] for m in themes if m.get("rank")][:4]
+    if ranked:
+        bits.append(f"costliest tactical themes ({agg['themes_window']}): " + " | ".join(ranked))
+    bits += [m["text"] for m in themes if m.get("motif") == "no_tactical_motif" or m.get("source") == "clock"]
+    if agg.get("weakest_phase_text"):
+        bits.append(f"weakest phase {agg['weakest_phase_text']}")
     return "; ".join(bits)
 
 
@@ -563,26 +568,43 @@ def _tally_phrase(blunders: int, mistakes: int, inaccuracies: int) -> str:
     return ", ".join(parts[:-1]) + " and " + parts[-1]
 
 
-def _dominant_motif(mistakes: list) -> Optional[str]:
-    """The most common motif across this game's flagged moves (engine-free; reuses tag_motifs)."""
-    counts: Counter = Counter()
-    for m in mistakes:
-        best_uci = m.best_line_uci[0] if m.best_line_uci else None
-        for motif in tag_motifs(m.fen_before, m.move_uci, best_uci, m.win_swing, m.eval_before):
-            counts[motif] += 1
-    return counts.most_common(1)[0][0] if counts else None
+def _top_engine_tag(sess: ReviewSession) -> Optional[str]:
+    from server.insights import dataset
+    from server.insights.tagger import PRIMARY_TAGS
 
-
-def _is_recurring(motif: str, data_dir: Optional[str]) -> bool:
-    """True if `motif` is a repeated theme in the player's recent profile (best-effort)."""
     try:
-        profile = get_my_profile(data_dir)
-        for entry in (profile.get("recent") or {}).get("top_motifs", []):
-            if entry.get("motif") == motif and entry.get("count", 0) >= 2:
-                return True
+        tags = dataset.session_tags(sess)
     except Exception:
-        return False
-    return False
+        return None
+    costs: Counter = Counter()
+    for m in sess.mistakes:
+        tag = tags[m.ply].primary
+        if tag not in dataset.RESIDUAL_TAGS:
+            costs[tag] += dataset.move_loss(m.win_before, m.win_after)
+    if not costs:
+        return None
+    return max(costs, key=lambda tag: (costs[tag], -PRIMARY_TAGS.index(tag)))
+
+
+def _recurring_clause(tag: str, sess: ReviewSession, data_dir: Optional[str]) -> str:
+    from server.insights import report
+
+    try:
+        key = (_game_id(sess), sess.player)
+        others = sorted(
+            (r for r in my_records(data_dir) if (r.get("game_id"), r.get("reviewed_side")) != key),
+            key=lambda r: r.get("analyzed_at", ""),
+        )
+        size = config.PROFILE_RECENT_WINDOW
+        recent = others if size <= 0 else others[-size:]
+        window = _window(recent, size=size if size > 0 else None)
+        themes = _themes(recent, window)
+    except Exception:
+        return ""
+    for entry in themes["top_motifs"]:
+        if entry["motif"] == tag and entry["source"] == "engine" and entry["rank"] and entry["rank"] <= report.TOP:
+            return report.recurring_clause(entry, report.span(window, themes["tagged"]))
+    return ""
 
 
 def coach_summary(sess: ReviewSession, data_dir: Optional[str] = None) -> Optional[str]:
@@ -613,11 +635,10 @@ def coach_summary(sess: ReviewSession, data_dir: Optional[str] = None) -> Option
         f"({worst.classification}, −{round(worst.win_swing)}%).{better}"
     )
 
-    motif = _dominant_motif(mistakes)
-    if motif:
-        label = _MOTIF_LABELS.get(motif, motif)
-        tie = " — also a recurring theme across your recent games" if _is_recurring(motif, data_dir) else ""
-        parts.append(f"The thread to watch: {label}{tie}.")
+    tag = _top_engine_tag(sess)
+    if tag:
+        label = _MOTIF_LABELS.get(tag, tag)
+        parts.append(f"The thread to watch: {label}{_recurring_clause(tag, sess, data_dir)}.")
 
     base = _time_control_base(sess.headers.get("TimeControl", ""))
     rushed = [m for m in mistakes if is_rushed(m.seconds_spent, m.clock_after, base)]
@@ -697,11 +718,40 @@ def _game_id(sess: ReviewSession) -> str:
     return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
 
 
+def _engine_review(sess: ReviewSession) -> Optional[dict]:
+    from server.insights import dataset
+
+    try:
+        tags = dataset.session_tags(sess)
+    except Exception:
+        return None
+    phase_loss_all = dict.fromkeys(dataset.PHASES, 0.0)
+    phase_moves = dict.fromkeys(dataset.PHASES, 0)
+    for m in sess.all_moves:
+        phase = _phase(m.fen_before, m.move_number)
+        phase_loss_all[phase] += dataset.move_loss(m.win_before, m.win_after)
+        phase_moves[phase] += 1
+    return {
+        "mistakes": {
+            m.ply: {
+                "tag": tags[m.ply].primary,
+                "sub": tags[m.ply].sub,
+                "thrown_win": tags[m.ply].thrown_win,
+                "loss": dataset.move_loss(m.win_before, m.win_after),
+            }
+            for m in sess.mistakes
+        },
+        "phase_loss_all": {k: round(v, 1) for k, v in phase_loss_all.items()},
+        "phase_moves": phase_moves,
+    }
+
+
 def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
     """Turn a ReviewSession into one JSONL-ready coaching record."""
     headers = sess.headers
     side = sess.player
     player_id, platform, player_name = resolve_identity(headers, side, data_dir)
+    review = _engine_review(sess)
 
     base = _time_control_base(headers.get("TimeControl", ""))
     counts: Counter = Counter()
@@ -714,26 +764,27 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         phase_loss[phase] = phase_loss.get(phase, 0.0) + m.win_swing
         motifs = tag_motifs(m.fen_before, m.move_uci, best_uci, m.win_swing, m.eval_before)
         motifs += time_motifs(m.clock_after, m.opp_clock, base)
-        mistakes.append(
-            {
-                "ply": m.ply,
-                "move_number": m.move_number,
-                "color": m.color,
-                "san": m.move_san,
-                "uci": m.move_uci,
-                "best_san": m.best_move_san,
-                "best_uci": best_uci,
-                "classification": m.classification,
-                "win_before": round(m.win_before, 1),
-                "win_after": round(m.win_after, 1),
-                "win_drop": round(m.win_swing, 1),
-                "phase": phase,
-                "fen_before": m.fen_before,
-                "clock_after": m.clock_after,
-                "opp_clock": m.opp_clock,
-                "motifs": motifs,
-            }
-        )
+        mistake = {
+            "ply": m.ply,
+            "move_number": m.move_number,
+            "color": m.color,
+            "san": m.move_san,
+            "uci": m.move_uci,
+            "best_san": m.best_move_san,
+            "best_uci": best_uci,
+            "classification": m.classification,
+            "win_before": round(m.win_before, 1),
+            "win_after": round(m.win_after, 1),
+            "win_drop": round(m.win_swing, 1),
+            "phase": phase,
+            "fen_before": m.fen_before,
+            "clock_after": m.clock_after,
+            "opp_clock": m.opp_clock,
+            "motifs": motifs,
+        }
+        if review:
+            mistake.update(review["mistakes"][m.ply])
+        mistakes.append(mistake)
 
     plies = max(len(sess.timeline) - 1, 0) or len(sess.all_moves)
     accuracy = sess.accuracy_white if side == "white" else sess.accuracy_black
@@ -749,8 +800,8 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         eco = eco or eco2
         opening = name2
 
-    return {
-        "schema_version": SCHEMA_VERSION,
+    record = {
+        "schema_version": SCHEMA_VERSION if review else 1,
         "game_id": _game_id(sess),
         "reviewed_side": side,
         "analyzed_at": _now_iso(),
@@ -781,6 +832,9 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         "phase_loss": {k: round(v, 1) for k, v in phase_loss.items()},
         "mistakes": mistakes,
     }
+    if review:
+        record.update(phase_loss_all=review["phase_loss_all"], phase_moves=review["phase_moves"])
+    return record
 
 
 # --------------------------------------------------------------------------------------
@@ -968,16 +1022,126 @@ def insights(days: Optional[int] = None, data_dir: Optional[str] = None) -> dict
         cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
         records = [r for r in records if _record_day(r) >= cutoff]
 
-    agg = _aggregate(records)
-    for m in agg.get("top_motifs", []):
-        m["label"] = _MOTIF_LABELS.get(m["motif"], m["motif"])
-    return {"player_id": me, "days": days or 0, **agg}
+    window = _window(records, days=days) if days and days > 0 else _window(records)
+    return {"player_id": me, "days": days or 0, **_aggregate(records, window)}
 
 
 # --------------------------------------------------------------------------------------
 # Derived profile (rebuildable cache)
 # --------------------------------------------------------------------------------------
-def _aggregate(records: list[dict]) -> dict:
+def _window(records: list[dict], size: Optional[int] = None, days: Optional[int] = None) -> dict:
+    played = sorted(_record_day(r) for r in records)
+    return {
+        "size": size,
+        "days": days,
+        "games": len(records),
+        "from": played[0] if played else None,
+        "to": played[-1] if played else None,
+    }
+
+
+def _theme(level: dict, source: str, subs: dict) -> dict:
+    from server.insights import report
+
+    label = _MOTIF_LABELS.get(level["level"], level["level"])
+    return {
+        **level,
+        "motif": level["level"],
+        "label": label,
+        "source": source,
+        "subs": [sub for sub, _ in subs.get(level["level"], Counter()).most_common()],
+        "text": report.level_line({**level, "level": label}) + report.scarce(level["not_enough_data"]),
+    }
+
+
+def _static_estimate(records: list[dict]) -> dict:
+    counts: Counter = Counter(
+        motif for r in records for m in r.get("mistakes", []) for motif in m.get("motifs", [])
+    )
+    named = ", ".join(f"{_MOTIF_LABELS.get(k, k)} ×{v}" for k, v in counts.most_common(4))
+    games = "1 game" if len(records) == 1 else f"{len(records)} games"
+    return {
+        "motif": "static_estimate",
+        "label": "static estimate",
+        "source": "static",
+        "rank": None,
+        "n_games": len(records),
+        "counts": dict(counts.most_common()),
+        "text": f"Static estimate for {games} without stored engine tags: {named or 'no motifs'}",
+    }
+
+
+_THEMES_CACHE: dict[tuple, dict] = {}
+_THEMES_CACHE_MAX = 8
+_THEMES_LOCK = threading.Lock()
+
+
+def _theme_inputs(record: dict) -> tuple:
+    return (
+        record.get("game_id"),
+        record.get("schema_version", 1),
+        tuple(sorted((record.get("phase_loss_all") or {}).items())),
+        tuple(sorted((record.get("phase_moves") or {}).items())),
+        tuple(
+            (m.get("tag"), m.get("sub"), m.get("loss"), tuple(m.get("motifs") or ()))
+            for m in record.get("mistakes", [])
+        ),
+    )
+
+
+def _themes(records: list[dict], window: dict) -> dict:
+    key = (tuple(sorted(window.items())), tuple(_theme_inputs(r) for r in records))
+    with _THEMES_LOCK:
+        themes = _THEMES_CACHE.get(key)
+    if themes is None:
+        themes = _rank_themes(records, window)
+        with _THEMES_LOCK:
+            if len(_THEMES_CACHE) >= _THEMES_CACHE_MAX:
+                _THEMES_CACHE.pop(next(iter(_THEMES_CACHE)))
+            _THEMES_CACHE[key] = themes
+    return copy.deepcopy(themes)
+
+
+def _rank_themes(records: list[dict], window: dict) -> dict:
+    from server.insights import dataset, report, stats
+
+    tagged = [r for r in records if r.get("schema_version", 1) >= SCHEMA_VERSION]
+    untagged = [r for r in records if r.get("schema_version", 1) < SCHEMA_VERSION]
+    themes: list[dict] = []
+    weakest = weakest_text = None
+    if tagged:
+        game_loss, loss, moves, subs = dataset.record_sums(tagged)
+        n_games, total = len(game_loss), sum(game_loss)
+        draws, boot_totals = stats.bootstrap(game_loss)
+
+        def level(factor: str, name: str, with_ci: bool = True) -> dict:
+            return stats.level_stats(
+                name, loss[factor][name], moves[factor][name], n_games, total,
+                draws if with_ci else [], boot_totals if with_ci else [],
+            )
+
+        tactical = [level("tag", name) for name in loss["tag"] if name != dataset.NO_TACTIC]
+        residual = [level("tag", dataset.NO_TACTIC)] if dataset.NO_TACTIC in loss["tag"] else []
+        clock = [level("clock", name) for name in loss["clock"]]
+        themes = [_theme(lv, "engine", subs) for lv in stats.ranked_levels(tactical) + residual]
+        themes += [_theme(lv, "clock", subs) for lv in clock]
+        phases = stats.ranked_levels([level("phase", name, with_ci=False) for name in loss["phase"]])
+        if phases:
+            top = {**level("phase", phases[0]["level"]), "rank": phases[0]["rank"]}
+            weakest = top["level"] if top["rank"] else None
+            weakest_text = report.level_line(top) + report.scarce(top["not_enough_data"])
+    if untagged:
+        themes.append(_static_estimate(untagged))
+    return {
+        "top_motifs": themes,
+        "weakest_phase": weakest,
+        "weakest_phase_text": weakest_text,
+        "tagged": len(tagged),
+        "themes_window": report.tagged_window(window, len(tagged)),
+    }
+
+
+def _aggregate(records: list[dict], window: dict) -> dict:
     """Aggregate a list of game records into one stats view (accuracy, motifs, phases, openings)."""
     agg: dict = {"games": len(records)}
     if not records:
@@ -986,7 +1150,6 @@ def _aggregate(records: list[dict]) -> dict:
     accs = [r["accuracy"] for r in records if r.get("accuracy") is not None]
     results: Counter = Counter(r.get("player_result") for r in records if r.get("player_result"))
     counts: Counter = Counter()
-    motifs: Counter = Counter()
     phase_loss = {"opening": 0.0, "middlegame": 0.0, "endgame": 0.0}
     openings: dict[str, dict] = {}
     by_speed: dict[str, dict] = {}
@@ -996,8 +1159,6 @@ def _aggregate(records: list[dict]) -> dict:
             counts[k] += v
         for k, v in (r.get("phase_loss") or {}).items():
             phase_loss[k] = phase_loss.get(k, 0.0) + v
-        for m in r.get("mistakes", []):
-            motifs.update(m.get("motifs", []))
         op = r.get("opening") or r.get("eco") or "Unknown"
         st = openings.setdefault(op, {"games": 0, "acc_sum": 0.0})
         st["games"] += 1
@@ -1022,9 +1183,8 @@ def _aggregate(records: list[dict]) -> dict:
             "mistakes_per_game": {
                 k: round(counts.get(k, 0) / games, 2) for k in ("inaccuracy", "mistake", "blunder")
             },
-            "top_motifs": [{"motif": k, "count": v} for k, v in motifs.most_common(8)],
             "phase_loss_total": {k: round(v, 1) for k, v in phase_loss.items()},
-            "weakest_phase": max(phase_loss, key=phase_loss.get) if any(phase_loss.values()) else None,
+            **_themes(records, window),
             "by_speed": [
                 {
                     "speed": k,
@@ -1076,12 +1236,16 @@ def build_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
 
     recent_n = config.PROFILE_RECENT_WINDOW
     recent_records = records if recent_n <= 0 else records[-recent_n:]
-    profile["recent"] = {"window": recent_n if recent_n > 0 else None, **_aggregate(recent_records)}
+    recent_size = recent_n if recent_n > 0 else None
+    profile["recent"] = {
+        "window": recent_size,
+        **_aggregate(recent_records, _window(recent_records, size=recent_size)),
+    }
 
     lifetime_n = config.PROFILE_LIFETIME
     if lifetime_n != 0:  # 0 disables the lifetime view (pure sliding window)
         lifetime_records = records if lifetime_n is None else records[-lifetime_n:]
-        profile["lifetime"] = _aggregate(lifetime_records)
+        profile["lifetime"] = _aggregate(lifetime_records, _window(lifetime_records, size=lifetime_n))
 
     profile["recent_games"] = [
         {

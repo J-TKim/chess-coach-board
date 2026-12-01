@@ -29,10 +29,9 @@ import uvicorn
 
 from server import config
 from server.core import engine
-from server.core import history
 from server.core import session as session_mod
 from server.core import settings
-from server.core.game_analysis import analyze_game
+from server.web import jobs
 from server.web.app import create_app
 from server.web.runner import board_port_in_use
 
@@ -50,14 +49,8 @@ def main() -> int:
 
         print(f"Analysing {path} (player={player}, elo={elo or 'from PGN/default'}) ...", flush=True)
         t = time.time()
-        sess = analyze_game(pgn, player=player, elo=elo)
+        sess, _ = jobs.analyze(pgn, player=player, elo=elo)
         session_mod.set_session(sess)
-        # Persist for the Games panel + coaching profile (best-effort), like the MCP analyze_game tool.
-        if config.HISTORY_ENABLED:
-            try:
-                history.record_game(sess)
-            except Exception as exc:  # never let history break the launcher
-                print(f"[chess-history] could not record game: {exc}", file=sys.stderr, flush=True)
         print(
             f"Done in {time.time() - t:.1f}s — {len(sess.mistakes)} mistakes flagged "
             f"(player={sess.player}).",

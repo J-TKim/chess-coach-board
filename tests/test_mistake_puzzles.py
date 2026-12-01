@@ -18,13 +18,20 @@ _REAL_MY_PLAYER_ID = pm.history.my_player_id
 _REAL_IDENTITY_CONFIGURED = pm.history.identity_configured
 
 
-def _m(ply, uci, win_drop, best_uci=None, cls="mistake", color="white", motifs=None):
+def _m(ply, uci, win_drop, best_uci=None, cls="mistake", color="white", motifs=None, tag=None):
     # Distinct default best move per mistake, so the (game_id, best_uci) dedup treats them as the
     # separate positions they're meant to be (real distinct mistakes have distinct best moves).
     best_uci = best_uci or ("b1" + uci[2:])
     return {"ply": ply, "fen_before": FEN, "uci": uci, "san": uci, "best_uci": best_uci,
             "best_san": best_uci, "win_drop": win_drop, "classification": cls,
-            "color": color, "motifs": motifs or []}
+            "color": color, "motifs": motifs or [], "tag": tag}
+
+
+def _profile(*ranked_tags):
+    # A coaching profile whose recent window ranks these engine tags 1, 2, ... by cost per game.
+    return {"recent": {"top_motifs": [
+        {"motif": tag, "source": "engine", "rank": rank} for rank, tag in enumerate(ranked_tags, start=1)
+    ]}}
 
 
 def _rec(game_id, side, mistakes, thresholds=(5, 10, 15)):
@@ -36,7 +43,7 @@ def _rec(game_id, side, mistakes, thresholds=(5, 10, 15)):
 @pytest.fixture(autouse=True)
 def _stub_identity(monkeypatch):
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
-    monkeypatch.setattr(pm.history, "_is_recurring", lambda *a, **k: False)
+    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile())
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
 
 
@@ -63,15 +70,29 @@ def test_ordering_is_skill_relative(monkeypatch):
     assert low["source"] == "your_games" and low["id"] == "g1:white:3"
 
 
-def test_recurring_motif_breaks_ties(monkeypatch):
+def test_recurring_engine_tag_breaks_ties(monkeypatch):
+    # Equal swings: the position whose engine tag is one of the top-5 costliest themes wins, even
+    # when the other one carries the static motif that used to count as "recurring".
     recs = [_rec("g1", "white", [
-        _m(3, "a2a3", 20, motifs=["missed_fork"]),
-        _m(5, "b2b3", 20, motifs=["pawn_grab"]),
+        _m(3, "a2a3", 20, motifs=["pawn_grab"], tag="hung_piece"),
+        _m(5, "b2b3", 20, motifs=["missed_fork"], tag="positional"),
     ])]
     monkeypatch.setattr(pm.history, "load_records", lambda **k: recs)
-    monkeypatch.setattr(pm.history, "_is_recurring", lambda mo, dd: mo == "missed_fork")
-    chosen = pm.next_mistake_puzzle({"rating": 1500})
-    assert chosen["ply"] == 3  # equal swings -> the recurring-motif position wins
+    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile("missed_tactic", "hung_piece"))
+    assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 3
+    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile("positional"))
+    assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 5
+
+
+def test_a_theme_ranked_below_the_top_five_does_not_break_ties(monkeypatch):
+    recs = [_rec("g1", "white", [
+        _m(3, "a2a3", 20, tag="king_safety"),
+        _m(5, "b2b3", 20, tag="allowed_fork"),
+    ])]
+    monkeypatch.setattr(pm.history, "load_records", lambda **k: recs)
+    ranked = ("missed_tactic", "hung_piece", "allowed_mate", "delayed_material", "king_safety", "allowed_fork")
+    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile(*ranked))
+    assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 3
 
 
 # --- spaced repetition --------------------------------------------------------------------------

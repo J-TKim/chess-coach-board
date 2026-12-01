@@ -1,0 +1,98 @@
+"""The insights dataset in the fork: games come from the board's own history records joined to its
+analysis cache (no separate folder of review files), with play time taken from the PGN headers in local time;
+and the per-game sums the profile's themes are computed from. Engine-free; names are made up."""
+from __future__ import annotations
+
+import datetime
+
+import chess
+import chess.pgn
+import pytest
+
+from server import config
+from server.core import analysis_cache, game_analysis, history
+from server.insights import dataset
+
+
+def _fake_eval(board, *, depth):
+    win = 80.0 if board.ply() % 4 == 1 else 50.0
+    move = sorted(board.legal_moves, key=lambda m: m.uci())[0]
+    return game_analysis._PosEval(win_stm=win, cp_stm=0.0, best_pv_uci=[move.uci()], is_terminal=False)
+
+
+def _pgn(seed: int, headers: dict) -> str:
+    board = chess.Board()
+    for i in range(24):
+        moves = sorted(board.legal_moves, key=lambda m: m.uci())
+        board.push(moves[(seed * 5 + i * 11) % len(moves)])
+    game = chess.pgn.Game.from_board(board)
+    game.headers.update({"White": "alice", "Black": "bob", "TimeControl": "600", **headers})
+    return str(game)
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(config, "USERNAME", "")
+    monkeypatch.setattr(config, "USERNAME_ALIASES", [])
+    monkeypatch.setattr(config, "PLAYER_ELO", None)
+    monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
+    monkeypatch.setattr(game_analysis, "_evaluate_position", _fake_eval)
+
+
+def _record(seed: int, cached: bool, headers: dict) -> dict:
+    sess = game_analysis.analyze_game(_pgn(seed, headers), player="white")
+    if cached:
+        analysis_cache.store(sess)
+    record = history.build_game_record(sess)
+    history.append_record(record)
+    return record
+
+
+def test_games_are_history_records_joined_to_the_analysis_cache():
+    end = {"EndDate": "2026.11.30", "EndTime": "23:30:00"}
+    first = _record(0, cached=True, headers=end)
+    second = _record(1, cached=True, headers={"UTCDate": "2026.11.29", "UTCTime": "08:00:00"})
+    _record(2, cached=False, headers=end)
+    games, skipped = dataset.load_games()
+    assert skipped == {"not_cached": 1}
+    by_id = {game.game_id: game for game in games}
+    assert set(by_id) == {first["game_id"], second["game_id"]}
+    # Play time comes from the PGN headers (the end time when there is one), in local time.
+    utc = datetime.timezone.utc
+    assert by_id[first["game_id"]].played == datetime.datetime(2026, 11, 30, 23, 30, tzinfo=utc).astimezone()
+    assert by_id[second["game_id"]].played == datetime.datetime(2026, 11, 29, 8, 0, tzinfo=utc).astimezone()
+    assert by_id[first["game_id"]].speed == "rapid" and by_id[first["game_id"]].base == 600.0
+
+
+def test_without_date_headers_the_analysis_time_stands_in():
+    assert dataset.played_at({}, "2026-11-30T10:00:00Z") == datetime.datetime(
+        2026, 11, 30, 10, 0, tzinfo=datetime.timezone.utc
+    ).astimezone()
+    assert dataset.played_at({}, None) is None
+
+
+def test_record_sums_hold_per_game_tag_clock_and_phase_costs():
+    records = [
+        {
+            "game_id": "g2", "phase_loss_all": {"opening": 4.0, "middlegame": 30.0, "endgame": 0.0},
+            "phase_moves": {"opening": 10, "middlegame": 6, "endgame": 0},
+            "mistakes": [
+                {"loss": 25.0, "tag": "hung_piece", "sub": None, "motifs": ["time_trouble"]},
+                {"loss": 5.0, "tag": "positional", "sub": None, "motifs": []},
+            ],
+        },
+        {
+            "game_id": "g1", "phase_loss_all": {"opening": 2.0, "middlegame": 0.0, "endgame": 12.0},
+            "phase_moves": {"opening": 12, "middlegame": 0, "endgame": 8},
+            "mistakes": [{"loss": 12.0, "tag": "missed_tactic", "sub": "fork", "motifs": []}],
+        },
+    ]
+    game_loss, loss, moves, subs = dataset.record_sums(records)
+    assert game_loss == [14.0, 34.0]  # games are ordered by id, as in the importance table
+    assert dict(loss["tag"]["hung_piece"]) == {1: 25.0}
+    assert dict(loss["tag"][dataset.NO_TACTIC]) == {1: 5.0}
+    assert dict(loss["clock"][dataset.TIME_TROUBLE]) == {1: 25.0}
+    assert dict(moves["phase"]["opening"]) == {0: 12, 1: 10}
+    assert "endgame" not in loss["phase"] or 1 not in loss["phase"]["endgame"]  # no endgame moves in g2
+    assert subs == {"missed_tactic": {"fork": 12.0}}

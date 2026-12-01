@@ -26,6 +26,7 @@ from typing import Iterable, Optional
 import chess
 
 from .. import config
+from ..insights.report import TOP
 from . import puzzle_shards
 
 _BASELINE = Path(__file__).resolve().parent.parent / "data" / "puzzles" / "baseline.jsonl.gz"
@@ -86,6 +87,17 @@ _MOTIF_TO_THEME: dict[str, Optional[str]] = {
     "missed_mate": "mateIn2",
     "allowed_mate": "mateIn2",
     "pawn_grab": None,
+    "allowed_mate:back_rank": "backRankMate",
+    "missed_tactic:mate": "mateIn2",
+    "missed_tactic:fork": "fork",
+    "missed_tactic:pin": "pin",
+    "missed_tactic:discovery": "discoveredAttack",
+    "missed_tactic:missed_capture_simple": "hangingPiece",
+    "missed_tactic:capture": None,
+    "missed_tactic:other": None,
+    "missed_tactic": None,
+    "delayed_material": None,
+    "king_safety": "exposedKing",
 }
 
 
@@ -161,8 +173,8 @@ def available_themes() -> list[str]:
 def weakness_themes(state: dict) -> list[str]:
     """Puzzle themes the player is weak on, blending their game history and in-app puzzle stats.
 
-    (a) Game history: recurring motifs from the coaching profile (history.get_profile recent
-        top_motifs, count>=2) mapped through `_MOTIF_TO_THEME`.
+    (a) Game history: the ranked engine themes of the coaching profile (history.get_profile
+        recent top_motifs, ranked by cost per game) mapped through `_MOTIF_TO_THEME`.
     (b) Puzzle self-stats: themes with a poor solve rate in `state['by_theme']` (already puzzle
         theme tags, no mapping needed).
     Union, capped, best-effort — either half degrading to empty is fine. Returns [] when there's no
@@ -177,9 +189,11 @@ def weakness_themes(state: dict) -> list[str]:
         recent = profile.get("recent") or {}
         if int(recent.get("games", 0) or 0) >= _MIN_HISTORY_GAMES:
             for entry in recent.get("top_motifs") or []:
-                if entry.get("count", 0) < 2:
+                if entry.get("source") != "engine" or not entry.get("rank") or entry["rank"] > TOP:
                     continue
-                mapped = _MOTIF_TO_THEME.get(entry.get("motif", ""))
+                motif = entry.get("motif", "")
+                keys = [f"{motif}:{sub}" for sub in entry.get("subs") or []] + [motif]
+                mapped = next((_MOTIF_TO_THEME[k] for k in keys if _MOTIF_TO_THEME.get(k)), None)
                 if mapped and mapped not in themes:
                     themes.append(mapped)
     except Exception:  # noqa: BLE001 - weakness bias must never break selection
