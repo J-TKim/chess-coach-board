@@ -69,6 +69,17 @@ let chesscomUser = "";
 let historyGames = []; // all rows from the last /api/history fetch
 let historyCount = 10; // how many to show now ("Show more" grows it)
 const HISTORY_PAGE = 10; // initial count + how many more each "Show more"
+let supabaseGames = [];
+let supabaseTotal = 0;
+const SUPABASE_PAGE = 20;
+const SUPABASE_FILTERS = [
+  ["time_class", "supabase-time-class"],
+  ["color", "supabase-color"],
+  ["result", "supabase-result"],
+  ["from", "supabase-from"],
+  ["to", "supabase-to"],
+  ["opening", "supabase-opening"],
+];
 
 // App mode (double-click launcher): on open, auto-load the user's most recent game.
 // `appUsername` is the Lichess handle (config.LICHESS_USERNAME); it drives "open my latest game"
@@ -2193,6 +2204,94 @@ async function loadChesscom(username) {
   }
 }
 
+async function loadSupabase(append = false) {
+  $("history-status").textContent = "Loading from Supabase…";
+  const q = new URLSearchParams();
+  for (const [key, id] of SUPABASE_FILTERS) {
+    const value = $(id).value.trim();
+    if (value) q.set(key, value);
+  }
+  q.set("limit", String(SUPABASE_PAGE));
+  q.set("offset", String(append ? supabaseGames.length : 0));
+  let data;
+  try {
+    data = await fetch("/api/supabase/games?" + q.toString()).then((r) => r.json());
+  } catch (_) {
+    if (historyMode === "supabase") $("history-status").textContent = "Could not reach Supabase.";
+    return;
+  }
+  if (historyMode !== "supabase") return;
+  if (data.error) {
+    $("history-status").textContent = data.error;
+    $("history-list").innerHTML = "";
+    return;
+  }
+  supabaseGames = append ? supabaseGames.concat(data.games || []) : data.games || [];
+  supabaseTotal = data.total || 0;
+  renderSupabaseGames();
+  if (!append) $("history-list").scrollTop = 0;
+  $("history-status").textContent = supabaseGames.length ? "" : "No games match these filters.";
+}
+
+function renderSupabaseGames() {
+  const box = $("history-list");
+  const prevScroll = box.scrollTop;
+  renderHistory(supabaseGames, "supabase");
+  const remaining = supabaseTotal - supabaseGames.length;
+  if (remaining > 0) {
+    const li = document.createElement("li");
+    li.className = "load-more";
+    li.textContent = `Show more (${remaining})`;
+    li.addEventListener("click", () => loadSupabase(true));
+    box.appendChild(li);
+  }
+  box.scrollTop = prevScroll;
+}
+
+async function openSupabaseGame(gameId) {
+  $("history-status").textContent = "Opening from Supabase…";
+  let res;
+  try {
+    res = await fetch("/api/supabase/open", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ game_id: gameId }),
+    }).then((r) => r.json());
+  } catch (_) {
+    $("history-status").textContent = "Could not reach Supabase.";
+    return;
+  }
+  if (res.error) {
+    $("history-status").textContent = res.error;
+    return;
+  }
+  if (!res.analysed) {
+    showNotAnalysed(res.pgn, res.side);
+    return;
+  }
+  $("history-status").textContent = "";
+  batchInfo = null;
+  stopPolling();
+  closeHistoryDrawer();
+  beginProvisional(res.pgn, res.side);
+  onAnalysisReady();
+}
+
+function showNotAnalysed(pgn, side) {
+  const status = $("history-status");
+  status.textContent = "Not analysed yet. ";
+  if (!pgn) return;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "set-as-me";
+  btn.textContent = "Analyze";
+  btn.addEventListener("click", () => {
+    status.textContent = "";
+    openGame(pgn, side);
+  });
+  status.appendChild(btn);
+}
+
 const resultClass = (r) => (r === "win" ? "win" : r === "loss" ? "loss" : r === "draw" ? "draw" : "");
 const resultWord = (r) => ({ win: "Won", loss: "Lost", draw: "Drew" }[r] || "");
 
@@ -2216,6 +2315,16 @@ function renderHistory(games, mode, who) {
       // The backend computes `is_me` against the CURRENT identity (so a chess.com game recorded
       // before that handle was added to "me" still tints); fall back to the frozen id match.
       if (g.is_me || (myPlayerId && g.player_id && g.player_id === myPlayerId)) cls += " mine";
+    } else if (mode === "supabase") {
+      side = g.color;
+      cls = `${resultClass(g.result)} mine`;
+      const acc = g.accuracy != null ? `${g.accuracy}%` : "?";
+      title = `${resultWord(g.result) || "vs"} ${g.opponent || "?"}`;
+      sub =
+        `${(g.played_at || "").slice(0, 10)} · ${g.opening || "—"} · ${acc} · ${g.time_class || ""}` +
+        (g.has_session ? "" : " · not analysed yet");
+      blunders = null;
+      disabled = false;
     } else {
       const w = (g.white || "").toLowerCase();
       const b = (g.black || "").toLowerCase();
@@ -2236,6 +2345,8 @@ function renderHistory(games, mode, who) {
         mode === "normal"
           ? "Can't reopen — this game was analyzed before PGNs were stored. Re-analyze it from Lichess."
           : "No PGN available for this game.";
+    } else if (mode === "supabase") {
+      li.addEventListener("click", () => openSupabaseGame(g.game_id));
     } else {
       li.addEventListener("click", () => openGame(g.pgn, side));
     }
@@ -2383,9 +2494,11 @@ function activateTab(mode) {
   $("mode-lichess").classList.toggle("active", mode === "lichess");
   $("mode-chesscom").classList.toggle("active", mode === "chesscom");
   $("mode-paste").classList.toggle("active", mode === "paste");
+  $("mode-supabase").classList.toggle("active", mode === "supabase");
   $("lichess-form").style.display = mode === "lichess" ? "flex" : "none";
   $("chesscom-form").style.display = mode === "chesscom" ? "flex" : "none";
   $("paste-form").style.display = mode === "paste" ? "flex" : "none";
+  $("supabase-form").style.display = mode === "supabase" ? "flex" : "none";
   $("history-list").style.display = mode === "paste" ? "none" : "";
 }
 
@@ -2762,6 +2875,8 @@ function setMode(mode) {
   } else if (mode === "chesscom") {
     chesscomCount = LICHESS_PAGE;
     loadChesscom($("chesscom-user").value.trim());
+  } else if (mode === "supabase") {
+    loadSupabase();
   } else {
     // paste: nothing to fetch; just a hint until they submit.
     updatePasteHint();
@@ -4920,6 +5035,11 @@ function init() {
   $("mode-lichess").addEventListener("click", () => setMode("lichess"));
   $("mode-chesscom").addEventListener("click", () => setMode("chesscom"));
   $("mode-paste").addEventListener("click", () => setMode("paste"));
+  $("mode-supabase").addEventListener("click", () => setMode("supabase"));
+  $("supabase-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    loadSupabase();
+  });
   // Paste-PGN: analyze any PGN (e.g. Chess.com), single or multi-game, without the Lichess fetch.
   $("paste-upload").addEventListener("click", () => $("paste-file").click());
   $("paste-file").addEventListener("change", (e) => {

@@ -779,22 +779,29 @@ body.history-hidden .history-col { display: none; }
 .hist-x:hover { color: var(--text); }
 
 /* segmented My games | Lichess control */
-.seg { display: flex; gap: 0; margin-bottom: 10px; border: 1px solid #000; border-radius: 6px; overflow: hidden; }
+.seg {
+  display: flex; flex-wrap: wrap; gap: 1px; margin-bottom: 10px; border: 1px solid #000;
+  border-radius: 6px; overflow: hidden; background: #000;
+}
 .seg button {
-  flex: 1; background: var(--panel); color: var(--muted); border: none;
+  flex: 1 1 auto; background: var(--panel); color: var(--muted); border: none;
   padding: 6px 10px; cursor: pointer; font-size: 13px;
 }
-.seg button + button { border-left: 1px solid #000; }
 .seg button.active { background: var(--accent); color: #fff; }
 .seg button:not(.active):hover { background: var(--panel2); }
 
 .lichess-form { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; }
 .lichess-row { display: flex; gap: 6px; }
-.lichess-form input[type="text"] {
-  flex: 1; background: #1d1b16; border: 1px solid #4a4636; border-radius: 6px;
+.lichess-form input[type="text"],
+.lichess-form input[type="date"],
+.lichess-form select {
+  flex: 1; min-width: 0; background: #1d1b16; border: 1px solid #4a4636; border-radius: 6px;
   color: var(--text); padding: 6px 9px; font-size: 13px;
 }
-.lichess-form input[type="text"]:focus { outline: none; border-color: var(--accent); }
+.lichess-form input[type="date"] { color-scheme: dark; }
+.lichess-form input[type="text"]:focus,
+.lichess-form input[type="date"]:focus,
+.lichess-form select:focus { outline: none; border-color: var(--accent); }
 .lichess-form button {
   background: var(--panel2); color: var(--text); border: 1px solid #000;
   border-radius: 6px; padding: 6px 10px; cursor: pointer; font-size: 13px;

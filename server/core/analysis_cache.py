@@ -89,6 +89,15 @@ def store(sess: ReviewSession) -> None:
         pass
 
 
+def restore(data: dict) -> ReviewSession:
+    sess = ReviewSession.model_validate(data)
+    sess.current_index = 0
+    sess.explore_fen = None
+    if not config.COACH_AI_PERSIST:
+        sess.coach_ai_text = None
+    return sess
+
+
 def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
     """Return a cached session for this PGN+side, or None if not cached / unreadable.
 
@@ -112,14 +121,7 @@ def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
             payload = json.load(fh)
         if payload.get("version") != CACHE_VERSION:
             return None
-        sess = ReviewSession.model_validate(payload["session"])
-        # Fresh open: drop any saved navigation state.
-        sess.current_index = 0
-        sess.explore_fen = None
-        # The AI coach summary is persisted inside this payload, but only honoured when the user
-        # has opted to remember summaries between sessions. Off -> drop it so it regenerates.
-        if not config.COACH_AI_PERSIST:
-            sess.coach_ai_text = None
+        sess = restore(payload["session"])
         os.utime(path, None)  # mark as recently used for LRU pruning
         return sess
     except Exception:  # pragma: no cover - a bad cache file just means "miss"

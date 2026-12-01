@@ -252,9 +252,11 @@ It analyzes the game (~20 to 45s depending on length), opens your browser to
 The third argument is your color: `white`, `black`, or `auto` (infer from the PGN headers).
 
 **Browse & reopen past games (the Games panel).** A collapsible third column (toggle with the **☰
-Games** button) lists games you can open in the board. The panel has four tabs: **My games**
-(your previously-analyzed local games), **Lichess**, **Chess.com**, and **Paste PGN**: paste 
-a PGN from anywhere, pick which color you played (or leave it on *auto*), and click **Analyze**. 
+Games** button) lists games you can open in the board. The panel has five tabs: **My games**
+(your previously-analyzed local games), **Lichess**, **Chess.com**, **Paste PGN**, and **Cloud
+(Supabase)** (your analyzed games stored in Supabase, see [Cloud games](#cloud-games-supabase)). In
+**Paste PGN**, paste a PGN from anywhere, pick which color you played (or leave it on *auto*), and
+click **Analyze**. 
 Click any game (or paste PGN data) and the board opens **immediately**; you can step through 
 the moves with ← / → while the engine analysis runs in the background; the eval bar, win graph, 
 mistake list, comments, and best-move arrows fill in as soon as it finishes.
@@ -416,6 +418,58 @@ off entirely, set `CHESS_HISTORY=0`.
 
 ---
 
+## Cloud games (Supabase)
+
+If you keep your analyzed games in a Supabase project, the **Cloud (Supabase)** tab in the Games
+panel lists them and opens any of them **straight from the stored analysis**: no re-analysis and no
+Stockfish. The review is the same as for a local game: the mistakes and their comments, accuracy,
+the win graph, time spent per move, and the coach summary. The best-move and threat arrows work as
+for any game; they use your local engine only when you turn them on.
+
+- Filter by speed, your color, result, a date range, and opening, and page through the list with
+  **Show more**. Dates are UTC days, as everywhere else on the board, and both ends of the range
+  are included. The opening filter is a case-insensitive "contains" match in which `%` matches any
+  run of characters and `_` matches any single character.
+- A game stored without an analysis shows **Not analysed yet** and an **Analyze** button. The local
+  engine runs only when you click it.
+- The board only reads from Supabase; it never writes to it.
+
+**Point it at your own Supabase project:**
+
+1. Apply the migrations in the `supabase/migrations` folder of the
+   [chess-event-log](https://github.com/J-TKim/chess-event-log) repo to your project. They create
+   the `chess_games` table and the two read functions the board calls,
+   `chess_list_games(p_filter, p_limit, p_offset)` and `chess_get_game(p_game_id)`.
+2. Upload your analyzed games. Each row's `session` column holds the game's review session: the
+   same JSON this board keeps in its local analysis cache.
+3. Give the board your project URL and publishable key, then restart it:
+
+```bash
+export SUPABASE_URL=https://<project-ref>.supabase.co
+export SUPABASE_PUBLISHABLE_KEY=sb_publishable_...
+uv run python scripts/run_web.py --serve
+```
+
+Instead of the environment you can put `"supabase_url"` and `"supabase_publishable_key"` in the
+`settings.json` in your data directory (shown under **⚙ Settings → About**); `settings.json` wins
+where both are set.
+Without both values the tab only explains how to turn it on. Requests time out after 20 seconds
+(`CHESS_SUPABASE_TIMEOUT`), long enough for a paused free project to wake up.
+
+**Security.**
+
+- The board calls Supabase from its own server process. The key is never sent to the browser, the
+  Settings panel or a paired phone, and the Settings API cannot change the URL or the key, so no
+  other device can redirect the key elsewhere.
+- The Cloud routes sit behind the same guard as every other board route: local-only by default, and
+  the pairing key when you allow other devices on your network.
+- Use the project's **publishable** (anon) key, never a secret or service-role key. The read
+  functions are granted to `anon`, so anyone holding your publishable key can read what they return
+  (your public games and their analysis). Keep the key in your local environment or in `settings.json`
+  (written owner-only), never in a repository.
+
+---
+
 ## Updating
 
 Every install checks for a new release on launch and shows a banner when one is out. The banner is
@@ -459,6 +513,7 @@ handful worth knowing:
 | `CHESS_LOCAL_LLM_BASE_URL` / `CHESS_LOCAL_LLM_MODEL` | Run the AI on [your own model](#run-the-ai-on-your-own-model-instead-of-claude) instead of Claude. |
 | `CHESS_LOCAL_LLM_API_KEY` / `CHESS_LOCAL_LLM_API_KEY_HEADER` | API key for a hosted provider, and (rarely needed) which header to send it in. |
 | `CHESS_ANTHROPIC_API_KEY` / `CHESS_ANTHROPIC_MODEL` | Run the AI on the Anthropic API with your own key (billed per token) instead of a Claude subscription. |
+| `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` | Open your analyzed games stored in Supabase ([Cloud games](#cloud-games-supabase)). |
 | `CHESS_UPDATE_CHECK=0` | Don't check for new releases. |
 | `CHESS_HISTORY=0` / `CHESS_PUZZLES=0` | Turn off game history, or the puzzle trainer. |
 

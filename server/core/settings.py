@@ -175,6 +175,10 @@ def apply(settings: dict) -> None:
         config.ANTHROPIC_API_KEY = (settings["anthropic_api_key"] or "").strip()
     if "anthropic_model" in settings:
         config.ANTHROPIC_MODEL = (settings["anthropic_model"] or "").strip()
+    if "supabase_url" in settings:
+        config.SUPABASE_URL = (settings["supabase_url"] or "").strip().rstrip("/")
+    if "supabase_publishable_key" in settings:
+        config.SUPABASE_PUBLISHABLE_KEY = (settings["supabase_publishable_key"] or "").strip()
     if "web_host" in settings:
         # The server is already bound by the time a live save happens, so this only takes effect
         # on the next launch (apply_saved() reads it before uvicorn binds); still applied live so

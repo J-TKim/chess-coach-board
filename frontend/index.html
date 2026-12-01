@@ -301,6 +301,7 @@
           <button id="mode-lichess" type="button">Lichess</button>
           <button id="mode-chesscom" type="button">Chess.com</button>
           <button id="mode-paste" type="button">Paste PGN</button>
+          <button id="mode-supabase" type="button">Cloud (Supabase)</button>
         </div>
         <form id="lichess-form" class="lichess-form" style="display:none">
           <div class="lichess-row">
@@ -344,6 +345,36 @@
           </div>
           <input id="paste-username" type="text" autocomplete="off"
             placeholder="your username (optional — for multi-game files)" />
+        </form>
+        <form id="supabase-form" class="lichess-form" style="display:none">
+          <div class="lichess-row">
+            <select id="supabase-time-class" aria-label="Time class">
+              <option value="">Speed</option>
+              <option value="bullet">Bullet</option>
+              <option value="blitz">Blitz</option>
+              <option value="rapid">Rapid</option>
+              <option value="daily">Daily</option>
+            </select>
+            <select id="supabase-color" aria-label="Your color">
+              <option value="">Color</option>
+              <option value="white">White</option>
+              <option value="black">Black</option>
+            </select>
+            <select id="supabase-result" aria-label="Result">
+              <option value="">Result</option>
+              <option value="win">Won</option>
+              <option value="loss">Lost</option>
+              <option value="draw">Drew</option>
+            </select>
+          </div>
+          <div class="lichess-row">
+            <input id="supabase-from" type="date" aria-label="Played on or after" title="Played on or after" />
+            <input id="supabase-to" type="date" aria-label="Played on or before" title="Played on or before" />
+          </div>
+          <div class="lichess-row">
+            <input id="supabase-opening" type="text" autocomplete="off" placeholder="opening contains…" />
+            <button type="submit">Load</button>
+          </div>
         </form>
         <div id="history-status" class="hist-status"></div>
         <ol id="history-list" class="history"></ol>

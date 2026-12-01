@@ -8,16 +8,20 @@ spawns a thread).
 """
 from __future__ import annotations
 
-from fastapi import APIRouter
+import datetime
+
+from fastapi import APIRouter, Query
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from server import config
+from server.core import analysis_cache
 from server.core import chesscom
 from server.core import game_analysis
 from server.core import history
 from server.core import lichess
 from server.core import multipgn
+from server.core import supabase
 from server.web import jobs
 
 router = APIRouter()
@@ -37,6 +41,10 @@ class AnalyzeBatchBody(BaseModel):
     pgn: str
     player: str = "auto"
     username: str = ""  # the uploader's handle; blank -> auto-detect (handle common to all games)
+
+
+class SupabaseOpenBody(BaseModel):
+    game_id: str
 
 
 def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
@@ -95,6 +103,75 @@ def get_chesscom_games(username: str = "", max: int = config.LICHESS_DEFAULT_MAX
     except chesscom.ChesscomError as exc:
         return JSONResponse({"error": str(exc)}, status_code=502)
     return JSONResponse({"count": len(games), "games": [g.to_dict() for g in games]})
+
+
+def _utc_day_start(day: str, *, days_later: int = 0) -> str:
+    if not day.strip():
+        return ""
+    start = datetime.date.fromisoformat(day.strip()) + datetime.timedelta(days=days_later)
+    midnight = datetime.datetime.combine(start, datetime.time(), tzinfo=datetime.timezone.utc)
+    return midnight.isoformat()
+
+
+@router.get("/supabase/games")
+def get_supabase_games(
+    time_class: str = "",
+    color: str = "",
+    result: str = "",
+    date_from: str = Query("", alias="from"),
+    date_to: str = Query("", alias="to"),
+    opening: str = "",
+    limit: int = 50,
+    offset: int = 0,
+) -> JSONResponse:
+    if not supabase.is_configured():
+        return JSONResponse({"error": supabase.NOT_CONFIGURED}, status_code=400)
+    try:
+        played_from = _utc_day_start(date_from)
+        played_before = _utc_day_start(date_to, days_later=1)
+    except ValueError:
+        return JSONResponse({"error": "Dates must look like 2026-11-30."}, status_code=400)
+    filters = {
+        "time_class": time_class,
+        "color": color,
+        "result": result,
+        "from": played_from,
+        "to": played_before,
+        "opening": opening,
+    }
+    try:
+        page = supabase.list_games(
+            {key: value.strip() for key, value in filters.items() if value.strip()},
+            limit=limit,
+            offset=offset,
+        )
+    except supabase.SupabaseError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+    return JSONResponse(page)
+
+
+@router.post("/supabase/open")
+def post_supabase_open(body: SupabaseOpenBody) -> JSONResponse:
+    if not supabase.is_configured():
+        return JSONResponse({"error": supabase.NOT_CONFIGURED}, status_code=400)
+    try:
+        game = supabase.get_game(body.game_id)
+    except supabase.SupabaseError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=502)
+    if not game:
+        return JSONResponse({"error": "That game is not in Supabase."}, status_code=404)
+    if not game.get("session"):
+        return JSONResponse(
+            {"analysed": False, "pgn": game.get("pgn") or "", "side": game.get("color") or "auto"}
+        )
+    try:
+        sess = analysis_cache.restore(game["session"])
+    except ValidationError:
+        return JSONResponse(
+            {"error": "The analysis stored for this game could not be read."}, status_code=502
+        )
+    jobs.show(sess)
+    return JSONResponse({"analysed": True, "pgn": sess.pgn, "side": sess.player})
 
 
 def _known_game_urls() -> set[str]:

@@ -113,6 +113,23 @@ def test_review_other_side_rechecked_after_timeline_loads():
     assert "updateFlipReviewButton()" in body, "applyTimeline() must re-check the Review other side button"
 
 
+def test_cloud_tab_opens_stored_analysis_and_analyzes_only_on_click():
+    # The Cloud (Supabase) tab must reopen a stored analysis without the engine: opening a game
+    # posts /api/supabase/open and never /api/analyze. A game with no stored analysis only offers
+    # the normal Analyze button, which runs the usual openGame() path when clicked.
+    index = TestClient(app_module.create_app()).get("/").text
+    assert 'id="mode-supabase"' in index and "Cloud (Supabase)" in index
+    main_js = _served_main_js()
+    start = main_js.index("async function openSupabaseGame(")
+    body = main_js[start : main_js.index("\n}\n", start)]
+    assert "/api/supabase/open" in body
+    assert "/api/analyze" not in body and "openGame(" not in body
+    start = main_js.index("function showNotAnalysed(")
+    body = main_js[start : main_js.index("\n}\n", start)]
+    assert "Not analysed yet" in body
+    assert body.index('addEventListener("click"') < body.index("openGame(")
+
+
 def test_leaving_puzzle_mode_cancels_pending_puzzle_work():
     # Regression guard: puzzle handlers (the delayed setup move, a pending "Next puzzle" fetch, a
     # solution playback) only stop when puzzleGen changes. Leaving Puzzles mode didn't bump it, so

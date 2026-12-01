@@ -95,6 +95,10 @@ def start(pgn: str, player: str = "auto") -> dict:
     synchronously and the job lands on ``ready`` immediately — no engine sweep, no polling wait.
     """
     cached = analysis_cache.load(pgn, player)
+    if cached is not None:
+        result = show(cached)
+        _record_if_missing(cached)
+        return result
     with _lock:
         _state["token"] += 1
         token = _state["token"]
@@ -102,18 +106,21 @@ def start(pgn: str, player: str = "auto") -> dict:
             status="pending", error=None, game_id=None, done=0, total=0, eta_seconds=None,
             total_games=1, done_games=0, current_game=1,
         )
-        if cached is not None:
-            # Already analysed — show it right away.
-            session_mod.set_session(cached)
-            _state.update(status="ready", done_games=1)
-            result = dict(_state)
-    if cached is not None:
-        _record_if_missing(cached)
-        return result
     threading.Thread(
         target=_run, args=(pgn, player, token), name="chess-analyze", daemon=True
     ).start()
     return status()
+
+
+def show(sess: session_mod.ReviewSession) -> dict:
+    with _lock:
+        _state["token"] += 1
+        _state.update(
+            status="ready", error=None, game_id=None, done=0, total=0, eta_seconds=None,
+            total_games=1, done_games=1, current_game=1,
+        )
+        session_mod.set_session(sess)
+        return dict(_state)
 
 
 def _record_if_missing(sess) -> None:
