@@ -19,6 +19,7 @@ from server.core import analysis_cache
 from server.core import game_analysis
 from server.core import history
 from server.core import session as session_mod
+from server.core.puzzle_mistakes import practice_key
 from server.core import settings as settings_mod
 from server.core import supabase
 from server.web import app as app_module
@@ -330,6 +331,25 @@ def test_a_cloud_game_reviews_exactly_like_the_same_game_opened_locally(
     session_mod.clear_session()
     assert client.post("/api/analyze", json={"pgn": PGN, "player": "white"}).json()["status"] == "ready"
     assert _review(client) == cloud
+    assert no_engine == []
+
+
+def test_a_note_on_a_cloud_game_is_found_on_the_same_game_opened_locally(
+    fake_supabase, stored_session, no_engine
+):
+    # Move notes are keyed by (game id, side, ply), and the game id is the sha1 of the move list, so
+    # the Cloud copy and the local copy of one game share their notes.
+    fake_supabase["rpc"]["chess_get_game"] = _game(stored_session)
+    client = _client()
+    client.post("/api/supabase/open", json={"game_id": GAME_ID})
+    saved = client.post("/api/note", json={"ply": 3, "note": "I pushed g4 to gain space."}).json()["note"]
+
+    analysis_cache.store(analysis_cache.restore(stored_session))
+    session_mod.clear_session()
+    assert client.post("/api/analyze", json={"pgn": PGN, "player": "white"}).json()["status"] == "ready"
+    (local,) = client.get("/api/notes").json()["notes"]
+    assert local["note"] == "I pushed g4 to gain space."
+    assert local["key"] == saved["key"] == practice_key(history._game_id(session_mod.get_session()), "white", 3)
     assert no_engine == []
 
 

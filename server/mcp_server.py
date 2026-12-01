@@ -23,6 +23,7 @@ from server.core import history
 from server.core import lichess
 from server.core import lifecycle
 from server.core import lines
+from server.core import note_store
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
@@ -222,6 +223,39 @@ def get_player_profile(player_id: Optional[str] = None) -> dict:
     """
     lifecycle.touch()
     return history.get_profile(player_id)
+
+
+@mcp.tool()
+def get_move_notes(since_days: Optional[int] = None) -> dict:
+    """Return the player's move notes: why they played a move in one of their games, as written on
+    the board, with Snowie's checked feedback when they pressed "Check my reasoning". Read-only.
+
+    Each note has the game's `game_id`, the reviewed `side`, the `ply` and `move` (SAN), the position
+    before the move (`fen_before`, usable with `get_engine_line`), the `note` text, the `feedback`,
+    the `covered` and `skipped` principle ids from the player's catalog, and its dates (`saved_at`,
+    `checked_at`). Unchecked notes have no feedback. Newest first.
+
+    Args:
+        since_days: Only notes saved in the last N days.
+    """
+    lifecycle.touch()
+    notes = [
+        {
+            "game_id": note["game_id"],
+            "side": note["side"],
+            "ply": note["ply"],
+            "move": note["move_san"],
+            "fen_before": note["fen_before"],
+            "note": note["note"],
+            "feedback": note.get("feedback"),
+            "covered": note.get("covered", []),
+            "skipped": note.get("skipped", []),
+            "saved_at": note["saved_at"],
+            "checked_at": note.get("checked_at"),
+        }
+        for note in note_store.load(since_days)
+    ]
+    return {"count": len(notes), "notes": notes}
 
 
 @mcp.tool()

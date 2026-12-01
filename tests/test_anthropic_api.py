@@ -283,7 +283,7 @@ def test_puzzle_coach_routes_to_anthropic(sdk, monkeypatch):
         raise AssertionError("spawned a subprocess while an Anthropic key was configured")
 
     monkeypatch.setattr(claude_bridge.subprocess, "run", boom)
-    answer, session_id = claude_bridge._run_puzzle_coach("explain this puzzle", 60)
+    answer, session_id = claude_bridge._run_coach("explain this puzzle", 60)
     assert answer == "Nf3 keeps the pawn."
     # `claude -p` returns a resumable conversation id; the direct-HTTP backends don't.
     assert session_id is None
@@ -292,4 +292,4 @@ def test_puzzle_coach_routes_to_anthropic(sdk, monkeypatch):
 def test_puzzle_coach_surfaces_backend_errors(sdk):
     sdk["response"] = _FakeErrors.RateLimitError()
     with pytest.raises(claude_bridge.ChatError, match="rate-limiting"):
-        claude_bridge._run_puzzle_coach("explain this puzzle", 60)
+        claude_bridge._run_coach("explain this puzzle", 60)

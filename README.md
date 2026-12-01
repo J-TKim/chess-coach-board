@@ -61,6 +61,9 @@ It has **two modes**, side by side in the same board:
   most-played openings.
 - **In-browser AI coach (Snowie).** A "why? / what now?" chat powered by headless `claude -p`
   (your Claude subscription), fed pre-computed engine facts so answers are grounded, not estimated.
+- **Move notes.** On any of your own moves, write down why you played it. **Check my reasoning** has
+  Snowie check the reason against the engine's line facts and name which steps of your own checklist
+  it covered or skipped. See [Move notes](#move-notes-and-check-my-reasoning).
 - **Cross-game history + coaching profile.** Every reviewed game is saved locally, each flagged move
   tagged from the engine's own lines (hung piece, walked into a fork, missed tactic, allowed mate,
   time trouble…), and rolled up into a per-player profile. With **"Personalize AI coach with my history"** on (in **⚙ Settings**),
@@ -283,7 +286,9 @@ up the `chess` server), then:
 
 Tools exposed: `mcp__chess__analyze_game`, `mcp__chess__fetch_games`, `mcp__chess__fetch_game`,
 `mcp__chess__get_engine_line`, `mcp__chess__goto_mistake`, `mcp__chess__get_player_profile` (your
-cross-game coaching profile, see below), and the puzzle-trainer pair `mcp__chess__next_puzzle` /
+cross-game coaching profile, see below), `mcp__chess__get_move_notes` (your
+[move notes](#move-notes-and-check-my-reasoning) with Snowie's checked feedback), and the
+puzzle-trainer pair `mcp__chess__next_puzzle` /
 `mcp__chess__solve_puzzle` (drive the same puzzle session as the board; see
 [Puzzle trainer](#puzzle-trainer)).
 
@@ -304,6 +309,42 @@ cross-game coaching profile, see below), and the puzzle-trainer pair `mcp__chess
 Each question is handed the **current board** (for *"what should I do here?"*) and the **move in
 question** (for *"why is this bad?"*), each with pre-computed Stockfish facts, so Snowie reasons
 from real lines. Follow-up questions remember the conversation.
+
+The puzzle explanations, the Storm recap, the AI game summary and
+[Check my reasoning](#move-notes-and-check-my-reasoning) run `claude -p` in safe mode
+(`--safe-mode`): they keep your login and model but load none of your own Claude Code setup
+(CLAUDE.md files, memory, hooks, skills, plugins), so your setup doesn't change their answers. The
+chat keeps your setup, because safe mode would also drop the chess tools it uses.
+
+### Move notes and "Check my reasoning"
+
+Under a move's comment, on any of your own moves, the board asks **"Why did you play this?"**
+
+- **Line facts** show with it: the engine's best line and the line after your move, with your
+  material after each move (click a move to see the position; the evals fill in as you step), and one
+  computed **why**: a mate threat in the line, the material it wins or loses, a trade the reply
+  forces, or else the mistake's tag. A move you try on the board gets the same facts under its
+  verdict. Flagged mistakes need no engine for this; other moves take one engine call.
+- **Check my reasoning** saves your note, then Snowie checks it against those facts, the lines you
+  tried from that position, up to two moves the note names, and the squares it names. Snowie answers
+  in the note's language and may only name moves and squares that are in the facts: anything else
+  gets one retry, and a second miss isn't saved (your note always is). Ask Snowie a follow-up in the
+  chat right after a check and it continues from the feedback.
+- **Your checklist.** With a `principles.json` in your data folder, the feedback ends with the
+  checklist steps the reason covered or skipped:
+
+  ```json
+  {"principles": [{"id": "safe-move", "name": "Safe move",
+    "rule": "Before you move, check that none of your pieces can be taken for free",
+    "sources": [{"title": "A video or a book chapter", "url": null}],
+    "studied_on": "2026-01-05", "detector": "safe_move", "status": "auto"}]}
+  ```
+
+  `status` is `auto`, with a `detector` named in `server/insights/principles.py`, or `manual`, with
+  any `detector` text or `null`. A file with problems is reported in the note box, and the check then
+  runs without tags.
+- Notes and their feedback are kept in `notes.jsonl` in your data folder (an edit adds a version;
+  the latest wins), and Claude Code reads them with `mcp__chess__get_move_notes`.
 
 ### Run the AI on your own model (instead of Claude)
 
