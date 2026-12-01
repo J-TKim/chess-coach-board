@@ -46,6 +46,36 @@ def test_a_missing_catalog_is_a_file_not_found():
         load_catalog()
 
 
+# The shape of the user's own catalog: six principles with these ids, detectors and dates. The detector
+# of opponent-checks arrives with the adherence work; until then only its name is validated.
+USER_SHAPE = (
+    ("safe-move", "safe_move_no_trade_confirmed", "2026-11-30"),
+    ("threat-response", "threat_piece_no_trade_confirmed", "2026-11-30"),
+    ("mate-threat", "mate_threat", "2026-11-30"),
+    ("loose-piece", "free_piece_no_recapture", "2026-12-01"),
+    ("forcing-moves", "forcing_with_mate", "2026-12-01"),
+    ("opponent-checks", "check_allowed_confirmed", "2026-11-30"),
+)
+
+
+def test_a_catalog_shaped_like_the_users_loads_with_no_problems(tmp_path):
+    entries = [
+        _entry(
+            id=ident,
+            name=f"Principle {number}",
+            rule=f"Rule {number}",
+            sources=[{"title": f"Source {number}", "url": f"https://example.com/{number}"}],
+            studied_on=day,
+            detector=detector,
+        )
+        for number, (ident, detector, day) in enumerate(USER_SHAPE, start=1)
+    ]
+    _write(tmp_path / "principles.json", {"principles": entries})
+    catalog = load_catalog()
+    assert [entry["id"] for entry in catalog] == [ident for ident, _, _ in USER_SHAPE]
+    assert (catalog[-1]["detector"], catalog[-1]["status"]) == ("check_allowed_confirmed", AUTO)
+
+
 def test_every_problem_is_listed_with_its_principle(tmp_path):
     bad = {
         "principles": [

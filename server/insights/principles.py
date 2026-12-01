@@ -23,6 +23,7 @@ DETECTORS = (
     "threat_piece_no_trade_confirmed",
     "fork_found",
     "fork_allowed",
+    "check_allowed_confirmed",
     "pin_found",
     "mate_found",
     "clock_checkpoints",
