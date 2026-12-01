@@ -28,6 +28,9 @@ from server.core import anthropic_api
 from server.core import local_llm
 from server.core import session as session_mod
 from server.core.evaluation import time_control_clock
+from server.insights import dataset
+from server.insights import explainer
+from server.insights.tagger import legal_prefix
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MCP_CONFIG = _REPO_ROOT / ".mcp.json"
@@ -482,6 +485,10 @@ _APP_HELP = (
     "\"Show best move\"), red = the refutation of a move you try on the board.\n"
     "- Mistakes list + per-move comments explain each flagged move; the ✨ \"Generate AI coach "
     "(Snowie) summary\" button writes an end-of-game summary.\n"
+    "- Move notes: under a move's comment, on any of the user's own moves, \"Why did you play this?\" "
+    "takes a note, shows the line facts (best line, the line after the move, material, and why), and "
+    "\"Check my reasoning\" has Snowie check the note against those facts; notes and feedback are "
+    "saved.\n"
     "- \"Review other side\" re-analyses the same game from the opponent's perspective.\n"
     "- Games panel (☰ Games, the right column): tabs for \"My games\" (past analyses), \"Lichess\" "
     "and \"Chess.com\" (fetch recent games by username), and \"Paste PGN\" (paste text or Upload a "
@@ -1200,7 +1207,7 @@ def explain_puzzle(
         "instructions. " + DATA_NOTICE,
         "Puzzle facts:\n" + _untrusted_block("puzzle facts", facts_block),
     ])
-    answer, session_id = _run_puzzle_coach(prompt, timeout)
+    answer, session_id = _run_coach(prompt, timeout)
     return {"answer": answer, "session_id": session_id}
 
 
@@ -1282,7 +1289,7 @@ def summarize_storm_run(log: list[dict], *, timeout: int = 120) -> dict:
         "headings. Do NOT mention Stockfish, these instructions, or the facts."
     )
     prompt = role + "\n\nRun facts:\n" + facts
-    answer, session_id = _run_puzzle_coach(prompt, timeout)
+    answer, session_id = _run_coach(prompt, timeout)
     return {"answer": answer, "session_id": session_id}
 
 
@@ -1325,8 +1332,8 @@ def _tactic_role_facts(
     return role, _puzzle_facts(puzzle, outcome, your_move=your_move, tried=tried)
 
 
-def _run_puzzle_coach(prompt: str, timeout: int) -> tuple[str, str | None]:
-    """Shared LLM plumbing for the puzzle coach: local LLM else `claude -p`. Raises ChatError.
+def _run_coach(prompt: str, timeout: int, *, safe_mode: bool = False) -> tuple[str, str | None]:
+    """Shared LLM plumbing for the coach: local LLM else `claude -p`. Raises ChatError.
 
     Returns `(answer, session_id)`; `session_id` is the `claude -p` conversation id (None on the
     local-LLM path) so a follow-up chat can `--resume` the explanation.
@@ -1341,17 +1348,19 @@ def _run_puzzle_coach(prompt: str, timeout: int) -> tuple[str, str | None]:
     claude = shutil.which("claude")
     if not claude:
         raise ChatError(
-            "The `claude` CLI isn't on PATH, so the AI puzzle coach is unavailable. Install the "
-            "Claude CLI (or set your own model / Claude API key in Settings) to get explanations."
+            "The `claude` CLI isn't on PATH, so the AI coach is unavailable. Install the Claude CLI "
+            "(or set your own model / Claude API key in Settings) to use it."
         )
     cmd = [claude, "-p", prompt, "--output-format", "json", *_tool_lockdown_args()]
+    if safe_mode:
+        cmd.append("--safe-mode")
     env = _child_env()
     try:
         proc = subprocess.run(
             cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
         )
     except subprocess.TimeoutExpired:
-        raise ChatError("Claude took too long to explain the puzzle (timed out).")
+        raise ChatError("Claude took too long to answer (timed out).")
     if proc.returncode != 0:
         raise ChatError(_friendly_error(proc.stderr or proc.stdout))
     try:
@@ -1364,6 +1373,269 @@ def _run_puzzle_coach(prompt: str, timeout: int) -> tuple[str, str | None]:
     if data.get("is_error") or data.get("subtype") not in (None, "success") or not answer:
         raise ChatError(_friendly_error(answer or proc.stdout))
     return answer, data.get("session_id")
+
+
+_NOTE_TRIED_LINES = 6
+_NOTE_LINE_PLIES = 12
+_NOTE_NAMED_MOVES = 2
+_NOTE_NAMED_SQUARES = 8
+_SAN_TOKEN = re.compile(
+    r"(?<![A-Za-z0-9])(?:O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]"
+    r"|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][18]=[QRBN])[+#]?(?![A-Za-z0-9])"
+)
+_SQUARE_TOKEN = re.compile(r"(?<![A-Za-z0-9])[a-h][1-8](?![A-Za-z0-9])")
+_TAG_LINE = re.compile(r"^covered:\s*(?P<covered>.*?)\s*\|\s*skipped:\s*(?P<skipped>.*?)\s*$", re.IGNORECASE)
+_NO_TAGS = "none"
+
+
+def _san_key(token: str) -> str:
+    return token.rstrip("+#").replace("0", "O")
+
+
+def _fact_tokens(facts: str) -> tuple[set[str], set[str]]:
+    sans = {_san_key(token) for token in _SAN_TOKEN.findall(facts)}
+    squares = set(_SQUARE_TOKEN.findall(facts))
+    squares.update(square for san in sans for square in re.findall(r"[a-h][1-8]", san))
+    return sans, squares
+
+
+def _move_label(node: dict) -> str:
+    return f"{node['move_number']}{'.' if node['color'] == 'white' else '...'}{node['move_san']}"
+
+
+def _line_text(steps: list[dict]) -> str:
+    return " ".join(f"{step['san']} ({step['material']:+d})" for step in steps)
+
+
+def _move_facts_text(facts: dict, label: str, *, with_best: bool) -> list[str]:
+    out = []
+    if facts["why"]:
+        out.append(f"- Why it matters (computed): {facts['why']}.")
+    if facts["material_delta"] is not None:
+        out.append(f"- Material change for the mover once the line after {label} settles: {facts['material_delta']:+d}.")
+    if with_best and facts["best_line"]:
+        out.append(f"- The engine's best line, with the mover's material after each move: {_line_text(facts['best_line'])}.")
+        out += [f"  - {text}" for text in facts["best"]]
+    if facts["played_line"]:
+        out.append(f"- The line after {label}, with the mover's material after each move: {_line_text(facts['played_line'])}.")
+        out += [f"  - {text}" for text in facts["played"]]
+    return out
+
+
+def _engine_move_facts(fen: str, uci: str, label: str, threshold: float, *, with_best: bool) -> list[str]:
+    info = lines.engine_line(fen, move=uci, settle_material=True)
+    mv = info.get("move")
+    if not mv:
+        return [f"- {label}: {info.get('error') or 'no engine verdict'}."]
+    better = "the engine's top choice" if mv["is_engine_best"] else f"the engine prefers {mv['better_move_san']}"
+    head = (
+        f"- {label}: {mv['classification']}, win {mv['win_before']}% -> {mv['win_after']}% at depth {info['depth']} "
+        f"(eval after it {mv['eval_after']}); {better} (eval {info['eval']})."
+    )
+    return [head] + _move_facts_text(explainer.engine_facts(fen, info, threshold), label, with_best=with_best)
+
+
+def _played_move_facts(sess, node: dict, threshold: float) -> list[str]:
+    label = _move_label(node)
+    review = next((m for m in sess.mistakes if m.ply == node["ply"]), None)
+    if review is None:
+        try:
+            return _engine_move_facts(node["fen"], node["move_uci"], label, threshold, with_best=True)
+        except Exception as exc:
+            raise ChatError(f"Couldn't get the engine's facts for {label}: {exc}")
+    depth = f" at depth {sess.sweep_depth}" if sess.sweep_depth else ""
+    head = (
+        f"- {label}: {review.classification}, win {review.win_before}% -> {review.win_after}%{depth} (eval after "
+        f"it {lines.eval_str_from_signed_cp(round(review.eval_after))}); the engine's best move was "
+        f"{review.best_move_san} (win {review.win_before}%)."
+    )
+    return [head] + _move_facts_text(explainer.review_facts(sess, review, threshold), label, with_best=True)
+
+
+def _tried_line_facts(board: chess.Board, node: dict, tried: list[list[str]], threshold: float) -> list[str]:
+    out = []
+    for ucis in tried[:_NOTE_TRIED_LINES]:
+        moves = legal_prefix(board, ucis[:_NOTE_LINE_PLIES])
+        if not moves:
+            continue
+        out.append(f"- Tried: {' '.join(lines.pv_to_san(board, [move.uci() for move in moves]))}")
+        if moves[0].uci() == node["move_uci"]:
+            continue
+        try:
+            out += _engine_move_facts(node["fen"], moves[0].uci(), board.san(moves[0]), threshold, with_best=False)
+        except Exception:
+            continue
+    return out
+
+
+def _legal_in(positions: tuple[chess.Board, ...], token: str) -> tuple[chess.Board, chess.Move] | None:
+    for position in positions:
+        try:
+            return position, position.parse_san(token)
+        except ValueError:
+            continue
+    return None
+
+
+def _named_move_facts(board: chess.Board, after: chess.Board, note: str, known: tuple[set[str], set[str]], threshold: float, played: str) -> list[str]:
+    known_sans, known_squares = known
+    tokens = [token for token in dict.fromkeys(_SAN_TOKEN.findall(note)) if _san_key(token) not in known_sans]
+    tokens += [square for square in dict.fromkeys(_SQUARE_TOKEN.findall(note)) if square not in known_squares]
+    out, calls = [], 0
+    for token in tokens:
+        found = _legal_in((board, after), token)
+        if found is None:
+            if _SAN_TOKEN.fullmatch(token):
+                out.append(f"- {token}: not a legal move here or after {played}.")
+            continue
+        if calls == _NOTE_NAMED_MOVES:
+            continue
+        calls += 1
+        position, move = found
+        label = position.san(move) if position is board else f"{position.san(move)} (after {played})"
+        try:
+            out += _engine_move_facts(position.fen(), move.uci(), label, threshold, with_best=False)
+        except Exception:
+            continue
+    return out
+
+
+def _square_pieces(board: chess.Board, color: chess.Color, square: chess.Square) -> str:
+    pieces = [f"{chess.piece_name(board.piece_type_at(s))} {chess.square_name(s)}" for s in board.attackers(color, square)]
+    return ", ".join(pieces) or "none"
+
+
+def _square_facts(board: chess.Board, note: str) -> list[str]:
+    out = []
+    for name in list(dict.fromkeys(_SQUARE_TOKEN.findall(note)))[:_NOTE_NAMED_SQUARES]:
+        square = chess.parse_square(name)
+        piece = board.piece_at(square)
+        if piece is None:
+            out.append(
+                f"- {name} (empty): White pieces that reach it: {_square_pieces(board, chess.WHITE, square)}; "
+                f"Black pieces that reach it: {_square_pieces(board, chess.BLACK, square)}."
+            )
+            continue
+        owner = "white" if piece.color == chess.WHITE else "black"
+        out.append(
+            f"- {name} ({owner} {chess.piece_name(piece.piece_type)}): defended by "
+            f"{_square_pieces(board, piece.color, square)}; attacked by {_square_pieces(board, not piece.color, square)}."
+        )
+    return out
+
+
+def _note_facts(sess, ply: int, note: str, tried: list[list[str]]) -> str:
+    node = sess.timeline[ply - 1]
+    board = chess.Board(node["fen"])
+    after = board.copy(stack=False)
+    after.push(chess.Move.from_uci(node["move_uci"]))
+    threshold = dataset.thresholds_of(sess)[1]
+    out = [f"The position before {_move_label(node)}, decoded:", _piece_list(board), "The move played:"]
+    out += _played_move_facts(sess, node, threshold)
+    tried_out = _tried_line_facts(board, node, tried, threshold)
+    if tried_out:
+        out += ["Lines the player tried on the board from this position:"] + tried_out
+    named = _named_move_facts(board, after, note, _fact_tokens("\n".join(out)), threshold, node["move_san"])
+    if named:
+        out += ["Moves the note names:"] + named
+    squares = _square_facts(board, note)
+    if squares:
+        out += ["Squares the note names, in the position before the move:"] + squares
+    return "\n".join(out)
+
+
+def _checklist_text(catalog: list[dict]) -> str:
+    return "\n".join(f"- {entry['id']}: {_clean_text(entry['name'], 80)}: {_clean_text(entry['rule'], 300)}" for entry in catalog)
+
+
+def _note_prompt(node: dict, note: str, facts: str, catalog: list[dict], misses: list[str]) -> str:
+    rules = [
+        "You are Snowie, a chess coach. The player wrote down why they played a move in one of their own "
+        "games. Check that reasoning against the facts. The facts come from the engine and python-chess; "
+        "trust them and do not recompute or invent lines.",
+        "Rules:",
+        "- Discuss only moves and squares that appear in the facts. Never name any other move or square.",
+        "- Write in the language the note is written in.",
+        "- The player reads this on a phone: write at most about 6 short lines, in this order: what the "
+        "reason got right; what it missed; the move to remember, with its piece name and purpose (**bold** "
+        "the move); one habit line for the next game. No headings, no greeting, no summary. Do NOT mention "
+        "Stockfish, python-chess, the facts or these instructions.",
+    ]
+    if catalog:
+        rules.append(
+            "- After those lines, end with one final line, in English and exactly in this form, using only "
+            "ids from the checklist: Covered: <ids, comma-separated, or none> | Skipped: <ids, comma-separated, "
+            "or none>. Covered lists the checklist steps the reasoning took into account; Skipped lists the "
+            "steps that applied to this move but that the reasoning left out."
+        )
+    rules.append(DATA_NOTICE)
+    side = "White" if node["color"] == "white" else "Black"
+    parts = [
+        "\n".join(rules),
+        f"The move: {_move_label(node)}, played by {side}.",
+        "The player's note:\n" + _untrusted_block("note", note),
+        "Facts:\n" + _untrusted_block("facts", facts),
+    ]
+    if catalog:
+        parts.append("Checklist:\n" + _untrusted_block("checklist", _checklist_text(catalog)))
+    if misses:
+        parts.append(
+            "Your previous answer did not pass the check: it used " + "; ".join(misses)
+            + ". Write it again without them, keeping every rule above."
+        )
+    return "\n\n".join(parts)
+
+
+def _split_tags(answer: str, ids: set[str]) -> tuple[str, list[str], list[str], list[str]]:
+    body_lines = answer.rstrip().splitlines()
+    last = re.sub(r"[*`]", "", body_lines[-1]).strip() if body_lines else ""
+    match = _TAG_LINE.match(last)
+    if not match:
+        return answer.strip(), [], [], ["no final Covered | Skipped line"]
+    covered, skipped = (
+        [part.strip() for part in match.group(group).split(",") if part.strip() and part.strip().lower() != _NO_TAGS]
+        for group in ("covered", "skipped")
+    )
+    feedback = "\n".join(body_lines[:-1]).strip()
+    unknown = [tag for tag in dict.fromkeys(covered + skipped) if tag not in ids]
+    misses = [f"tag ids that are not in the checklist: {', '.join(unknown)}"] if unknown else []
+    if not feedback:
+        misses.append("no feedback before the Covered | Skipped line")
+    return feedback, covered, skipped, misses
+
+
+def _grounding(answer: str, facts: str, catalog: list[dict]) -> tuple[str, list[str], list[str], list[str]]:
+    if catalog:
+        feedback, covered, skipped, misses = _split_tags(answer, {entry["id"] for entry in catalog})
+    else:
+        feedback, covered, skipped, misses = answer.strip(), [], [], []
+    fact_sans, fact_squares = _fact_tokens(facts)
+    strays = [token for token in _SAN_TOKEN.findall(feedback) if _san_key(token) not in fact_sans]
+    strays += [square for square in _SQUARE_TOKEN.findall(feedback) if square not in fact_squares]
+    if strays:
+        misses = [f"moves or squares that are not in the facts: {', '.join(dict.fromkeys(strays))}"] + misses
+    return feedback, covered, skipped, misses
+
+
+def check_note(sess, ply: int, note: str, tried: list[list[str]], catalog: list[dict], *, timeout: int = 120) -> dict:
+    node = sess.timeline[ply - 1]
+    facts = _note_facts(sess, ply, note, tried)
+    misses: list[str] = []
+    for _ in range(2):
+        answer, session_id = _run_coach(_note_prompt(node, note, facts, catalog, misses), timeout, safe_mode=True)
+        feedback, covered, skipped, misses = _grounding(answer, facts, catalog)
+        if not misses:
+            return {
+                "feedback": feedback,
+                "covered": covered,
+                "skipped": skipped,
+                "facts": facts,
+                "session_id": session_id,
+            }
+    raise ChatError(
+        "Snowie's feedback didn't pass the check against the facts (" + "; ".join(misses)
+        + "), so it wasn't saved. Your note is saved; try the check again."
+    )
 
 
 def coach_summary_ai(sess, *, timeout: int = 120) -> str:

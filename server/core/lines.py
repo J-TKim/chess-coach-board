@@ -220,7 +220,7 @@ def engine_line(
             # Walk the refutation line to a QUIESCENT leaf (resolving any trade left hanging at
             # the engine's horizon), then count material from the mover's side.
             if settle_material:
-                leaf = _settle_leaf(after_board, after.pv_uci, depth)
+                leaf = _settle_leaf(after_board, refutation_uci, depth)
                 material_after_line = material_balance(leaf, mover)
             if probe_tablebase and tablebase.count_men(after_board) <= tablebase.PIECE_LIMIT:
                 move_tablebase = tablebase.flip(tablebase.probe(after_board.fen()))

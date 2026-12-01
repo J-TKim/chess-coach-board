@@ -82,7 +82,7 @@ def no_byo(monkeypatch):
 def test_puzzle_coach_call_denies_builtin_tools(monkeypatch, no_byo):
     captured = []
     monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
-    cb._run_puzzle_coach("hello", 5)
+    cb._run_coach("hello", 5)
     _denied(captured[0])
 
 
@@ -98,6 +98,8 @@ def test_chat_call_denies_builtin_tools_but_keeps_chess_allowlist(monkeypatch, n
     assert "--allowedTools" in cmd and "mcp__chess__get_engine_line" in cmd[cmd.index("--allowedTools") + 1]
     # the chess server is still passed explicitly, so strict mode keeps it
     assert "--mcp-config" in cmd and cmd[cmd.index("--mcp-config") + 1] == str(cb._MCP_CONFIG)
+    # chat stays on its MCP path: safe mode would drop the chess server it needs
+    assert "--safe-mode" not in cmd
 
 
 def test_puzzle_and_coach_calls_load_no_mcp_servers(monkeypatch, no_byo):
@@ -105,7 +107,7 @@ def test_puzzle_and_coach_calls_load_no_mcp_servers(monkeypatch, no_byo):
     monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
     monkeypatch.setattr(cb, "_profile_facts", lambda: None)
     monkeypatch.setattr(cb, "_game_facts", lambda s: "facts")
-    cb._run_puzzle_coach("hello", 5)
+    cb._run_coach("hello", 5)
     cb.coach_summary_ai(object())
     for cmd in captured:
         assert "--mcp-config" not in cmd
