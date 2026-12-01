@@ -140,6 +140,19 @@ def test_leaving_puzzle_mode_cancels_pending_puzzle_work():
     assert "puzzleGen++" in body, "leaving Puzzles mode must bump puzzleGen to cancel pending puzzle work"
 
 
+def test_a_board_press_drops_chessgrounds_cached_board_position():
+    # Chessground caches where the board sits on screen and clears that only on scroll or resize. The
+    # scoreboard (or a banner) appears above the board after load and pushes it down, so the first
+    # clicks landed on the wrong square until the page scrolled. Clearing the cache on every press
+    # (before Chessground reads it) makes the first click count.
+    main_js = _served_main_js()
+    start = main_js.index("function init(")
+    body = main_js[start : main_js.index("\n}\n", start)]
+    assert "ground.state.dom.bounds.clear()" in body
+    assert '"mousedown"' in body and '"touchstart"' in body and "capture: true" in body
+    assert body.index("Chessground(") < body.index("ground.state.dom.bounds.clear()")
+
+
 def test_js_served_with_javascript_mime_even_if_registry_says_text_plain(monkeypatch):
     # Windows footgun: some installs map `.js` -> `text/plain` in the registry, which makes the
     # browser refuse `<script type="module">` (and thus the vendored chessground/chess.js imports),

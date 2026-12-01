@@ -4973,6 +4973,9 @@ function init() {
     opacity: 0.9,
     lineWidth: 10,
   };
+  for (const press of ["mousedown", "touchstart"]) {
+    $("board").addEventListener(press, () => ground.state.dom.bounds.clear(), { capture: true, passive: true });
+  }
 
   // Board-resize handle: apply any saved board size now that Chessground exists, then wire drag.
   restoreBoardSize();
