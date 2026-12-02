@@ -1,0 +1,224 @@
+"""The Insights routes (server/web/routes_insights.py): /api/insights moved out of routes_history and gained
+the time-class filter; /api/insights/importance returns every factor's top 5 as the shared formatter's
+text; /api/insights/openings returns the repertoire leaks, the costliest opening mistakes and the weakest
+branches, each with the game and timeline node that opens its position. Both are computed once per
+filter, day and history content. Engine-free: games are analysed with a fake evaluator; every name and
+game id is made up."""
+from __future__ import annotations
+
+import datetime
+
+import chess
+import chess.pgn
+import pytest
+from fastapi.testclient import TestClient
+
+from server import config
+from server.core import analysis_cache, game_analysis, history
+from server.insights import dataset, filters, openings, report, sessions, stats
+from server.web import app as app_module
+from server.web import routes_history, routes_insights
+
+PREFIX = ["e2e4", "e7e5", "g1f3", "b8c6"]
+
+
+def _fake_eval(board, *, depth):
+    # Legal engine lines (captures first); every 4th ply hands the opponent a big edge.
+    line, replay = [], board.copy()
+    for _ in range(4):
+        moves = sorted(replay.legal_moves, key=lambda m: (not replay.is_capture(m), m.uci()))
+        if not moves:
+            break
+        line.append(moves[0].uci())
+        replay.push(moves[0])
+    win = 80.0 if board.ply() % 4 == 1 else 50.0
+    return game_analysis._PosEval(win_stm=win, cp_stm=0.0, best_pv_uci=line, is_terminal=False)
+
+
+def _pgn(seed: int, time_control: str, days_ago: int) -> str:
+    # Every game opens 1.e4 e5 2.Nf3 Nc6, so the openings block has shared positions and branches.
+    board = chess.Board()
+    for uci in PREFIX:
+        board.push_uci(uci)
+    for i in range(36):
+        moves = sorted(board.legal_moves, key=lambda m: m.uci())
+        if not moves:
+            break
+        board.push(moves[(seed * 7 + i * 13) % len(moves)])
+    game = chess.pgn.Game.from_board(board)
+    day = datetime.date.today() - datetime.timedelta(days=days_ago)
+    start = datetime.datetime.combine(day, datetime.time(11, 0)).astimezone().astimezone(datetime.timezone.utc)
+    end = start + datetime.timedelta(minutes=12)
+    game.headers.update({
+        "White": "alice", "Black": "bob", "WhiteElo": str(1000 + 20 * seed), "BlackElo": "1040",
+        "TimeControl": time_control, "Result": ("1-0", "0-1", "1/2-1/2")[seed % 3],
+        "UTCDate": start.strftime("%Y.%m.%d"), "UTCTime": start.strftime("%H:%M:%S"),
+        "EndDate": end.strftime("%Y.%m.%d"), "EndTime": end.strftime("%H:%M:%S"),
+    })
+    return str(game)
+
+
+def _add_game(seed: int) -> None:
+    # Seeds 0-5: rapid games as White, 8 to 3 days ago; seeds 6 and 7: blitz games as Black, 2 and 1 days
+    # ago; any later seed is another rapid game as White.
+    blitz = seed in (6, 7)
+    sess = game_analysis.analyze_game(_pgn(seed, "180" if blitz else "600", 8 - seed), player="black" if blitz else "white")
+    analysis_cache.store(sess)
+    history.append_record(history.build_game_record(sess))
+
+
+@pytest.fixture(autouse=True)
+def data(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(config, "USERNAME", "")
+    monkeypatch.setattr(config, "USERNAME_ALIASES", [])
+    monkeypatch.setattr(config, "PLAYER_ELO", None)
+    monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
+    monkeypatch.setattr(config, "HISTORY_ENABLED", True)
+    monkeypatch.setattr(game_analysis, "_evaluate_position", _fake_eval)
+    monkeypatch.setattr(routes_insights, "_REPORTS", {})
+    for seed in range(8):
+        _add_game(seed)
+
+
+@pytest.fixture
+def client():
+    return TestClient(app_module.create_app())
+
+
+def _selection(time_class: str):
+    games, _ = dataset.load_games()
+    chosen = filters.select(games, filters.conditions({"time_class": time_class}), datetime.date.today())
+    return games, chosen, dataset.build_rows(chosen)
+
+
+# --- /api/insights -------------------------------------------------------------------------------
+
+def test_the_summary_route_moved_and_filters_by_time_class(client):
+    assert client.get("/api/insights?days=0").json()["games"] == 8
+    assert client.get("/api/insights?days=0&time_class=all").json()["games"] == 8
+    assert client.get("/api/insights?days=0&time_class=blitz").json()["games"] == 2
+    assert client.get("/api/insights?days=0&time_class=bullet").json()["games"] == 0
+    refused = client.get("/api/insights?time_class=hyperbullet")
+    assert refused.status_code == 400 and "time_class must be one of" in refused.json()["error"]
+    assert not hasattr(routes_history, "get_insights")
+
+
+# --- /api/insights/importance --------------------------------------------------------------------
+
+def test_every_factor_shows_its_top_five_through_the_shared_formatter(client):
+    found = client.get("/api/insights/importance?time_class=rapid&days=0").json()
+    games, chosen, rows = _selection("rapid")
+    window = stats.window("all", rows, min(r["date"] for r in rows), max(r["date"] for r in rows))
+    assert (found["games"], found["filter"], found["summary"]) == (6, "rapid only", report.window_summary(window))
+    names = [factor["factor"] for factor in found["factors"]]
+    assert names == list(stats.FACTORS) + list(sessions.FACTORS)
+    by_name = {factor["factor"]: factor for factor in found["factors"]}
+    for name, levels in window["factors"].items():
+        assert by_name[name]["title"] == report.COST_FACTOR_TITLES[name]
+        assert by_name[name]["lines"] == [report.level_line(level) for level in report.ranked(levels)[: report.TOP]]
+        assert by_name[name]["unranked"] == report.unranked_line(levels)
+    assert any(by_name[name]["unranked"] for name in stats.FACTORS), "the fixture should leave a level unranked"
+    block = sessions.game_factors(sessions.game_records(chosen, rows, sessions.game_context(games)), len(chosen))
+    for name, levels in block["factors"].items():
+        assert by_name[name]["title"] == report.GAME_FACTOR_TITLES[name]
+        assert by_name[name]["lines"] == [report.game_level_line(name, level) for level in levels]
+    assert by_name["hour"]["note"] == report.HOUR_NOTE and by_name["after"]["note"] is None
+
+
+def test_the_ranked_sections_say_how_many_of_the_analysed_games_they_count(client):
+    # A review pruned from the cache stays in the history: the summary counts it, the ranking can't.
+    assert client.get("/api/insights/importance?time_class=rapid").json()["counted"] is None
+    sess = game_analysis.analyze_game(_pgn(9, "600", 0), player="white")
+    history.append_record(history.build_game_record(sess))
+    assert client.get("/api/insights?time_class=rapid").json()["games"] == 7
+    for route in ("importance", "openings"):
+        found = client.get(f"/api/insights/{route}?time_class=rapid").json()
+        assert found["games"] == 6
+        assert found["counted"].startswith("Counted 6 of the 7 analysed games: ")
+    assert client.get("/api/insights/importance?time_class=blitz").json()["counted"] is None
+
+
+def test_a_failure_while_ranking_is_reported_not_raised(client, monkeypatch):
+    def broken(wanted, as_of):
+        raise ValueError("a review could not be read")
+
+    monkeypatch.setattr(routes_insights, "_build", broken)
+    for route in ("importance", "openings"):
+        response = client.get(f"/api/insights/{route}?time_class=rapid")
+        assert response.status_code == 200
+        assert response.json() == {"games": 0, "error": "a review could not be read"}
+
+
+def test_the_summary_takes_the_period_and_the_time_class_together(client):
+    assert client.get("/api/insights?days=3&time_class=blitz").json()["games"] == 2
+    assert client.get("/api/insights?days=3&time_class=rapid").json()["games"] == 0
+    assert client.get("/api/insights?days=0&time_class=rapid").json()["games"] == 6
+
+
+def test_one_period_choice_counts_the_same_games_in_every_section(client):
+    # The summary and the ranked sections sit under one period picker, so they count the same local
+    # calendar days, each game by the local time it ended.
+    for days in (1, 2, 3, 7, 0):
+        for time_class in ("all", "rapid", "blitz"):
+            query = f"days={days}&time_class={time_class}"
+            summary = client.get(f"/api/insights?{query}").json()["games"]
+            assert summary == client.get(f"/api/insights/importance?{query}").json()["games"], query
+            assert summary == client.get(f"/api/insights/openings?{query}").json()["games"], query
+
+
+def test_the_period_and_time_class_choose_the_games(client):
+    assert client.get("/api/insights/importance?time_class=all&days=0").json()["games"] == 8
+    recent = client.get("/api/insights/importance?time_class=all&days=3").json()
+    assert recent["games"] == 2 and recent["filter"].startswith("every time class, last 3 days (")
+    empty = client.get("/api/insights/importance?time_class=bullet").json()
+    assert (empty["games"], empty["factors"], empty["summary"]) == (0, [], None)
+    assert client.get("/api/insights/importance?time_class=nope").status_code == 400
+
+
+# --- /api/insights/openings ----------------------------------------------------------------------
+
+def test_each_leak_and_branch_opens_the_position_it_names(client):
+    found = client.get("/api/insights/openings?time_class=rapid&days=0").json()
+    _, chosen, rows = _selection("rapid")
+    records = openings.game_records(chosen, rows)
+    block = openings.window_block(openings.ALL, None, records)
+    assert found["summary"] == report.leak_summary(block["leaks"], len(records))
+    leaks = block["leaks"]
+    assert [row["text"] for row in found["leaks"]] == [report.repeated_text(leak) for leak in leaks["repeated"][: report.TOP]]
+    assert [row["text"] for row in found["costliest"]] == [report.single_text(e) for e in leaks["costliest"][: report.TOP]]
+    branches = [(side, node) for side in openings.SIDES for node in block["weakest_branches"][side]]
+    assert [row["text"] for row in found["branches"]] == [report.branch_text(side, node) for side, node in branches]
+    assert found["leaks"] and found["costliest"] and found["branches"], "the fixture should give every kind of row"
+    positions = [(leak["fen"], leak["mistakes"][-1]["game_id"]) for leak in leaks["repeated"][: report.TOP]]
+    positions += [(entry["fen"], entry["game_id"]) for entry in leaks["costliest"][: report.TOP]]
+    for row, (fen, game_id) in zip(found["leaks"] + found["costliest"], positions):
+        assert (row["game_id"], row["side"]) == (game_id, "white")
+        assert analysis_cache.read(row["game_id"], row["side"]).timeline[row["node"]]["fen"] == fen
+    for row, (side, node) in zip(found["branches"], branches):
+        board = chess.Board()
+        for node_entry in analysis_cache.read(row["game_id"], side).timeline[: row["node"]]:
+            board.push_uci(node_entry["move_uci"])
+        assert chess.Board().variation_san(board.move_stack) == node["line"]
+
+
+# --- caching -------------------------------------------------------------------------------------
+
+def test_the_ranking_is_computed_once_per_filter_day_and_history(client, monkeypatch):
+    built = []
+    build = routes_insights._build
+
+    def counting(wanted, as_of):
+        built.append(wanted["time_class"])
+        return build(wanted, as_of)
+
+    monkeypatch.setattr(routes_insights, "_build", counting)
+    first = client.get("/api/insights/importance?time_class=rapid").json()
+    client.get("/api/insights/openings?time_class=rapid")
+    assert client.get("/api/insights/importance?time_class=rapid").json() == first
+    assert built == ["rapid"]
+    client.get("/api/insights/importance?time_class=blitz")
+    assert built == ["rapid", "blitz"]
+    _add_game(8)
+    assert client.get("/api/insights/importance?time_class=rapid").json()["games"] == 7
+    assert built == ["rapid", "blitz", "rapid"]

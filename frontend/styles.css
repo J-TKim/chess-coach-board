@@ -1055,10 +1055,17 @@ body.history-hidden .history-col { display: none; }
 .insights { margin-top: 14px; border-top: 1px solid #000; padding-top: 10px; }
 .insights-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
 .insights-head h2 { font-size: 15px; margin: 0; }
-.insights-head select {
+.insights-filters { display: flex; gap: 6px; }
+.insights-head select, .insights-more select {
   background: var(--panel2); color: var(--text); border: 1px solid #000; border-radius: 5px;
   font-size: 12.5px; padding: 3px 6px;
 }
+.insights-more { margin-top: 10px; }
+.insights-more summary {
+  cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--muted);
+  text-transform: uppercase; letter-spacing: 0.4px;
+}
+.insights-more select { margin: 6px 0 4px; max-width: 100%; }
 .insights-body { font-size: 13px; }
 .insights-body h3 {
   font-size: 12.5px; margin: 10px 0 4px; color: var(--muted);
@@ -1073,6 +1080,11 @@ body.history-hidden .history-col { display: none; }
 .insights-body .ins-themes li { display: block; }
 .insights-body .ins-themes p, .insights-body .ins-phase p { margin: 0; }
 .insights-body .ins-phase p { display: inline; }
+.insights-body .ins-rank { list-style: decimal inside; }
+.insights-body .ins-rank li { display: list-item; }
+.insights-body .ins-rank li p { display: inline; }
+.insights-body .ins-open li { cursor: pointer; }
+.insights-body .ins-open li:hover { background: var(--panel2); }
 
 /* --- responsive: smaller laptops / windows -------------------------------------------------
    The third (Games) column needs ~1400px to sit beside the board + analysis columns. Below that

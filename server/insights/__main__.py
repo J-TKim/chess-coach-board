@@ -5,21 +5,26 @@ import json
 import os
 import shutil
 import sys
+import time
 from collections import Counter
 
 from pydantic import ValidationError
 
 from server import config
 from server.core import analysis_cache
+from server.core import engine
 from server.core import history
 from server.core import settings
 from server.core.chesscom import _epoch_from_pgn_headers
+from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS
 from server.core.session import ReviewSession
-from server.insights import dataset, explainer, filters
+from server.insights import critical, dataset, explainer, filters, openings, report, sessions, stats, tagger
 from server.insights.openings import ALL
 from server.insights.tagger import PRIMARY_TAGS
 
 FORK = "allowed_fork"
+INSIGHTS_DIR = "insights"
+LAST_DAYS = 14
 
 
 def log(message):
@@ -52,6 +57,13 @@ def add_data_dir(parser):
         help="the data folder to read and write; required for any run that writes (all but --dry-run)",
     )
     parser.add_argument("--yes", action="store_true", help="allow writing the board's default data folder")
+
+
+def window_sizes(text):
+    sizes = sorted({int(part) for part in text.split(",") if part.strip()})
+    if not sizes or sizes[0] < 1:
+        raise argparse.ArgumentTypeError(f"expected positive game counts such as 20,50, got {text!r}")
+    return sizes
 
 
 def build_parser():
@@ -119,6 +131,39 @@ def build_parser():
         'from stdin and print a JSON list in the same order: {"id", "fen", "moves"} per item, or {"id", "fen", "error"} '
         "when that item is invalid",
     )
+    build = commands.add_parser(
+        "build",
+        help="write the importance table, game factors and opening leaks of the games a filter chooses",
+        description=(
+            "Build the cost-based importance table (every factor with its share of the lost win%, n and a 95% "
+            "bootstrap interval), the session, hour and opponent factors and the opening block (repertoire leaks and "
+            "weakest branches) from the cached reviews, with no engine. The filter flags combine with AND and choose "
+            f"the games every section uses. The report goes to {INSIGHTS_DIR}/ in the data folder, or to "
+            f"{INSIGHTS_DIR}/<filter>/ for a filtered run: insights.json, insights.md and moves.json. --engine adds "
+            "the time test in critical positions, which searches every position with Stockfish (cached in "
+            f"{engine.STORE_FILE})."
+        ),
+    )
+    build.add_argument(
+        "--data-dir",
+        metavar="PATH",
+        help=f"the data folder to read; the report goes to its {INSIGHTS_DIR}/ folder (default: the board's own)",
+    )
+    build.add_argument(
+        "--opening-windows",
+        type=window_sizes,
+        default="20,50",
+        help="comma-separated last-N-games windows for the openings block; 'all' is always added",
+    )
+    build.add_argument(
+        "--engine",
+        action="store_true",
+        help="add the time test in critical positions: one multi-PV 2 search and one null-move search per position",
+    )
+    build.add_argument(
+        "--depth", type=int, default=critical.CRITICAL_DEPTH, help="search depth for --engine (default %(default)s)"
+    )
+    add_filters(build)
     return parser
 
 
@@ -414,7 +459,197 @@ def explain(args):
     return 0
 
 
-COMMANDS = {"retag": retag, "import-review-cache": import_review_cache, "explain": explain}
+def write_atomic(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(tmp, path)
+
+
+def windows(rows, as_of):
+    start, end = dataset.day_span(as_of, LAST_DAYS)
+    recent = [row for row in rows if start <= row["date"] <= end]
+    weeks = {}
+    for week in sorted({row["week"] for row in rows}):
+        first, last = dataset.week_bounds(week)
+        weeks[week] = stats.window(week, [row for row in rows if row["week"] == week], first, last)
+    return {
+        "all": stats.window("all", rows, min(row["date"] for row in rows), max(row["date"] for row in rows)),
+        "last_14_days": stats.window("last_14_days", recent, start, end),
+        "weeks": weeks,
+    }
+
+
+def run_engine(rows, depth):
+    before = engine.stored_count()
+    log(
+        f"engine: {before} stored searches in {engine.store_path()}, depth {depth}, "
+        f"{config.ENGINE_POOL_SIZE} engines x {config.ENGINE_THREADS} threads"
+    )
+    try:
+        timing = critical.annotate(rows, depth, log)
+    finally:
+        engine.shutdown()
+    name, threads, hash_mb = engine.identity() or ("unknown", config.ENGINE_THREADS, config.ENGINE_HASH_MB)
+    computed = engine.stored_count() - before
+    return {
+        "name": name,
+        "depth": depth,
+        "multipv": 2,
+        "engines": config.ENGINE_POOL_SIZE,
+        "threads_per_engine": threads,
+        "hash_mb": hash_mb,
+        "positions": timing["positions"],
+        "cache_file": engine.store_path(),
+        "cache_hits": timing["searches"] - computed,
+        "computed": computed,
+        "seconds": timing["seconds"],
+    }
+
+
+def meta(games, rows, skipped, as_of, engine_meta, timings, wanted, cached, depth):
+    thresholds = sorted({tuple(game.thresholds) for game in games})
+    return {
+        "built_at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+        "as_of": as_of.isoformat(),
+        "timezone": datetime.datetime.now().astimezone().tzname(),
+        "data_dir": config.DATA_DIR,
+        "filter": wanted,
+        "cached_games": cached,
+        "games": len(games),
+        "moves": len(rows),
+        "flagged": sum(1 for row in rows if row["flagged"]),
+        "date_range": [games[0].played.date().isoformat(), games[-1].played.date().isoformat()],
+        "colors": {side: sum(1 for game in games if game.session.player == side) for side in openings.SIDES},
+        "skipped_games": skipped,
+        "thresholds": {
+            "source": "each game's ReviewSession.thresholds (inaccuracy, mistake, blunder in win%), scaled to Elo and speed",
+            "distinct": [list(t) for t in thresholds],
+            "mistake_threshold_range": [min(t[1] for t in thresholds), max(t[1] for t in thresholds)],
+        },
+        "constants": {
+            "bootstrap_samples": stats.BOOTSTRAP_SAMPLES,
+            "bootstrap_seed": stats.BOOTSTRAP_SEED,
+            "min_games": stats.MIN_GAMES,
+            "min_moves": stats.MIN_MOVES,
+            "last_days": LAST_DAYS,
+            "time_buckets_seconds": [FAST_MOVE_SECONDS, RUSHED_SECONDS, dataset.LONG_THINK_SECONDS],
+            "fast_seconds": critical.FAST_SECONDS,
+            "clock_split_pct": critical.CLOCK_SPLIT_PCT,
+            "threat_cp": critical.THREAT_CP,
+            "critical_depth": depth,
+            "minor_piece": tagger.MINOR_PIECE,
+            "net_loss_min": tagger.NET_LOSS_MIN,
+            "hung_opponent_moves": tagger.HUNG_OPPONENT_MOVES,
+            "delayed_opponent_moves": tagger.DELAYED_OPPONENT_MOVES,
+            "settle_plies": tagger.SETTLE_PLIES,
+            "king_safety_plies": tagger.KING_SAFETY_PLIES,
+            "king_checks": tagger.KING_CHECKS,
+            "king_zone_gain": tagger.KING_ZONE_GAIN,
+            "opening_balance": tagger.OPENING_BALANCE,
+            "thrown_win": [tagger.THROWN_WIN_BEFORE, tagger.THROWN_WIN_AFTER],
+        },
+        "definitions": {
+            "filter": (
+                "the games every section uses. Conditions combine with AND: time_class (the game's time class; "
+                "rapid by default, 'all' for every class), time_control (the exact PGN TimeControl), color (the side you "
+                "played), opening (a case-insensitive part of the resolved opening name; the family is the part before "
+                "':'), line (the game's first moves exactly, from the start position), since/until (inclusive local "
+                "dates), days (the N local days ending on as_of); last_games then keeps the N most recent games that "
+                f"pass all of these. A filtered run writes {INSIGHTS_DIR}/<filter slug>/ in the data folder, an "
+                f"unfiltered one {INSIGHTS_DIR}/"
+            ),
+            "loss": "max(0, win_before - win_after) on the user's move, in win% (cached depth-16 sweep)",
+            "loss_per_game": "level total loss / games in the window (its contribution per game)",
+            "loss_per_move": "level total loss / moves in the level",
+            "share_pct": "level total loss / window total loss",
+            "intervals": "95% percentile bootstrap, resampling games with replacement",
+            "allowed_mate": "the cached score after our move is a forced mate for the opponent, or their cached line mates; sub-tag back_rank when the visible mating move is a rook/queen move onto our back rank with our king on it",
+            "allowed_fork": "the opponent's engine reply is a fork (history._is_fork) and the rest of their cached line wins >= 2 points net after the fork move",
+            "precedence": " > ".join(tagger.PRIMARY_TAGS),
+            "hung_piece": "within the opponent's first 2 moves of their cached line they capture >= a minor piece of ours, our net material over our move + 4 plies (recaptures settled) drops by >= 2, and the engine's best line over the same plies keeps >= 2 more",
+            "missed_tactic": "our engine best move gives check, captures, or creates a direct threat (mate in 1 or a newly hanging piece worth >= a minor), and the swing >= the game's mistake threshold; sub-type mate > fork > pin > discovery > missed_capture_simple > capture > other",
+            "missed_capture_simple": "missed_tactic whose best move recaptures on the square the opponent's previous move captured on, or captures a piece with no defender, and is not a mate, fork, pin or discovery",
+            "capture": "missed_tactic whose best move captures a defended piece and is not a recapture, mate, fork, pin or discovery",
+            "delayed_material": "the hung_piece rule over the opponent's first 4 moves instead of 2; the cached reply line has 6 plies, so at most 3 opponent moves are visible",
+            "king_safety": "in the first 3 plies of the opponent's cached line they give >= 2 checks or raise the number of attacked squares next to our king by >= 2, and the engine's best line over the same plies does neither",
+            "endgame_technique": "none of the above, and history._phase is endgame",
+            "opening_inaccuracy": "none of the above, history._phase is opening, and win_before is within 20 of 50",
+            "positional": "none of the above, and the opponent has a cached reply line (the game goes on)",
+            "other": "none of the above: the move ended the game outside the endgame (for example a repetition) or has no cached reply line",
+            "below_threshold": "unflagged moves (best/good)",
+            "thrown_win": "win_before >= 70 and win_after <= 50",
+            "phase": "history._phase (material + move number)",
+            "opening": "family = the session.resolve_opening name before ':' (Lichess ECO dataset, deepest position match); families with fewer than min_games selected games are 'other'",
+            "threat": "not in check, and a null move gives the opponent a forced mate they did not already have, or (no mate on either side) raises their eval by >= threat_cp versus the real eval at the same depth",
+            "only_move": "multi-PV 2: best line's win% minus second line's win% >= the game's mistake threshold (undefined with one legal move)",
+            "miss": "the move was classified mistake or blunder",
+            "clock": "time left before the move (clock_after + seconds_spent - increment) as % of base",
+        },
+        "engine": engine_meta,
+        "timings_seconds": timings,
+    }
+
+
+def build(args):
+    started = time.monotonic()
+    timings = {}
+    try:
+        wanted = filters.conditions(vars(args))
+        as_of = datetime.date.fromisoformat(args.as_of)
+    except ValueError as exc:
+        log(f"error: {exc}")
+        return 2
+    cached, skipped = dataset.load_games()
+    games = filters.select(cached, wanted, as_of)
+    if not games:
+        log(f"error: no game matches the filter ({filters.describe(wanted, as_of)}); {len(cached)} cached games")
+        return 2
+    rows = dataset.build_rows(games)
+    timings["load_and_tag"] = round(time.monotonic() - started, 1)
+    log(
+        f"{len(games)} of {len(cached)} cached games selected ({filters.describe(wanted, as_of)}), "
+        f"{len(rows)} moves tagged ({timings['load_and_tag']}s), skipped {skipped}"
+    )
+    engine_meta = None
+    time_test = None
+    if args.engine:
+        engine_meta = run_engine(rows, args.depth)
+        timings["engine"] = engine_meta["seconds"]
+        mark = time.monotonic()
+        time_test = critical.time_test(rows)
+        timings["time_test"] = round(time.monotonic() - mark, 1)
+    mark = time.monotonic()
+    result_windows = windows(rows, as_of)
+    timings["cost_tables"] = round(time.monotonic() - mark, 1)
+    mark = time.monotonic()
+    repertoire = openings.repertoire(games, rows, args.opening_windows)
+    timings["openings"] = round(time.monotonic() - mark, 1)
+    mark = time.monotonic()
+    records = sessions.game_records(games, rows, sessions.game_context(cached))
+    game_factors = sessions.game_factors(records, len(games))
+    timings["game_factors"] = round(time.monotonic() - mark, 1)
+    result = {
+        "meta": None,
+        "planner_inputs": stats.planner_inputs(result_windows),
+        "tags": dataset.tag_summary(rows),
+        "windows": result_windows,
+        "time_test": time_test,
+        "openings": repertoire,
+        "game_factors": game_factors,
+    }
+    timings["total"] = round(time.monotonic() - started, 1)
+    result["meta"] = meta(games, rows, skipped, as_of, engine_meta, timings, wanted, len(cached), args.depth)
+    folder = filters.out_dir(os.path.join(config.DATA_DIR, INSIGHTS_DIR), wanted)
+    write_atomic(os.path.join(folder, "insights.json"), json.dumps(result, ensure_ascii=False, indent=1))
+    write_atomic(os.path.join(folder, "insights.md"), report.render(result))
+    write_atomic(os.path.join(folder, "moves.json"), json.dumps(rows, ensure_ascii=False, separators=(",", ":")))
+    print(f"Wrote {folder}: insights.json, insights.md and moves.json ({len(games)} games, {timings['total']}s).")
+    return 0
+
+
+COMMANDS = {"retag": retag, "import-review-cache": import_review_cache, "explain": explain, "build": build}
 
 
 def write_refusal(args):
@@ -433,7 +668,7 @@ def main(argv=None):
         return explain(args)
     if args.data_dir:
         config.DATA_DIR = os.path.abspath(os.path.expanduser(args.data_dir))
-    refusal = write_refusal(args)
+    refusal = None if args.command == "build" else write_refusal(args)
     if refusal:
         log(f"error: {refusal}")
         return 2

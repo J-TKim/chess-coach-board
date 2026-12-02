@@ -1,4 +1,5 @@
 import datetime
+import os
 import re
 from collections import Counter
 from dataclasses import replace
@@ -28,6 +29,7 @@ DATES = ("since", "until")
 TEXTS = ("time_control", "opening")
 TIME_CLASSES = _SPEED_KEYWORDS + (ALL,)
 MOVE_NUMBER = re.compile(r"^\d+\.+")
+SLUG_TEXT = re.compile(r"[^0-9A-Za-z+=]+")
 
 
 def flag(key):
@@ -121,6 +123,25 @@ def select(games, wanted, as_of):
     return [game if families[game.opening_family] >= MIN_GAMES else replace(game, opening_family=OTHER) for game in chosen]
 
 
+def slug_value(key, value):
+    if key == "line":
+        value = "-".join(token.rstrip("+#") for token in value.split() if not MOVE_NUMBER.match(token))
+    elif key == "opening":
+        value = value.casefold()
+    return SLUG_TEXT.sub("-", str(value)).strip("-")
+
+
+def slug(wanted):
+    return "_".join(
+        f"{key.replace('_', '-')}-{slug_value(key, wanted[key])}" for key in DEFAULTS if wanted[key] != DEFAULTS[key]
+    )
+
+
+def out_dir(root, wanted):
+    name = slug(wanted)
+    return os.path.join(root, name) if name else root
+
+
 def describe(wanted, as_of):
     parts = ["every time class" if wanted["time_class"] == ALL else f"{wanted['time_class']} only"]
     if wanted["days"]:
@@ -140,3 +161,7 @@ def describe(wanted, as_of):
     if wanted["last_games"]:
         parts.append(f"then the last {wanted['last_games']} games")
     return ", ".join(parts)
+
+
+def colors_text(colors):
+    return ", ".join(f"{colors[side]} as {side.capitalize()}" for side in SIDES)

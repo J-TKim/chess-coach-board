@@ -4,6 +4,8 @@ prompts quote it as is, so there is no second formatter in JavaScript."""
 from __future__ import annotations
 
 from server.insights import report
+from server.insights.filters import DEFAULTS
+from server.insights.stats import FACTORS
 
 LEVEL = {
     "level": "hung_piece", "loss_per_game": 3.1, "loss_per_game_ci": [1.2, 5.0], "share_pct": 12.5,
@@ -50,3 +52,77 @@ def test_the_recurring_clause_names_rank_cost_window_and_ci():
     )
     assert report.span(_window(), 57) == "57 of the last 60 games (those with engine tags)"
     assert report.span(_window(size=None, games=12), 12) == "all 12 games"
+
+
+# --- the importance table and the report page -----------------------------------------------------
+
+def _levels(count, scarce_from):
+    # `count` tag levels, costliest first; levels from `scarce_from` on are below the n floors.
+    return [
+        {**LEVEL, "level": f"tag{i}", "loss_per_game": 9.0 - i, "rank": i + 1 if i < scarce_from else None,
+         "not_enough_data": i >= scarce_from}
+        for i in range(count)
+    ]
+
+
+def _cost_window(tags):
+    factors = {name: [] for name in FACTORS}
+    return {"games": 21, "moves": 600, "flagged": 80, "loss_per_game": 12.34, "factors": {**factors, "tag": tags}}
+
+
+def test_the_top_costs_show_five_ranked_levels_and_name_the_unranked_ones():
+    window = _cost_window(_levels(8, scarce_from=6))
+    text = "\n".join(report.window_section("Top costs, all data", window))
+    assert report.window_summary(window) == "21 games, 600 moves, 80 flagged; 12.34 win% lost per game in total."
+    assert [line[:11] for line in text.splitlines() if line[:1].isdigit() and ". **" in line] == [
+        "1. **tag0**", "2. **tag1**", "3. **tag2**", "4. **tag3**", "5. **tag4**"
+    ]
+    assert "**tag5**" not in text
+    assert report.unranked_line(window["factors"]["tag"]) == (
+        "Not ranked (too little data): tag6 (34 moves / 21 games, 12.5% of loss); tag7 (34 moves / 21 games, 12.5% of loss)."
+    )
+    assert report.unranked_line(_levels(3, scarce_from=3)) is None
+
+
+def test_without_the_engine_step_the_page_says_how_to_add_it():
+    assert report.time_section(None) == [
+        "## Time use in critical positions", "", "Engine step skipped (add --engine to run it).", ""
+    ]
+
+
+def test_the_page_names_the_filter_its_n_and_local_time():
+    meta = {
+        "as_of": "2026-11-10", "filter": {**DEFAULTS, "color": "black", "last_games": 2},
+        "cached_games": 7, "games": 2, "moves": 40, "flagged": 0, "date_range": ["2026-11-03", "2026-11-06"],
+        "colors": {"white": 0, "black": 2},
+    }
+    assert report.title(meta["filter"]) == "Rapid importance table"
+    assert report.title({**meta["filter"], "time_class": "all"}) == "Importance table, every time class"
+    assert report.selection_lines(meta) == [
+        "Filter: rapid only, as Black, then the last 2 games. 2 of the 7 cached games are selected; every section "
+        "below uses only these.",
+        "",
+        "2 rapid games (2026-11-03 … 2026-11-06, local time; 0 as White, 2 as Black), 40 of your moves, 0 flagged. "
+        "Cost = win% lost on your moves, max(0, before − after).",
+        "",
+    ]
+
+
+def test_a_game_factor_line_names_the_level_in_words():
+    level = {"level": "after_loss", "games": 6, "moves": 180, "cost_per_game": 14.2, "cost_per_game_ci": [9.1, 20.3],
+             "score_pct": 41.7, "score_pct_ci": [16.7, 66.7], "vs_expected_pts": -8.3, "vs_expected_pts_ci": [-33.0, 16.1],
+             "rating_diff": 12.5, "not_enough_data": False}
+    assert report.game_level_line("after", level) == (
+        "after a loss: 6 games, 180 moves; cost 14.2/game (95% CI 9.1 to 20.3); score 41.7% (16.7 to 66.7), "
+        "vs Elo expectation -8.3 pts (-33.0 to 16.1); opponent − you +12.5 on average"
+    )
+    assert report.game_level_line("session_game", {**level, "level": "5+", "not_enough_data": True}).startswith("game 5+: ")
+    assert report.game_level_line("session_game", {**level, "not_enough_data": True}).endswith(" · not enough data")
+
+
+def test_a_ranking_over_fewer_games_than_were_analysed_says_so():
+    assert report.counted_line(12, 12) is None
+    assert report.counted_line(11, 12) == (
+        "Counted 11 of the 12 analysed games: the rest have no cached review or no clock, or are a second review "
+        "of the same game."
+    )

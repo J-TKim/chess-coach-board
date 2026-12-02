@@ -61,6 +61,12 @@ def iso_week(day):
     return f"{year}-W{week:02d}"
 
 
+def week_bounds(week):
+    year, number = week.split("-W")
+    monday = datetime.date.fromisocalendar(int(year), int(number), 1)
+    return monday.isoformat(), (monday + datetime.timedelta(days=6)).isoformat()
+
+
 def day_span(as_of, days):
     return (as_of - datetime.timedelta(days=days - 1)).isoformat(), as_of.isoformat()
 
@@ -141,9 +147,9 @@ def game_from(record, sess):
 
 
 def load_games():
-    games = []
+    games = {}
     skipped = Counter()
-    for record in history.my_records():
+    for record in sorted(history.my_records(), key=lambda r: r.get("analyzed_at") or ""):
         sess = analysis_cache.read(record.get("game_id"), record.get("reviewed_side"))
         if sess is None:
             skipped["not_cached"] += 1
@@ -152,8 +158,10 @@ def load_games():
         if game is None:
             skipped["no_clock_or_moves"] += 1
             continue
-        games.append(game)
-    return games, dict(skipped)
+        if game.game_id in games:
+            skipped["other_side"] += 1
+        games[game.game_id] = game
+    return list(games.values()), dict(skipped)
 
 
 def recapture_square(sess, review):

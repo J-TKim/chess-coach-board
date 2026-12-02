@@ -168,8 +168,8 @@ let prevPuzzleSnapshot = null;
 // (.app/.command/.bat) returns to where you left off — the mode AND the sub-tab.
 const PZ_MODE_KEY = "pzLastMode"; // "1" = was in puzzle mode
 const PZ_SOURCE_KEY = "pzSource"; // "lichess" | "your_games"
-function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
-function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
+export function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
+export function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
 let puzzleSource = lsGet(PZ_SOURCE_KEY) || "lichess"; // "lichess" curated tactics | "your_games" own-game mistakes
 let puzzleDifficulty = null; // null | "easier" | "harder"
 let puzzleWeakness = false; // bias curated tactics toward the player's weak themes
@@ -1931,6 +1931,19 @@ async function openGame(pgn, side) {
   if (st && st.status === "ready") { onAnalysisReady(); return; }
   if (st && st.status === "error") { onAnalysisError(st.error); return; }
   startPolling();
+}
+
+export async function openGameAt(gameId, side, node) {
+  let games = [];
+  try {
+    games = (await fetch("/api/history").then((r) => r.json())).games || [];
+  } catch (_) {}
+  const row = games.find((r) => r.game_id === gameId && r.reviewed_side === side && r.has_pgn && r.pgn);
+  if (!row) return false;
+  pendingGotoPly = node;
+  await setPuzzleMode(false);
+  openGame(row.pgn, row.reviewed_side);
+  return true;
 }
 
 // Analyze a multi-game PGN (e.g. a Chess.com export): the backend splits + analyzes each game in
@@ -4305,20 +4318,8 @@ function renderPuzzleBadge(p) {
 // "Replay in full game": leave puzzle mode and open the source game at the mistake position. Needs
 // the game's PGN, which the history list carries; falls back to the external game link if absent.
 async function replayMistake(p) {
-  let row = null;
-  try {
-    const rows = await fetch("/api/history").then((r) => r.json());
-    row = (rows || []).find(
-      (r) => r.game_id === p.game_id && r.reviewed_side === p.reviewed_side && r.has_pgn && r.pgn
-    );
-  } catch (_) {}
-  if (row) {
-    pendingGotoPly = p.ply != null ? p.ply - 1 : null; // land on the position BEFORE the played move
-    await setPuzzleMode(false);
-    openGame(row.pgn, row.reviewed_side);
-  } else if (p.game_url) {
-    window.open(p.game_url, "_blank", "noopener");
-  }
+  const opened = await openGameAt(p.game_id, p.reviewed_side, p.ply != null ? p.ply - 1 : null);
+  if (!opened && p.game_url) window.open(p.game_url, "_blank", "noopener");
 }
 
 // Cancel a pending auto-advance (manual nav, leaving puzzle mode, or the user chose to Explain/chat
