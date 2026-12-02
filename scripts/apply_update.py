@@ -66,7 +66,7 @@ def _download(url: str, dest: Path) -> bool:
     try:
         with httpx.stream(
             "GET", url,
-            headers={"User-Agent": "chess-analysis-mcp"},
+            headers={"User-Agent": config.USER_AGENT},
             timeout=config.UPDATE_TIMEOUT,
             follow_redirects=True,
         ) as resp:

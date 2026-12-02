@@ -1,4 +1,4 @@
-"""Configuration for the chess review server.
+"""Configuration for the Chess Coach Board server.
 
 All tunables live here so the engine, analysis, and MCP layers agree on defaults.
 Values can be overridden via environment variables.
@@ -54,19 +54,60 @@ def _default_data_dir() -> str:
     (The `.app` launcher also exports the macOS path explicitly, belt-and-suspenders.) Overridable
     with CHESS_DATA_DIR; set it to ``<repo>/.chess-review`` to keep data inside a dev checkout.
     """
+    return os.path.join(_app_dir("Chess Coach Board", "chess-coach-board"), "data")
+
+
+def _app_dir(name: str, linux_name: str) -> str:
     home = os.path.expanduser("~")
     if sys.platform == "darwin":
-        return os.path.join(home, "Library", "Application Support", "Tintin AI Chess Analysis", "data")
+        return os.path.join(home, "Library", "Application Support", name)
     if os.name == "nt":
         base = os.environ.get("APPDATA") or os.path.join(home, "AppData", "Roaming")
-        return os.path.join(base, "Tintin AI Chess Analysis", "data")
+        return os.path.join(base, name)
     base = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
-    return os.path.join(base, "tintin-ai-chess-analysis", "data")
+    return os.path.join(base, linux_name)
+
+
+def _legacy_app_dir() -> str:
+    return _app_dir("Tintin AI Chess Analysis", "tintin-ai-chess-analysis")
 
 
 def _resolve_data_dir() -> str:
     """The effective DATA_DIR — the CHESS_DATA_DIR override, else the per-OS default."""
     return os.environ.get("CHESS_DATA_DIR", "").strip() or _default_data_dir()
+
+
+def move_legacy_data_dir() -> None:
+    global STOCKFISH_PATH
+    if os.environ.get("CHESS_DATA_DIR", "").strip() or DATA_DIR != _default_data_dir():
+        return
+    legacy = _legacy_app_dir()
+    current = os.path.dirname(_default_data_dir())
+    if not os.path.isdir(legacy):
+        return
+    if os.path.lexists(current):
+        print(
+            f"[chess-data] Both {legacy} and {current} exist: using {current} and leaving {legacy} as it is.",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    from server.web.runner import board_port_in_use
+
+    if board_port_in_use(WEB_HOST, WEB_PORT):
+        raise SystemExit(
+            f"[chess-data] A board is still running on port {WEB_PORT} (an older Chess Coach Board or "
+            f"Tintin's AI Chess Analysis), so {legacy} was not moved. Close it and start again."
+        )
+    try:
+        os.rename(legacy, current)
+    except OSError as exc:
+        raise SystemExit(
+            f"[chess-data] Could not move {legacy} to {current} ({exc}). "
+            "Close every other copy of the board and start it again."
+        ) from exc
+    STOCKFISH_PATH = _resolve_stockfish()
+    print(f"[chess-data] Moved the data folder from {legacy} to {current}.", file=sys.stderr, flush=True)
 
 
 def _managed_stockfish_path(data_dir: str | None = None) -> str:
@@ -99,6 +140,9 @@ def clean_path(value: str | None) -> str:
     s = (value or "").strip()
     if len(s) >= 2 and s[0] == s[-1] and s[0] in ("'", '"'):
         s = s[1:-1].strip()
+    legacy = _legacy_app_dir()
+    if s.startswith(legacy + os.sep) and not os.path.exists(s):
+        return os.path.join(os.path.dirname(_default_data_dir()), os.path.relpath(s, legacy))
     return s
 
 
@@ -574,7 +618,7 @@ def lan_board_url(host: str | None = None) -> str | None:
         except ValueError:
             ip = None
     return f"http://{ip}:{WEB_PORT}" if ip else None
-# "App mode": set by the double-click launcher (Tintin's AI Chess Analysis.command / .bat) when serving the
+# "App mode": set by the double-click launcher (Chess Coach Board.command / .bat) when serving the
 # board standalone for users who never touch a terminal. The frontend reads it via
 # /api/app-config and, when on, auto-loads the user's most recent Lichess game on open. Left off
 # (0) for the MCP-driven board and dev `run_web.py <pgn>` runs, so neither gets a surprise autoload.
@@ -663,7 +707,8 @@ def _puzzle_dir() -> str:
 # the latest GitHub release tag so the board can show a non-blocking "update available" notice.
 APP_VERSION: str = _read_app_version()
 # GitHub repo that publishes Releases (the update source of truth). "owner/name".
-UPDATE_REPO: str = os.environ.get("CHESS_UPDATE_REPO", "Chess-analysis-mcp/tintins-chess-analysis").strip()
+UPDATE_REPO: str = os.environ.get("CHESS_UPDATE_REPO", "J-TKim/chess-coach-board").strip()
+USER_AGENT: str = "chess-coach-board (github.com/J-TKim/chess-coach-board)"
 # Master switch for the update check (the network call to GitHub). 0 disables it entirely.
 UPDATE_CHECK_ENABLED: bool = os.environ.get("CHESS_UPDATE_CHECK", "1") != "0"
 # Min seconds between GitHub release lookups (cached in-process + on disk so restarts don't re-hit).

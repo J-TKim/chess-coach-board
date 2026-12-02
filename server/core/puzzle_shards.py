@@ -94,7 +94,7 @@ def _fetch_manifest() -> Optional[dict]:
     try:
         resp = httpx.get(
             _asset_url("manifest.json"),
-            headers={"User-Agent": "chess-analysis-mcp"},
+            headers={"User-Agent": config.USER_AGENT},
             timeout=config.UPDATE_TIMEOUT,
             follow_redirects=True,
         )
@@ -183,7 +183,7 @@ def ensure_band(lo: int, hi: int) -> Optional[str]:
         with httpx.stream(
             "GET",
             _asset_url(shard["file"]),
-            headers={"User-Agent": "chess-analysis-mcp"},
+            headers={"User-Agent": config.USER_AGENT},
             timeout=config.UPDATE_TIMEOUT,
             follow_redirects=True,
         ) as resp:

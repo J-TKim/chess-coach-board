@@ -16,6 +16,9 @@ import os
 import sys
 import urllib.request
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from server import config  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "stockfish_sha256.txt")
 
@@ -36,7 +39,7 @@ ASSETS = [
 
 def _sha256_url(url: str) -> str:
     h = hashlib.sha256()
-    req = urllib.request.Request(url, headers={"User-Agent": "tintins-chess-analysis"})
+    req = urllib.request.Request(url, headers={"User-Agent": config.USER_AGENT})
     with urllib.request.urlopen(req, timeout=300) as resp:
         for chunk in iter(lambda: resp.read(1 << 20), b""):
             h.update(chunk)

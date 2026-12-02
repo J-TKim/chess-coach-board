@@ -41,7 +41,7 @@ def test_has_engine_detects_a_windows_style_managed_path(monkeypatch):
     read that as "no engine" and disabled From-your-games + interleave. Simulate a Windows path."""
     from server.web import routes_puzzles as rp
 
-    win_path = r"C:\Users\me\AppData\Roaming\Tintin\data\engine\stockfish.exe"
+    win_path = r"C:\Users\me\AppData\Roaming\Chess Coach Board\data\engine\stockfish.exe"
     monkeypatch.setattr(rp.shutil, "which", lambda p: None)  # not resolvable on PATH
     monkeypatch.setattr(rp.os, "sep", "\\")
     monkeypatch.setattr(rp.os, "altsep", "/")

@@ -157,7 +157,7 @@ def _write_progress(path: str, pct: int, step: str) -> None:
 
 
 def _download(url: str, dest_file: str) -> None:
-    req = urllib.request.Request(url, headers={"User-Agent": "tintins-chess-analysis"})
+    req = urllib.request.Request(url, headers={"User-Agent": config.USER_AGENT})
     band = _progress_band()
     with urllib.request.urlopen(req, timeout=180) as resp, open(dest_file, "wb") as out:
         if band is None:
@@ -240,6 +240,7 @@ def _runs_uci(path: str) -> bool:
 
 
 def main() -> int:
+    config.move_legacy_data_dir()
     # CHESS_FORCE_STOCKFISH_DOWNLOAD=1 forces a fresh managed download even when a (possibly
     # wrong-arch) engine already exists — the "swap to the native arm64 build" path.
     force = os.environ.get("CHESS_FORCE_STOCKFISH_DOWNLOAD") == "1"

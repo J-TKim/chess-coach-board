@@ -37,6 +37,7 @@ from server.web.runner import board_port_in_use
 
 
 def main() -> int:
+    config.move_legacy_data_dir()
     settings.apply_saved()  # settings.json (set via the app's Settings panel) overrides env config
     args = sys.argv[1:]
     serve_only = not args or args[0] == "--serve"
@@ -59,7 +60,7 @@ def main() -> int:
     else:
         # App-mode launch: no PGN up front. The frontend auto-loads the most recent Lichess game
         # (it reads /api/app-config; the launcher sets CHESS_APP_MODE=1).
-        print("Starting Chess Review (app mode) — your most recent Lichess game opens in the browser.", flush=True)
+        print("Starting Chess Coach Board (app mode) — your most recent Lichess game opens in the browser.", flush=True)
 
     if board_port_in_use(config.WEB_HOST, config.WEB_PORT):
         print(f"Port {config.WEB_PORT} is already in use on this computer (another board still "

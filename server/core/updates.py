@@ -83,7 +83,7 @@ def _load_disk_cache() -> dict | None:
     try:
         with open(_disk_cache_path(), "r", encoding="utf-8") as fh:
             data = json.load(fh)
-        if isinstance(data, dict) and "tag" in data:
+        if isinstance(data, dict) and "tag" in data and data.get("repo") == config.UPDATE_REPO:
             return data
     except (OSError, ValueError):
         pass
@@ -105,7 +105,7 @@ def _fetch_latest_release() -> dict | None:
     try:
         resp = httpx.get(
             url,
-            headers={"User-Agent": "chess-analysis-mcp", "Accept": "application/vnd.github+json"},
+            headers={"User-Agent": config.USER_AGENT, "Accept": "application/vnd.github+json"},
             timeout=config.UPDATE_TIMEOUT,
             follow_redirects=True,
         )
@@ -132,7 +132,7 @@ def _cached_release(force: bool) -> dict | None:
     global _CACHE
     now = time.time()
     with _LOCK:
-        if _CACHE is None:
+        if _CACHE is None or _CACHE.get("repo") != config.UPDATE_REPO:
             _CACHE = _load_disk_cache()  # survive restarts
         fresh = _CACHE is not None and (now - _CACHE.get("checked_at", 0)) < config.UPDATE_CHECK_INTERVAL
         if fresh and not force:
@@ -142,10 +142,11 @@ def _cached_release(force: bool) -> dict | None:
             # Keep a stale-but-usable cache if we have one; otherwise note we tried (avoid hammering).
             if _CACHE is not None:
                 return _CACHE
-            _CACHE = {"tag": "", "url": "", "title": "", "checked_at": now}
+            _CACHE = {"tag": "", "url": "", "title": "", "checked_at": now, "repo": config.UPDATE_REPO}
             _save_disk_cache(_CACHE)
             return None
         release["checked_at"] = now
+        release["repo"] = config.UPDATE_REPO
         _CACHE = release
         _save_disk_cache(release)
         return release
@@ -206,7 +207,7 @@ def request_update(latest: str = "") -> dict:
 
 
 # --- immediate apply: for installs started WITHOUT one of our launchers ------------------------
-# The sentinel above is consumed by `Tintin's AI Chess Analysis.command` / `.bat` on their next
+# The sentinel above is consumed by `Chess Coach Board.command` / `.bat` on their next
 # start. Someone who cloned the repo and runs `uv run python scripts/run_web.py` (or reaches the
 # board through the MCP server in Claude Code) has no launcher, so a sentinel would sit there
 # forever and "Update now" would silently do nothing. For those sessions we update the checkout

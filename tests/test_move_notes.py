@@ -1,5 +1,5 @@
 """Move notes (#21): why the player played a move, kept per move in <DATA_DIR>/notes.jsonl (append-only,
-the latest version per key wins), "Check my reasoning" (Snowie checks the note against the line facts
+the latest version per key wins), "Check my reasoning" (Coach checks the note against the line facts
 with no tools; the feedback is saved only when every move, square and tag in it is grounded), and the
 read-only MCP `get_move_notes`. No Stockfish (the engine is a fake), no network, no real `claude`."""
 from __future__ import annotations
@@ -287,6 +287,15 @@ def test_a_second_miss_is_not_saved_but_the_note_stays(claude, catalog, engine_c
     (note,) = client.get("/api/notes").json()["notes"]
     assert note["note"] == NOTE and "feedback" not in note
     assert len(claude["cmds"]) == 2
+
+
+def test_the_check_speaks_as_coach(claude, catalog, engine_calls):
+    claude["answers"] = ["Bxf7 wins.\nCovered: none | Skipped: none"] * 2
+    client = _client()
+    client.post("/api/note", json={"ply": 1, "note": NOTE})
+    r = _check(client)
+    assert claude["cmds"][0][2].startswith("You are Coach, the chess coach in Chess Coach Board.")
+    assert r.json()["error"].startswith("Coach's feedback didn't pass the check")
 
 
 def test_an_unknown_catalog_id_or_a_missing_tag_line_is_a_miss(claude, catalog, engine_calls):

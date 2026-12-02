@@ -983,7 +983,7 @@ async function sendChat(ev) {
   input.value = "";
   addChatMsg("user", q);
   $("chat-send").disabled = true;
-  const pending = addChatMsg("bot pending", "Snowie is thinking… (a few seconds)");
+  const pending = addChatMsg("bot pending", "Coach is thinking… (a few seconds)");
   try {
     const res = await fetch("/api/chat", {
       method: "POST",
@@ -1059,7 +1059,7 @@ function renderCoach(session) {
   syncQuickSummary();
 }
 
-// Collapse the templated quick summary behind a toggle once the fuller AI (Snowie) summary is on
+// Collapse the templated quick summary behind a toggle once the fuller AI coach summary is on
 // screen — the AI one is the richer version, so the quick summary is redundant but kept one click
 // away. With no AI summary the quick summary shows outright (no toggle).
 function syncQuickSummary() {
@@ -1099,7 +1099,7 @@ function setCoachAI(state, text) {
   } else if (state === "pending") {
     el.hidden = false;
     el.className = "coach-ai pending";
-    el.textContent = "Snowie is writing up a full game summary…";
+    el.textContent = "Coach is writing up a full game summary…";
   } else if (state === "error") {
     el.hidden = false;
     el.className = "coach-ai err";
@@ -1110,7 +1110,7 @@ function setCoachAI(state, text) {
     // Render bold / italics / lists / paragraphs (same safe markdown as the chat answers). The ⟳
     // button re-runs the summary on demand (spends Claude) — handy if it's a stale saved one.
     el.innerHTML =
-      `<span class="coach-ai-tag">AI coach (Snowie)` +
+      `<span class="coach-ai-tag">AI coach` +
       `<button id="coach-ai-refresh" class="coach-ai-refresh" type="button" ` +
       `title="Regenerate this summary (uses your Claude subscription)" aria-label="Regenerate summary">⟳</button>` +
       `</span>${renderMarkdown(text)}`;
@@ -1178,7 +1178,7 @@ function applyTimeline(tl) {
 }
 
 async function loadAll() {
-  // A fresh app session starts the Snowie chat clean. The transcript lives server-side in memory,
+  // A fresh app session starts the Coach chat clean. The transcript lives server-side in memory,
   // so a server that actually restarts is already empty — but if the same long-lived board is reused
   // across app launches (e.g. an MCP-hosted board that didn't exit on tab-close), the old conversation
   // would linger. A brand-new browser session (new launch / new tab) has no sessionStorage flag → wipe;
@@ -1456,7 +1456,8 @@ function showAppUpdateGuide(banner, info) {
     `<ol class="sb-steps">` +
     `<li><a href="${url}" target="_blank" rel="noopener">Download the latest version</a> from the Releases page (the <code>…-macos.zip</code>).</li>` +
     `<li>Double-click the downloaded <code>.zip</code> to unzip it.</li>` +
-    `<li>Drag <b>Tintin's AI Chess Analysis.app</b> into your <b>Applications</b> folder, replacing the old one. (Any location works — it doesn't have to be Applications.)</li>` +
+    `<li>If you still have <b>Tintin's AI Chess Analysis.app</b>, the app's name before the rename, move it to the Trash first: opening it again would bring back its old data folder.</li>` +
+    `<li>Drag <b>Chess Coach Board.app</b> into your <b>Applications</b> folder, replacing the old one. (Any location works — it doesn't have to be Applications.)</li>` +
     `<li>First open: right-click the app → <b>Open</b> → <b>Open</b> (macOS asks once because the app isn't Apple-signed).</li>` +
     `<li>That's it — your games, analysis, and settings carry over automatically.</li>` +
     `</ol></span>` +
@@ -1579,7 +1580,7 @@ async function checkUpdateFromSettings() {
     detail.textContent = "";
     detail.appendChild(link);
     detail.append(
-      " — unzip it and drag the app into Applications, replacing the old one. Your games and settings carry over.",
+      " — unzip it, delete any old Tintin's AI Chess Analysis.app, and drag the app into Applications, replacing the old one. Your games and settings carry over.",
     );
   }
 }
@@ -2595,7 +2596,7 @@ async function openSettings() {
   modelSel.value = storedModel;
   updateAiBackendHint();
   // About tab: version, where the data lives, and a clean slate for the update check.
-  $("set-version").textContent = `Tintin's AI Chess Analysis v${data.current_version || "?"}`;
+  $("set-version").textContent = `Chess Coach Board v${data.current_version || "?"}`;
   $("set-data-dir").value = data.data_dir || "";
   $("set-update-status").textContent = "";
   $("set-update-detail").textContent = "";
@@ -3545,7 +3546,7 @@ async function sendPuzzleChat(ev) {
   pzChatMsg("user", q);
   puzzleChatBusy = true;
   $("pz-chat-send").disabled = true;
-  const pending = pzChatMsg("bot pending", "Snowie is sniffing around (thinking)");
+  const pending = pzChatMsg("bot pending", "Coach is looking into it (thinking)");
   // The move to reason about: for a mistake puzzle it's the move played in the game; for a tactic
   // it's whatever wrong move they tried (if any). The chat grounds on the puzzle's solve position.
   const moveInQuestion =
@@ -4275,7 +4276,7 @@ async function summarizeStormRun() {
   const out = $("pz-storm-summary-out");
   btn.disabled = true;
   out.hidden = false;
-  out.innerHTML = '<p class="muted">Snowie is reviewing your run (thinking)</p>';
+  out.innerHTML = '<p class="muted">Coach is reviewing your run (thinking)</p>';
   let res;
   try {
     res = await fetch("/api/puzzle/storm/summary", { method: "POST" }).then((r) => r.json());
@@ -4598,7 +4599,7 @@ async function puzzleExplain() {
   const out = $("pz-explain-out");
   btn.disabled = true;
   out.hidden = false;
-  out.innerHTML = '<p class="muted">Snowie is sniffing around (thinking)</p>';
+  out.innerHTML = '<p class="muted">Coach is looking into it (thinking)</p>';
   let res;
   try {
     res = await fetch("/api/puzzle/explain", {

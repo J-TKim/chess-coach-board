@@ -4,6 +4,7 @@ from __future__ import annotations
 import httpx
 import pytest
 
+from server import config
 from server.core import chesscom
 
 _PGN = (
@@ -50,6 +51,12 @@ def fake_api(monkeypatch):
 
     monkeypatch.setattr(chesscom.httpx, "get", fake_get)
     return box
+
+
+def test_requests_name_the_app_in_a_non_empty_user_agent():
+    # Chess.com refuses requests without a real User-Agent.
+    assert config.USER_AGENT == "chess-coach-board (github.com/J-TKim/chess-coach-board)"
+    assert chesscom._headers() == {"User-Agent": config.USER_AGENT}
 
 
 def test_fetch_user_games_newest_first_across_archives(fake_api):

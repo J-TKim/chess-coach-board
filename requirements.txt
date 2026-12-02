@@ -1,4 +1,4 @@
-# Python dependencies for Chess Review MCP.
+# Python dependencies for Chess Coach Board.
 # Install into a Python 3.11+ environment:
 #     pip install -r requirements.txt
 #

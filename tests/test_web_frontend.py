@@ -175,7 +175,7 @@ def test_a_tried_move_shows_its_line_facts_and_feeds_the_check():
     assert "facts.game_move" in game_line and "win_white" not in game_line
     check = _body(notes_js, "async function checkNote(")
     assert "triedLines.get(nd.fen)" in check
-    # A follow-up question in Snowie's chat threads onto the check, like the puzzle chat does.
+    # A follow-up question in the Coach chat threads onto the check, like the puzzle chat does.
     assert "setChatSession(res.session_id)" in check
 
 

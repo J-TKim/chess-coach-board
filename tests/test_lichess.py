@@ -77,6 +77,12 @@ def test_fetch_user_games_parses_ndjson(captured, monkeypatch):
     assert "Authorization" not in captured["headers"]
 
 
+def test_requests_name_the_app_in_the_user_agent(captured):
+    captured["response"] = _FakeResponse(200, json.dumps(_record()))
+    lichess.fetch_user_games("alice", max=1)
+    assert captured["headers"]["User-Agent"] == lichess.config.USER_AGENT
+
+
 def test_token_sets_bearer_header(captured, monkeypatch):
     monkeypatch.setattr(lichess.config, "LICHESS_TOKEN", "tok_secret")
     captured["response"] = _FakeResponse(200, json.dumps(_record()))

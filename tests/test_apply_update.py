@@ -1,6 +1,7 @@
 """Tests for the zip-channel updater's atomic copy + rollback (scripts/apply_update.py)."""
 from __future__ import annotations
 
+import os
 import shutil
 
 import pytest
@@ -16,7 +17,11 @@ def _make_install(tmp_path):
     (root / ".mcp.json").write_text("USER")
     (root / ".venv").mkdir()
     (root / ".venv" / "x").write_text("env")
-    (root / "Tintin's AI Chess Analysis.command").write_text("OLD LAUNCHER")
+    (root / "Chess Coach Board.command").write_text("OLD LAUNCHER")
+    (root / "Chess Coach Board.bat").write_text("OLD LAUNCHER")
+    # The launcher's old name stays for one release as a stub that starts the renamed launcher.
+    (root / "Tintin's AI Chess Analysis.command").write_text("OLD STUB")
+    (root / "Tintin's AI Chess Analysis.bat").write_text("OLD STUB")
     return root
 
 
@@ -27,7 +32,10 @@ def _make_release(tmp_path):
     (src / "server" / "old.py").write_text("v2")        # updated
     (src / "server" / "new.py").write_text("NEW")        # added
     (src / ".mcp.json").write_text("SHOULD-NOT-WIN")     # must be skipped (preserved)
-    (src / "Tintin's AI Chess Analysis.command").write_text("NEW LAUNCHER")  # must be skipped
+    (src / "Chess Coach Board.command").write_text("NEW LAUNCHER")  # must be skipped
+    (src / "Chess Coach Board.bat").write_text("NEW LAUNCHER")      # must be skipped
+    (src / "Tintin's AI Chess Analysis.command").write_text("NEW STUB")  # must be skipped
+    (src / "Tintin's AI Chess Analysis.bat").write_text("NEW STUB")      # must be skipped
     return src
 
 
@@ -38,7 +46,10 @@ def test_copy_over_success_preserves_and_updates(tmp_path):
     assert (install / "server" / "new.py").read_text() == "NEW"     # added
     assert (install / ".mcp.json").read_text() == "USER"            # preserved
     assert (install / ".venv" / "x").read_text() == "env"           # preserved
-    assert (install / "Tintin's AI Chess Analysis.command").read_text() == "OLD LAUNCHER"  # launcher untouched
+    for launcher in ("Chess Coach Board.command", "Chess Coach Board.bat"):
+        assert (install / launcher).read_text() == "OLD LAUNCHER"  # launcher untouched
+    for stub in ("Tintin's AI Chess Analysis.command", "Tintin's AI Chess Analysis.bat"):
+        assert (install / stub).read_text() == "OLD STUB"  # old-named stub untouched
     assert not list(install.glob(".update-backup-*"))               # backup cleaned on success
 
 
@@ -83,3 +94,22 @@ def test_plan_files_skips_preserved(tmp_path):
     rels = {str(rel) for _, rel in au._plan_files(src)}
     assert "server/keep.py".replace("/", __import__("os").sep) in rels
     assert not any(".git" in r or ".mcp.json" in r or r.endswith(".command") for r in rels)
+
+
+def test_the_old_launcher_names_start_the_renamed_launchers():
+    # A git install relaunches by the old path right after `git pull`, so for one release the old
+    # names stay as stubs that start the renamed launcher with the same arguments.
+    root = au.config.PROJECT_ROOT
+    with open(os.path.join(root, "Tintin's AI Chess Analysis.command"), encoding="utf-8") as fh:
+        assert fh.read().splitlines()[-1] == 'exec "$(dirname "$0")/Chess Coach Board.command" "$@"'
+    with open(os.path.join(root, "Tintin's AI Chess Analysis.bat"), encoding="utf-8") as fh:
+        assert fh.read().splitlines()[-1] == 'call "%~dp0Chess Coach Board.bat" %*'
+    for name in ("Chess Coach Board.command", "Chess Coach Board.bat"):
+        assert os.path.isfile(os.path.join(root, name))
+    if os.name == "posix":
+        for name in ("Chess Coach Board.command", "Tintin's AI Chess Analysis.command"):
+            assert os.access(os.path.join(root, name), os.X_OK), name
+    # The zip updater never rewrites a launcher, old name or new.
+    for name in ("Chess Coach Board.command", "Chess Coach Board.bat",
+                 "Tintin's AI Chess Analysis.command", "Tintin's AI Chess Analysis.bat"):
+        assert name.endswith(au._PRESERVE_SUFFIXES)

@@ -78,6 +78,9 @@ def test_phone_questions_count_as_app_questions(q):
     "why is this move bad?",
     "what should I play here?",
     "is the knight better on e5 than d4?",
+    # The chat panel invites "Ask Coach…", so the coach's name is no sign of an app question.
+    "Coach, why is Nf3 bad?",
+    "my coach says I should castle early",
 ])
 def test_chess_questions_do_not(q):
     assert not claude_bridge._looks_like_app_question(q)

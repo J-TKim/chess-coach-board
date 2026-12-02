@@ -48,7 +48,7 @@ class GameSummary:
 
 
 def _headers(accept: str) -> dict[str, str]:
-    h = {"User-Agent": "chess-analysis-mcp", "Accept": accept}
+    h = {"User-Agent": config.USER_AGENT, "Accept": accept}
     if config.LICHESS_TOKEN:
         h["Authorization"] = f"Bearer {config.LICHESS_TOKEN}"
     return h

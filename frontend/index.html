@@ -3,8 +3,8 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-    <title>Tintin's AI Chess Analysis</title>
-    <!-- Tintin's AI Chess Analysis favicon -->
+    <title>Chess Coach Board</title>
+    <!-- Chess Coach Board favicon -->
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png" />
@@ -20,7 +20,7 @@
   <body>
     <header>
       <h1>
-        Tintin's AI Chess Analysis
+        Chess Coach Board
         <span class="help" tabindex="0" aria-label="Keyboard shortcuts">?
           <span class="help-tip" role="tooltip">
             <b>Keyboard shortcuts</b>
@@ -250,7 +250,7 @@
       </div>
 
       <aside class="side-col">
-        <!-- Templated "quick" summary. Once the fuller AI (Snowie) summary is on screen it's
+        <!-- Templated "quick" summary. Once the fuller AI coach summary is on screen it's
              collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
         <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
         <div id="coach" class="coach" hidden></div>
@@ -259,8 +259,8 @@
              sits lower, between the Moves list and Mistakes. -->
         <div class="coach-ai-wrap">
           <button id="coach-ai-btn" class="coach-ai-btn" hidden
-            title="Have Snowie write a fuller coaching summary of this game (uses your Claude subscription)">
-            ✨ Generate AI coach (Snowie) summary
+            title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
+            ✨ Generate AI coach summary
           </button>
           <div id="coach-ai" class="coach-ai" hidden></div>
         </div>
@@ -281,7 +281,7 @@
           <div class="note-actions">
             <button type="button" id="note-save">Save note</button>
             <button type="button" id="note-check" class="note-check"
-              title="Snowie checks your reason against the engine facts (uses your Claude subscription)">
+              title="Coach checks your reason against the engine facts (uses your Claude subscription)">
               Check my reasoning
             </button>
             <span id="note-status" class="note-status"></span>
@@ -292,9 +292,9 @@
         <h2>Mistakes</h2>
         <ol id="mistakes" class="mistakes"></ol>
         <div class="chat-panel">
-          <h2>Ask your AI coach (Snowie)</h2>
+          <h2>Ask your AI coach</h2>
           <p class="muted chat-hint">
-            Ask Snowie about the current board position (uses your Claude subscription).
+            Ask Coach about the current board position (uses your Claude subscription).
           </p>
           <div id="chat-messages" class="chat-messages"></div>
           <form id="chat-form" class="chat-form">
@@ -437,7 +437,7 @@
          added later in ⚙ Settings → Advanced. -->
     <div id="firstrun" class="firstrun-overlay" hidden>
       <form id="firstrun-form" class="firstrun-card">
-        <h2>Welcome to Tintin's AI Chess Analysis</h2>
+        <h2>Welcome to Chess Coach Board</h2>
         <p class="muted">Enter your chess username so we can find your games. Fill in whichever you use.</p>
         <label class="set-field">
           <span class="set-label">Lichess username</span>
@@ -517,7 +517,7 @@
           <label class="set-field set-check">
             <span class="set-check-row">
               <input id="set-coach-ai-auto" type="checkbox" />
-              <span class="set-label">Auto-generate AI coach (Snowie) summary <span class="set-opt">(uses your Claude subscription)</span></span>
+              <span class="set-label">Auto-generate AI coach summary <span class="set-opt">(uses your Claude subscription)</span></span>
             </span>
             <span class="set-hint">Auto-write the fuller summary for every game, instead of pressing the
               button under the board. The quick side-panel summary always shows.</span>
@@ -528,7 +528,7 @@
               <input id="set-personalize" type="checkbox" />
               <span class="set-label">Personalize AI coach with my history</span>
             </span>
-            <span class="set-hint">Include your cross-game history so Snowie coaches you on recurring
+            <span class="set-hint">Include your cross-game history so Coach can point out your recurring
               patterns. Turn off to send fewer tokens.</span>
           </label>
 
@@ -537,7 +537,7 @@
               <input id="set-coach-ai-persist" type="checkbox" />
               <span class="set-label">Remember AI coach summaries between sessions</span>
             </span>
-            <span class="set-hint">On (default): a generated Snowie summary is saved with the game, so
+            <span class="set-hint">On (default): a generated AI coach summary is saved with the game, so
               reopening it later shows the saved text instead of spending Claude to regenerate. Use the
               ⟳ on the summary to re-run it anyway. Off: summaries regenerate each time you reopen.</span>
           </label>
@@ -706,7 +706,7 @@
         <div class="set-panel" data-panel="about">
           <div class="set-field">
             <span class="set-label">Version</span>
-            <span class="set-hint" id="set-version">Tintin's AI Chess Analysis</span>
+            <span class="set-hint" id="set-version">Chess Coach Board</span>
             <div class="set-llm-row">
               <button type="button" id="set-check-update" class="linklike">Check for updates</button>
               <span id="set-update-status" class="set-hint"></span>

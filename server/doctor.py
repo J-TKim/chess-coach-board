@@ -124,7 +124,7 @@ def status() -> dict:
 
 
 def main() -> int:
-    print("Chess Review MCP — setup check\n")
+    print("Chess Coach Board — setup check\n")
     py_ok = _check_python()
     sf_ok = _check_stockfish()
     _check_claude()  # advisory only

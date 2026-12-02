@@ -228,7 +228,7 @@ def get_player_profile(player_id: Optional[str] = None) -> dict:
 @mcp.tool()
 def get_move_notes(since_days: Optional[int] = None) -> dict:
     """Return the player's move notes: why they played a move in one of their games, as written on
-    the board, with Snowie's checked feedback when they pressed "Check my reasoning". Read-only.
+    the board, with Coach's checked feedback when they pressed "Check my reasoning". Read-only.
 
     Each note has the game's `game_id`, the reviewed `side`, the `ply` and `move` (SAN), the position
     before the move (`fen_before`, usable with `get_engine_line`), the `note` text, the `feedback`,
@@ -424,6 +424,7 @@ def _coach_facts(prog, outcome: str, is_mistake: bool) -> str:
 
 
 def main() -> None:
+    config.move_legacy_data_dir()
     settings.apply_saved()  # settings.json (set via the app's Settings panel) overrides env config
     lifecycle.start_watchdog()  # self-terminate after CHESS_SESSION_TTL of inactivity
     if config.WEB_AUTOSTART:

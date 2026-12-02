@@ -1,5 +1,5 @@
-Tintin's AI Chess Analysis — START HERE
-=======================================
+Chess Coach Board — START HERE
+==============================
 
 Analyze your chess games with Stockfish and get your mistakes explained in
 plain words. Pick the ONE option that matches what you want:
@@ -7,12 +7,12 @@ plain words. Pick the ONE option that matches what you want:
 
 🎯  I JUST WANT TO REVIEW MY GAMES  (no terminal needed)
 --------------------------------------------------------
-  • macOS:    Get "Tintin's AI Chess Analysis.app" from the Releases page,
+  • macOS:    Get "Chess Coach Board.app" from the Releases page,
               drag it into Applications, then right-click it → Open.
-              (Releases: https://github.com/Chess-analysis-mcp/tintins-chess-analysis/releases)
+              (Releases: https://github.com/J-TKim/chess-coach-board/releases)
 
-  • Windows:  Double-click  "Tintin's AI Chess Analysis.bat"
-  • Linux:    Double-click  "Tintin's AI Chess Analysis.command"
+  • Windows:  Double-click  "Chess Coach Board.bat"
+  • Linux:    Double-click  "Chess Coach Board.command"
 
   The first launch sets everything up (needs internet once), then opens a
   chess board in your browser. Review a game from anywhere: paste or upload
