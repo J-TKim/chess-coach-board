@@ -21,6 +21,7 @@ from . import puzzle_rating
 from . import puzzle_scan
 
 SOURCE = "safety"
+QUEUE = "safety_queue"
 SAFE, UNSAFE = "safe", "unsafe"
 CALLS = (SAFE, UNSAFE)
 ASK, DONE = "ask", "done"
@@ -443,6 +444,10 @@ def serve_key(attempts: list[dict], index: int) -> tuple:
     return (len(ordered), 0 if missed else 1, str(ordered[0]["at"]) if missed else "", index)
 
 
+def daily_goal() -> int:
+    return min(DAILY_GOAL, len(pool()["cards"]))
+
+
 def next_card(state: dict) -> Optional[dict]:
     attempts = puzzle_scan.histories(state, SOURCE)
     cards = pool()["cards"]
@@ -452,19 +457,22 @@ def next_card(state: dict) -> Optional[dict]:
         ((serve_key(attempts.get(card["id"], []), index), card) for index, card in enumerate(cards)),
         key=lambda keyed: keyed[0],
     )
+    today, goal = config.training_day(_now()), daily_goal()
+    puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
     return {**found, "source": SOURCE, "phase": ASK, "answer": None}
 
 
 def day_status(state: dict, today: Optional[datetime.date] = None) -> dict:
     today = today or config.training_day(_now())
+    goal = daily_goal()
     firsts = [puzzle_scan._first_today(attempts, today) for attempts in puzzle_scan.histories(state, SOURCE).values()]
     answered = [first for first in firsts if first]
     clean = sum(1 for first in answered if first.get("ok"))
     text = (
-        f"Today {len(answered)}/{DAILY_GOAL}" + (" done" if len(answered) >= DAILY_GOAL else "")
+        f"Today {len(answered)}/{goal}" + (" done" if len(answered) >= goal > 0 else "")
         + (f" · right first try {clean}/{len(answered)}" if answered else "")
     )
-    return {"done": len(answered), "goal": DAILY_GOAL, "clean": clean, "text": text}
+    return {"done": len(answered), "goal": goal, "clean": clean, "text": text}
 
 
 def question(puzzle: dict) -> str:
@@ -638,4 +646,4 @@ def attempt_docs(state: dict) -> dict:
             "move_san": last.get("move_san"), "kind": last.get("kind"),
             "kind_label": KIND_LABELS.get(last["kind"], last["kind"]) if last.get("kind") else None,
         }
-    return {"mode": SOURCE, "docs": docs, "records": records}
+    return {"mode": SOURCE, "docs": docs, "records": records, "queue": puzzle_mistakes.day_queue(state, QUEUE)}

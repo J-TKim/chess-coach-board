@@ -504,9 +504,38 @@ def test_the_attempts_command_prints_the_history_for_the_daily_check_without_wri
         FORK["id"]: ("fork", "fork"), MATE["id"]: ("missed_capture_simple", "free piece"), DECOY["id"]: (None, None)}
 
 
+def test_each_serve_records_the_days_queue_on_the_training_day_and_the_latest_serve_wins(board, monkeypatch):
+    # At 01:00 the training day is still the previous date; a smaller mix later that day overwrites the size.
+    client, cards, _ = board
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 1, 0).astimezone())
+    assert _next(client).json()["day"]["total"] == 3
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 3}
+    cards[:] = [FORK, MATE]
+    _next(client)
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 2}
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 3, 0).astimezone())
+    _next(client)
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 2, "2026-12-11": 2}
+
+
+def test_the_attempts_command_prints_the_queue_and_an_old_state_without_it_still_loads(board, tmp_path, monkeypatch):
+    client, _, _ = board
+    _next(client)
+    state_path = tmp_path / "puzzles" / "state.json"
+    monkeypatch.setattr(config, "DATA_DIR", "/nowhere")
+    dump = _attempts_output(str(tmp_path))
+    assert set(dump) == {"mode", "docs", "records", "queue"} and dump["queue"] == {"2026-12-10": 3}
+    old = json.loads(state_path.read_text(encoding="utf-8"))
+    del old[ps.QUEUE]
+    state_path.write_text(json.dumps(old), encoding="utf-8")
+    assert _attempts_output(str(tmp_path))["queue"] == {}
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    assert puzzle_rating.load_state()[ps.QUEUE] == {}
+
+
 def test_the_attempts_command_reads_a_missing_state_as_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "elsewhere"))
-    assert _attempts_output(str(tmp_path)) == {"mode": "scan", "docs": {}, "records": {}}
+    assert _attempts_output(str(tmp_path)) == {"mode": "scan", "docs": {}, "records": {}, "queue": {}}
     assert not (tmp_path / "puzzles").exists()
 
 
@@ -584,8 +613,8 @@ def test_a_scan_attempt_leaves_the_puzzle_rating_streaks_and_history_alone(board
     for _ in range(2):
         _play(client, _next(client).json()["id"])
     after = puzzle_rating.load_state()
-    assert {key: value for key, value in after.items() if key != "quizzes"} == {
-        key: value for key, value in before.items() if key != "quizzes"}
+    assert {key: value for key, value in after.items() if key not in ("quizzes", ps.QUEUE)} == {
+        key: value for key, value in before.items() if key not in ("quizzes", ps.QUEUE)}
     assert sorted(after["quizzes"]["scan"]) == [FORK["id"], DECOY["id"]]
     again = client.get("/api/puzzle/config").json()
     for key in ("your_rating", "rd", "streak", "best_streak", "daily_streak", "best_daily_streak"):

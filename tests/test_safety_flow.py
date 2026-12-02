@@ -170,7 +170,8 @@ def test_next_serves_the_first_card_without_its_answer(board):
     assert (served["id"], served["source"], served["move"], served["move_san"]) == (MATED, "safety", "g8f6", "Nf6")
     assert (served["setup_move"], served["setup_san"], served["side_to_move"]) == ("d1h5", "Qh5", "black")
     assert served["question"] == "Safe to play your knight to f6 (Nf6)?"
-    assert served["day"] == {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"}
+    # The synthetic pool has three cards, so the day's goal is 3 rather than 10.
+    assert served["day"] == {"done": 0, "goal": 3, "clean": 0, "text": "Today 0/3"}
     assert served["badge"]["speed"] == "rapid"
 
 
@@ -184,7 +185,7 @@ def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board
     assert res["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
     assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes f7 (Qxf7#) · mate"]
     assert res["why"] == []
-    assert res["day"]["text"] == "Today 1/10 · right first try 0/1"
+    assert res["day"]["text"] == "Today 1/3 · right first try 0/1"
     attempt = _history(MATED)[0]
     assert {key: attempt[key] for key in ("ok", "expected", "answer", "kind", "move", "move_san")} == {
         "ok": False, "expected": "unsafe", "answer": "safe", "kind": "allowed_mate", "move": "g8f6", "move_san": "Nf6"}
@@ -270,7 +271,9 @@ def test_unanswered_cards_come_first_then_misses_then_the_rest(board, monkeypatc
     assert _next(client).json()["id"] == MATED
 
 
-def test_the_day_line_counts_toward_ten_and_says_done_at_ten():
+def test_the_day_line_counts_toward_ten_and_says_done_at_ten(monkeypatch):
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [{}] * 25, "held": {}})
+
     def attempt(minute, ok):
         at = f"2026-12-10T10:{minute:02d}:00"
         return {"id": f"x@{at}", "at": at, "ok": ok}
@@ -283,16 +286,25 @@ def test_the_day_line_counts_toward_ten_and_says_done_at_ten():
     assert ps.day_status(state, datetime(2026, 12, 11).date())["text"] == "Today 0/10"
 
 
+def test_a_pool_smaller_than_ten_sets_the_goal_and_is_done_once_every_card_is_answered(monkeypatch):
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [{}] * 2, "held": {}})
+    history = {"history": [{"id": "x@1", "at": "2026-12-10T10:00:00", "ok": True}]}
+    state = {"quizzes": {"safety": {"saf-g1-1": history, "saf-g2-1": history}}}
+    assert ps.day_status(state, datetime(2026, 12, 10).date())["text"] == "Today 2/2 done · right first try 2/2"
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [], "held": {}})
+    assert ps.day_status({}, datetime(2026, 12, 10).date())["text"] == "Today 0/0"
+
+
 def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day(board, monkeypatch):
     client = board
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 1, 0).astimezone())
     served = _next(client).json()
-    assert served["day"]["text"] == "Today 0/10"
-    assert _answer(client, MATED, "safe").json()["day"]["text"] == "Today 1/10 · right first try 0/1"
+    assert served["day"]["text"] == "Today 0/3"
+    assert _answer(client, MATED, "safe").json()["day"]["text"] == "Today 1/3 · right first try 0/1"
     state = puzzle_rating.load_state()
     assert ps.day_status(state, datetime(2026, 12, 10).date())["done"] == 1
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 3, 0).astimezone())
-    assert ps.day_status(state)["text"] == "Today 0/10"
+    assert ps.day_status(state)["text"] == "Today 0/3"
 
 
 def test_a_capture_asks_whether_it_is_safe_to_take():
@@ -357,9 +369,36 @@ def test_the_attempts_command_prints_the_history_for_the_daily_check_without_wri
     assert (dump["records"][MATED]["kind"], dump["records"][MATED]["kind_label"]) == ("allowed_mate", "allowed mate")
 
 
+def test_each_serve_records_the_days_goal_on_the_training_day_and_the_latest_serve_wins(board, monkeypatch):
+    # At 01:00 the training day is still the previous date; after the pool shrinks, the next serve overwrites it.
+    client = board
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 1, 0).astimezone())
+    _next(client)
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 3}
+    monkeypatch.setattr(ps.dataset, "load_games", lambda: ([italian_game()], {}))
+    monkeypatch.setattr(ps.dataset, "history_key", lambda: ("one game",))
+    assert _next(client).json()["day"]["goal"] == 2
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 2}
+
+
+def test_the_attempts_command_prints_the_queue_and_an_old_state_without_it_still_loads(board, tmp_path, monkeypatch):
+    client = board
+    _next(client)
+    state_path = tmp_path / "puzzles" / "state.json"
+    monkeypatch.setattr(config, "DATA_DIR", "/nowhere")
+    dump = _attempts_output(str(tmp_path), "safety")
+    assert set(dump) == {"mode", "docs", "records", "queue"} and dump["queue"] == {"2026-12-10": 3}
+    old = json.loads(state_path.read_text(encoding="utf-8"))
+    del old[ps.QUEUE]
+    state_path.write_text(json.dumps(old), encoding="utf-8")
+    assert _attempts_output(str(tmp_path), "safety")["queue"] == {}
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    assert puzzle_rating.load_state()[ps.QUEUE] == {}
+
+
 def test_the_attempts_command_reads_a_missing_state_as_empty(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "elsewhere"))
-    assert _attempts_output(str(tmp_path), "safety") == {"mode": "safety", "docs": {}, "records": {}}
+    assert _attempts_output(str(tmp_path), "safety") == {"mode": "safety", "docs": {}, "records": {}, "queue": {}}
     assert not (tmp_path / "puzzles").exists()
 
 
@@ -371,8 +410,8 @@ def test_a_safety_attempt_leaves_the_puzzle_rating_streaks_and_history_alone(boa
         _next(client)
         _answer(client, card_id, "safe")
     after = puzzle_rating.load_state()
-    assert {key: value for key, value in after.items() if key != "quizzes"} == {
-        key: value for key, value in before.items() if key != "quizzes"}
+    assert {key: value for key, value in after.items() if key not in ("quizzes", ps.QUEUE)} == {
+        key: value for key, value in before.items() if key not in ("quizzes", ps.QUEUE)}
     assert sorted(after["quizzes"]["safety"]) == [BEST, MATED]
     again = client.get("/api/puzzle/config").json()
     for key in ("your_rating", "rd", "streak", "best_streak", "daily_streak", "best_daily_streak"):

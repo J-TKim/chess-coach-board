@@ -146,13 +146,14 @@ def build_parser():
         help="print the board's puzzle attempt histories as JSON for the 03:00 auto-checks (read only)",
         description=(
             'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
-            '"records"} for the chosen mode. For scan and safety, "docs" maps each answered card id to {"pid", "set", '
+            '"records", "queue"} for the chosen mode. For scan and safety, "docs" maps each answered card id to {"pid", "set", '
             '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
             '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
             '(safety). For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
-            'card that has one, and "queue" maps each day the deck served on to its starting {"due", "new"}; deck '
+            'card that has one. "queue" maps each training day the mode served on to that day\'s workload: the '
+            'starting {"due", "new"} for deck, the "Today x/N" N of the latest serve for scan and safety. Deck '
             'also reads the history file and '
             f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),

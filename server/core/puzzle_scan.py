@@ -24,6 +24,7 @@ from . import puzzle_rating
 from . import puzzles as puzzles_mod
 
 SOURCE = "scan"
+QUEUE = "scan_queue"
 CALLS = (TACTIC, NO_TACTIC)
 CALL, LINE, DONE = "call", "line", "done"
 LINE_MOVE, MATE, KEEPS, SLOWER, SAFE, WRONG, REVEALED, FALSE_ALARM = (
@@ -131,8 +132,10 @@ def next_card(state: dict, today: Optional[datetime.date] = None) -> Optional[di
     today = today or config.training_day(_now())
     found = pool()
     attempts = histories(state, SOURCE)
-    for card in serving_order(state, tactic_cards.daily_mix(found["cards"], attempts, today), today):
+    mix = tactic_cards.daily_mix(found["cards"], attempts, today)
+    for card in serving_order(state, mix, today):
         if card["setup"] and not tactic_cards.answered_on(card, attempts, today, None):
+            puzzle_rating.update_state(lambda fresh: _queue(fresh, QUEUE, today, len(mix)))
             return _puzzle(card, found["odds"])
     return None
 
@@ -391,6 +394,10 @@ def _file(state: dict, mode: str, card_id: str, attempt: dict) -> None:
     docs.setdefault(card_id, {"history": []})["history"].append(attempt)
 
 
+def _queue(state: dict, key: str, day: datetime.date, size: int) -> None:
+    state.setdefault(key, {})[day.isoformat()] = size
+
+
 def finish(prog) -> dict:
     puzzle = prog.puzzle
     puzzle["phase"] = DONE
@@ -625,4 +632,4 @@ def attempt_docs(state: dict) -> dict:
             "best_san": last.get("best_san"), "motif": last.get("motif"),
             "motif_label": MOTIF_LABELS.get(last["motif"], last["motif"]) if last.get("motif") else None,
         }
-    return {"mode": SOURCE, "docs": docs, "records": records}
+    return {"mode": SOURCE, "docs": docs, "records": records, "queue": puzzle_mistakes.day_queue(state, QUEUE)}
