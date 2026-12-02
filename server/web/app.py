@@ -87,7 +87,7 @@ def _is_own_host(host: str) -> bool:
     """
     if _is_local_host(host):
         return True
-    if host == config.lan_ip():
+    if host == config.lan_ip() or host in config.lan_addresses():
         return True
     bound = (config.WEB_HOST or "").strip().lower()
     if bound and host == _authority_host(bound):

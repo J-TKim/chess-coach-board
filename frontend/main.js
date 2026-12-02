@@ -3142,6 +3142,16 @@ function closePhonePop() {
   $("phone-toggle").setAttribute("aria-expanded", "false");
 }
 
+function phoneNetworkNote(st) {
+  const notes = [];
+  if (st.interface) {
+    const ip = new URL(st.address || st.url).hostname;
+    notes.push(`This computer's address is ${escapeHtml(ip)} (${escapeHtml(st.interface)}).`);
+  }
+  if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");
+  return notes.length ? `<div class="pp-note">${notes.join(" ")}</div>` : "";
+}
+
 async function renderPhonePop(st) {
   const pop = $("phone-pop");
   const title = `<div class="pp-title">📱 Use this board on your phone</div>`;
@@ -3162,6 +3172,7 @@ async function renderPhonePop(st) {
       title +
       `<div class="pp-row">${qr}<div>Scan the code with your phone's camera. It pairs the phone with this computer; typing just the address won't work.</div></div>` +
       `<div class="pp-url">${escapeHtml(st.address || st.url)}</div>` +
+      phoneNetworkNote(st) +
       `<div class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
       `Restarting the app changes the key; scan the new code to reconnect.</div>` +
       `<div class="pp-keep">💻 Keep this computer on and the app running while you use your phone. ` +
@@ -3176,6 +3187,7 @@ async function renderPhonePop(st) {
     pop.innerHTML =
       title +
       `<div class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</div>` +
+      phoneNetworkNote(st) +
       PHONE_HELP_HTML;
     return;
   }

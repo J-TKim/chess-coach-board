@@ -555,3 +555,21 @@ def test_the_deck_readout_shows_due_and_new_counts():
     assert 'puzzleSource === "your_games"' in body
     assert "renderDeckStatus(p.deck)" in _body(training_js, "function applyPuzzle(")
     assert "same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
+
+
+def test_the_phone_popover_names_the_interface_and_says_when_a_vpn_is_on():
+    # /api/phone-access reports the interface the QR address belongs to and whether a VPN tunnel is
+    # up (tests/test_phone_access.py); the popover turns that into one note.
+    main_js = _served_main_js()
+    note = _body(main_js, "function phoneNetworkNote(")
+    assert "new URL(st.address || st.url).hostname" in note
+    assert "This computer's address is ${escapeHtml(ip)} (${escapeHtml(st.interface)})." in note
+    assert 'if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");' in note
+    assert '`<div class="pp-note">${notes.join(" ")}</div>`' in note
+    # Under the QR code's address, and with "not on a network" (when only a VPN tunnel has one).
+    popover = _body(main_js, "async function renderPhonePop(")
+    assert popover.count("phoneNetworkNote(st) +") == 2
+    qr = popover[popover.index("if (st.active && st.url)") : popover.index("if (st.active) {")]
+    assert qr.index('<div class="pp-url">') < qr.index("phoneNetworkNote(st)")
+    no_address = popover[popover.index("if (st.active) {") : popover.index("if (st.enabled)")]
+    assert "phoneNetworkNote(st)" in no_address

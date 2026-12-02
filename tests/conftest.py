@@ -23,6 +23,18 @@ def _no_background_puzzle_download(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_network_commands(monkeypatch):
+    # lan_ip() reads this computer's routes and interfaces with route/ifconfig/ip. The suite never
+    # runs them: every test starts as if the commands were missing, which is the UDP-probe fallback
+    # the suite always had, and with nothing cached. Tests that need a network fake the output.
+    def missing(*argv):
+        raise FileNotFoundError(f"a test tried to run {argv[0]}")
+
+    monkeypatch.setattr(config, "_command_output", missing)
+    monkeypatch.setattr(config, "_NETWORK_CACHE", None)
+
+
+@pytest.fixture(autouse=True)
 def _no_engine(monkeypatch):
     # The suite runs without Stockfish: every engine call is faked. A machine with Stockfish on PATH
     # (the auto-detected default) would otherwise start a real engine for any unfaked call, so a
