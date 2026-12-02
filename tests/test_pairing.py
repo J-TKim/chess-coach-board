@@ -2,6 +2,11 @@
 present the key (scanned from the 📱 Phone QR code) before it can use any route."""
 from __future__ import annotations
 
+import importlib
+import json
+import os
+import stat
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -147,9 +152,140 @@ def test_key_is_never_sent_to_other_devices(lan):
         assert "test-key" not in c.get(path).text
 
 
-def test_key_changes_each_launch():
-    first = pairing.get_token()
-    assert pairing.reset_token() != first
+# --- the key is kept in the data folder, so a paired phone stays paired across restarts ----------
+
+
+@pytest.fixture
+def fresh(lan, tmp_path):
+    """Network access on, an empty data folder and no key in memory: the board's first start."""
+    lan.setattr(config, "DATA_DIR", str(tmp_path))
+    lan.setattr(pairing, "_token", None)
+    return tmp_path
+
+
+def _restart():
+    # A new process: the module starts again with no key in memory; the data folder stays.
+    importlib.reload(pairing)
+
+
+def _saved(folder):
+    return json.loads((folder / "pairing.json").read_text(encoding="utf-8"))["token"]
+
+
+def _pair(url):
+    phone = _phone()
+    assert phone.get(url).status_code == 303
+    return phone
+
+
+def _after_restart(phone):
+    # The same phone (same cookie) talking to the restarted board.
+    restarted = _phone()
+    restarted.cookies.set(pairing.COOKIE_NAME, phone.cookies[pairing.COOKIE_NAME])
+    return restarted
+
+
+def test_first_start_saves_the_key_and_a_restart_keeps_it(fresh):
+    app_module.create_app()
+    key = _saved(fresh)
+    assert _computer().get("/api/phone-access").json()["url"] == f"http://{BOARD}/?pair={key}"
+    _restart()
+    assert pairing.get_token() == key
+    assert _computer().get("/api/phone-access").json()["url"] == f"http://{BOARD}/?pair={key}"
+
+
+def test_a_paired_phone_stays_paired_after_a_restart(fresh):
+    phone = _pair(_computer().get("/api/phone-access").json()["url"])
+    assert phone.get("/api/app-config").status_code == 200
+    _restart()
+    assert _after_restart(phone).get("/api/app-config").status_code == 200
+
+
+def test_new_key_unpairs_old_phones_and_the_new_code_pairs(fresh):
+    computer = _computer()
+    old_url = computer.get("/api/phone-access").json()["url"]
+    old_phone = _pair(old_url)
+
+    r = computer.post("/api/phone-access/new-key")
+    assert r.status_code == 200 and r.json() == {"ok": True}  # the key itself is never in the reply
+
+    assert old_phone.get("/api/app-config").status_code == 401
+    assert _phone().get(old_url).status_code == 401  # the old code no longer pairs
+    new_url = computer.get("/api/phone-access").json()["url"]
+    assert new_url != old_url and new_url == f"http://{BOARD}/?pair={_saved(fresh)}"
+    new_phone = _pair(new_url)
+    assert new_phone.get("/api/app-config").status_code == 200
+
+    # The new key is the saved one: it outlives a restart, and the old one stays dead.
+    _restart()
+    assert _after_restart(new_phone).get("/api/app-config").status_code == 200
+    assert _after_restart(old_phone).get("/api/app-config").status_code == 401
+
+
+def test_a_phone_cannot_make_a_new_key(fresh):
+    key = pairing.get_token()
+    phone = _pair(f"http://{BOARD}/?pair={key}")
+    r = phone.post("/api/phone-access/new-key", headers={"Origin": f"http://{BOARD}"})
+    assert r.status_code == 403 and "computer running the app" in r.json()["error"]
+    assert _phone().post("/api/phone-access/new-key").status_code == 401  # not even paired
+    assert pairing.get_token() == key == _saved(fresh)
+    assert phone.get("/api/app-config").status_code == 200
+
+
+def test_the_key_file_is_owner_only(fresh):
+    # The most permissive umask: a plain open() would leave the file readable by everyone.
+    previous = os.umask(0)
+    try:
+        pairing.get_token()
+        first = stat.S_IMODE(os.stat(fresh / "pairing.json").st_mode)
+        pairing.reset_token()
+        rotated = stat.S_IMODE(os.stat(fresh / "pairing.json").st_mode)
+    finally:
+        os.umask(previous)
+    if os.name == "posix":
+        assert (oct(first), oct(rotated)) == (oct(0o600), oct(0o600))
+    assert os.access(fresh / "pairing.json", os.W_OK)
+    # Written through a temp file and renamed into place: nothing is left beside it.
+    assert [p.name for p in fresh.iterdir()] == ["pairing.json"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b"", b"   ", b'{"token": "abc', b"\xff\xfe\x00garbage", b"[]", b"{}", b'{"token": ""}', b'{"token": 5}'],
+)
+def test_a_corrupt_or_empty_key_file_gets_a_fresh_key(fresh, content):
+    (fresh / "pairing.json").write_bytes(content)
+    key = pairing.get_token()
+    assert len(key) >= 43
+    assert _saved(fresh) == key  # rewritten, so the next start reads the same key
+    if os.name == "posix":
+        assert stat.S_IMODE(os.stat(fresh / "pairing.json").st_mode) == 0o600
+    _restart()
+    assert pairing.get_token() == key
+
+
+def test_the_key_is_saved_where_chmod_is_refused(fresh, lan):
+    # Windows (os.chmod only toggles read-only), network shares, exotic filesystems: tightening the
+    # mode is best-effort and must never stop the key from being saved.
+    def refuse(*args, **kwargs):
+        raise OSError("chmod is not supported here")
+
+    lan.setattr(pairing.os, "chmod", refuse)
+    key = pairing.get_token()
+    assert _saved(fresh) == key
+    assert pairing.reset_token() == _saved(fresh) != key
+
+
+def test_a_data_folder_that_cannot_be_written(fresh, lan):
+    (fresh / "a-file").write_text("")
+    lan.setattr(config, "DATA_DIR", str(fresh / "a-file" / "data"))
+    # The board still starts and pairs: the key lives in memory for this run, as it used to.
+    phone = _pair(_computer().get("/api/phone-access").json()["url"])
+    assert phone.get("/api/app-config").status_code == 200
+    # A new key it can't save is refused rather than lost on the next restart: the old one stays.
+    r = _computer().post("/api/phone-access/new-key")
+    assert r.status_code == 500 and r.json()["ok"] is False
+    assert phone.get("/api/app-config").status_code == 200
 
 
 # A VPN routes 0/1 through utun8 while the default route stays on en0 (the Wi-Fi). en7 is a second,

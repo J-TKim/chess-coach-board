@@ -573,3 +573,25 @@ def test_the_phone_popover_names_the_interface_and_says_when_a_vpn_is_on():
     assert qr.index('<div class="pp-url">') < qr.index("phoneNetworkNote(st)")
     no_address = popover[popover.index("if (st.active) {") : popover.index("if (st.enabled)")]
     assert "phoneNetworkNote(st)" in no_address
+
+
+def test_the_phone_popover_can_make_a_new_pairing_key():
+    # The key now survives restarts (tests/test_pairing.py), so the popover offers a new one on purpose,
+    # as a button in the same row style as "Turn on", next to the note that explains what it does.
+    main_js = _served_main_js()
+    popover = _body(main_js, "async function renderPhonePop(")
+    qr = popover[popover.index("if (st.active && st.url)") : popover.index("if (st.active) {")]
+    button = '<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>'
+    assert button in qr
+    assert qr.index("private pairing key") < qr.index(button) < qr.index("PHONE_HELP_HTML")
+    assert "Paired phones stay paired when the app restarts." in qr
+    assert '$("pp-new-key").onclick = newPairingKey;' in qr
+    action = _body(main_js, "function newPairingKey(")
+    assert 'runPhonePopAction($("pp-new-key"), "Making a new key…",' in action
+    assert 'fetch("/api/phone-access/new-key", { method: "POST" })' in action
+    # Same busy-button / redraw flow as "Turn on": the QR is redrawn from /api/phone-access.
+    assert "runPhonePopAction(" in _body(main_js, "function turnOnPhoneAccess(")
+    runner = _body(main_js, "async function runPhonePopAction(")
+    assert 'fetch("/api/phone-access")' in runner and "await renderPhonePop(st);" in runner
+    # Nothing on the page still says a restart changes the key.
+    assert "changes the key" not in main_js and "changes the pairing key" not in main_js

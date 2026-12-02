@@ -6,34 +6,86 @@ listens beyond loopback, every request from ANOTHER device must carry a secret t
 this computer can hand over: it is shown as a QR code / link in the 📱 Phone popover (the token is only
 ever returned to this computer). Scanning it sets an HttpOnly, SameSite=Lax cookie on the phone.
 
-The token lives in memory only and is regenerated on every launch, so a restart un-pairs phones (they
-re-scan) and there's no secret on disk. Requests from this computer never need it.
+Requests from this computer never need it.
 """
 from __future__ import annotations
 
+import json
+import os
 import secrets
+import tempfile
+import threading
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response
 
 from server import config
+from server.core import settings
 from server.web.local_client import is_local_client
 
 COOKIE_NAME = "chess_pair"
 QUERY_PARAM = "pair"
 
-_token: str = secrets.token_urlsafe(32)
+_token: str | None = None
+_lock = threading.Lock()
+
+
+def _path() -> str:
+    return os.path.join(config.DATA_DIR, "pairing.json")
+
+
+def _load() -> str | None:
+    try:
+        with open(_path(), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    token = data.get("token") if isinstance(data, dict) else None
+    return token if isinstance(token, str) and token else None
+
+
+def _save(token: str) -> None:
+    path = _path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".pairing-", suffix=".tmp", dir=os.path.dirname(path))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"token": token}, fh)
+        try:
+            os.chmod(tmp, settings.FILE_MODE)
+        except OSError:
+            pass
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def get_token() -> str:
-    return _token
+    global _token
+    with _lock:
+        token = _token or _load()
+        if token is None:
+            token = secrets.token_urlsafe(32)
+            try:
+                _save(token)
+            except OSError:
+                pass
+        _token = token
+        return token
 
 
 def reset_token() -> str:
-    """Issue a fresh token (invalidates every paired device). Used by tests."""
+    """Issue a fresh token (invalidates every paired device)."""
     global _token
-    _token = secrets.token_urlsafe(32)
-    return _token
+    token = secrets.token_urlsafe(32)
+    with _lock:
+        _save(token)
+        _token = token
+    return token
 
 
 def required() -> bool:
@@ -44,12 +96,12 @@ def required() -> bool:
 def _matches(candidate: str | None) -> bool:
     if not candidate:
         return False
-    return secrets.compare_digest(candidate.encode("utf-8"), _token.encode("utf-8"))
+    return secrets.compare_digest(candidate.encode("utf-8"), get_token().encode("utf-8"))
 
 
 def with_token(url: str | None) -> str | None:
     """The pairing link for the QR code: the board address plus the token. Local callers only."""
-    return f"{url}/?{QUERY_PARAM}={_token}" if url else None
+    return f"{url}/?{QUERY_PARAM}={get_token()}" if url else None
 
 
 _UNPAIRED_HTML = """<!doctype html>
@@ -61,7 +113,7 @@ _UNPAIRED_HTML = """<!doctype html>
 <p>This board needs a pairing key before another device can use it.</p>
 <p>On the computer running the app, press <b>📱 Phone</b> at the top of the board and scan the QR code
 with this device's camera.</p>
-<p>(Typing the address by hand isn't enough, and the key changes whenever the app is restarted.)</p>
+<p>(Typing the address by hand isn't enough. If this device was paired before, scan the code again.)</p>
 </body></html>"""
 
 
@@ -101,7 +153,7 @@ def check(request: Request) -> Response | None:
         # Lax, not Strict: a Strict cookie is withheld from this same redirect when the link was
         # opened from another app or site, so the phone would land on the "pair" page. Lax still
         # withholds it from cross-site POSTs, and other sites are refused by the Origin checks.
-        resp.set_cookie(COOKIE_NAME, _token, httponly=True, samesite="lax", path="/")
+        resp.set_cookie(COOKIE_NAME, supplied, httponly=True, samesite="lax", path="/")
         return resp
     if not _matches(request.cookies.get(COOKIE_NAME)):
         return _unpaired(request)

@@ -99,6 +99,22 @@ def get_phone_access(request: Request) -> dict:
     return st
 
 
+@router.post("/phone-access/new-key")
+def post_phone_access_new_key(request: Request) -> JSONResponse:
+    if not is_local_client(request):
+        return JSONResponse(
+            {"ok": False, "error": "Only the computer running the app can make a new pairing key."},
+            status_code=403,
+        )
+    try:
+        pairing.reset_token()
+    except OSError as exc:
+        return JSONResponse(
+            {"ok": False, "error": f"Could not save the new pairing key ({exc})."}, status_code=500
+        )
+    return JSONResponse({"ok": True})
+
+
 def _probe_models(resp: httpx.Response) -> list[str] | None:
     """Parse one model-listing response, or None when this isn't a usable model endpoint.
 
