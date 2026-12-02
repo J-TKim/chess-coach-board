@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+import types
 
 import pytest
 from fastapi.testclient import TestClient
@@ -11,6 +12,7 @@ from fastapi.testclient import TestClient
 from server import claude_bridge
 from server import config
 from server.web import app as app_module
+from server.web import pairing
 
 
 @pytest.fixture
@@ -319,6 +321,43 @@ def test_the_network_is_read_once_per_interval(monkeypatch):
     monkeypatch.setattr(config, "_NETWORK_CACHE", (time.monotonic() - config._NETWORK_CHECK_INTERVAL, [], []))
     assert config.lan_ip() == "192.168.1.20"
     assert len(reads) == 2
+
+
+def test_a_read_as_slow_as_the_interval_holds_up_only_the_first_phone_request(monkeypatch):
+    # route hangs until its 3 s timeout, as long as the interval, and the read falls back to the
+    # UDP probe. That fallback is kept for a whole interval from when the read ended, so the phone's
+    # later requests don't wait for route again. The clock is faked: nothing sleeps.
+    clock = [0.0]
+    reads = []
+
+    def hangs_until_the_timeout():
+        reads.append(clock[0])
+        clock[0] += config._NETWORK_CHECK_INTERVAL
+        return [], []
+
+    monkeypatch.setattr(config, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(config, "_read_network", hangs_until_the_timeout)
+    monkeypatch.setattr(config, "_probe_lan_ip", lambda: "192.168.1.20")
+    monkeypatch.setattr(config, "WEB_HOST", "0.0.0.0")
+    monkeypatch.setattr(config, "WEB_BOUND_HOST", "0.0.0.0")
+    monkeypatch.setattr(pairing, "_token", "test-key")
+    phone = TestClient(
+        app_module.create_app(), client=("192.168.1.50", 50000), base_url="http://192.168.1.20:8765",
+        follow_redirects=False,
+    )
+    assert phone.get("/?pair=test-key").status_code == 303
+    for _ in range(3):
+        assert phone.get("/api/app-config").status_code == 200
+    assert reads == [0.0]
+
+
+def test_a_real_network_command_is_refused_and_fails_the_test(_no_network_commands):
+    # Even past conftest's fake, route/ifconfig/ip never start: the attempt is refused and recorded,
+    # and conftest fails any test that made one. Cleared here once it is checked.
+    with pytest.raises(FileNotFoundError):
+        subprocess.run(["route", "-n", "get", "default"], capture_output=True, timeout=3)
+    assert _no_network_commands == [("route", "-n", "get", "default")]
+    _no_network_commands.clear()
 
 
 def test_phone_access_names_the_interface_and_the_vpn(board):
