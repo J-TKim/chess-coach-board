@@ -13,6 +13,7 @@ from pathlib import Path
 import chess
 import pytest
 
+from server import config
 from server.insights import tactic_cards
 from server.insights.tagger import TACTIC_CONDITIONS, condition_count, conditions_on
 from test_insights_openings import synthetic_game
@@ -47,7 +48,10 @@ def test_the_chips_and_their_squares_match_the_reference(vector):
 
 
 @pytest.mark.parametrize("vector", _params("daily_mix"))
-def test_the_daily_mix_matches_the_reference(vector):
+def test_the_daily_mix_matches_the_reference(vector, monkeypatch):
+    # The reference counts an answer on its calendar day; the board's training day starts at
+    # config.DAY_START_HOUR, so the parity check runs with the day starting at midnight.
+    monkeypatch.setattr(config, "DAY_START_HOUR", 0)
     picked = tactic_cards.daily_mix(vector["cards"], vector["attempts"], datetime.date.fromisoformat(vector["today"]), ZONE)
     assert [card["id"] for card in picked] == vector["expect"]
 

@@ -1,12 +1,13 @@
 {
- "comment": "Golden vectors for the mistake deck. Read by tests/test_deck_golden.py and tests/js/deck_golden.mjs. Times are local, so each attempt's day is its date part.",
+ "comment": "Golden vectors for the mistake deck. Read by tests/test_deck_golden.py and tests/js/deck_golden.cjs. Times are local, and an attempt's day is the training day: its date part, or the day before when it falls before the day_start_hour.",
  "constants": {
   "review_gaps": [
    3,
    7
   ],
   "retire_streak": 3,
-  "new_per_day": 10
+  "new_per_day": 10,
+  "day_start_hour": 3
  },
  "srs_state": [
   {
@@ -241,7 +242,7 @@
    }
   },
   {
-   "name": "a miss on the due day after a correct one",
+   "name": "a retry after midnight but before the day starts is the same day, so it does not count",
    "history": [
     {
      "id": "a1",
@@ -251,6 +252,27 @@
     {
      "id": "a2",
      "at": "2026-12-02T00:10:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 0,
+    "due": "2026-12-02",
+    "retired": false,
+    "n": 2
+   }
+  },
+  {
+   "name": "the same retry after the day starts counts on the due day",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T23:30:00",
+     "ok": false
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-02T03:10:00",
      "ok": true
     }
    ],

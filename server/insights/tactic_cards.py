@@ -266,7 +266,7 @@ def ambiguous_ids(old_cards, cards):
 
 
 def attempt_day(attempt, zone):
-    return datetime.datetime.fromisoformat(str(attempt["at"]).replace("Z", "+00:00")).astimezone(zone).date()
+    return config.training_day(datetime.datetime.fromisoformat(str(attempt["at"]).replace("Z", "+00:00")).astimezone(zone))
 
 
 def answered_on(card, attempts, today, zone):

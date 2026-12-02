@@ -9,6 +9,7 @@ const vectors = JSON.parse(fs.readFileSync(path.join(__dirname, "../golden/deck_
 assert.deepEqual(srs.DECK_GAPS, vectors.constants.review_gaps);
 assert.equal(srs.DECK_RETIRE_STREAK, vectors.constants.retire_streak);
 assert.equal(srs.DECK_NEW_PER_DAY, vectors.constants.new_per_day);
+assert.equal(srs.DAY_START_HOUR, vectors.constants.day_start_hour);
 
 let checked = 0;
 for (const v of vectors.srs_state) {

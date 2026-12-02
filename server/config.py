@@ -5,6 +5,7 @@ Values can be overridden via environment variables.
 """
 from __future__ import annotations
 
+import datetime
 import ipaddress
 import os
 import shutil
@@ -793,6 +794,11 @@ PUZZLE_AUTO_ADVANCE: bool = os.environ.get("CHESS_PUZZLE_AUTO_ADVANCE", "0") != 
 # seconds; a combo run grants a small time bonus and a wrong move costs time (see puzzle_storm.py).
 # Unrated by design (fast, ramping difficulty) - it only tracks a best-score highscore in state.json.
 PUZZLE_STORM_DURATION: int = _parse_int("CHESS_PUZZLE_STORM_DURATION", 180)
+DAY_START_HOUR: int = _parse_int("CHESS_DAY_START_HOUR", 3)
+
+
+def training_day(moment: datetime.datetime) -> datetime.date:
+    return (moment - datetime.timedelta(hours=DAY_START_HOUR)).date()
 
 
 def _puzzle_dir() -> str:

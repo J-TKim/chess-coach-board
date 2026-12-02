@@ -1,11 +1,18 @@
 const DECK_GAPS = [3, 7];
 const DECK_RETIRE_STREAK = 3;
 const DECK_NEW_PER_DAY = 10;
+const DAY_START_HOUR = 3;
 
 function ymdLocal(date) {
   const m = date.getMonth() + 1;
   const d = date.getDate();
   return `${date.getFullYear()}-${m < 10 ? "0" : ""}${m}-${d < 10 ? "0" : ""}${d}`;
+}
+
+function trainingDay(at) {
+  const moment = new Date(at);
+  moment.setHours(moment.getHours() - DAY_START_HOUR);
+  return ymdLocal(moment);
 }
 
 function addDays(ymd, days) {
@@ -77,7 +84,7 @@ function deckState(history) {
   let due = null;
   let retired = false;
   for (const attempt of ordered) {
-    const day = ymdLocal(new Date(attempt.at));
+    const day = trainingDay(attempt.at);
     if (retired || (due !== null && day < due)) continue;
     if (!attempt.ok) {
       streak = 0;
@@ -113,7 +120,7 @@ function deckPlan(ids, histories, today, cap) {
     }
     const state = deckState(history);
     if (state.retired) retired += 1;
-    if (ymdLocal(new Date(history[0].at)) === today) introduced.push(id);
+    if (trainingDay(history[0].at) === today) introduced.push(id);
     else if (isDue(state, today)) due.push({ due: state.due || "", index, id });
   });
   due.sort((a, b) => (a.due < b.due ? -1 : a.due > b.due ? 1 : a.index - b.index));
@@ -127,5 +134,5 @@ function deckPlan(ids, histories, today, cap) {
 }
 
 if (typeof module !== "undefined" && module.exports) {
-  module.exports = { DECK_GAPS, DECK_RETIRE_STREAK, DECK_NEW_PER_DAY, mergeKey, mergeCards, mergeHistories, deckState, isDue, deckPlan };
+  module.exports = { DECK_GAPS, DECK_RETIRE_STREAK, DECK_NEW_PER_DAY, DAY_START_HOUR, mergeKey, mergeCards, mergeHistories, deckState, isDue, deckPlan };
 }

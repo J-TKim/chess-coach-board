@@ -172,7 +172,8 @@ def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
 
 
 def _external_verdict(puzzle: dict, uci: str) -> dict:
-    step = puzzles_mod.validate_step({"fen": puzzle["prev_fen"], "moves": puzzle["moves"]}, 1, uci)
+    first = 1 if puzzle.get("setup_uci") else 0
+    step = puzzles_mod.validate_step({"fen": puzzle.get("prev_fen") or puzzle["fen"], "moves": puzzle["moves"]}, first, uci)
     return {
         "win_swing": 0.0 if step["correct"] else 99.0, "better_move_san": puzzle.get("best_san"),
         "is_engine_best": step["correct"], "refutation_san": [], "refutation_uci": [],

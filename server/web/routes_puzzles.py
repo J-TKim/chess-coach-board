@@ -22,6 +22,7 @@ from server.core import power
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
+from server.core import puzzle_safety
 from server.core import puzzle_scan
 from server.core import puzzle_session
 from server.core import puzzle_storm
@@ -130,6 +131,7 @@ def _mistake_puzzle_response(state: dict) -> JSONResponse:
         "games": puzzle.get("games", 1),
         "dates": puzzle.get("dates", []),
         "deck": puzzle.get("deck"),
+        "label": puzzle.get("label"),
         "badge": {
             "white": puzzle.get("white"),
             "black": puzzle.get("black"),
@@ -156,6 +158,17 @@ def _scan_puzzle_response(state: dict) -> JSONResponse:
     return JSONResponse(puzzle_scan.served(puzzle, state))
 
 
+def _safety_puzzle_response(state: dict) -> JSONResponse:
+    puzzle = puzzle_safety.next_card(state)
+    if puzzle is None:
+        return JSONResponse(
+            {"error": "No Safety cards yet - analyse some of your rapid games first.", "day": puzzle_safety.day_status(state)},
+            status_code=404,
+        )
+    puzzle_session.set_current(puzzle)
+    return JSONResponse(puzzle_safety.served(puzzle, state))
+
+
 @router.get("/puzzle/next")
 def puzzle_next(
     theme: str | None = None,
@@ -177,6 +190,8 @@ def puzzle_next(
         return _mistake_puzzle_response(state)
     if source == puzzle_scan.SOURCE:
         return _scan_puzzle_response(state)
+    if source == puzzle_safety.SOURCE:
+        return _safety_puzzle_response(state)
     # Occasionally swap a curated tactic for an own-game mistake puzzle (Settings-toggleable), so the
     # trainer surfaces the player's real weaknesses without them switching source. Only when the
     # engine is present (mistake puzzles validate live) and a mistake puzzle is actually available;
@@ -300,6 +315,11 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         result = puzzle_scan.apply_move(prog, body.uci, engine_ok=_has_engine())
         return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
+    if prog.puzzle.get("source") == puzzle_safety.SOURCE:
+        return JSONResponse(
+            {"correct": False, "is_complete": False, "error": "Answer with Safe or Unsafe; this card takes no moves."},
+            status_code=400,
+        )
 
     result = puzzles_mod.validate_step(prog.puzzle, prog.ply_index, body.uci)
     moves = prog.puzzle.get("moves", [])
@@ -350,6 +370,7 @@ class AnswerBody(BaseModel):
     id: str
     call: str
     chips: list[str] = []
+    square: str | None = None
 
 
 @router.post("/puzzle/answer")
@@ -357,9 +378,13 @@ def puzzle_answer(body: AnswerBody) -> JSONResponse:
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
-    if prog is None or prog.id != body.id or prog.puzzle.get("source") != puzzle_scan.SOURCE:
-        return JSONResponse({"error": "No active Tactic or not? card (load one first)."}, status_code=409)
-    result = puzzle_scan.answer(prog, body.call, body.chips)
+    source = prog.puzzle.get("source") if prog is not None and prog.id == body.id else None
+    if source == puzzle_scan.SOURCE:
+        result = puzzle_scan.answer(prog, body.call, body.chips)
+    elif source == puzzle_safety.SOURCE:
+        result = puzzle_safety.answer(prog, body.call, body.square)
+    else:
+        return JSONResponse({"error": "No active Tactic or not? or Safety card (load one first)."}, status_code=409)
     return JSONResponse(result, status_code=400 if result.get("error") else 200)
 
 
@@ -375,6 +400,8 @@ def puzzle_hint(body: PuzzleIdBody) -> JSONResponse:
     # (from the original analysis) instead. They're already unrated, so no rating consequence.
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         return JSONResponse({"error": "Tactic or not? has no hints."}, status_code=400)
+    if prog.puzzle.get("source") == puzzle_safety.SOURCE:
+        return JSONResponse({"error": "Safety has no hints."}, status_code=400)
     if prog.puzzle.get("source") == "your_games":
         best = prog.puzzle.get("best_uci")
         if not best:
@@ -403,6 +430,8 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         shown = puzzle_scan.reveal(prog)
         return JSONResponse(shown, status_code=400 if shown.get("error") else 200)
+    if prog.puzzle.get("source") == puzzle_safety.SOURCE:
+        return JSONResponse({"error": "Answer with Safe or Unsafe."}, status_code=400)
 
     if not prog.scored:
         prog.failed = True
@@ -431,6 +460,7 @@ def puzzle_state() -> dict:
         "weak_themes": puzzles_mod.weak_theme_stats(state.get("by_theme", {})),
         "history": state.get("history", [])[-50:],
         "scan": puzzle_scan.stats(state),
+        "safety": puzzle_safety.stats(state),
     }
 
 
@@ -448,7 +478,7 @@ def puzzle_current() -> JSONResponse:
     if prog is None:
         return JSONResponse({"active": False})
     p = prog.puzzle
-    if p.get("source") == puzzle_scan.SOURCE:
+    if p.get("source") in (puzzle_scan.SOURCE, puzzle_safety.SOURCE):
         return JSONResponse({"active": False})
     state = puzzle_rating.load_state()
 
@@ -473,6 +503,7 @@ def puzzle_current() -> JSONResponse:
             "win_drop": round(float(p.get("win_drop", 0.0) or 0.0), 1),
             "games": p.get("games", 1),
             "dates": p.get("dates", []),
+            "label": p.get("label"),
             "badge": {
                 "white": p.get("white"), "black": p.get("black"),
                 "speed": p.get("speed"), "date": p.get("date"),
