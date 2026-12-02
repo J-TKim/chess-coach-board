@@ -621,9 +621,9 @@ def _read_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
 
 def _network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     global _NETWORK_CACHE
-    now = time.monotonic()
-    if _NETWORK_CACHE is None or now - _NETWORK_CACHE[0] >= _NETWORK_CHECK_INTERVAL:
-        _NETWORK_CACHE = (now, *_read_network())
+    if _NETWORK_CACHE is None or time.monotonic() - _NETWORK_CACHE[0] >= _NETWORK_CHECK_INTERVAL:
+        defaults, interfaces = _read_network()
+        _NETWORK_CACHE = (time.monotonic(), defaults, interfaces)
     return _NETWORK_CACHE[1], _NETWORK_CACHE[2]
 
 

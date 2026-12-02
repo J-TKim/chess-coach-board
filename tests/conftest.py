@@ -11,6 +11,9 @@ and `ensure_band` early-returns when the flag is off, so any already-running wor
 `test_puzzle_shards` re-enables downloads in its own module fixture to exercise the real path."""
 from __future__ import annotations
 
+import os
+import subprocess
+
 import chess.engine
 import pytest
 
@@ -27,11 +30,25 @@ def _no_network_commands(monkeypatch):
     # lan_ip() reads this computer's routes and interfaces with route/ifconfig/ip. The suite never
     # runs them: every test starts as if the commands were missing, which is the UDP-probe fallback
     # the suite always had, and with nothing cached. Tests that need a network fake the output.
+    # Anything that gets past that fake and starts one of the real commands is refused instead, and
+    # fails the test that tried: a slow or hanging command on a CI runner can't stall the suite.
+    attempts: list = []
+    run = subprocess.run
+
     def missing(*argv):
         raise FileNotFoundError(f"a test tried to run {argv[0]}")
 
+    def refuse_network_commands(args, *rest, **kwargs):
+        if isinstance(args, (list, tuple)) and args and os.path.basename(args[0]) in ("route", "ifconfig", "ip"):
+            attempts.append(tuple(args))
+            raise FileNotFoundError(f"a test tried to run {args[0]}")
+        return run(args, *rest, **kwargs)
+
     monkeypatch.setattr(config, "_command_output", missing)
     monkeypatch.setattr(config, "_NETWORK_CACHE", None)
+    monkeypatch.setattr(subprocess, "run", refuse_network_commands)
+    yield attempts
+    assert attempts == [], f"a network command was run: {attempts}"
 
 
 @pytest.fixture(autouse=True)
