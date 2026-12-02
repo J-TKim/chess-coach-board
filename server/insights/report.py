@@ -59,10 +59,10 @@ def signed(value):
     return f"{value:+}" if value is not None else "n/a"
 
 
-def level_line(level):
+def level_line(level, share_of="all loss"):
     return (
         f"**{level['level']}**: {level['loss_per_game']} win%/game (95% CI {ci(level['loss_per_game_ci'])}), "
-        f"{level['share_pct']}% of all loss ({ci(level['share_pct_ci'])}); "
+        f"{level['share_pct']}% of {share_of} ({ci(level['share_pct_ci'])}); "
         f"{level['n_moves']} moves in {level['n_games']} games"
     )
 
@@ -266,11 +266,16 @@ def family_notes(window):
     return lines
 
 
-def branch_text(side, node):
+def branch_summary(node):
     return (
-        f"{side.capitalize()} `{node['line']}`: {node['games']} games, score {shown(node['score_pct'])}%, "
-        f"opening cost {shown(node['opening_cost_per_game'])}/game"
+        f"{node['games']} games ({node['wins']}-{node['draws']}-{node['losses']}), score {shown(node['score_pct'])}% "
+        f"(95% CI {ci(node['score_pct_ci'])}), opening cost {shown(node['opening_cost_per_game'])}/game "
+        f"({ci(node['opening_cost_per_game_ci'])}){scarce(node['not_enough_data'])}"
     )
+
+
+def branch_text(side, node):
+    return f"{side.capitalize()} `{node['line']}`: {branch_summary(node)}"
 
 
 def repeated_text(leak):
@@ -285,6 +290,13 @@ def repeated_text(leak):
     )
 
 
+def leak_game_text(side, mistake):
+    return (
+        f"{mistake['date']}: you played {move_text(side, mistake['move_number'], mistake['played'])} "
+        f"({mistake['classification']}, {shown(mistake['loss'])} win% lost)"
+    )
+
+
 def single_text(entry):
     side, number = entry["side"], entry["move_number"]
     mark = " Repeated leak." if entry["repeated"] else ""
@@ -293,6 +305,11 @@ def single_text(entry):
         f"{move_text(side, number, entry['played'])} ({entry['classification']}, {shown(entry['win_before'])} → "
         f"{shown(entry['win_after'])} win%); best {move_text(side, number, entry['best'])}.{mark}"
     )
+
+
+def scope_line(window):
+    games = f"{window['games']} games"
+    return f"{games}, {window['from']} … {window['to']}" if window["games"] else games
 
 
 def leak_summary(leaks, games):

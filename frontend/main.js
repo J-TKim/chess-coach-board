@@ -1,7 +1,7 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
-import { initInsights, loadInsights } from "/insights.js";
+import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
   initNotes,
   loadNotes,
@@ -23,7 +23,6 @@ import {
   solutionPlay,
   solutionStep,
   stormRunning,
-  wasInPuzzleMode,
 } from "/training.js";
 
 // --- state ---------------------------------------------------------------
@@ -145,6 +144,10 @@ export function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
 // When set, the next analysis to become ready jumps to this timeline node (a "replay in full game"
 // from a mistake puzzle). Consumed once in onAnalysisReady.
 let pendingGotoPly = null;
+let pendingPractice = false;
+let practicing = false;
+const ACTIVITY_KEY = "pzLastMode";
+const ACTIVITIES = ["analyze", "puzzles", "openings"];
 
 
 export const $ = (id) => document.getElementById(id);
@@ -219,12 +222,16 @@ export function drawArrows() {
     ground.setAutoShapes(puzzleShapes);
     return;
   }
+  if (openingsMode) {
+    ground.setAutoShapes([]);
+    return;
+  }
   const shapes = [];
   // The move you actually played, drawn only at a mistake anchor. There the board sits on the
   // position BEFORE your move (you're to move, so the green best-move arrow is for YOUR side), so
   // the played move is this node's OUTGOING move. Grey = neutral "here's what you did", shown
   // alongside the green best move so you can compare what you did vs. what was best.
-  if (!exploring && !analyzing && atMistakeAnchor() && timeline[cur] && timeline[cur].move_uci) {
+  if (!practicing && !exploring && !analyzing && atMistakeAnchor() && timeline[cur] && timeline[cur].move_uci) {
     shapes.push(arrowShape(timeline[cur].move_uci, "grey"));
   }
   if (bestArrowOn) for (const a of bestArrows) shapes.push(a);
@@ -1168,17 +1175,15 @@ async function loadAll() {
   if (appUsername) $("lichess-user").placeholder = appUsername;
   if (chesscomUsername) $("chesscom-user").placeholder = chesscomUsername;
   if (appMode) startHeartbeat(); // so closing this tab quits the standalone app
-  // Reveal the Analyze/Puzzles switch only when puzzle data is available. Awaited (not fire-and-
-  // forget) so we know before touching the board whether to resume puzzle mode after a reload.
-  let wantPuzzle = false;
   try {
     const cfg = await fetch("/api/puzzle/config").then((r) => r.json());
     if (cfg && cfg.enabled) {
       setPuzzleConfig(cfg);
-      $("mode-switch").hidden = false;
-      wantPuzzle = wasInPuzzleMode(); // persisted across full app restarts
+      $("mode-puzzles").hidden = false;
     }
   } catch (_) {}
+  const saved = savedActivity();
+  const activity = saved === "puzzles" && $("mode-puzzles").hidden ? "analyze" : saved;
   checkSetup(); // surface a banner if Stockfish / the claude CLI is missing (fire-and-forget)
   checkUpdates(); // surface an "update available" banner in app mode (fire-and-forget)
   checkOnline(); // surface a banner if there's no internet (network features unavailable)
@@ -1189,8 +1194,8 @@ async function loadAll() {
   const session = await fetch("/api/session").then((r) => r.json());
   if (myGen !== chatGen) return;
   if (session.empty) {
-    if (wantPuzzle) {
-      await setPuzzleMode(true, { resume: true });
+    if (activity !== "analyze") {
+      await setActivity(activity, { resume: true });
       return;
     }
     // App mode: try to auto-load the user's most recent Lichess game instead of an empty board.
@@ -1205,13 +1210,26 @@ async function loadAll() {
   applyTimeline(tl);
   // Skip the analysis board navigation when we're about to resume puzzle mode (it would clobber the
   // puzzle position); the game data is still loaded for when the user switches back to Analyze.
-  if (!wantPuzzle) {
+  if (activity !== "puzzles") {
     if (mistakes.length) selectMistake(session.current_index ?? 0);
     else gotoNode(0);
   }
   restoreChat(); // restore any in-memory Q&A for the game already on the board (e.g. after a refresh)
   prepareCoachAI(session); // show a saved AI summary outright, else offer the button
-  if (wantPuzzle) await setPuzzleMode(true, { resume: true });
+  if (activity !== "analyze") await setActivity(activity, { resume: true });
+}
+
+function savedActivity() {
+  const saved = lsGet(ACTIVITY_KEY);
+  if (saved === "1") return "puzzles";
+  return ACTIVITIES.includes(saved) ? saved : "analyze";
+}
+
+export async function setActivity(name, opts = {}) {
+  for (const activity of ACTIVITIES) $(`mode-${activity}`).classList.toggle("active", activity === name);
+  lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name);
+  setOpeningsMode(name === "openings");
+  await setPuzzleMode(name === "puzzles", opts);
 }
 
 // --- setup self-check banner ---------------------------------------------
@@ -1798,6 +1816,7 @@ function renderProgress(st) {
 // per-game UI state. Shared by single-game opens and the first game of a batch upload.
 function beginProvisional(pgn, side, metaText) {
   analyzing = true;
+  practicing = false;
   currentMistake = -1;
   anchorNode = 0;
   mistakes = [];
@@ -1897,7 +1916,7 @@ async function openGame(pgn, side) {
   startPolling();
 }
 
-export async function openGameAt(gameId, side, node) {
+export async function openGameAt(gameId, side, node, { practice = false } = {}) {
   let games = [];
   try {
     games = (await fetch("/api/history").then((r) => r.json())).games || [];
@@ -1905,7 +1924,8 @@ export async function openGameAt(gameId, side, node) {
   const row = games.find((r) => r.game_id === gameId && r.reviewed_side === side && r.has_pgn && r.pgn);
   if (!row) return false;
   pendingGotoPly = node;
-  await setPuzzleMode(false);
+  pendingPractice = practice;
+  await setActivity("analyze");
   openGame(row.pgn, row.reviewed_side);
   return true;
 }
@@ -1981,8 +2001,19 @@ async function onAnalysisReady() {
   applyTimeline(tl);
   // "Replay in full game" from a mistake puzzle wins: land on the exact position of the mistake.
   if (pendingGotoPly != null) {
-    gotoNode(clamp(pendingGotoPly, 0, timeline.length - 1));
+    const node = clamp(pendingGotoPly, 0, timeline.length - 1);
     pendingGotoPly = null;
+    practicing = pendingPractice;
+    pendingPractice = false;
+    if (practicing) {
+      bestArrowOn = false;
+      threatArrowOn = false;
+      $("best-toggle").checked = false;
+      $("threat-toggle").checked = false;
+    }
+    const at = mistakes.findIndex((m) => m.node_index === node);
+    if (at >= 0) selectMistake(at);
+    else gotoNode(node);
   }
   // Keep the user where they were navigating; if they hadn't moved, jump to the first mistake.
   else if (prevCur === 0 && mistakes.length) selectMistake(session.current_index ?? 0);
@@ -3337,6 +3368,7 @@ function init() {
     $("firstrun").hidden = true;
     maybeAutoload();
   });
+  for (const activity of ACTIVITIES) $(`mode-${activity}`).addEventListener("click", () => setActivity(activity));
   initInsights();
   initNotes();
   initTraining();
@@ -3375,7 +3407,7 @@ function init() {
       if (e.key === "ArrowLeft") { e.preventDefault(); solutionStep(-1); return; }
       if (e.key === "ArrowRight") { e.preventDefault(); solutionStep(1); return; }
     }
-    if (puzzleMode) return; // puzzle mode has no game-navigation hotkeys
+    if (puzzleMode || openingsMode) return;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       stepBack();

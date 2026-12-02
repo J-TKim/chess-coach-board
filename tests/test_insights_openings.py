@@ -1,24 +1,29 @@
 """The openings block (server.insights.openings): opening families and variations per colour, the score
 with its bootstrap interval, the opening-phase cost, repertoire leaks keyed by position (EPD) so that
-transpositions merge, the costliest single opening mistakes, and the move-order tree with its weakest
-branches. Engine-free: every game is synthetic, with made-up names and ids."""
+transpositions merge, the costliest single opening mistakes, the move-order tree (each node with the family
+stats, its latest game and its book name) with its weakest branches, and the opening-phase loss by mistake
+type. Engine-free: every game is synthetic, with made-up names and ids."""
 from __future__ import annotations
 
 import datetime
 
 import chess
+import pytest
 
 from server.core.session import MoveReview, ReviewSession
-from server.insights.dataset import Game, move_rows, opening_family
+from server.insights.dataset import NO_TACTIC, Game, move_rows, opening_family
 from server.insights.openings import (
     LINE_PLIES,
     REPEAT_MIN_GAMES,
     TREE_MIN_GAMES,
+    branches,
     game_records,
+    group_stats,
     repertoire,
+    tag_levels,
     weakest,
 )
-from server.insights.report import openings_section
+from server.insights.report import branch_summary, openings_section
 from server.insights.stats import MIN_GAMES
 
 RESULTS = {
@@ -259,6 +264,35 @@ def test_branches_need_three_games_and_carry_score_and_average_cost():
     assert tree[0]["score_pct"] == 62.5
 
 
+def test_tree_nodes_carry_the_group_stats_the_latest_game_and_the_book_name():
+    # Five Italian games and three Sicilian ones share 1. e4; the lone 1. d4 game is pruned at the root.
+    outcomes = ["win", "loss", "draw", "win", "win"]
+    games = [synthetic_game(n, "white", ITALIAN, outcome=outcome) for n, outcome in enumerate(outcomes)]
+    games += [synthetic_game(5 + n, "white", ["e4", "c5", "Nf3", "d6"], outcome="loss") for n in range(TREE_MIN_GAMES)]
+    games.append(synthetic_game(9, "white", ["d4", "d5", "c4", "e6"]))
+    records = game_records(games, [row for game in games for row in move_rows(game)])
+    tree = branches(records)
+    assert [node["label"] for node in tree] == ["1. e4"]
+    first = tree[0]
+    through = [record for record in records if record["ucis"][0] == "e2e4"]
+    expected = group_stats(through)
+    assert {key: first[key] for key in expected} == expected
+    assert (first["name"], first["game_id"], first["games"]) == ("King's Pawn Game", "g7", 8)
+    reply, sicilian = first["children"]
+    assert (reply["label"], reply["games"], reply["game_id"]) == ("1...e5", 5, "g4")
+    assert (reply["wins"], reply["draws"], reply["losses"]) == (3, 1, 1)
+    low, high = reply["score_pct_ci"]
+    assert low <= reply["score_pct"] <= high
+    assert not reply["not_enough_data"]
+    # Three games keep a branch in the tree, but fewer than MIN_GAMES say so in the shared text.
+    assert (sicilian["label"], sicilian["name"], sicilian["games"]) == ("1...c5", "Sicilian Defense", TREE_MIN_GAMES)
+    assert sicilian["not_enough_data"] and branch_summary(sicilian).endswith(" · not enough data")
+    node = reply
+    while node["children"]:
+        node = node["children"][0]
+    assert (node["label"], node["name"], node["plies"]) == ("4...Nf6", "Italian Game: Classical Variation", LINE_PLIES)
+
+
 def test_the_tree_stops_after_eight_plies():
     games = [synthetic_game(n, "black", ITALIAN) for n in range(TREE_MIN_GAMES)]
     node = build(games)["windows"]["all"]["tree"]["black"][0]
@@ -282,6 +316,27 @@ def test_the_weakest_branches_skip_short_thin_and_same_path_nodes():
     ]
     assert [entry["line"] for entry in weakest(tree)] == ["1. e4 e5 2. Nf3", "1. e4 d5"]
     assert "children" not in weakest(tree)[0]
+
+
+# --- opening loss by mistake type ----------------------------------------------------------------
+
+def test_the_tag_split_counts_opening_moves_only_and_merges_the_residual_tags():
+    rows = [
+        {"game_id": "g1", "phase": "opening", "tag": "hung_piece", "loss": 20.0},
+        {"game_id": "g1", "phase": "opening", "tag": "opening_inaccuracy", "loss": 6.0},
+        {"game_id": "g2", "phase": "opening", "tag": "positional", "loss": 4.0},
+        {"game_id": "g2", "phase": "opening", "tag": "below_threshold", "loss": 2.0},
+        {"game_id": "g2", "phase": "middlegame", "tag": "hung_piece", "loss": 50.0},
+        {"game_id": "g3", "phase": "endgame", "tag": "endgame_technique", "loss": 30.0},
+    ]
+    levels = {level["level"]: level for level in tag_levels(rows)}
+    assert set(levels) == {"hung_piece", NO_TACTIC, "below_threshold"}
+    assert (levels["hung_piece"]["n_moves"], levels["hung_piece"]["total_loss"]) == (1, 20.0)
+    assert (levels[NO_TACTIC]["n_moves"], levels[NO_TACTIC]["total_loss"]) == (2, 10.0)
+    # The share is of the opening's own loss (32.0), and the per-game cost counts the two games with opening moves.
+    assert (levels["hung_piece"]["share_pct"], levels["hung_piece"]["loss_per_game"]) == (62.5, 10.0)
+    assert sum(level["share_pct"] for level in levels.values()) == pytest.approx(100.0, abs=0.2)
+    assert tag_levels([row for row in rows if row["phase"] != "opening"]) == []
 
 
 # --- minimum games -------------------------------------------------------------------------------

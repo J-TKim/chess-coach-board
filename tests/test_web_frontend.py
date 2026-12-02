@@ -184,7 +184,7 @@ def test_the_insights_panel_lives_in_insights_js_and_shows_the_formatter_text():
     # main.js into insights.js. The text comes from the server's formatter as is; no JS formatter.
     main_js, insights_js = _served_main_js(), _served_js("insights.js")
     assert "function renderInsights(" not in main_js and "insightsDays" not in main_js
-    assert 'import { initInsights, loadInsights } from "/insights.js"' in main_js
+    assert 'import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js"' in main_js
     body = _body(insights_js, "function renderInsights(")
     assert "renderMarkdown(m.text)" in body and "d.themes_window" in body
     assert "renderMarkdown(d.weakest_phase_text)" in body
@@ -192,43 +192,158 @@ def test_the_insights_panel_lives_in_insights_js_and_shows_the_formatter_text():
 
 
 def test_the_insights_panel_filters_by_time_class_and_ranks_only_while_a_section_is_open():
-    # P2: a time-class filter for the whole panel, "What costs you most" with a factor picker, and the
-    # opening leaks under the most played openings. The two ranked sections load when opened.
+    # P2: a time-class filter for the whole panel and "What costs you most" with a factor picker, which
+    # loads when opened. #28 moved the opening blocks to the Openings tab; the drawer keeps a pointer last.
     from server.insights.filters import TIME_CLASSES
 
     index = TestClient(app_module.create_app()).get("/").text
     head = index[index.index('id="insights-class"') : index.index("</select>", index.index('id="insights-class"'))]
     assert [value for value in TIME_CLASSES if f'value="{value}"' in head] == list(TIME_CLASSES)
     assert "What costs you most" in index and 'id="insights-factor"' in index
-    order = ['id="insights-body"', 'id="insights-costs"', 'id="insights-openings"', 'id="insights-leaks"']
+    order = ['id="insights-body"', 'id="insights-costs"', 'id="insights-openings"']
     assert [index.index(element) for element in order] == sorted(index.index(element) for element in order)
+    assert 'id="insights-leaks"' not in index
     insights_js = _served_js("insights.js")
     assert "/api/insights/importance?" in insights_js and "/api/insights/openings?" in insights_js
-    assert "time_class=${encodeURIComponent(insightsClass)}" in _body(insights_js, "function query(")
+    assert "time_class=${encodeURIComponent(timeClass)}" in _body(insights_js, "function query(")
     load = _body(insights_js, "export async function loadInsights(")
-    assert '$("insights-costs").open) loadImportance()' in load and '$("insights-leaks").open) loadLeaks()' in load
+    assert '$("insights-costs").open) loadImportance()' in load and "query(insightsDays, insightsClass)" in load
     # A slower, older response never paints over a newer one.
     assert "if (seq !== loads.summary) return;" in load
     assert "if (seq !== loads.importance) return;" in _body(insights_js, "async function loadImportance(")
-    assert "if (seq !== loads.leaks) return;" in _body(insights_js, "async function loadLeaks(")
     init = _body(insights_js, "export function initInsights(")
-    assert '"toggle"' in init and "lsSet(CLASS_KEY, insightsClass)" in init
+    assert '"toggle"' in init and 'classPicker("insights-class", CLASS_KEY, insightsClass' in init
+    assert "lsSet(key, e.target.value)" in _body(insights_js, "function classPicker(")
     # Every ranked line is the server's formatter text; the factor names come from the server too.
+    assert "renderMarkdown(t)" in _body(insights_js, "function rankedHtml(")
     ranked = _body(insights_js, "function renderImportance(")
-    assert "renderMarkdown(t)" in ranked and "f.title" in ranked
+    assert "rankedHtml(factor.lines, [factor.unranked, factor.note])" in ranked and "f.title" in ranked
     for formatting in ("95% CI", "win%/game", "toFixed("):
         assert formatting not in insights_js, formatting
 
 
 def test_a_leak_row_opens_its_game_at_the_position():
     insights_js, main_js, training_js = _served_js("insights.js"), _served_main_js(), _served_js("training.js")
-    assert "openGameAt(row.game_id, row.side, row.node)" in _body(insights_js, "function leakList(")
+    assert "openGameAt(row.game_id, row.side, row.node, options)" in _body(insights_js, "async function openRow(")
     opener = _body(main_js, "export async function openGameAt(")
     assert '(await fetch("/api/history").then((r) => r.json())).games' in opener
     assert "pendingGotoPly = node" in opener and "openGame(row.pgn, row.reviewed_side)" in opener
     # "Replay in full game" from a mistake puzzle takes the same path.
     replay = _body(training_js, "async function replayMistake(")
     assert "openGameAt(p.game_id, p.reviewed_side" in replay and "/api/history" not in replay
+
+
+# --- #28 Openings tab ------------------------------------------------------------------------------
+
+
+def _tag(index: str, element_id: str) -> str:
+    start = index.rindex("<", 0, index.index(f'id="{element_id}"'))
+    return index[start : index.index(">", start) + 1]
+
+
+def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
+    # One setActivity drives the three segments; the switch always shows and only Puzzles waits for
+    # /api/puzzle/config. The saved choice keeps its key, where "1" still means puzzles.
+    client = TestClient(app_module.create_app())
+    index = client.get("/").text
+    assert "hidden" not in _tag(index, "mode-switch")
+    assert "hidden" in _tag(index, "mode-puzzles") and "hidden" not in _tag(index, "mode-openings")
+    order = ['id="mode-analyze"', 'id="mode-puzzles"', 'id="mode-openings"']
+    assert [index.index(element) for element in order] == sorted(index.index(element) for element in order)
+    main_js, training_js = _served_main_js(), _served_js("training.js")
+    assert 'const ACTIVITIES = ["analyze", "puzzles", "openings"];' in main_js
+    activity = _body(main_js, "export async function setActivity(")
+    assert '$(`mode-${activity}`).classList.toggle("active", activity === name)' in activity
+    assert 'lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name)' in activity
+    assert 'setOpeningsMode(name === "openings")' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
+    assert 'if (saved === "1") return "puzzles";' in _body(main_js, "function savedActivity(")
+    assert 'addEventListener("click", () => setActivity(activity))' in _body(main_js, "function init(")
+    load = _body(main_js, "async function loadAll(")
+    assert '$("mode-puzzles").hidden = false' in load and "setActivity(activity, { resume: true })" in load
+    assert '$("mode-switch").hidden' not in main_js
+    for leftover in ('$("mode-analyze")', '$("mode-puzzles")', "pzLastMode", "wasInPuzzleMode"):
+        assert leftover not in training_js, leftover
+    css = client.get("/styles.css").text
+    assert "body.openings-mode .board-col," in css and "body.openings-mode .openings-view { display: block; }" in css
+
+
+def test_opening_a_game_leaves_openings_and_the_hotkeys_skip_it():
+    main_js, insights_js = _served_main_js(), _served_js("insights.js")
+    opener = _body(main_js, "export async function openGameAt(")
+    assert 'await setActivity("analyze")' in opener and "setPuzzleMode(" not in opener
+    assert "if (puzzleMode || openingsMode) return;" in _body(main_js, "function init(")
+    mode = _body(insights_js, "export function setOpeningsMode(")
+    assert 'document.body.classList.toggle("openings-mode", on)' in mode
+    # Leaving redraws chessground, whose cached bounds went stale while the board was hidden.
+    assert "ground.redrawAll();\n      drawArrows();" in mode and "loadOpenings()" in mode
+    # The hidden board has no size, so its arrows would get NaN coordinates: Openings draws none.
+    arrows = _body(main_js, "export function drawArrows(")
+    assert "if (openingsMode) {\n    ground.setAutoShapes([]);" in arrows
+
+
+def test_practise_and_open_select_the_mistake_and_practice_turns_the_arrows_off():
+    main_js = _served_main_js()
+    opener = _body(main_js, "export async function openGameAt(")
+    assert "{ practice = false } = {}" in opener and "pendingPractice = practice" in opener
+    ready = _body(main_js, "async function onAnalysisReady(")
+    assert "mistakes.findIndex((m) => m.node_index === node)" in ready and "selectMistake(at)" in ready
+    assert "practicing = pendingPractice" in ready
+    assert '$("best-toggle").checked = false' in ready and '$("threat-toggle").checked = false' in ready
+    assert "!practicing && " in _body(main_js, "export function drawArrows(")
+    assert "practicing = false" in _body(main_js, "function beginProvisional(")
+
+
+def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
+    from server.insights.filters import TIME_CLASSES
+
+    index = TestClient(app_module.create_app()).get("/").text
+    start = index.index('id="openings-class"')
+    picker = index[start : index.index("</select>", start)]
+    assert [value for value in TIME_CLASSES if f'value="{value}"' in picker] == list(TIME_CLASSES)
+    assert '<option value="rapid" selected>' in picker
+    # The period filter has no 90-day option, so the tab starts on all time with 30 days one tap away.
+    period = index[index.index('id="openings-period"') : index.index("</div>", index.index('id="openings-period"'))]
+    assert 'class="active" data-days="0"' in period and 'data-days="30"' in period
+    insights_js = _served_js("insights.js")
+    assert 'let openingsClass = "rapid";' in insights_js and "let openingsDays = 0;" in insights_js
+    init = _body(insights_js, "export function initInsights(")
+    assert 'classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass' in init
+    assert 'segment("openings-period", "days"' in init and 'segment("openings-side", "side"' in init
+    load = _body(insights_js, "async function loadOpenings(")
+    assert "query(openingsDays, openingsClass)" in load and "/api/insights/openings?${q}" in load
+    assert "if (seq !== loads.openings) return;" in load
+    render = _body(insights_js, "function renderOpenings(")
+    assert "scopeHtml({ ...d, summary: d.scope })" in render and "rankedHtml(d.tags.lines, [d.tags.unranked])" in render
+    assert "escapeHtml(node.text)" in _body(insights_js, "function treeNode(")
+    assert "renderMarkdown(row.text)" in _body(insights_js, "function leakCard(")
+    assert "renderMarkdown(row.text)" in _body(insights_js, "function openList(")
+    # Every row opens through openGameAt; "Practise from here" adds the practice option.
+    assert "openRow(row, { practice: true })" in _body(insights_js, "function leakCard(")
+    assert "openRow(row)" in _body(insights_js, "function openList(") and "openRow(row)" in _body(insights_js, "function openButton(")
+    for formatting in ("95% CI", "win%/game", "toFixed(", "Math.round("):
+        assert formatting not in insights_js, formatting
+
+
+def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
+    insights_js = _served_js("insights.js")
+    assert 'import { Chessground } from "/vendor/chessground.min.js";' in insights_js
+    thumbnail = _body(insights_js, "function thumbnail(")
+    assert "viewOnly: true" in thumbnail and "coordinates: false" in thumbnail
+    assert "thumbnail(row.fen, row.side)" in _body(insights_js, "function leakCard(")
+    assert "if (boards) li.appendChild(thumbnail(row.fen, row.side));" in _body(insights_js, "function openList(")
+    css = TestClient(app_module.create_app()).get("/styles.css").text
+    assert ".op-thumb.cg-wrap {" in css
+
+
+def test_the_drawer_points_to_the_openings_tab():
+    index = TestClient(app_module.create_app()).get("/").text
+    start = index.index('id="insights-openings"')
+    pointer = index[start : index.index("</p>", start)]
+    assert "Openings →" in pointer and ">Openings tab</button>" in pointer
+    insights_js = _served_js("insights.js")
+    assert "Most played openings" not in insights_js
+    init = _body(insights_js, "export function initInsights(")
+    assert '$("insights-openings-link").addEventListener("click", () => setActivity("openings"))' in init
 
 
 def test_review_other_side_rechecked_after_timeline_loads():

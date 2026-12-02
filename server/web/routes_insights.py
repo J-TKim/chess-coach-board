@@ -34,13 +34,38 @@ def _target(game_id: str, side: str, node: int) -> dict:
     return {"game_id": game_id, "side": side, "node": node}
 
 
-def _branch_target(records: list[dict], side: str, node: dict) -> dict:
-    latest = next(
-        record
-        for record in reversed(records)
-        if openings.numbered(record["start"], record["ucis"][: node["plies"]]) == node["line"]
-    )
-    return _target(latest["game_id"], side, node["plies"])
+def _tree_node(side: str, node: dict, weak: set[str]) -> dict:
+    return {
+        "label": node["label"],
+        "name": node["name"],
+        "text": report.branch_summary(node),
+        "weak": node["line"] in weak,
+        **_target(node["game_id"], side, node["plies"]),
+        "children": [_tree_node(side, child, weak) for child in node["children"]],
+    }
+
+
+def _side(block: dict, side: str) -> dict | None:
+    played = block["sides"][side]
+    if played is None:
+        return None
+    weak = {node["line"] for node in block["weakest_branches"][side]}
+    return {
+        "summary": report.opening_line(played) + report.scarce(played["not_enough_data"]),
+        "families": report.counted(played["families"][: report.TOP]),
+        "tree": [_tree_node(side, node, weak) for node in block["tree"][side]],
+    }
+
+
+def _opening_tags(rows: list[dict]) -> dict:
+    levels = [
+        {**level, "level": history._MOTIF_LABELS.get(level["level"], level["level"])}
+        for level in openings.tag_levels(rows)
+    ]
+    return {
+        "lines": [report.level_line(level, share_of="opening loss") for level in report.ranked(levels)],
+        "unranked": report.unranked_line(levels),
+    }
 
 
 def _factor(name: str, title: str, lines: list[str], unranked: str | None = None, note: str | None = None) -> dict:
@@ -72,32 +97,41 @@ def _importance(head: dict, games: list, rows: list[dict], cached: list) -> dict
     return {**head, "summary": report.window_summary(window), "factors": factors}
 
 
+def _before(plies: dict, game_id: str, side: str, fen: str) -> dict:
+    return _target(game_id, side, plies[(game_id, fen)] - 1)
+
+
+def _leak(leak: dict, plies: dict) -> dict:
+    side = leak["side"]
+    return {
+        "text": report.repeated_text(leak),
+        "fen": leak["fen"],
+        **_before(plies, leak["mistakes"][-1]["game_id"], side, leak["fen"]),
+        "games": [
+            {"text": report.leak_game_text(side, mistake), **_before(plies, mistake["game_id"], side, mistake["fen"])}
+            for mistake in leak["mistakes"]
+        ],
+    }
+
+
 def _openings(head: dict, games: list, rows: list[dict]) -> dict:
     records = openings.game_records(games, rows)
-    leaks = openings.leaks(records)
+    block = openings.window_block(ALL, None, records)
     plies = {(row["game_id"], row["fen_before"]): row["ply"] for row in rows}
-    repeated = []
-    for leak in leaks["repeated"][: report.TOP]:
-        latest = leak["mistakes"][-1]["game_id"]
-        repeated.append(
-            {"text": report.repeated_text(leak), **_target(latest, leak["side"], plies[(latest, leak["fen"])] - 1)}
-        )
     costliest = [
-        {
-            "text": report.single_text(entry),
-            **_target(entry["game_id"], entry["side"], plies[(entry["game_id"], entry["fen"])] - 1),
-        }
-        for entry in leaks["costliest"][: report.TOP]
+        {"text": report.single_text(entry), "fen": entry["fen"], **_before(plies, entry["game_id"], entry["side"], entry["fen"])}
+        for entry in block["leaks"]["costliest"][: report.TOP]
     ]
-    branches = []
-    for side in SIDES:
-        played = [record for record in records if record["side"] == side]
-        branches += [
-            {"text": report.branch_text(side, node), **_branch_target(played, side, node)}
-            for node in openings.weakest(openings.branches(played))
-        ]
-    summary = report.leak_summary(leaks, len(records))
-    return {**head, "summary": summary, "leaks": repeated, "costliest": costliest, "branches": branches}
+    counted = {record["game_id"] for record in records}
+    return {
+        **head,
+        "scope": report.scope_line(block),
+        "summary": report.leak_summary(block["leaks"], block["games"]),
+        "leaks": [_leak(leak, plies) for leak in block["leaks"]["repeated"][: report.TOP]],
+        "costliest": costliest,
+        "sides": {side: _side(block, side) for side in SIDES},
+        "tags": _opening_tags([row for row in rows if row["game_id"] in counted]),
+    }
 
 
 def _build(wanted: dict, as_of: datetime.date) -> dict:
@@ -109,7 +143,15 @@ def _build(wanted: dict, as_of: datetime.date) -> dict:
     if not games:
         return {
             "importance": {**head, "summary": None, "factors": []},
-            "openings": {**head, "summary": None, "leaks": [], "costliest": [], "branches": []},
+            "openings": {
+                **head,
+                "scope": None,
+                "summary": None,
+                "leaks": [],
+                "costliest": [],
+                "sides": {side: None for side in SIDES},
+                "tags": {"lines": [], "unranked": None},
+            },
         }
     rows = dataset.build_rows(games)
     return {"importance": _importance(head, games, rows, cached), "openings": _openings(head, games, rows)}

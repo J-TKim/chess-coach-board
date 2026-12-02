@@ -1085,6 +1085,68 @@ body.history-hidden .history-col { display: none; }
 .insights-body .ins-rank li p { display: inline; }
 .insights-body .ins-open li { cursor: pointer; }
 .insights-body .ins-open li:hover { background: var(--panel2); }
+.insights-body.ins-pointer { margin: 12px 0 0; color: var(--muted); }
+.ins-pointer .linklike { font-size: inherit; }
+
+body.openings-mode .board-col,
+body.openings-mode .side-col,
+body.openings-mode .history-col,
+body.openings-mode .col-resizer,
+body.openings-mode #game-meta,
+body.openings-mode #history-toggle { display: none !important; }
+body.openings-mode .openings-view { display: block; }
+.openings-view { flex: 1 1 auto; width: 100%; max-width: 760px; margin: 0 auto; }
+.op-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.op-filters select {
+  min-height: 40px; background: var(--panel2); color: var(--text); border: 1px solid #000;
+  border-radius: 6px; font-size: 14px; padding: 4px 8px;
+}
+.op-seg { flex-wrap: nowrap; }
+.op-seg button { min-height: 40px; font-size: 14px; }
+.op-status { color: var(--blunder); font-size: 13px; }
+.op-status:empty { display: none; }
+.op-body { font-size: 14px; line-height: 1.4; }
+.op-body > h3 { margin-top: 18px; }
+.op-tree { padding-left: 8px; }
+.op-body > .op-tree { padding-left: 0; }
+.op-node { margin: 3px 0; }
+.op-row {
+  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 8px;
+  background: var(--panel); border-left: 3px solid transparent; border-radius: 6px; list-style: none;
+}
+summary.op-row { cursor: pointer; }
+.op-row::-webkit-details-marker { display: none; }
+.op-row::before { content: ""; flex: none; width: 12px; color: var(--muted); font-size: 16px; }
+details.op-node > .op-row::before { content: "▸"; }
+details.op-node[open] > .op-row::before { content: "▾"; }
+.op-node.weak > .op-row { border-left-color: var(--blunder); }
+.op-line { flex: 1; min-width: 0; }
+.op-name { margin-left: 6px; color: var(--muted); }
+.op-stats { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; }
+.op-open {
+  flex: none; min-height: 34px; padding: 4px 10px; background: var(--panel2); color: var(--text);
+  border: 1px solid #000; border-radius: 6px; font-size: 13px; cursor: pointer;
+}
+.op-open:hover { background: var(--accent); color: #fff; }
+.op-card { margin: 8px 0 12px; padding: 10px; background: var(--panel); border-radius: 8px; }
+.op-card-head { display: flex; align-items: flex-start; gap: 10px; }
+.op-card-text { flex: 1; min-width: 0; }
+.op-card-text p { margin: 0; }
+.op-thumb.cg-wrap { flex: none; width: 104px; height: 104px; }
+.op-practise {
+  display: block; width: 100%; min-height: 44px; margin-top: 10px; background: var(--accent); color: #fff;
+  border: none; border-radius: 6px; font-size: 15px; font-weight: 700; cursor: pointer;
+}
+.op-games { margin-top: 6px; }
+.op-games > summary {
+  display: flex; align-items: center; min-height: 40px; color: var(--muted); font-weight: 600;
+  cursor: pointer; list-style: none;
+}
+.op-games > summary::-webkit-details-marker { display: none; }
+.op-games > summary::after { content: " ▾"; white-space: pre; }
+.op-games[open] > summary::after { content: " ▴"; }
+.insights-body .op-rows li { display: flex; align-items: center; justify-content: flex-start; min-height: 44px; gap: 10px; }
+.insights-body .op-rows .op-thumb.cg-wrap { width: 76px; height: 76px; }
 
 /* --- responsive: smaller laptops / windows -------------------------------------------------
    The third (Games) column needs ~1400px to sit beside the board + analysis columns. Below that
@@ -1134,8 +1196,6 @@ body.history-hidden .history-col { display: none; }
 
 /* ===================== Puzzle mode ===================================================== */
 
-/* Header activity switch [ Analyze | Puzzles ]. */
-.mode-switch[hidden] { display: none; }
 .mode-switch {
   display: inline-flex;
   margin-right: 14px;
@@ -1154,7 +1214,8 @@ body.history-hidden .history-col { display: none; }
 }
 .mode-seg:hover { color: var(--text); }
 .mode-seg.active { background: var(--puzzle-accent); color: #fff; }
-.mode-seg#mode-analyze.active { background: var(--accent); }
+.mode-seg#mode-analyze.active,
+.mode-seg#mode-openings.active { background: var(--accent); }
 
 /* The board feedback overlay lives over the board (eval bar is hidden in puzzle mode, so the board
    sits at the wrap's left edge and the overlay aligns at left:0). pointer-events:none so it never
@@ -1717,7 +1778,8 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
     gap: 10px;
     padding: 8px var(--phone-gutter) calc(var(--toolbar-h) + env(safe-area-inset-bottom) + 16px);
   }
-  body.puzzle-mode main { padding-bottom: 24px; }
+  body.puzzle-mode main,
+  body.openings-mode main { padding-bottom: 24px; }
   .board-col,
   .side-col { display: contents; }
   .board-wrap { order: 1; gap: 6px; }
@@ -1907,4 +1969,5 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 @media (max-width: 360px) {
   .controls button,
   .controls .toggle { flex-basis: 42px; min-width: 42px; font-size: 9.5px; }
+  .mode-seg { padding: 6px 10px; }
 }

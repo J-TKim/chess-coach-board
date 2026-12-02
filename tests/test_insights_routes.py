@@ -1,7 +1,8 @@
 """The Insights routes (server/web/routes_insights.py): /api/insights moved out of routes_history and gained
 the time-class filter; /api/insights/importance returns every factor's top 5 as the shared formatter's
-text; /api/insights/openings returns the repertoire leaks, the costliest opening mistakes and the weakest
-branches, each with the game and timeline node that opens its position. Both are computed once per
+text; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged, the
+repeated leaks with each of their games, the costliest opening mistakes and the opening loss by mistake
+type, every row with the game and timeline node that opens its position. Both are computed once per
 filter, day and history content. Engine-free: games are analysed with a fake evaluator; every name and
 game id is made up."""
 from __future__ import annotations
@@ -20,6 +21,7 @@ from server.web import app as app_module
 from server.web import routes_history, routes_insights
 
 PREFIX = ["e2e4", "e7e5", "g1f3", "b8c6"]
+TRANSPOSED = ["g1f3", "b8c6", "e2e4", "e7e5"]
 
 
 def _fake_eval(board, *, depth):
@@ -35,10 +37,10 @@ def _fake_eval(board, *, depth):
     return game_analysis._PosEval(win_stm=win, cp_stm=0.0, best_pv_uci=line, is_terminal=False)
 
 
-def _pgn(seed: int, time_control: str, days_ago: int) -> str:
+def _pgn(seed: int, time_control: str, days_ago: int, prefix: list[str] = PREFIX) -> str:
     # Every game opens 1.e4 e5 2.Nf3 Nc6, so the openings block has shared positions and branches.
     board = chess.Board()
-    for uci in PREFIX:
+    for uci in prefix:
         board.push_uci(uci)
     for i in range(36):
         moves = sorted(board.legal_moves, key=lambda m: m.uci())
@@ -178,28 +180,71 @@ def test_the_period_and_time_class_choose_the_games(client):
 
 # --- /api/insights/openings ----------------------------------------------------------------------
 
-def test_each_leak_and_branch_opens_the_position_it_names(client):
+def _opened(row: dict) -> str:
+    return analysis_cache.read(row["game_id"], row["side"]).timeline[row["node"]]["fen"]
+
+
+def _pairs(found: list[dict], built: list[dict]):
+    assert len(found) == len(built)
+    for found_node, node in zip(found, built):
+        yield found_node, node
+        yield from _pairs(found_node["children"], node["children"])
+
+
+def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client):
+    # A rapid game reaching 1.e4 e5 2.Nf3 Nc6 by another move order joins the fixture's repeated leak there.
+    sess = game_analysis.analyze_game(_pgn(9, "600", 0, prefix=TRANSPOSED), player="white")
+    analysis_cache.store(sess)
+    history.append_record(history.build_game_record(sess))
     found = client.get("/api/insights/openings?time_class=rapid&days=0").json()
     _, chosen, rows = _selection("rapid")
     records = openings.game_records(chosen, rows)
     block = openings.window_block(openings.ALL, None, records)
-    assert found["summary"] == report.leak_summary(block["leaks"], len(records))
     leaks = block["leaks"]
+    assert (found["scope"], found["summary"]) == (report.scope_line(block), report.leak_summary(leaks, len(records)))
     assert [row["text"] for row in found["leaks"]] == [report.repeated_text(leak) for leak in leaks["repeated"][: report.TOP]]
     assert [row["text"] for row in found["costliest"]] == [report.single_text(e) for e in leaks["costliest"][: report.TOP]]
-    branches = [(side, node) for side in openings.SIDES for node in block["weakest_branches"][side]]
-    assert [row["text"] for row in found["branches"]] == [report.branch_text(side, node) for side, node in branches]
-    assert found["leaks"] and found["costliest"] and found["branches"], "the fixture should give every kind of row"
-    positions = [(leak["fen"], leak["mistakes"][-1]["game_id"]) for leak in leaks["repeated"][: report.TOP]]
-    positions += [(entry["fen"], entry["game_id"]) for entry in leaks["costliest"][: report.TOP]]
-    for row, (fen, game_id) in zip(found["leaks"] + found["costliest"], positions):
-        assert (row["game_id"], row["side"]) == (game_id, "white")
-        assert analysis_cache.read(row["game_id"], row["side"]).timeline[row["node"]]["fen"] == fen
-    for row, (side, node) in zip(found["branches"], branches):
+    assert found["leaks"] and found["costliest"], "the fixture should give every kind of row"
+    for row, leak in zip(found["leaks"], leaks["repeated"]):
+        assert (row["game_id"], row["side"], row["fen"]) == (leak["mistakes"][-1]["game_id"], "white", leak["fen"])
+        assert _opened(row) == leak["fen"]
+        assert [game["text"] for game in row["games"]] == [report.leak_game_text("white", m) for m in leak["mistakes"]]
+        assert {chess.Board(_opened(game)).epd() for game in row["games"]} == {leak["position"]}
+    transposed = [row for row in found["leaks"] if len({_opened(game) for game in row["games"]}) > 1]
+    assert transposed, "the transposed game should open its own FEN, with its own halfmove clock"
+    for row, entry in zip(found["costliest"], leaks["costliest"]):
+        assert (row["game_id"], row["side"], row["fen"]) == (entry["game_id"], "white", entry["fen"])
+        assert _opened(row) == entry["fen"]
+    white = found["sides"]["white"]
+    assert found["sides"]["black"] is None, "the fixture's games as Black are blitz"
+    played = block["sides"]["white"]
+    assert white["summary"] == report.opening_line(played) + report.scarce(played["not_enough_data"])
+    assert white["families"] == report.counted(played["families"][: report.TOP])
+    weak = {node["line"] for node in block["weakest_branches"]["white"]}
+    pairs = list(_pairs(white["tree"], block["tree"]["white"]))
+    assert weak and {node["line"] for found_node, node in pairs if found_node["weak"]} == weak
+    for found_node, node in pairs:
+        assert (found_node["label"], found_node["name"]) == (node["label"], node["name"])
+        assert found_node["text"] == report.branch_summary(node)
+        assert (found_node["game_id"], found_node["side"], found_node["node"]) == (node["game_id"], "white", node["plies"])
         board = chess.Board()
-        for node_entry in analysis_cache.read(row["game_id"], side).timeline[: row["node"]]:
-            board.push_uci(node_entry["move_uci"])
+        for entry in analysis_cache.read(found_node["game_id"], "white").timeline[: found_node["node"]]:
+            board.push_uci(entry["move_uci"])
         assert chess.Board().variation_san(board.move_stack) == node["line"]
+
+
+def test_the_opening_loss_by_mistake_type_uses_the_shared_formatter(client):
+    found = client.get("/api/insights/openings?time_class=rapid&days=0").json()["tags"]
+    _, _, rows = _selection("rapid")
+    levels = [
+        {**level, "level": history._MOTIF_LABELS.get(level["level"], level["level"])}
+        for level in openings.tag_levels(rows)
+    ]
+    assert found["lines"] == [report.level_line(level, share_of="opening loss") for level in report.ranked(levels)]
+    assert found["unranked"] == report.unranked_line(levels)
+    assert found["lines"] and all("% of opening loss (" in line for line in found["lines"])
+    empty = client.get("/api/insights/openings?time_class=bullet").json()
+    assert (empty["games"], empty["tags"], empty["sides"]) == (0, {"lines": [], "unranked": None}, {"white": None, "black": None})
 
 
 # --- caching -------------------------------------------------------------------------------------
