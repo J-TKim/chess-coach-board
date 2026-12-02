@@ -17,6 +17,7 @@ import math
 import os
 import random
 import tempfile
+import threading
 import time
 from datetime import datetime
 from typing import Optional
@@ -152,11 +153,13 @@ def _default_state() -> dict:
         "last_active_date": "",
         "history": [],
         "by_theme": {},
-        # Spaced-repetition state for "from your games" mistake puzzles (P3.5), keyed by
-        # "<game_id>:<side>:<ply>": {"last": iso, "successes": n}. Retired after enough clean
-        # solves; a failure resurfaces the position. Kept out of the Glicko path (mistake puzzles
-        # never move the rating).
+        # Dated attempts for "from your games" deck cards, keyed by "<game_id>:<side>:<ply>":
+        # {"history": [{"id", "at", "ok", "played", "secs"}]}. The review state (due day, streak,
+        # retirement) is derived from it by `puzzle_mistakes.deck_state`. Kept out of the Glicko path
+        # (deck cards never move the rating).
         "practiced": {},
+        "accepts": {},
+        "aliases": {},
         # Recently-served mistake-puzzle keys (capped), so consecutive picks/skips stay varied.
         "mistake_recent": [],
         # "Puzzle storm" timed-rush bests (P4). Unrated: only the personal highscore + best combo
@@ -221,6 +224,19 @@ def save_state(state: dict, data_dir: Optional[str] = None) -> None:
             raise
     except OSError:  # pragma: no cover - persistence must never break a solve
         pass
+
+
+_STATE_LOCK = threading.Lock()
+
+
+def update_state(change, data_dir: Optional[str] = None):
+    """Load the state, apply `change(state)` and save it, all under one lock, so two writers that
+    each change a different part of the state never overwrite one another."""
+    with _STATE_LOCK:
+        state = load_state(data_dir)
+        result = change(state)
+        save_state(state, data_dir)
+        return result
 
 
 def _utc_date() -> str:

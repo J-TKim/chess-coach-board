@@ -1525,6 +1525,8 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-diff { display: inline-flex; gap: 8px; }
 .pz-ghost.active { color: var(--text); border-color: var(--puzzle-accent); }
 
+.pz-deck { color: var(--muted); font-size: 12px; align-self: flex-start; }
+
 /* "From your game" badge (mistake puzzles): warm amber to read as personal, not curated. */
 .pz-source-badge {
   align-self: flex-start;

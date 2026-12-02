@@ -1,0 +1,834 @@
+{
+ "comment": "Golden vectors for the mistake deck. Read by tests/test_deck_golden.py and tests/js/deck_golden.mjs. Times are local, so each attempt's day is its date part.",
+ "constants": {
+  "review_gaps": [
+   3,
+   7
+  ],
+  "retire_streak": 3,
+  "new_per_day": 10
+ },
+ "srs_state": [
+  {
+   "name": "no attempts",
+   "history": [],
+   "expect": {
+    "streak": 0,
+    "due": null,
+    "retired": false,
+    "n": 0
+   }
+  },
+  {
+   "name": "a miss comes back the next day",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": false,
+     "played": "g1f3"
+    }
+   ],
+   "expect": {
+    "streak": 0,
+    "due": "2026-12-02",
+    "retired": false,
+    "n": 1
+   }
+  },
+  {
+   "name": "first correct comes back after 3 days",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 1,
+    "due": "2026-12-04",
+    "retired": false,
+    "n": 1
+   }
+  },
+  {
+   "name": "second correct comes back after 7 days",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-04T10:00:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 2,
+    "due": "2026-12-11",
+    "retired": false,
+    "n": 2
+   }
+  },
+  {
+   "name": "three correct in a row retire the card",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-04T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a3",
+     "at": "2026-12-11T10:00:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 3,
+    "due": null,
+    "retired": true,
+    "n": 3
+   }
+  },
+  {
+   "name": "a miss resets the streak",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-04T10:00:00",
+     "ok": false
+    }
+   ],
+   "expect": {
+    "streak": 0,
+    "due": "2026-12-05",
+    "retired": false,
+    "n": 2
+   }
+  },
+  {
+   "name": "an attempt before the due day is practice and does not count",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-02T10:00:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 1,
+    "due": "2026-12-04",
+    "retired": false,
+    "n": 2
+   }
+  },
+  {
+   "name": "an attempt after retirement does not count",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-04T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a3",
+     "at": "2026-12-11T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a4",
+     "at": "2026-12-12T10:00:00",
+     "ok": false
+    }
+   ],
+   "expect": {
+    "streak": 3,
+    "due": null,
+    "retired": true,
+    "n": 4
+   }
+  },
+  {
+   "name": "history is sorted by time, whatever the listed order",
+   "history": [
+    {
+     "id": "a2",
+     "at": "2026-12-04T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 2,
+    "due": "2026-12-11",
+    "retired": false,
+    "n": 2
+   }
+  },
+  {
+   "name": "a duplicated attempt id counts once",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    },
+    {
+     "id": "a1",
+     "at": "2026-12-01T10:00:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 1,
+    "due": "2026-12-04",
+    "retired": false,
+    "n": 1
+   }
+  },
+  {
+   "name": "attempts without an id are told apart by time, result and move",
+   "history": [
+    {
+     "at": "2026-12-01T10:00:00",
+     "ok": true,
+     "played": "e2e4"
+    },
+    {
+     "at": "2026-12-01T10:00:00",
+     "ok": true,
+     "played": "e2e4"
+    },
+    {
+     "at": "2026-12-04T10:00:00",
+     "ok": true,
+     "played": "e2e4"
+    }
+   ],
+   "expect": {
+    "streak": 2,
+    "due": "2026-12-11",
+    "retired": false,
+    "n": 2
+   }
+  },
+  {
+   "name": "a miss on the due day after a correct one",
+   "history": [
+    {
+     "id": "a1",
+     "at": "2026-12-01T23:30:00",
+     "ok": false
+    },
+    {
+     "id": "a2",
+     "at": "2026-12-02T00:10:00",
+     "ok": true
+    }
+   ],
+   "expect": {
+    "streak": 1,
+    "due": "2026-12-05",
+    "retired": false,
+    "n": 2
+   }
+  }
+ ],
+ "merge": [
+  {
+   "name": "same 4-field FEN and played move merge, move counters do not matter",
+   "cards": [
+    {
+     "id": "g1:white:9",
+     "fen": "rn2kbnr/ppp1pppp/8/4q3/6b1/2N5/PPPPBPPP/R1BQK1NR w KQkq - 4 5",
+     "played": "g1f3",
+     "date": "2026-11-03",
+     "game": "g1",
+     "ply": 9
+    },
+    {
+     "id": "g2:white:9",
+     "fen": "rn2kbnr/ppp1pppp/8/4q3/6b1/2N5/PPPPBPPP/R1BQK1NR w KQkq - 0 7",
+     "played": "g1f3",
+     "date": "2026-11-14",
+     "game": "g2",
+     "ply": 9
+    },
+    {
+     "id": "g3:white:11",
+     "fen": "rn2kbnr/ppp1pppp/8/4q3/6b1/2N5/PPPPBPPP/R1BQK1NR w KQkq - 9 9",
+     "played": "g1f3",
+     "date": "2026-10-22",
+     "game": "g3",
+     "ply": 11
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "g1:white:9": "g2:white:9",
+     "g2:white:9": "g2:white:9",
+     "g3:white:11": "g2:white:9"
+    },
+    "games": {
+     "g2:white:9": 3
+    }
+   }
+  },
+  {
+   "name": "a different played move, castling right, en passant or side to move is a different card",
+   "cards": [
+    {
+     "id": "a",
+     "fen": "4k3/8/8/8/8/8/4P3/4K2R w K - 0 1",
+     "played": "h1h2",
+     "date": "2026-11-01",
+     "game": "ga",
+     "ply": 1
+    },
+    {
+     "id": "b",
+     "fen": "4k3/8/8/8/8/8/4P3/4K2R w K - 0 1",
+     "played": "h1g1",
+     "date": "2026-11-01",
+     "game": "gb",
+     "ply": 1
+    },
+    {
+     "id": "c",
+     "fen": "4k3/8/8/8/8/8/4P3/4K2R w - - 0 1",
+     "played": "h1h2",
+     "date": "2026-11-01",
+     "game": "gc",
+     "ply": 1
+    },
+    {
+     "id": "d",
+     "fen": "4k3/8/8/8/8/8/4P3/4K2R b K - 0 1",
+     "played": "h1h2",
+     "date": "2026-11-01",
+     "game": "gd",
+     "ply": 1
+    },
+    {
+     "id": "e",
+     "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2",
+     "played": "e5e6",
+     "date": "2026-11-01",
+     "game": "ge",
+     "ply": 1
+    },
+    {
+     "id": "f",
+     "fen": "4k3/8/8/3pP3/8/8/8/4K3 w - - 0 2",
+     "played": "e5e6",
+     "date": "2026-11-01",
+     "game": "gf",
+     "ply": 1
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "a": "a",
+     "b": "b",
+     "c": "c",
+     "d": "d",
+     "e": "e",
+     "f": "f"
+    },
+    "games": {
+     "a": 1,
+     "b": 1,
+     "c": 1,
+     "d": 1,
+     "e": 1,
+     "f": 1
+    }
+   }
+  },
+  {
+   "name": "on the same date the higher game id is canonical, and the lower ply breaks a game-id tie",
+   "cards": [
+    {
+     "id": "x1",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "100",
+     "ply": 9
+    },
+    {
+     "id": "x2",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 3 4",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "200",
+     "ply": 9
+    },
+    {
+     "id": "x3",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 7 8",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "200",
+     "ply": 7
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "x1": "x3",
+     "x2": "x3",
+     "x3": "x3"
+    },
+    "games": {
+     "x3": 2
+    }
+   }
+  },
+  {
+   "name": "the listed order does not matter and dotted PGN dates sort like ISO dates",
+   "cards": [
+    {
+     "id": "m2",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026.11.01",
+     "game": "a",
+     "ply": 1
+    },
+    {
+     "id": "m1",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026.11.20",
+     "game": "b",
+     "ply": 1
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "m1": "m1",
+     "m2": "m1"
+    },
+    "games": {
+     "m1": 2
+    }
+   }
+  },
+  {
+   "name": "two copies from one game count as one game",
+   "cards": [
+    {
+     "id": "s1",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-01",
+     "game": "same",
+     "ply": 1
+    },
+    {
+     "id": "s2",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 3",
+     "played": "e1e2",
+     "date": "2026-11-01",
+     "game": "same",
+     "ply": 3
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "s1": "s1",
+     "s2": "s1"
+    },
+    "games": {
+     "s1": 1
+    }
+   }
+  },
+  {
+   "name": "game ids compare by code point, so an upper-case id sorts below a lower-case one",
+   "cards": [
+    {
+     "id": "u",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "Zb",
+     "ply": 1
+    },
+    {
+     "id": "l",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 2 2",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "aa",
+     "ply": 1
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "u": "l",
+     "l": "l"
+    },
+    "games": {
+     "l": 2
+    }
+   }
+  },
+  {
+   "name": "card ids compare by code point when date, game and ply tie",
+   "cards": [
+    {
+     "id": "b1",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "g",
+     "ply": 1
+    },
+    {
+     "id": "B2",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 2 2",
+     "played": "e1e2",
+     "date": "2026-11-05",
+     "game": "g",
+     "ply": 1
+    }
+   ],
+   "expect": {
+    "canonical": {
+     "b1": "B2",
+     "B2": "B2"
+    },
+    "games": {
+     "B2": 1
+    }
+   }
+  }
+ ],
+ "merged_state": [
+  {
+   "name": "an attempt filed under a copy counts toward the canonical",
+   "cards": [
+    {
+     "id": "new",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-20",
+     "game": "b",
+     "ply": 1
+    },
+    {
+     "id": "old",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 2 2",
+     "played": "e1e2",
+     "date": "2026-11-01",
+     "game": "a",
+     "ply": 1
+    }
+   ],
+   "histories": {
+    "old": [
+     {
+      "id": "o1",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     }
+    ],
+    "new": [
+     {
+      "id": "n1",
+      "at": "2026-12-04T10:00:00",
+      "ok": true
+     }
+    ]
+   },
+   "expect": {
+    "new": {
+     "streak": 2,
+     "due": "2026-12-11",
+     "retired": false,
+     "n": 2
+    }
+   }
+  },
+  {
+   "name": "the same attempt reaching both sides is counted once",
+   "cards": [
+    {
+     "id": "new",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-20",
+     "game": "b",
+     "ply": 1
+    },
+    {
+     "id": "old",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 2 2",
+     "played": "e1e2",
+     "date": "2026-11-01",
+     "game": "a",
+     "ply": 1
+    }
+   ],
+   "histories": {
+    "old": [
+     {
+      "id": "x1",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     }
+    ],
+    "new": [
+     {
+      "id": "x1",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     }
+    ]
+   },
+   "expect": {
+    "new": {
+     "streak": 1,
+     "due": "2026-12-04",
+     "retired": false,
+     "n": 1
+    }
+   }
+  },
+  {
+   "name": "three copies, one miss in the middle",
+   "cards": [
+    {
+     "id": "c1",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-30",
+     "game": "3",
+     "ply": 1
+    },
+    {
+     "id": "c2",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 1 2",
+     "played": "e1e2",
+     "date": "2026-11-20",
+     "game": "2",
+     "ply": 1
+    },
+    {
+     "id": "c3",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 2 3",
+     "played": "e1e2",
+     "date": "2026-11-10",
+     "game": "1",
+     "ply": 1
+    }
+   ],
+   "histories": {
+    "c3": [
+     {
+      "id": "p1",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     }
+    ],
+    "c2": [
+     {
+      "id": "p2",
+      "at": "2026-12-04T10:00:00",
+      "ok": false
+     }
+    ],
+    "c1": [
+     {
+      "id": "p3",
+      "at": "2026-12-05T10:00:00",
+      "ok": true
+     }
+    ]
+   },
+   "expect": {
+    "c1": {
+     "streak": 1,
+     "due": "2026-12-08",
+     "retired": false,
+     "n": 3
+    }
+   }
+  },
+  {
+   "name": "a card nobody merged keeps its own history",
+   "cards": [
+    {
+     "id": "solo",
+     "fen": "4k3/8/8/8/8/8/8/4K3 w - - 0 1",
+     "played": "e1e2",
+     "date": "2026-11-20",
+     "game": "b",
+     "ply": 1
+    }
+   ],
+   "histories": {
+    "solo": [
+     {
+      "id": "s1",
+      "at": "2026-12-01T10:00:00",
+      "ok": false
+     }
+    ]
+   },
+   "expect": {
+    "solo": {
+     "streak": 0,
+     "due": "2026-12-02",
+     "retired": false,
+     "n": 1
+    }
+   }
+  }
+ ],
+ "plan": [
+  {
+   "name": "due cards come first, oldest due date first; unseen cards fill the day up to 10 new",
+   "today": "2026-12-12",
+   "cap": 2,
+   "ids": [
+    "u1",
+    "d_late",
+    "u2",
+    "d_early",
+    "u3",
+    "done"
+   ],
+   "histories": {
+    "d_late": [
+     {
+      "id": "1",
+      "at": "2026-12-05T10:00:00",
+      "ok": false
+     }
+    ],
+    "d_early": [
+     {
+      "id": "2",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     }
+    ],
+    "done": [
+     {
+      "id": "3",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     },
+     {
+      "id": "4",
+      "at": "2026-12-04T10:00:00",
+      "ok": true
+     },
+     {
+      "id": "5",
+      "at": "2026-12-11T10:00:00",
+      "ok": true
+     }
+    ]
+   },
+   "expect": {
+    "due": [
+     "d_early",
+     "d_late"
+    ],
+    "introduced": [],
+    "fresh": [
+     "u1",
+     "u2"
+    ],
+    "unseen": 3,
+    "retired": 1
+   }
+  },
+  {
+   "name": "cards introduced today use up the day's allowance",
+   "today": "2026-12-10",
+   "cap": 2,
+   "ids": [
+    "n1",
+    "n2",
+    "n3",
+    "n4"
+   ],
+   "histories": {
+    "n1": [
+     {
+      "id": "1",
+      "at": "2026-12-10T08:00:00",
+      "ok": false
+     }
+    ]
+   },
+   "expect": {
+    "due": [],
+    "introduced": [
+     "n1"
+    ],
+    "fresh": [
+     "n2"
+    ],
+    "unseen": 3,
+    "retired": 0
+   }
+  },
+  {
+   "name": "a card not due yet is not in today's work",
+   "today": "2026-12-02",
+   "cap": 10,
+   "ids": [
+    "a"
+   ],
+   "histories": {
+    "a": [
+     {
+      "id": "1",
+      "at": "2026-12-01T10:00:00",
+      "ok": true
+     }
+    ]
+   },
+   "expect": {
+    "due": [],
+    "introduced": [],
+    "fresh": [],
+    "unseen": 0,
+    "retired": 0
+   }
+  }
+ ]
+}

@@ -15,7 +15,6 @@ import {
   isPhone,
   mistakes,
   orient,
-  puzzleMode,
   renderMarkdown,
   returnToReview,
   reviewedMoveNode,
@@ -23,6 +22,7 @@ import {
   squareXY,
   timeline,
 } from "/main.js";
+import { puzzleMode } from "/training.js";
 
 // --- verdict / status ----------------------------------------------------
 export function renderVerdict(payload, line) {

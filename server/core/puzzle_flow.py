@@ -13,6 +13,7 @@ position. All best-effort — a puzzle bug must never break the board.
 """
 from __future__ import annotations
 
+import time
 from typing import Optional
 
 import chess
@@ -160,12 +161,47 @@ def apply_solver_moves(prog, tokens: list[str]) -> dict:
     }
 
 
-def apply_mistake_move(prog, token: str) -> dict:
-    """Validate one move for a 'from your games' mistake puzzle (eval-threshold, multi-solution).
+def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
+    if prog.scored:
+        return
+    secs = round(time.time() - prog.started_at, 1)
+    puzzle_rating.update_state(lambda state: puzzle_mistakes.record_practice_result(
+        state, prog.puzzle["key"], solved=solved, played=played, secs=secs,
+    ))
+    prog.scored = True
 
-    Accepts any move whose win% drop is under the game's inaccuracy threshold. UNRATED — never
-    touches Glicko; records a spaced-repetition success/miss instead. Mirrors the board's
-    `_mistake_move`.
+
+def _external_verdict(puzzle: dict, uci: str) -> dict:
+    step = puzzles_mod.validate_step({"fen": puzzle["prev_fen"], "moves": puzzle["moves"]}, 1, uci)
+    return {
+        "win_swing": 0.0 if step["correct"] else 99.0, "better_move_san": puzzle.get("best_san"),
+        "is_engine_best": step["correct"], "refutation_san": [], "refutation_uci": [],
+    }
+
+
+def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
+    if puzzle.get("external"):
+        return _external_verdict(puzzle, uci)
+    state = puzzle_rating.load_state()
+    verdict = puzzle_mistakes.cached_verdict(state, puzzle, uci)
+    if verdict is not None:
+        return verdict
+    if not engine_ok:
+        return None
+    move = lines.engine_line(puzzle["fen"], move=uci).get("move")
+    if not move:
+        return {}
+    puzzle_rating.update_state(lambda fresh: puzzle_mistakes.remember_verdict(fresh, puzzle, uci, move))
+    return puzzle_mistakes._verdict(move)
+
+
+def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
+    """Validate one move for a 'from your games' deck card.
+
+    A card whose position has a stored verdict on the move is checked by lookup, with no engine;
+    otherwise the live check runs (any move whose win% drop is under the game's inaccuracy
+    threshold passes) and its verdict is stored. UNRATED, never touches Glicko. A first-try solve
+    with no hint is filed as a correct attempt; a retry, a hint or a reveal files a miss.
     """
     puzzle = prog.puzzle
     uci = to_uci(puzzle["fen"], token)
@@ -173,37 +209,43 @@ def apply_mistake_move(prog, token: str) -> dict:
         return {"correct": False, "is_complete": False, "can_retry": True,
                 "source": "your_games", "error": "Illegal or unparseable move."}
 
-    result = lines.engine_line(puzzle["fen"], move=uci)
-    move = result.get("move")
-    if not move:
+    verdict = _mistake_verdict(puzzle, uci, engine_ok=engine_ok)
+    if verdict is None:
+        return {"correct": False, "is_complete": False, "can_retry": True, "source": "your_games",
+                "needs_engine": True, "error": "This card needs the chess engine (Stockfish) to check your move."}
+    if not verdict:
         return {"correct": False, "is_complete": False, "can_retry": True,
                 "source": "your_games", "error": "Illegal move."}
-    swing = float(move.get("win_swing", 99.0))
-    accept = float(puzzle.get("accept_swing", 5.0))
-    solved = swing < accept
+    solved = puzzle_mistakes.is_solved(puzzle, verdict)
     prog.tried.append({"uci": uci, "fen_before": puzzle["fen"], "correct": solved, "ply_index": 1})
 
     if solved:
         prog.finished = True
-        if not prog.scored:
-            state = puzzle_rating.load_state()
-            puzzle_mistakes.record_practice_result(state, puzzle["key"], solved=True)
-            puzzle_rating.save_state(state)
-            prog.scored = True
+        _record_attempt(prog, solved=prog.first_try, played=uci)
         return {
             "correct": True, "is_complete": True, "source": "your_games",
-            "win_swing": round(swing, 1), "better_move_san": move.get("better_move_san"),
-            "is_engine_best": move.get("is_engine_best"),
+            "win_swing": round(verdict["win_swing"], 1), "better_move_san": verdict["better_move_san"],
+            "is_engine_best": verdict["is_engine_best"],
         }
 
     prog.attempts += 1
     prog.failed = True
+    _record_attempt(prog, solved=False, played=uci)
     return {
         "correct": False, "is_complete": False, "can_retry": True, "source": "your_games",
-        "win_swing": round(swing, 1),
-        "refutation_san": move.get("refutation_line_san", []),
-        "refutation_uci": move.get("refutation_line_uci", []),
+        "win_swing": None if verdict["win_swing"] is None else round(verdict["win_swing"], 1),
+        "refutation_san": verdict["refutation_san"],
+        "refutation_uci": verdict["refutation_uci"],
     }
+
+
+def reveal_mistake(prog) -> dict:
+    _record_attempt(prog, solved=False, played=None)
+    prog.failed = True
+    prog.finished = True
+    best_uci = prog.puzzle.get("best_uci")
+    best_san = prog.puzzle.get("best_san")
+    return {"solution_uci": [best_uci] if best_uci else [], "solution_san": [best_san] if best_san else []}
 
 
 def _reply_san(puzzle: dict, ply_index: int, reply_uci: Optional[str]) -> Optional[str]:

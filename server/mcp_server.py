@@ -277,8 +277,10 @@ def next_puzzle(
             several. Ignored when `weakness` is set.
         difficulty: "easier" or "harder" to nudge the target rating one band from yours.
         weakness: Bias selection toward the user's weak themes (from game history + puzzle stats).
-        source: "lichess" (curated tactics, rated) or "your_games" (a position you blundered in a
-            past game, engine-validated + unrated; needs Stockfish).
+        source: "lichess" (curated tactics, rated) or "your_games" (your mistake deck: cards due for
+            review first, then new ones, each the same mistake merged across your games; unrated.
+            A card with stored verdicts is checked without the engine, otherwise Stockfish checks
+            the move and the verdict is kept).
 
     Returns the position (`fen` the solver faces, `side_to_move`), `themes`, the puzzle `rating`
     (curated only), your `your_rating`, and an `id`. Solve it with `solve_puzzle`.
@@ -289,11 +291,13 @@ def next_puzzle(
     state = puzzle_rating.load_state()
 
     if source == "your_games":
-        if not _has_engine():
-            return {"error": "Mistake puzzles need Stockfish to check your moves."}
         puzzle = puzzle_mistakes.next_mistake_puzzle(state)
         if not puzzle:
-            return {"error": "No mistake puzzles yet - analyse some of your games first."}
+            puzzle_rating.save_state(state)
+            status = puzzle_mistakes.deck_status(state)
+            if not status["cards"]:
+                return {"error": "No mistake puzzles yet - analyse some of your games first."}
+            return {"error": "Nothing is due today.", "deck": status}
         puzzle_session.set_current(puzzle)
         puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
         puzzle_rating.save_state(state)
@@ -306,6 +310,8 @@ def next_puzzle(
             "motifs": puzzle.get("motifs", []),
             "your_rating": int(round(state["rating"])),
             "unrated": True,
+            "games": puzzle.get("games", 1),
+            "deck": puzzle.get("deck"),
             "from_game": {
                 "vs": opp, "speed": puzzle.get("speed"), "date": puzzle.get("date"),
                 "game_url": puzzle.get("game_url"),
@@ -387,7 +393,7 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
     is_mistake = prog.puzzle.get("source") == "your_games"
     if is_mistake:
         # Mistake puzzles are single-move, eval-threshold, unrated.
-        out = puzzle_flow.apply_mistake_move(prog, tokens[0])
+        out = puzzle_flow.apply_mistake_move(prog, tokens[0], engine_ok=_has_engine())
     else:
         out = puzzle_flow.apply_solver_moves(prog, tokens)
 

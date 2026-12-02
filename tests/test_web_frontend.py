@@ -221,13 +221,13 @@ def test_the_insights_panel_filters_by_time_class_and_ranks_only_while_a_section
 
 
 def test_a_leak_row_opens_its_game_at_the_position():
-    insights_js, main_js = _served_js("insights.js"), _served_main_js()
+    insights_js, main_js, training_js = _served_js("insights.js"), _served_main_js(), _served_js("training.js")
     assert "openGameAt(row.game_id, row.side, row.node)" in _body(insights_js, "function leakList(")
     opener = _body(main_js, "export async function openGameAt(")
     assert '(await fetch("/api/history").then((r) => r.json())).games' in opener
     assert "pendingGotoPly = node" in opener and "openGame(row.pgn, row.reviewed_side)" in opener
     # "Replay in full game" from a mistake puzzle takes the same path.
-    replay = _body(main_js, "async function replayMistake(")
+    replay = _body(training_js, "async function replayMistake(")
     assert "openGameAt(p.game_id, p.reviewed_side" in replay and "/api/history" not in replay
 
 
@@ -262,9 +262,7 @@ def test_leaving_puzzle_mode_cancels_pending_puzzle_work():
     # Regression guard: puzzle handlers (the delayed setup move, a pending "Next puzzle" fetch, a
     # solution playback) only stop when puzzleGen changes. Leaving Puzzles mode didn't bump it, so
     # "Next puzzle" followed quickly by Analyze played a puzzle move onto the analysis board.
-    main_js = _served_main_js()
-    start = main_js.index("async function setPuzzleMode(")
-    body = main_js[start : main_js.index("\n}\n", start)]
+    body = _body(_served_js("training.js"), "export async function setPuzzleMode(")
     assert "puzzleGen++" in body, "leaving Puzzles mode must bump puzzleGen to cancel pending puzzle work"
 
 
@@ -344,3 +342,29 @@ def test_opaque_origin_allowed_for_reads_blocked_for_writes():
     client = TestClient(app_module.create_app())
     assert client.get("/api/app-config", headers={"origin": "null"}).status_code == 200
     assert client.post("/api/chat", headers={"origin": "null"}, json={"question": "hi"}).status_code == 403
+
+
+def test_the_puzzle_panel_lives_in_training_js():
+    # P3 extends the Puzzles panel, so its sections (state, solve, chat, storm, post-run review) moved
+    # out of main.js into training.js in the same change; main.js only imports its entry points.
+    main_js, training_js = _served_main_js(), _served_js("training.js")
+    for name in ("loadNextPuzzle", "startStorm", "sendPuzzleChat", "summarizeStormRun", "puzzleExplain", "renderPuzzleBadge"):
+        assert f"function {name}(" in training_js, name
+        assert f"function {name}(" not in main_js, f"{name} is still defined in main.js"
+    for name in ("setPuzzleMode", "onPuzzleMove", "onStormMove", "initTraining", "solutionStep"):
+        assert f"export function {name}(" in training_js or f"export async function {name}(" in training_js, name
+    assert 'from "/training.js"' in main_js and "initTraining();" in main_js
+    wiring = _body(training_js, "export function initTraining(")
+    assert '$("pz-next")' in wiring and '$("pz-src-mine")' in wiring
+    assert 'from "/main.js"' in training_js
+
+
+def test_the_deck_readout_shows_due_and_new_counts():
+    index = TestClient(app_module.create_app()).get("/").text
+    assert 'id="pz-deck"' in index
+    training_js = _served_js("training.js")
+    body = _body(training_js, "function renderDeckStatus(")
+    assert "${deckStatus.due} due · ${deckStatus.new} new" in body
+    assert 'puzzleSource === "your_games"' in body
+    assert "renderDeckStatus(p.deck)" in _body(training_js, "function applyPuzzle(")
+    assert "same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
