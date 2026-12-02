@@ -197,6 +197,7 @@ def test_a_move_that_needs_the_engine_says_so_when_there_is_none(board, monkeypa
 
 def test_mcp_your_games_serves_only_canonicals_and_follows_the_deck(board, monkeypatch):
     _, _ = board
+    monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
     _history(monkeypatch,
              _record("g1", [_mistake(1, "a2a3")], date="2026.11.01"),
              _record("g2", [_mistake(1, "a2a3", fen=START.replace(" 0 1", " 4 9"))], date="2026.11.20"))
