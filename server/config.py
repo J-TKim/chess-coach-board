@@ -11,6 +11,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import time
 
 # Repo root (this file is <repo>/server/config.py), used for repo-relative defaults.
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -549,11 +550,103 @@ def board_url() -> str:
     return f"http://{_browsable_host(_live_host())}:{WEB_PORT}"
 
 
+_TUNNEL_PREFIXES = ("utun", "ipsec", "ppp", "tun", "wg")
+_NETWORK_CHECK_INTERVAL = 3.0
+_NETWORK_CACHE: tuple[float, list[tuple[str, str]], list[tuple[str, str]]] | None = None
+
+
+def _command_output(*argv: str) -> str:
+    return subprocess.run(argv, capture_output=True, text=True, errors="replace", timeout=3).stdout
+
+
+def _words_after(text: str, key: str) -> set[str]:
+    return {words[words.index(key) + 1] for words in map(str.split, text.splitlines()) if key in words[:-1]}
+
+
+def _darwin_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    defaults = _words_after(_command_output("route", "-n", "get", "default"), "interface:")
+    interfaces: list[tuple[str, str]] = []
+    name = ""
+    for line in _command_output("ifconfig").splitlines():
+        words = line.split()
+        if words and not line[0].isspace():
+            name = words[0].rstrip(":")
+        elif words[:1] == ["inet"] and len(words) > 1:
+            interfaces.append((name, words[1]))
+    return [i for i in interfaces if i[0] in defaults], interfaces
+
+
+def _linux_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    defaults = _words_after(_command_output("ip", "-4", "route", "show", "default"), "dev")
+    interfaces = [
+        (words[1].split("@")[0], words[3].split("/")[0])
+        for words in map(str.split, _command_output("ip", "-o", "-4", "addr", "show").splitlines())
+        if len(words) > 3 and words[2] == "inet"
+    ]
+    return [i for i in interfaces if i[0] in defaults], interfaces
+
+
+def _windows_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    routes = sorted(
+        (int(words[-1]), words[0] == words[1] == "0.0.0.0", words[-2])
+        for words in map(str.split, _command_output("route", "print", "-4").splitlines())
+        if len(words) > 4 and words[-1].isdigit()
+    )
+    defaults = [("", ip) for _, is_default, ip in routes if is_default]
+    return defaults, [("", ip) for ip in dict.fromkeys(ip for _, _, ip in routes)]
+
+
+def _is_lan_ipv4(ip: str) -> bool:
+    try:
+        address = ipaddress.IPv4Address(ip)
+    except ValueError:
+        return False
+    return not (address.is_loopback or address.is_unspecified)
+
+
+def _read_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    try:
+        if sys.platform == "darwin":
+            defaults, interfaces = _darwin_network()
+        elif sys.platform.startswith("linux"):
+            defaults, interfaces = _linux_network()
+        elif sys.platform == "win32":
+            defaults, interfaces = _windows_network()
+        else:
+            return [], []
+    except (OSError, subprocess.SubprocessError):
+        return [], []
+    return [i for i in defaults if _is_lan_ipv4(i[1])], [i for i in interfaces if _is_lan_ipv4(i[1])]
+
+
+def _network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    global _NETWORK_CACHE
+    now = time.monotonic()
+    if _NETWORK_CACHE is None or now - _NETWORK_CACHE[0] >= _NETWORK_CHECK_INTERVAL:
+        _NETWORK_CACHE = (now, *_read_network())
+    return _NETWORK_CACHE[1], _NETWORK_CACHE[2]
+
+
+def _is_tunnel(interface: str) -> bool:
+    return interface.startswith(_TUNNEL_PREFIXES)
+
+
+def lan_addresses() -> set[str]:
+    return {ip for name, ip in _network()[1] if not _is_tunnel(name)}
+
+
 def lan_ip() -> str | None:
     """Best-effort LAN IPv4 of this computer (what a phone on the same Wi-Fi would type), or None.
 
     Connecting a UDP socket only selects the outbound interface; no packet is sent.
     """
+    defaults, interfaces = _network()
+    if not defaults:
+        return _probe_lan_ip()
+    return next((ip for name, ip in defaults + interfaces if not _is_tunnel(name)), None)
+
+
+def _probe_lan_ip() -> str | None:
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("10.255.255.255", 1))
@@ -590,33 +683,38 @@ def phone_access() -> dict:
     active = _reachable_from_network(_live_host())
     enabled = _reachable_from_network(WEB_HOST)
     if active:
-        url = lan_board_url()
+        ip = _lan_host()
     elif enabled:
-        url = lan_board_url(WEB_HOST)
+        ip = _lan_host(WEB_HOST)
     else:
         ip = lan_ip()
-        url = f"http://{ip}:{WEB_PORT}" if ip else None
+    interfaces = _network()[1]
     return {
         "active": active,
         "enabled": enabled,
         "restart_needed": active != enabled,
-        "url": url,
+        "url": f"http://{ip}:{WEB_PORT}" if ip else None,
         "port": WEB_PORT,
+        "interface": next((name for name, address in interfaces if address == ip and name), None),
+        "vpn": any(_is_tunnel(name) for name, _ in interfaces),
     }
+
+
+def _lan_host(host: str | None = None) -> str | None:
+    host = ((_live_host() if host is None else host) or "").strip()
+    if host in WILDCARD_HOSTS:
+        return lan_ip()
+    if not host or host == "localhost":
+        return None
+    try:
+        return None if ipaddress.ip_address(host).is_loopback else _browsable_host(host)
+    except ValueError:
+        return None
 
 
 def lan_board_url(host: str | None = None) -> str | None:
     """URL other devices use to reach a board bound to `host` (default: the live bind), else None."""
-    host = ((_live_host() if host is None else host) or "").strip()
-    if host in WILDCARD_HOSTS:
-        ip = lan_ip()
-    elif not host or host == "localhost":
-        ip = None
-    else:
-        try:
-            ip = None if ipaddress.ip_address(host).is_loopback else _browsable_host(host)
-        except ValueError:
-            ip = None
+    ip = _lan_host(host)
     return f"http://{ip}:{WEB_PORT}" if ip else None
 # "App mode": set by the double-click launcher (Chess Coach Board.command / .bat) when serving the
 # board standalone for users who never touch a terminal. The frontend reads it via

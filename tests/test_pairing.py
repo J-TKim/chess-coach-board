@@ -150,3 +150,45 @@ def test_key_is_never_sent_to_other_devices(lan):
 def test_key_changes_each_launch():
     first = pairing.get_token()
     assert pairing.reset_token() != first
+
+
+# A VPN routes 0/1 through utun8 while the default route stays on en0 (the Wi-Fi). en7 is a second,
+# wired interface. The route/interface lists are faked; no test reads this computer's network.
+VPN_NETWORK = (
+    [("en0", "192.168.1.20")],
+    [("en0", "192.168.1.20"), ("en7", "192.168.2.30"), ("utun8", "10.8.0.2")],
+)
+
+
+@pytest.fixture
+def vpn(monkeypatch):
+    """Network access on, with lan_ip() reading VPN_NETWORK instead of a stubbed address."""
+    monkeypatch.setattr(config, "WEB_HOST", "0.0.0.0")
+    monkeypatch.setattr(config, "WEB_BOUND_HOST", "0.0.0.0")
+    monkeypatch.setattr(config, "WEB_PORT", 8765)
+    monkeypatch.setattr(config, "_read_network", lambda: VPN_NETWORK)
+    monkeypatch.setattr(pairing, "_token", "test-key")
+    return monkeypatch
+
+
+def test_wifi_address_is_this_computer_while_a_vpn_is_up(vpn):
+    assert config.lan_ip() == "192.168.1.20"
+    assert app_module._is_own_host("192.168.1.20")
+    # Any other non-tunnel interface is this computer too.
+    assert app_module._is_own_host("192.168.2.30")
+    # The tunnel's address is not how a phone on the same Wi-Fi reaches it.
+    assert not app_module._is_own_host("10.8.0.2")
+    assert not app_module._is_own_host("192.168.1.21")
+
+
+def test_phone_pairs_and_uses_the_board_over_wifi_while_a_vpn_is_up(vpn):
+    c = _paired()
+    assert c.get("/api/app-config").status_code == 200
+    assert c.post("/api/chat-reset", headers={"Origin": f"http://{BOARD}"}).status_code == 200
+
+
+def test_phone_using_the_tunnel_address_is_refused(vpn):
+    c = TestClient(
+        app_module.create_app(), client=PHONE, base_url="http://10.8.0.2:8765", follow_redirects=False
+    )
+    assert c.get("/?pair=test-key").status_code == 403

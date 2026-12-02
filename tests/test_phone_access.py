@@ -2,6 +2,9 @@
 and the AI chat, plus the chat picking it up on phone questions."""
 from __future__ import annotations
 
+import subprocess
+import time
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -23,7 +26,7 @@ def net(monkeypatch):
 def test_off_reports_the_address_it_would_have(net):
     st = config.phone_access()
     assert st == {"active": False, "enabled": False, "restart_needed": False,
-                  "url": "http://192.168.1.20:8765", "port": 8765}
+                  "url": "http://192.168.1.20:8765", "port": 8765, "interface": None, "vpn": False}
 
 
 def test_saved_but_not_restarted_needs_a_restart(net):
@@ -127,3 +130,240 @@ def test_phone_facts_never_break_the_prompt(net):
         raise RuntimeError("no network")
     net.setattr(config, "phone_access", boom)
     assert "PHONE ACCESS" not in _prompt("how do I use this on my phone?")
+
+
+# --- Which address the QR code shows: the default-route interface's, never a VPN tunnel's ---------
+# Every route/interface listing below is faked; no test reads this computer's network.
+
+DARWIN_LO0 = (
+    "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
+    "\toptions=1203<RXCSUM,TXCSUM,TXSTATUS,SW_TIMESTAMP>\n"
+    "\tinet 127.0.0.1 netmask 0xff000000\n"
+    "\tinet6 ::1 prefixlen 128 \n"
+)
+DARWIN_EN0 = (
+    "en0: flags=8863<UP,BROADCAST,SMART,RUNNING,SIMPLEX,MULTICAST> mtu 1500\n"
+    "\tether 02:00:00:00:00:01\n"
+    "\tinet 192.168.1.20 netmask 0xffffff00 broadcast 192.168.1.255\n"
+    "\tmedia: autoselect\n"
+    "\tstatus: active\n"
+)
+# macOS keeps some of its own tunnels up with only an IPv6 link-local address; those are not a VPN.
+DARWIN_UTUN0 = (
+    "utun0: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n"
+    "\tinet6 fe80::1%utun0 prefixlen 64 scopeid 0x12 \n"
+)
+DARWIN_UTUN8 = (
+    "utun8: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1500\n"
+    "\tinet 10.8.0.2 --> 10.8.0.2 netmask 0xffffff00\n"
+)
+
+
+def _darwin_route(interface):
+    """`route -n get default`. A VPN that adds 0/1 + 128/1 leaves this on en0."""
+    return (
+        "   route to: default\n"
+        "destination: default\n"
+        "       mask: default\n"
+        "    gateway: 192.168.1.1\n"
+        f"  interface: {interface}\n"
+        "      flags: <UP,GATEWAY,DONE,STATIC,PRCLONING,GLOBAL>\n"
+        " recvpipe  sendpipe  ssthresh  rtt,msec    rttvar  hopcount      mtu     expire\n"
+        "       0         0         0         0         0         0      1500         0 \n"
+    )
+
+
+LINUX_ROUTE = "default via 192.168.1.1 dev wlp2s0 proto dhcp src 192.168.1.20 metric 600 \n"
+LINUX_ADDR = (
+    "1: lo    inet 127.0.0.1/8 scope host lo\\       valid_lft forever preferred_lft forever\n"
+    "3: wlp2s0    inet 192.168.1.20/24 brd 192.168.1.255 scope global dynamic wlp2s0\\       valid_lft 85879sec preferred_lft 85879sec\n"
+    "4: docker0    inet 172.17.0.1/16 brd 172.17.255.255 scope global docker0\\       valid_lft forever preferred_lft forever\n"
+    "6: eth0.10@eth0    inet 192.168.10.5/24 brd 192.168.10.255 scope global eth0.10\\       valid_lft forever preferred_lft forever\n"
+    "7: wg0    inet 10.8.0.2/24 scope global wg0\\       valid_lft forever preferred_lft forever\n"
+)
+
+
+def _windows_route_print(on_link="On-link"):
+    """`route print -4` while an OpenVPN-style VPN adds 0/1 + 128/1; only the numbers are parsed."""
+    return f"""===========================================================================
+Interface List
+ 18...00 ff 3c 5e 7d 11 ......TAP-Windows Adapter V9
+  7...02 00 00 00 00 01 ......Intel(R) Wi-Fi 6 AX201 160MHz
+  1...........................Software Loopback Interface 1
+===========================================================================
+
+IPv4 Route Table
+===========================================================================
+Active Routes:
+Network Destination        Netmask          Gateway       Interface  Metric
+          0.0.0.0          0.0.0.0      192.168.1.1     192.168.1.20     35
+          0.0.0.0        128.0.0.0         10.8.0.1         10.8.0.2    257
+         10.8.0.0    255.255.255.0         {on_link}          10.8.0.2    257
+        127.0.0.0        255.0.0.0         {on_link}         127.0.0.1    331
+        128.0.0.0        128.0.0.0         10.8.0.1         10.8.0.2    257
+      192.168.1.0    255.255.255.0         {on_link}      192.168.1.20    291
+===========================================================================
+Persistent Routes:
+  Network Address          Netmask  Gateway Address  Metric
+          0.0.0.0          0.0.0.0      192.168.1.1  Default
+===========================================================================
+"""
+
+
+def _no_probe():
+    raise AssertionError("fell back to the UDP probe")
+
+
+def _on(monkeypatch, platform, outputs):
+    """Pretend to be `platform`, whose network commands print `outputs` (keyed by argv)."""
+    monkeypatch.setattr(config.sys, "platform", platform)
+    monkeypatch.setattr(config, "_command_output", lambda *argv: outputs[argv])
+    monkeypatch.setattr(config, "_probe_lan_ip", _no_probe)
+
+
+def _mac(monkeypatch, default_interface, *ifconfig):
+    _on(monkeypatch, "darwin", {
+        ("route", "-n", "get", "default"): _darwin_route(default_interface),
+        ("ifconfig",): "".join(ifconfig),
+    })
+
+
+@pytest.fixture
+def board(monkeypatch):
+    """Network access on, bound to every interface, with lan_ip() reading the faked network."""
+    monkeypatch.setattr(config, "WEB_PORT", 8765)
+    monkeypatch.setattr(config, "WEB_HOST", "0.0.0.0")
+    monkeypatch.setattr(config, "WEB_BOUND_HOST", "0.0.0.0")
+    return monkeypatch
+
+
+def test_a_vpn_taking_0_1_leaves_the_qr_on_the_wifi_address(monkeypatch):
+    # The reported bug: the VPN's 0/1 route caught the UDP probe, so the QR showed the tunnel's
+    # 10.8.0.2. The default route still goes through en0, and the probe is no longer asked.
+    _mac(monkeypatch, "en0", DARWIN_LO0, DARWIN_EN0, DARWIN_UTUN0, DARWIN_UTUN8)
+    assert config.lan_ip() == "192.168.1.20"
+    assert config.lan_addresses() == {"192.168.1.20"}
+
+
+def test_no_vpn(monkeypatch):
+    _mac(monkeypatch, "en0", DARWIN_LO0, DARWIN_EN0, DARWIN_UTUN0)
+    assert config.lan_ip() == "192.168.1.20"
+    assert config.lan_addresses() == {"192.168.1.20"}
+
+
+def test_a_vpn_that_takes_the_default_route_itself_is_skipped(monkeypatch):
+    _mac(monkeypatch, "utun8", DARWIN_LO0, DARWIN_EN0, DARWIN_UTUN8)
+    assert config.lan_ip() == "192.168.1.20"
+
+
+def test_only_a_tunnel_gives_no_wifi_address(monkeypatch):
+    # A phone on the Wi-Fi can't reach a tunnel address, so there is no address to show.
+    _mac(monkeypatch, "utun8", DARWIN_LO0, DARWIN_UTUN0, DARWIN_UTUN8)
+    assert config.lan_ip() is None
+    assert config.lan_addresses() == set()
+
+
+def test_linux_reads_ip_route_and_ip_addr(monkeypatch):
+    _on(monkeypatch, "linux", {
+        ("ip", "-4", "route", "show", "default"): LINUX_ROUTE,
+        ("ip", "-o", "-4", "addr", "show"): LINUX_ADDR,
+    })
+    assert config.lan_ip() == "192.168.1.20"
+    # Every non-tunnel interface is this computer; wg0 is the VPN and lo is loopback.
+    assert config.lan_addresses() == {"192.168.1.20", "172.17.0.1", "192.168.10.5"}
+
+
+@pytest.mark.parametrize("on_link", ["On-link", "Auf Verbindung"])
+def test_windows_reads_the_default_route_from_route_print(monkeypatch, on_link):
+    # The gateway column is translated (and can be two words); only the numeric columns are read.
+    _on(monkeypatch, "win32", {("route", "print", "-4"): _windows_route_print(on_link)})
+    assert config.lan_ip() == "192.168.1.20"
+    # route print names no interfaces, so a tunnel can't be told apart: both are this computer's.
+    assert config.lan_addresses() == {"192.168.1.20", "10.8.0.2"}
+
+
+def _raises(error):
+    def run(*argv):
+        raise error
+    return run
+
+
+@pytest.mark.parametrize("platform, command_output", [
+    pytest.param("darwin", _raises(FileNotFoundError("ifconfig")), id="command-missing"),
+    pytest.param("linux", _raises(subprocess.TimeoutExpired("ip", 3)), id="command-timeout"),
+    pytest.param("win32", _raises(PermissionError("route")), id="command-refused"),
+    pytest.param("darwin", lambda *argv: "", id="no-default-route"),
+    pytest.param("freebsd14", _raises(AssertionError("no reader for this platform")), id="other-platform"),
+])
+def test_enumeration_failure_falls_back_to_the_udp_probe(monkeypatch, platform, command_output):
+    monkeypatch.setattr(config.sys, "platform", platform)
+    monkeypatch.setattr(config, "_command_output", command_output)
+    monkeypatch.setattr(config, "_probe_lan_ip", lambda: "192.168.1.77")
+    assert config.lan_ip() == "192.168.1.77"
+    assert config.lan_addresses() == set()
+
+
+def test_the_network_is_read_once_per_interval(monkeypatch):
+    # _is_own_host() asks on every request from the phone; one read serves a burst of them.
+    reads = []
+
+    def read():
+        reads.append(1)
+        return [("en0", "192.168.1.20")], [("en0", "192.168.1.20")]
+
+    monkeypatch.setattr(config, "_read_network", read)
+    for _ in range(5):
+        assert config.lan_ip() == "192.168.1.20"
+        assert config.lan_addresses() == {"192.168.1.20"}
+    assert len(reads) == 1
+    monkeypatch.setattr(config, "_NETWORK_CACHE", (time.monotonic() - config._NETWORK_CHECK_INTERVAL, [], []))
+    assert config.lan_ip() == "192.168.1.20"
+    assert len(reads) == 2
+
+
+def test_phone_access_names_the_interface_and_the_vpn(board):
+    _mac(board, "en0", DARWIN_LO0, DARWIN_EN0, DARWIN_UTUN0, DARWIN_UTUN8)
+    st = config.phone_access()
+    assert st["url"] == "http://192.168.1.20:8765"
+    assert st["interface"] == "en0" and st["vpn"] is True
+
+
+def test_phone_access_without_a_vpn(board):
+    _mac(board, "en0", DARWIN_LO0, DARWIN_EN0, DARWIN_UTUN0)
+    st = config.phone_access()
+    assert st["interface"] == "en0" and st["vpn"] is False
+
+
+def test_phone_access_with_only_a_tunnel_has_no_address_but_reports_the_vpn(board):
+    _mac(board, "utun8", DARWIN_LO0, DARWIN_UTUN8)
+    st = config.phone_access()
+    assert st["active"] and st["url"] is None
+    assert st["interface"] is None and st["vpn"] is True
+
+
+def test_phone_access_on_windows_names_no_interface(board):
+    _on(board, "win32", {("route", "print", "-4"): _windows_route_print()})
+    st = config.phone_access()
+    assert st["url"] == "http://192.168.1.20:8765"
+    assert st["interface"] is None and st["vpn"] is False
+
+
+def test_phone_access_names_the_interface_of_a_specific_bind(board):
+    # Bound to one address (CHESS_WEB_HOST), the QR shows that address, so name its interface.
+    board.setattr(config, "WEB_HOST", "192.168.10.5")
+    board.setattr(config, "WEB_BOUND_HOST", "192.168.10.5")
+    _on(board, "linux", {
+        ("ip", "-4", "route", "show", "default"): LINUX_ROUTE,
+        ("ip", "-o", "-4", "addr", "show"): LINUX_ADDR,
+    })
+    st = config.phone_access()
+    assert st["url"] == "http://192.168.10.5:8765"
+    assert st["interface"] == "eth0.10" and st["vpn"] is True
+
+
+def test_phone_access_endpoint_carries_the_interface_and_the_vpn(board):
+    board.setattr(config, "_read_network", lambda: (
+        [("en0", "192.168.1.20")], [("en0", "192.168.1.20"), ("utun8", "10.8.0.2")]))
+    body = TestClient(app_module.create_app()).get("/api/phone-access").json()
+    assert body["address"] == "http://192.168.1.20:8765"
+    assert body["interface"] == "en0" and body["vpn"] is True
