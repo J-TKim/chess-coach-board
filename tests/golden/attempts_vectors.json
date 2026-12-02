@@ -11,6 +11,10 @@
     "new": 4
    }
   },
+  "safety_queue": {
+   "2026-12-02": 10,
+   "2026-12-01": 7
+  },
   "practiced": {
    "g1:white:1": {
     "history": [
@@ -378,6 +382,10 @@
      "kind": "allowed_mate",
      "kind_label": "allowed mate"
     }
+   },
+   "queue": {
+    "2026-12-01": 7,
+    "2026-12-02": 10
    }
   },
   "deck": {

@@ -545,8 +545,12 @@ def attempt_docs(state: dict, data_dir: Optional[str] = None) -> dict:
         if card.get("label"):
             record["label"] = card["label"]
         records[card["key"]] = record
-    queue = state.get(QUEUE) or {}
-    return {"mode": DECK, "docs": docs, "records": records, "queue": {day: queue[day] for day in sorted(queue)}}
+    return {"mode": DECK, "docs": docs, "records": records, "queue": day_queue(state, QUEUE)}
+
+
+def day_queue(state: dict, key: str) -> dict:
+    queue = state.get(key) or {}
+    return {day: queue[day] for day in sorted(queue)}
 
 
 def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Optional[dict]:
