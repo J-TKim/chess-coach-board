@@ -28,6 +28,10 @@ TAG_JOIN = " + "
 SQUARE_JOIN = "·"
 CHECK_BLOCKED = "blocks the check"
 CHECK_ESCAPED = "escapes check"
+CHECK_TAKEN = "takes the checker"
+CHECK_STEPPED = "king steps out"
+YOU, THEY = "You", "They"
+CAPTURE_TAGS = ("capture", "recapture")
 ESCAPED = "escapes"
 ORDINALS = ("1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th")
 
@@ -238,13 +242,38 @@ def purpose_tags(board, move, recapture_square=None):
     return tags
 
 
-def explain_move(board, move, recapture_square=None):
+def captured_square(board, move):
+    if board.is_en_passant(move):
+        return move.to_square + (-8 if board.turn == chess.WHITE else 8)
+    return move.to_square
+
+
+def check_answer(board, move):
+    if board.is_capture(move) and captured_square(board, move) in board.checkers():
+        return CHECK_TAKEN
+    if move.from_square == board.king(board.turn):
+        return CHECK_STEPPED
+    return CHECK_BLOCKED
+
+
+def sided_text(board, move, explained, player):
+    who = YOU if explained["color"] == player else THEY
+    verb = "takes" if board.is_capture(move) else "to"
+    head = f"{who}: {explained['piece']} {verb} {explained['square']} ({explained['san']})"
+    if board.is_check():
+        texts = [check_answer(board, move)] + (["mate"] if play(board, [move]).is_checkmate() else [])
+    else:
+        texts = [tag["text"] for tag in explained["tags"] if tag["tag"] not in CAPTURE_TAGS or " (" in tag["text"]]
+    return head + (HEAD_JOIN + TAG_JOIN.join(texts) if texts else "")
+
+
+def explain_move(board, move, recapture_square=None, player=None):
     piece = piece_name(board.piece_type_at(move.from_square))
     square = chess.square_name(move.to_square)
     san = board.san(move)
     tags = [{"tag": kind, "text": text} for kind, text, _ in purpose_tags(board, move, recapture_square)]
     head = f"{piece.capitalize()} {square} ({san})"
-    return {
+    explained = {
         "san": san,
         "uci": move.uci(),
         "color": "white" if board.turn == chess.WHITE else "black",
@@ -253,6 +282,9 @@ def explain_move(board, move, recapture_square=None):
         "tags": tags,
         "text": head + (HEAD_JOIN + TAG_JOIN.join(tag["text"] for tag in tags) if tags else ""),
     }
+    if player is not None:
+        explained["text"] = sided_text(board, move, explained, player)
+    return explained
 
 
 def move_tokens(moves):
@@ -262,7 +294,7 @@ def move_tokens(moves):
     return [token for token in tokens if token]
 
 
-def explain_line(fen, moves, recapture_square=None):
+def explain_line(fen, moves, recapture_square=None, player=None):
     try:
         board = chess.Board(fen)
     except ValueError as exc:
@@ -284,15 +316,15 @@ def explain_line(fen, moves, recapture_square=None):
             raise ValueError(f"{token!r} is ambiguous in {board.fen()}") from None
         except ValueError:
             raise ValueError(f"{token!r} is not a legal move in {board.fen()}") from None
-        explained.append(explain_move(board, move, recapture_square))
+        explained.append(explain_move(board, move, recapture_square, player))
         recapture_square = chess.square_name(move.to_square) if board.is_capture(move) else None
         board.push(move)
     return explained
 
 
-def described(fen, moves, recapture_square):
+def described(fen, moves, recapture_square, player=None):
     try:
-        return [move["text"] for move in explain_line(fen, list(moves), recapture_square)]
+        return [move["text"] for move in explain_line(fen, list(moves), recapture_square, player)]
     except ValueError:
         return []
 

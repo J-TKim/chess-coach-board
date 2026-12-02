@@ -239,3 +239,39 @@ def test_bad_input_is_a_value_error():
         explain_line(SUPPORT, [])
     with pytest.raises(ValueError, match="bad recapture square"):
         explain_line(SUPPORT, ["f5"], "z9")
+
+
+# --- "They:" / "You:" lines for the quiz cards -----------------------------------------------------
+
+def _sided(fen, moves, player, recapture_square=None):
+    return [move["text"] for move in explain_line(fen, moves, recapture_square, player)]
+
+
+def test_a_line_seen_from_the_player_names_whose_move_it_is_and_takes_or_to():
+    # ...Bd8+ checks the a5 king; Bc7 only blocks; ...Bxc7# mates, as the pawns cover a6 and b5.
+    fen = "8/1p2b2k/2p5/K3B3/PP6/8/8/8 b - - 0 1"
+    assert _sided(fen, "Bd8+ Bc7 Bxc7#", "white") == [
+        "They: bishop to d8 (Bd8+) · check",
+        "You: bishop to c7 (Bc7) · blocks the check",
+        "They: bishop takes c7 (Bxc7#) · mate",
+    ]
+    assert _sided(fen, "Bd8+ Bc7 Bxc7#", "black")[0] == "You: bishop to d8 (Bd8+) · check"
+
+
+def test_a_reply_to_check_says_only_how_it_answers_the_check():
+    assert _sided("4r1k1/8/8/8/8/8/8/4K3 w - - 0 1", "Kd1", "white") == ["You: king to d1 (Kd1) · king steps out"]
+    assert _sided("4k3/8/8/8/8/8/3q4/4K3 w - - 0 1", "Kxd2", "white") == ["You: king takes d2 (Kxd2) · takes the checker"]
+    assert _sided("4k3/8/8/b7/8/8/8/2B1K3 w - - 0 1", "Bd2", "black") == ["They: bishop to d2 (Bd2) · blocks the check"]
+
+
+def test_a_capture_drops_its_capture_words_but_keeps_a_note_and_other_purposes():
+    assert _sided(BACK_RANK, "Kh1", "white") == ["You: king to h1 (Kh1)"]
+    assert _sided("r5k1/1B3ppp/8/8/8/8/5PPP/6K1 w - - 0 1", "Bxa8", "white") == [
+        "You: bishop takes a8 (Bxa8) · captures the rook (rules out Ra1#)"]
+    assert _sided(EXCHANGE_ON_D5, "Nxd5 Nxd5", "white") == [
+        "You: knight takes d5 (Nxd5) · aims at the knight", "They: knight takes d5 (Nxd5)"]
+
+
+def test_without_a_player_the_words_are_unchanged():
+    assert _texts("4r1k1/8/8/8/8/8/8/4K3 w - - 0 1", "Kd1") == ["King d1 (Kd1) · escapes check"]
+    assert explain_line(BACK_RANK, "Kh1")[0]["text"] == "King h1 (Kh1)"
