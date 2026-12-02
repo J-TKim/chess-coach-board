@@ -287,9 +287,11 @@ def test_retag_refuses_a_history_that_grew_while_it_ran(tmp_path):
 def test_a_backup_never_overwrites_an_earlier_one(tmp_path):
     path = str(tmp_path / "games.jsonl")
     for text in ("first\n", "second\n"):
-        with open(path, "w", encoding="utf-8") as fh:
+        # CRLF, as a text-mode write leaves it on Windows: the file holds more bytes than the text has
+        # characters, so the size retag passes is the one it measured on disk.
+        with open(path, "w", encoding="utf-8", newline="\r\n") as fh:
             fh.write(text)
-        cli.write_lines(path, ["third"], size=len(text))
+        cli.write_lines(path, ["third"], size=os.path.getsize(path))
     backups = sorted(glob.glob(f"{path}.*.bak"))
     assert len(backups) == 2
     assert sorted(open(b, encoding="utf-8").read() for b in backups) == ["first\n", "second\n"]
