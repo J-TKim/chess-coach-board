@@ -10,11 +10,18 @@ from server.insights.tagger import (
     DELAYED_OPPONENT_MOVES,
     HUNG_OPPONENT_MOVES,
     SIMPLE_CAPTURE,
+    TACTIC_CONDITIONS,
     FlaggedMove,
     Tag,
     allows_fork,
+    condition_count,
+    conditions_on,
     hangs_material,
     legal_prefix,
+    line_ups,
+    loose_attacked_pieces,
+    open_king,
+    overloaded_strict,
     play,
     tag_move,
     thrown_win,
@@ -484,3 +491,68 @@ def test_thrown_win_flag_rides_along_with_the_primary_tag():
         BACK_RANK, "d1d2", best=["h2h3"], reply=["e8e1"], reply_mate=1, win_before=75.0, win_after=0.0
     )
     assert tag_move(move) == Tag("allowed_mate", "back_rank", True)
+
+
+# --- the four "Tactic or not?" chips -------------------------------------------------------------
+# Black is the side that would be hit in each position; White is to move.
+
+def _named(finds):
+    return [[chess.square_name(square) for square in find] for find in finds]
+
+
+def _black_side(fen, rule):
+    return _named(rule(chess.Board(fen), chess.BLACK))
+
+
+# Pawns on f7, g7 and h7 shelter the g8 king.
+SHELTERED = "6k1/5ppp/8/8/8/8/5PPP/3Q2K1 w - - 0 1"
+# Only the h7 pawn is left in front of the g8 king.
+THIN = "6k1/7p/8/8/8/8/5PPP/3Q2K1 w - - 0 1"
+# The king walked to d6 behind its c5, d5 and e5 pawns.
+WALKED = "8/8/3k4/2ppp3/8/8/5PPP/3Q2K1 w - - 0 1"
+# The e5 knight has no defender but nothing attacks it; the a8 rook on its home square is attacked by the e4 bishop.
+LOOSE = "r5k1/5ppp/8/4n3/4B3/8/5PPP/6K1 w - - 0 1"
+# The d7 knight alone guards the b6 bishop and the f6 knight; the b1 and f1 rooks attack both.
+TWO_CHARGES = "6k1/3n1p1p/1b3n2/8/8/8/6PP/1R3RK1 w - - 0 1"
+# The d8 rook alone guards the d5 knight, which the b3 bishop attacks, and stops Re8# on the back rank.
+MATE_GUARD = "3r2k1/5ppp/8/3n4/8/1B6/5PPP/4R1K1 w - - 0 1"
+# The e1 rook eyes the e7 queen and, behind it, the e8 king; the b5 bishop pins the d7 knight.
+LINED = "4k3/3nq3/8/1B6/8/8/8/4R1K1 w - - 0 1"
+# Two pieces stand between b5 and e8, and the a1 queen is worth more than the d1 rook.
+UNLINED = "4k3/3n4/2p5/1B6/8/8/8/Q2r2K1 w - - 0 1"
+
+
+def test_open_king_needs_their_queen_and_a_thin_or_walked_shelter():
+    assert _black_side(SHELTERED, open_king) == []
+    assert _black_side(THIN, open_king) == [["g8", "f7", "f6", "g7", "g6"]]
+    assert _black_side(THIN.replace("3Q2K1", "3R2K1"), open_king) == []
+    assert _black_side(WALKED, open_king) == [["d6"]]
+
+
+def test_loose_needs_no_defender_and_an_attacker_even_on_its_home_square():
+    assert _black_side(LOOSE, loose_attacked_pieces) == [["a8"]]
+    assert _black_side(SHELTERED, loose_attacked_pieces) == []
+
+
+def test_a_sole_guard_of_two_attacked_pieces_is_overloaded():
+    assert _black_side(TWO_CHARGES, overloaded_strict) == [["d7", "b6", "f6"]]
+    # Nothing attacks b6 or f6 without the b1 and f1 rooks, so guarding them is no burden.
+    assert _black_side(TWO_CHARGES.replace("1R3RK1", "6K1"), overloaded_strict) == []
+
+
+def test_a_mate_on_the_back_rank_counts_as_a_second_duty():
+    assert _black_side(MATE_GUARD, overloaded_strict) == [["d8", "d5"]]
+    # Without the e1 rook nothing mates on e8, so one charge is not enough.
+    assert _black_side(MATE_GUARD.replace("4R1K1", "6K1"), overloaded_strict) == []
+
+
+def test_lines_take_one_piece_between_and_a_dearer_target():
+    assert _black_side(LINED, line_ups) == [["e1", "e8", "e7"], ["e1", "e7"], ["b5", "e8", "d7"]]
+    assert _black_side(UNLINED, line_ups) == []
+
+
+def test_the_four_conditions_are_counted_when_they_are_on():
+    assert list(TACTIC_CONDITIONS) == ["open_king", "loose", "overloaded", "line"]
+    assert condition_count(conditions_on(chess.Board(LOOSE), chess.BLACK, TACTIC_CONDITIONS)) == 2
+    assert condition_count(conditions_on(chess.Board(THIN), chess.BLACK, TACTIC_CONDITIONS)) == 1
+    assert condition_count(conditions_on(chess.Board(SHELTERED), chess.BLACK, TACTIC_CONDITIONS)) == 0

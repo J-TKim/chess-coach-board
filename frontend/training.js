@@ -81,6 +81,8 @@ let puzzleWeakness = false; // bias curated tactics toward the player's weak the
 let puzzleChatSession = null; // claude -p session id from the explanation, for --resume
 let puzzleChatFen = null; // the position the follow-up chat grounds on (the puzzle solve position)
 let puzzleChatBusy = false;
+let scanPicks = new Set();
+let scanPhase = null;
 
 // --- puzzle storm (timed rush) ---
 // A sub-mode of puzzle mode: `stormShown` = the storm scoreboard is on screen (vs the Solve
@@ -484,8 +486,15 @@ function applyPuzzle(p) {
   $("pz-explain").disabled = false;
   $("pz-prompt-line").textContent = (puzzleSolveColor === "white" ? "White" : "Black") + " to move";
   const isMine = p.source === "your_games";
+  const scan = isScan(p);
   $("pz-prompt-sub").textContent = isMine && p.played_uci ? "Find a better move than you played" : "Find the best move";
-  renderPuzzleBadge(isMine ? p : null);
+  renderPuzzleBadge(isMine || scan ? p : null);
+  $("pz-scan").hidden = !scan;
+  $("pz-scan-result").hidden = true;
+  $("pz-scan-result").innerHTML = "";
+  $("pz-next").textContent = scan ? "Next card →" : "Next puzzle →";
+  if (scan) applyScan(p);
+  else setGhosts(null);
   if (p.deck) renderDeckStatus(p.deck);
   if (puzzleConfigCache) updatePuzzleStats(p.your_rating, puzzleConfigCache.streak);
   else updatePuzzleStats(p.your_rating, null);
@@ -510,7 +519,7 @@ function applyPuzzle(p) {
       chess.move({ from: su.slice(0, 2), to: su.slice(2, 4), promotion: su.slice(4) || undefined });
       puzzleLastMove = [su.slice(0, 2), su.slice(2, 4)];
     }
-    renderPuzzleBoard(true);
+    renderPuzzleBoard(!scan || scanPhase === "line");
     puzzleBusy = false;
   }, 430);
   updatePrevPuzzleButton(); // show "‹ Previous" if we just auto-advanced off a finished puzzle
@@ -522,6 +531,325 @@ function mistakePlayedShape(p) {
   if (!p || p.source !== "your_games" || !p.played_uci) return [];
   const u = p.played_uci;
   return [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "grey" }];
+}
+
+function isScan(p = puzzleData) {
+  return !!p && p.source === "scan";
+}
+
+function refutationShapes(ucis) {
+  return (ucis || []).slice(0, 3).map((u) => ({ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "red" }));
+}
+
+async function playLine(ucis, myGen) {
+  for (const uci of ucis) {
+    chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined });
+    puzzleLastMove = [uci.slice(0, 2), uci.slice(2, 4)];
+    renderPuzzleBoard(false);
+    await sleep(480);
+    if (myGen !== puzzleGen) return;
+  }
+}
+
+function wordsList(words) {
+  if (!words || !words.length) return "";
+  return `<ol class="pz-scan-words">${words.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ol>`;
+}
+
+function scanOddsLine() {
+  const odds = (puzzleData && puzzleData.odds) || [];
+  return odds[Math.min(scanPicks.size, odds.length - 1)] || "";
+}
+
+function renderScanChips(locked) {
+  $("pz-scan-chips").innerHTML = ((puzzleData && puzzleData.chips) || [])
+    .map((c) => {
+      const on = scanPicks.has(c.name);
+      return `<button type="button" class="pz-scan-chip${on ? " on" : ""}" data-chip="${escapeHtml(c.name)}" ` +
+        `aria-pressed="${on}"${locked ? " disabled" : ""}>${escapeHtml(c.label)}</button>`;
+    })
+    .join("");
+}
+
+function renderScanDay(day) {
+  const el = $("pz-scan-day");
+  const show = puzzleSource === "scan" && !!day;
+  el.hidden = !show;
+  el.textContent = show ? day.text : "";
+}
+
+function setGhosts(scanStep) {
+  $("pz-hint").hidden = !!scanStep;
+  $("pz-solution").hidden = !!scanStep && scanStep !== "line";
+  $("pz-skip").hidden = !!scanStep;
+  $("pz-solution").textContent = scanStep ? "Show line" : "Show solution";
+}
+
+function applyScan(p) {
+  scanPicks = new Set();
+  scanPhase = "call";
+  $("pz-scan-note").hidden = true;
+  $("pz-scan-note").innerHTML = "";
+  $("pz-scan-call").hidden = false;
+  $("pz-prompt-sub").textContent = "Tick what you see in their position, then call it.";
+  renderScanChips(false);
+  $("pz-scan-odds").textContent = scanOddsLine();
+  setGhosts("call");
+  renderScanDay(p.day);
+}
+
+function toggleScanChip(name) {
+  if (!isScan() || scanPhase !== "call" || puzzleDone) return;
+  if (scanPicks.has(name)) scanPicks.delete(name);
+  else scanPicks.add(name);
+  renderScanChips(false);
+  $("pz-scan-odds").textContent = scanOddsLine();
+}
+
+async function scanCall(call) {
+  if (!isScan() || scanPhase !== "call" || puzzleBusy || puzzleDone) return;
+  const myGen = puzzleGen;
+  puzzleBusy = true;
+  let res;
+  try {
+    res = await fetch("/api/puzzle/answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: puzzleData.id, call, chips: [...scanPicks] }),
+    }).then((r) => r.json());
+  } catch (_) {
+    if (myGen === puzzleGen) puzzleBusy = false;
+    pzStatus("Couldn't send your call. Try again.");
+    return;
+  }
+  if (myGen !== puzzleGen) return;
+  puzzleBusy = false;
+  if (res.error) {
+    pzStatus(res.error);
+    return;
+  }
+  if (res.phase === "line") {
+    scanPhase = "line";
+    renderScanChips(true);
+    $("pz-scan-call").hidden = true;
+    $("pz-scan-odds").textContent = res.odds;
+    $("pz-prompt-sub").textContent = "Play it: every move until it wins.";
+    setGhosts("line");
+    pzStatus("");
+    renderPuzzleBoard(true);
+    return;
+  }
+  finishScan(res);
+}
+
+function showScanNote(head, refutation, tail) {
+  const note = $("pz-scan-note");
+  const why = refutation ? ` ${refutation.san}: ${refutation.why}.` : "";
+  note.innerHTML = `<div><b>${escapeHtml(head)}</b>${escapeHtml(why)}</div>` + wordsList(refutation && refutation.words) +
+    (tail ? `<p class="pz-scan-retry">${escapeHtml(tail)}</p>` : "");
+  note.classList.toggle("safe", !refutation);
+  note.hidden = false;
+}
+
+async function scanMoveResult(res, dest, myGen) {
+  if (res.correct && !res.is_complete) {
+    await sleep(280);
+    if (myGen !== puzzleGen) return;
+    const reply = res.opponent_reply_uci;
+    chess.move({ from: reply.slice(0, 2), to: reply.slice(2, 4), promotion: reply.slice(4) || undefined });
+    puzzleLastMove = [reply.slice(0, 2), reply.slice(2, 4)];
+    puzzleShapes = [];
+    $("pz-scan-note").hidden = true;
+    renderPuzzleBoard(true);
+    pzStatus(res.verdict === "keeps" ? "That works too. Keep going." : "");
+    puzzleBusy = false;
+    return;
+  }
+  if (res.correct) {
+    const kind = res.result.ok ? "ok" : "part";
+    blinkSquare(dest, kind);
+    spawnConfetti(dest, kind);
+    renderPuzzleBoard(false);
+    puzzleBusy = false;
+    finishScan(res.result);
+    return;
+  }
+  blinkSquare(dest, "bad");
+  shakeBoard();
+  await sleep(440);
+  if (myGen !== puzzleGen) return;
+  chess.undo();
+  puzzleLastMove = null;
+  if (res.can_retry) {
+    puzzleShapes = refutationShapes(res.refutation_uci);
+    renderPuzzleBoard(true);
+    showScanNote(res.headline, res.refutation, "One more try.");
+    pzStatus("");
+    puzzleBusy = false;
+    return;
+  }
+  puzzleShapes = [];
+  renderPuzzleBoard(false);
+  if (!res.false_alarm) {
+    showScanNote(res.headline, res.refutation);
+    await sleep(700);
+    if (myGen !== puzzleGen) return;
+    await playLine(res.solution_uci || [], myGen);
+    if (myGen !== puzzleGen) return;
+  }
+  puzzleBusy = false;
+  finishScan(res.result, { headline: res.headline, refutation: res.refutation });
+}
+
+function chipShapes(chip) {
+  const shapes = [];
+  for (const find of chip.finds || []) {
+    if (chip.name === "line") {
+      shapes.push({ orig: find[0], dest: find[1], brush: "yellow" });
+      for (const sq of find.slice(2)) shapes.push({ orig: sq, brush: "yellow" });
+    } else if (chip.name === "overloaded") {
+      shapes.push({ orig: find[0], brush: "yellow" });
+      for (const sq of find.slice(1)) shapes.push({ orig: find[0], dest: sq, brush: "yellow" });
+    } else {
+      for (const sq of find) shapes.push({ orig: sq, brush: "yellow" });
+    }
+  }
+  return shapes;
+}
+
+function showScanChip(name) {
+  const result = puzzleData && puzzleData._scanResult;
+  const chip = result && result.chips.find((c) => c.name === name);
+  if (!chip) return;
+  ++solutionGen;
+  if (solutionPlay) solutionGotoStep(0);
+  else chess.load(puzzleData.solve_fen);
+  puzzleLastMove = null;
+  puzzleShapes = chipShapes(chip);
+  renderPuzzleBoard(false);
+  for (const row of document.querySelectorAll("#pz-scan-result [data-scan-chip]")) {
+    row.classList.toggle("shown", row.dataset.scanChip === name);
+  }
+}
+
+function scanLine(result, which) {
+  if (which === "line" && result.line) return result.line;
+  if (which === "yours" && result.your_move) {
+    return { base: puzzleData.solve_fen, ucis: result.your_move.ucis, sans: result.your_move.sans };
+  }
+  const tried = result.tries[Number(which)];
+  return tried ? { base: puzzleData.solve_fen, ucis: tried.ucis, sans: tried.sans } : null;
+}
+
+function playScanLine(which) {
+  const result = puzzleData && puzzleData._scanResult;
+  const line = result && scanLine(result, which);
+  if (line) startSolutionPlayback({ solved: result.ok, animate: true, line });
+}
+
+function chipRows(chips) {
+  return chips
+    .map((c) => {
+      const agree = c.you === c.detector;
+      return `<button type="button" class="pz-scan-cmp ${agree ? "agree" : "differ"}" data-scan-chip="${escapeHtml(c.name)}">` +
+        `<span class="pz-scan-cmp-label">${escapeHtml(c.label)}</span>` +
+        `<span>You ${c.you ? "✓" : "–"}</span><span>Detector ${c.detector ? "✓" : "–"}</span>` +
+        (c.detector ? `<span class="pz-scan-cmp-text">${escapeHtml(c.text)}</span>` : "") +
+        `</button>`;
+    })
+    .join("");
+}
+
+function renderScanResult(result, extra) {
+  const parts = [];
+  if (extra.headline) parts.push(`<p class="pz-scan-reveal">${escapeHtml(extra.headline)}</p>`);
+  if (extra.refutation) {
+    const wrong = extra.refutation;
+    parts.push(`<div class="pz-scan-try"><b>${escapeHtml(`Your move ${wrong.san}: ${wrong.why}.`)}</b>${wordsList(wrong.words)}</div>`);
+  }
+  if (result.credit) parts.push(`<p>${escapeHtml(result.credit.text)}</p>`);
+  if (result.free) parts.push(`<p>${escapeHtml(result.free)}</p>`);
+  if (result.your_move) {
+    const yours = result.your_move;
+    const head = yours.best ? `${yours.san} is the best move here, but it is not a tactic.` : `Your move ${yours.san}: ${yours.why}.`;
+    parts.push(`<button type="button" class="pz-scan-try" data-scan-play="yours"><b>${escapeHtml(head)}</b>${wordsList(yours.words)}</button>`);
+  }
+  if (result.line) {
+    parts.push(`<div class="pz-scan-h">The tactic</div>` + wordsList(result.line.words) +
+      `<button type="button" class="pz-ghost" data-scan-play="line">▶ Play line</button>`);
+  }
+  if (result.tries.length || result.tries_note) {
+    const row = (t, i) => `<button type="button" class="pz-scan-try" data-scan-play="${i}"><b>${escapeHtml(t.text)}</b>${wordsList(t.words)}</button>`;
+    const shown = result.tries.slice(0, result.tries_shown).map(row).join("");
+    const rest = result.tries.slice(result.tries_shown).map((t, i) => row(t, i + result.tries_shown)).join("");
+    parts.push(`<div class="pz-scan-h">Why nothing works</div>` + shown +
+      (result.tries_more ? `<div class="pz-scan-more" hidden>${rest}</div><button type="button" class="pz-ghost" data-scan-more>${escapeHtml(result.tries_more)}</button>` : "") +
+      (result.tries_note ? `<p>${escapeHtml(result.tries_note)}</p>` : ""));
+  }
+  parts.push(`<div class="pz-scan-h">Conditions: you and the detector</div>` + chipRows(result.chips));
+  parts.push(`<p class="pz-scan-odds">${escapeHtml(result.odds)}</p>`);
+  if (result.times && result.times.text) parts.push(`<p class="pz-scan-time">${escapeHtml(result.times.text)}</p>`);
+  const el = $("pz-scan-result");
+  el.innerHTML = parts.join("");
+  el.hidden = false;
+}
+
+function finishScan(result, extra = {}) {
+  puzzleDone = true;
+  scanPhase = "done";
+  puzzleData._scanResult = result;
+  puzzleData._outcome = result.ok ? "solved_first_try" : result.outcome === "hit" ? "solved_with_hints" : "failed";
+  puzzleData._yourMove = null;
+  $("pz-prompt").hidden = true;
+  $("pz-ghosts").hidden = true;
+  $("pz-scan").hidden = true;
+  $("pz-result").hidden = false;
+  const verdict = $("pz-verdict");
+  verdict.className = "pz-verdict " + (result.ok ? "ok" : result.outcome === "hit" ? "part" : "bad");
+  verdict.textContent = result.headline;
+  $("pz-theme").innerHTML = result.motif ? `Motif: <b>${escapeHtml(result.motif)}</b>` : "";
+  renderScanResult(result, extra);
+  const replay = $("pz-replay");
+  replay.hidden = !puzzleData.game_id;
+  replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
+  $("pz-explain").hidden = !(puzzleConfigCache && puzzleConfigCache.has_llm && result.expected === "tactic");
+  renderScanDay(result.day);
+  loadPuzzleStatCard();
+  const which = result.line ? "line" : result.your_move ? "yours" : "0";
+  const line = scanLine(result, which);
+  if (line && line.ucis && line.ucis.length) {
+    startSolutionPlayback({ solved: result.ok, animate: result.outcome !== "hit", line });
+  } else {
+    clearSolutionPlayback();
+  }
+}
+
+function renderScanStats(scan) {
+  const card = $("pz-scan-stats");
+  if (!scan || !scan.n || puzzleSource !== "scan") {
+    card.hidden = true;
+    card.innerHTML = "";
+    return;
+  }
+  const open = lsGet("pzScanStatsOpen") === "1";
+  const lines = scan.lines.concat(scan.motifs ? [scan.motifs] : []);
+  card.innerHTML =
+    `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
+      `Tactic or not? stats <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
+    `<div class="pz-scan-stats-body"${open ? "" : " hidden"}>` +
+      lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
+      `<div class="pz-scan-h">Spotting the conditions</div>` +
+      scan.chips.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
+    `</div>`;
+  card.hidden = false;
+  card.querySelector(".pz-statcard-toggle").addEventListener("click", () => {
+    const body = card.querySelector(".pz-scan-stats-body");
+    const nowOpen = body.hidden;
+    body.hidden = !nowOpen;
+    card.querySelector(".pz-statcard-caret").textContent = nowOpen ? "▾" : "▸";
+    card.querySelector(".pz-statcard-toggle").setAttribute("aria-expanded", String(nowOpen));
+    lsSet("pzScanStatsOpen", nowOpen ? "1" : "0");
+  });
 }
 
 // --- puzzle follow-up chat (revealed only after "Explain why") -----------------------------------
@@ -635,6 +963,8 @@ export async function onPuzzleMove(orig, dest) {
     return;
   }
 
+  if (isScan()) return scanMoveResult(res, dest, myGen);
+
   if (!res.correct) {
     // Wrong move: flash red and take it back, but DON'T reveal the solution — let them try again.
     // The first miss already cost the rating server-side; reflect that, but keep the board live.
@@ -647,9 +977,7 @@ export async function onPuzzleMove(orig, dest) {
     puzzleFailed = true;
     // Mistake puzzles: show the engine's refutation of the move they tried, as red arrows.
     if (res.source === "your_games" && (res.refutation_uci || []).length) {
-      puzzleShapes = res.refutation_uci
-        .slice(0, 3)
-        .map((u) => ({ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "red" }));
+      puzzleShapes = refutationShapes(res.refutation_uci);
     }
     renderPuzzleBoard(true);
     if (res.rating) {
@@ -1385,6 +1713,8 @@ function capturePrevPuzzle() {
     explainOutHidden: $("pz-explain-out").hidden,
     chatHTML: $("pz-chat-messages").innerHTML,
     chatHidden: $("pz-chat").hidden,
+    scanResultHTML: $("pz-scan-result").innerHTML,
+    scanResultHidden: $("pz-scan-result").hidden,
   };
   updatePrevPuzzleButton();
 }
@@ -1427,6 +1757,9 @@ function restorePrevPuzzle() {
   $("pz-explain-out").innerHTML = s.explainOutHTML;
   $("pz-chat").hidden = s.chatHidden;
   $("pz-chat-messages").innerHTML = s.chatHTML;
+  $("pz-scan").hidden = true;
+  $("pz-scan-result").innerHTML = s.scanResultHTML;
+  $("pz-scan-result").hidden = s.scanResultHidden;
 
   renderPuzzleBoard(false); // locked (done): draws the stored solution/refutation arrows
   pzStatus("Reviewing your previous puzzle — press Explain or ask below, then Next to continue.");
@@ -1545,6 +1878,7 @@ async function loadPuzzleStatCard() {
   // Daily streak + the discrete rating curve ride on the same state fetch.
   renderDailyStreak(st && st.daily_streak, st && st.best_daily_streak);
   renderRatingCurve(st && st.history);
+  renderScanStats(st && st.scan);
   // The server already filters to trainable motifs (no metadata tags like master/oneMove) and
   // ranks them worst-first, so the card just renders what it's given.
   const weak = (st && st.weak_themes) || [];
@@ -1591,16 +1925,21 @@ async function puzzleShowSolution() {
     return;
   }
   if (myGen !== puzzleGen) return;
+  if (isScan() && res && res.error) {
+    puzzleBusy = false;
+    renderPuzzleBoard(true);
+    pzStatus(res.error);
+    return;
+  }
   const line = (res && res.solution_uci) || [];
   // Play the solution out move by move so the user sees the idea.
-  for (const uci of line) {
-    chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined });
-    puzzleLastMove = [uci.slice(0, 2), uci.slice(2, 4)];
-    renderPuzzleBoard(false);
-    await sleep(480);
-    if (myGen !== puzzleGen) return;
-  }
+  await playLine(line, myGen);
+  if (myGen !== puzzleGen) return;
   puzzleBusy = false;
+  if (isScan()) {
+    finishScan(res.result, { headline: res.headline });
+    return;
+  }
   // Own-game puzzles have no stored line on the server, but the giveup response carries the
   // revealed move — use it so the step-through still works (curated ones fetch their own line).
   const revealedLine =
@@ -1668,10 +2007,16 @@ async function puzzleHint() {
 // Reflect the current source in the segmented control + show difficulty/weakness only for tactics.
 function syncSourceUI() {
   const mine = puzzleSource === "your_games";
-  $("pz-src-tactics").classList.toggle("active", !mine);
+  const scan = puzzleSource === "scan";
+  $("pz-src-tactics").classList.toggle("active", !mine && !scan);
   $("pz-src-mine").classList.toggle("active", mine);
-  $("pz-controls").style.display = mine ? "none" : "";
+  $("pz-src-scan").classList.toggle("active", scan);
+  $("pz-controls").style.display = mine || scan ? "none" : "";
   renderDeckStatus(deckStatus);
+  if (!scan) {
+    renderScanDay(null);
+    $("pz-scan-stats").hidden = true;
+  }
 }
 
 function renderDeckStatus(deck) {
@@ -1693,6 +2038,7 @@ function setPuzzleSource(src) {
   puzzleSource = src;
   lsSet(PZ_SOURCE_KEY, src); // remember the sub-tab across reloads + full app restarts
   syncSourceUI();
+  loadPuzzleStatCard();
   loadNextPuzzle();
 }
 
@@ -1713,6 +2059,24 @@ export function initTraining() {
   $("pz-chat-form").addEventListener("submit", sendPuzzleChat);
   $("pz-src-tactics").addEventListener("click", () => setPuzzleSource("lichess"));
   $("pz-src-mine").addEventListener("click", () => setPuzzleSource("your_games"));
+  $("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));
+  $("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));
+  $("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));
+  $("pz-scan-chips").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-chip]");
+    if (chip) toggleScanChip(chip.dataset.chip);
+  });
+  $("pz-scan-result").addEventListener("click", (e) => {
+    const chip = e.target.closest("[data-scan-chip]");
+    if (chip) return showScanChip(chip.dataset.scanChip);
+    const play = e.target.closest("[data-scan-play]");
+    if (play) return playScanLine(play.dataset.scanPlay);
+    const more = e.target.closest("[data-scan-more]");
+    if (more) {
+      $("pz-scan-result").querySelector(".pz-scan-more").hidden = false;
+      more.hidden = true;
+    }
+  });
   $("pz-weakness").addEventListener("change", (e) => { puzzleWeakness = e.target.checked; loadNextPuzzle(); });
   $("pz-easier").addEventListener("click", () => setPuzzleDifficulty("easier"));
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));

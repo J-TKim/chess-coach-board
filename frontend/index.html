@@ -154,8 +154,10 @@
         <div class="pz-source" id="pz-source" role="tablist" aria-label="Puzzle source">
           <button type="button" id="pz-src-tactics" class="pz-src-seg active" role="tab">Tactics</button>
           <button type="button" id="pz-src-mine" class="pz-src-seg" role="tab">From your games</button>
+          <button type="button" id="pz-src-scan" class="pz-src-seg" role="tab">Tactic or not?</button>
         </div>
         <div class="pz-deck" id="pz-deck" hidden></div>
+        <div class="pz-deck" id="pz-scan-day" hidden></div>
 
         <!-- Difficulty + weakness bias. Kept low-emphasis so solve mode stays calm. -->
         <div class="pz-controls" id="pz-controls">
@@ -176,6 +178,16 @@
           <div class="pz-prompt-sub" id="pz-prompt-sub">Find the best move</div>
         </div>
 
+        <div class="pz-scan" id="pz-scan" hidden>
+          <div class="pz-scan-chips" id="pz-scan-chips" role="group" aria-label="What you see in their position"></div>
+          <div class="pz-scan-odds" id="pz-scan-odds"></div>
+          <div class="pz-scan-call" id="pz-scan-call">
+            <button type="button" id="pz-scan-yes" class="pz-scan-btn yes">Tactic</button>
+            <button type="button" id="pz-scan-no" class="pz-scan-btn no">No tactic</button>
+          </div>
+          <div class="pz-scan-note" id="pz-scan-note" hidden></div>
+        </div>
+
         <div class="pz-ghosts" id="pz-ghosts">
           <!-- Shown only right after an auto-advance: jumps back to the puzzle you just solved so you
                can still ask "why?" once the trainer has already moved you on. -->
@@ -189,6 +201,7 @@
         <div class="pz-result" id="pz-result" hidden>
           <div class="pz-verdict" id="pz-verdict"></div>
           <div class="pz-theme" id="pz-theme"></div>
+          <div class="pz-scan-result" id="pz-scan-result" hidden></div>
           <div class="pz-actions">
             <button type="button" id="pz-explain" class="pz-explain">✨ Explain why</button>
             <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
@@ -212,6 +225,7 @@
 
         <!-- Weakest themes from /api/puzzle/state, shown under the rail (quiet). -->
         <div class="pz-statcard" id="pz-statcard" hidden></div>
+        <div class="pz-statcard" id="pz-scan-stats" hidden></div>
         </div><!-- /#pz-solve -->
 
         <!-- Storm (timed rush) scoreboard: the hero while a run is on. Hidden in Solve mode. -->
