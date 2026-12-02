@@ -604,9 +604,11 @@ share one `settings.json`).
 
 To use the board from a **phone or tablet**, turn on *Settings → Engine & AI → Allow other devices on
 my network to connect* and restart the app, then press **📱 Phone** and scan the QR code with the
-device (on the same Wi-Fi). The code carries a private pairing key that is held in memory only, so
-other devices on the network can't use the board without it, and you re-scan after each restart. The
-connection is plain HTTP, so still only do this on a network you trust.
+device (on the same Wi-Fi). The code carries a private pairing key, kept owner-only in `pairing.json`
+in your data folder, so other devices on the network can't use the board without it. A paired device
+stays paired when the app restarts; **New pairing key** in the 📱 Phone panel replaces the key, and
+every device then has to scan the new code. The connection is plain HTTP, so still only do this on a
+network you trust.
 
 Everything is also settable via environment variables (`settings.json` wins where both are set). The
 handful worth knowing:

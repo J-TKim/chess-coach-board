@@ -16,12 +16,15 @@ from server.web import pairing
 
 
 @pytest.fixture
-def net(monkeypatch):
-    """A computer on Wi-Fi at 192.168.1.20 serving on port 8765; tests set the saved/bound hosts."""
+def net(monkeypatch, tmp_path):
+    """A computer on Wi-Fi at 192.168.1.20 serving on port 8765; tests set the saved/bound hosts.
+    Its own data folder, so the pairing key the endpoint saves never lands in the real one."""
     monkeypatch.setattr(config, "WEB_PORT", 8765)
     monkeypatch.setattr(config, "lan_ip", lambda: "192.168.1.20")
     monkeypatch.setattr(config, "WEB_HOST", "127.0.0.1")
     monkeypatch.setattr(config, "WEB_BOUND_HOST", "127.0.0.1")
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(pairing, "_token", None)
     return monkeypatch
 
 
@@ -102,6 +105,9 @@ def test_chat_gives_the_exact_address_when_on(net):
     assert "PHONE ACCESS RIGHT NOW: ON" in p
     assert "http://192.168.1.20:8765" in p
     assert "stay on with the app running" in p
+    # The pairing key is kept across restarts, so the chat must not say otherwise.
+    assert "stays paired when the app restarts" in p
+    assert "restarting the app means scanning again" not in p
 
 
 def test_chat_explains_how_to_turn_it_on_when_off(net):
@@ -231,11 +237,14 @@ def _mac(monkeypatch, default_interface, *ifconfig):
 
 
 @pytest.fixture
-def board(monkeypatch):
-    """Network access on, bound to every interface, with lan_ip() reading the faked network."""
+def board(monkeypatch, tmp_path):
+    """Network access on, bound to every interface, with lan_ip() reading the faked network, and its
+    own data folder for the pairing key."""
     monkeypatch.setattr(config, "WEB_PORT", 8765)
     monkeypatch.setattr(config, "WEB_HOST", "0.0.0.0")
     monkeypatch.setattr(config, "WEB_BOUND_HOST", "0.0.0.0")
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(pairing, "_token", None)
     return monkeypatch
 
 

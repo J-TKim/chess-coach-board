@@ -156,6 +156,8 @@ def create_app() -> FastAPI:
     guard_active = _guard_is_active()
     # Listening beyond loopback: the Host/Origin allowlist can't apply, so other devices must pair.
     pairing_active = pairing.required()
+    if pairing_active:
+        pairing.get_token()
 
     @app.middleware("http")
     async def _guard_and_mark_activity(request: Request, call_next):
