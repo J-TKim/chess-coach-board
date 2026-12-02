@@ -146,6 +146,10 @@ def game_from(record, sess):
     )
 
 
+def history_key():
+    return tuple((r.get("game_id"), r.get("reviewed_side"), r.get("analyzed_at")) for r in history.my_records())
+
+
 def load_games():
     games = {}
     skipped = Counter()

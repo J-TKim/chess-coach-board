@@ -26,10 +26,6 @@ def _refusal(time_class: str) -> JSONResponse | None:
     )
 
 
-def _history_key() -> tuple:
-    return tuple((r.get("game_id"), r.get("reviewed_side"), r.get("analyzed_at")) for r in history.my_records())
-
-
 def _target(game_id: str, side: str, node: int) -> dict:
     return {"game_id": game_id, "side": side, "node": node}
 
@@ -163,7 +159,7 @@ def _build(wanted: dict, as_of: datetime.date) -> dict:
 def _report(time_class: str, days: int) -> dict:
     wanted = filters.conditions({"time_class": time_class, "days": days if days > 0 else None})
     as_of = datetime.date.today()
-    key = (tuple(sorted(wanted.items())), as_of.isoformat(), _history_key())
+    key = (tuple(sorted(wanted.items())), as_of.isoformat(), dataset.history_key())
     with _REPORTS_LOCK:
         found = _REPORTS.get(key)
         if found is None:
