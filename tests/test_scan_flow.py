@@ -167,7 +167,8 @@ def test_calling_no_tactic_on_a_tactic_card_is_a_miss_that_shows_the_line(board)
     res = _call(client, FORK["id"], NO_TACTIC, ["line"]).json()
     assert (res["phase"], res["outcome"], res["ok"], res["headline"]) == ("done", "miss", False, "Missed: there was a tactic")
     assert res["line"]["sans"] == ["Nc7+", "Kd7", "Nxa8"]
-    assert res["line"]["words"][0].startswith("Knight c7 (Nc7+)") and len(res["line"]["words"]) == 3
+    assert res["line"]["words"][0].startswith("You: knight to c7 (Nc7+)") and len(res["line"]["words"]) == 3
+    assert res["line"]["words"][1] == "They: king to d7 (Kd7) · king steps out"
     assert res["credit"]["text"] == "Line: 0 of 2 moves right first time"
     assert res["motif"] == "fork" and res["odds"] == tactic_cards.odds_line(ODDS, FORK["count"])
     chips = {chip["name"]: chip for chip in res["chips"]}
@@ -294,7 +295,7 @@ def test_a_move_that_loses_material_shows_its_refutation_and_one_retry_is_allowe
     assert (wrong["correct"], wrong["can_retry"], wrong["verdict"], wrong["headline"]) == (False, True, "wrong", "Not the tactic.")
     assert wrong["refutation_uci"] == REPLIES["b5d6"]
     assert wrong["refutation"]["san"] == "Nd6+" and wrong["refutation"]["why"] == "loses a piece"
-    assert wrong["refutation"]["words"][0].startswith("Knight d6 (Nd6+)")
+    assert wrong["refutation"]["words"][0].startswith("You: knight to d6 (Nd6+)")
     assert len(wrong["refutation"]["words"]) == 3
     assert _move(client, FORK["id"], "b5c7").json()["opponent_reply_uci"] == "e8d7"
     res = _move(client, FORK["id"], "c7a8").json()["result"]
@@ -348,7 +349,7 @@ def test_a_decoy_called_no_tactic_is_right_and_shows_why_nothing_works(board):
     (tried,) = res["tries"]
     assert tried["san"] == "Nxe5" and tried["ucis"] == NXE5["line_uci"] and tried["sans"] == NXE5["line_san"]
     assert tried["text"] == "Nxe5: loses 2 points of material"
-    assert tried["words"][0].startswith("Knight e5 (Nxe5)")
+    assert tried["words"][0].startswith("You: knight takes e5 (Nxe5)")
 
 
 def test_a_decoy_called_tactic_looks_like_a_tactic_card_until_the_first_move(board):
@@ -361,7 +362,7 @@ def test_a_decoy_called_tactic_looks_like_a_tactic_card_until_the_first_move(boa
     result = res["result"]
     assert (result["outcome"], result["ok"], result["headline"]) == ("false_alarm", False, "False alarm: no tactic here")
     assert result["your_move"]["san"] == "Nxe5" and result["your_move"]["best"] is False
-    assert result["your_move"]["words"][1].startswith("Knight e5 (Nxe5)")
+    assert result["your_move"]["words"][1].startswith("They: knight takes e5 (Nxe5)")
     assert result["your_move"]["ucis"] == ["f3e5", "c6e5", "d2d4"] and result["your_move"]["sans"] == ["Nxe5", "Nxe5", "d4"]
     assert result["tries"] == [] and result["tries_more"] is None
     assert result["tries_note"] == "Nxe5 was the only check or capture."
@@ -378,6 +379,14 @@ def test_a_quiet_move_on_a_decoy_gets_its_refutation_from_the_engine(board):
 
 
 # --- the day, the stats and the attempt history ----------------------------------------------------
+
+def test_a_scan_answer_before_the_day_start_counts_toward_the_previous_day():
+    assert tactic_cards.attempt_day({"at": "2026-12-11T01:00:00"}, None) == datetime(2026, 12, 10).date()
+    assert tactic_cards.attempt_day({"at": "2026-12-11T03:00:00"}, None) == datetime(2026, 12, 11).date()
+    history = [{"id": "x@1", "at": "2026-12-11T01:00:00", "ok": True}]
+    assert ps._first_today(history, datetime(2026, 12, 10).date()) == history[0]
+    assert ps._first_today(history, datetime(2026, 12, 11).date()) is None
+
 
 def test_the_day_counts_answers_and_ends_after_the_mix(board):
     client, cards, _ = board
@@ -507,7 +516,7 @@ def test_a_refutation_that_mates_says_so_and_the_explainer_words_the_moves():
     # 1.Ra7 leaves the back rank to 1...Rd1#.
     found = ps.refutation_words("3r2k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1", "a1a7", ["d8d1"], None)
     assert found["san"] == "Ra7" and found["why"] == "allows mate in 1 (Rd1#)"
-    assert found["words"][0].startswith("Rook a7 (Ra7)") and found["words"][1].startswith("Rook d1 (Rd1#)")
+    assert found["words"] == ["You: rook to a7 (Ra7)", "They: rook to d1 (Rd1#) · mate"]
 
 
 def test_an_en_prise_piece_is_called_a_free_piece():

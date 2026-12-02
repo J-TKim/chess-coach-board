@@ -17,6 +17,7 @@ import {
 import {
   initTraining,
   onPuzzleMove,
+  onPuzzleSquare,
   onStormMove,
   puzzleMode,
   puzzleShapes,
@@ -3260,7 +3261,7 @@ function init() {
     fen: chess.fen(),
     orientation: orient,
     movable: { free: false, color: "white", dests: computeDests(), showDests: true },
-    events: { move: onUserMove },
+    events: { move: onUserMove, select: onPuzzleSquare },
     drawable: { enabled: true },
   });
   // Add a neutral grey brush for the "move you played" arrow (it marks what you did, not a

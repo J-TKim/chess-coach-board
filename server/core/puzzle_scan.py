@@ -78,8 +78,8 @@ def pool() -> dict:
         return _POOL["value"]
 
 
-def histories(state: dict) -> dict[str, list]:
-    docs = (state.get("quizzes") or {}).get(SOURCE) or {}
+def histories(state: dict, mode: str) -> dict[str, list]:
+    docs = (state.get("quizzes") or {}).get(mode) or {}
     return {card_id: list(doc.get("history") or []) for card_id, doc in docs.items()}
 
 
@@ -88,12 +88,12 @@ def _first_today(history: list, today: datetime.date) -> Optional[dict]:
 
 
 def today_cards(state: dict, today: Optional[datetime.date] = None) -> list[dict]:
-    return tactic_cards.daily_mix(pool()["cards"], histories(state), today or _now().date())
+    return tactic_cards.daily_mix(pool()["cards"], histories(state, SOURCE), today or config.training_day(_now()))
 
 
 def day_status(state: dict, today: Optional[datetime.date] = None) -> dict:
-    today = today or _now().date()
-    attempts = histories(state)
+    today = today or config.training_day(_now())
+    attempts = histories(state, SOURCE)
     mix = today_cards(state, today)
     firsts = [_first_today(attempts.get(card["id"], []), today) for card in mix]
     answered = [first for first in firsts if first]
@@ -128,9 +128,9 @@ def serving_order(state: dict, cards: list[dict], today: datetime.date) -> list[
 
 
 def next_card(state: dict, today: Optional[datetime.date] = None) -> Optional[dict]:
-    today = today or _now().date()
+    today = today or config.training_day(_now())
     found = pool()
-    attempts = histories(state)
+    attempts = histories(state, SOURCE)
     for card in serving_order(state, tactic_cards.daily_mix(found["cards"], attempts, today), today):
         if card["setup"] and not tactic_cards.answered_on(card, attempts, today, None):
             return _puzzle(card, found["odds"])
@@ -192,9 +192,10 @@ def refutation_words(fen: str, uci: str, reply: list[str], recapture: Optional[s
     move = chess.Move.from_uci(uci)
     answer_moves = legal_prefix(play(board, [move]), reply)
     shown = [uci] + [m.uci() for m in answer_moves[: explainer.LINE_PLIES - 1]]
+    player = "white" if board.turn == chess.WHITE else "black"
     return {
         "san": board.san(move),
-        "words": explainer.described(fen, shown, recapture),
+        "words": explainer.described(fen, shown, recapture, player),
         "why": why_text(board, move, answer_moves),
         "ucis": shown,
         "sans": lines.pv_to_san(board, shown),
@@ -385,8 +386,8 @@ def _attempt(prog, at: str) -> dict:
     }
 
 
-def _file(state: dict, card_id: str, attempt: dict) -> None:
-    docs = state.setdefault("quizzes", {}).setdefault(SOURCE, {})
+def _file(state: dict, mode: str, card_id: str, attempt: dict) -> None:
+    docs = state.setdefault("quizzes", {}).setdefault(mode, {})
     docs.setdefault(card_id, {"history": []})["history"].append(attempt)
 
 
@@ -397,7 +398,7 @@ def finish(prog) -> dict:
     if not prog.scored:
         attempt = _attempt(prog, _now().isoformat(timespec="seconds"))
         puzzle["attempt"] = attempt
-        puzzle_rating.update_state(lambda state: _file(state, puzzle["id"], attempt))
+        puzzle_rating.update_state(lambda state: _file(state, SOURCE, puzzle["id"], attempt))
         prog.scored = True
     return result(prog)
 
@@ -468,7 +469,7 @@ def _line_block(puzzle: dict) -> dict:
         "base": puzzle["solve_fen"],
         "ucis": ucis,
         "sans": lines.pv_to_san(start, ucis),
-        "words": explainer.described(puzzle["solve_fen"], ucis[: explainer.MAX_PLIES], puzzle["recapture"]),
+        "words": explainer.described(puzzle["solve_fen"], ucis[: explainer.MAX_PLIES], puzzle["recapture"], puzzle["color"]),
     }
 
 
@@ -561,7 +562,7 @@ def _median(values: list) -> Optional[float]:
 
 
 def stats(state: dict) -> dict:
-    attempts = [a for history in histories(state).values() for a in history]
+    attempts = [a for history in histories(state, SOURCE).values() for a in history]
     if not attempts:
         return {"n": 0, "lines": [], "chips": [], "motifs": None}
     tactic = [a for a in attempts if a.get("expected") == TACTIC]
@@ -600,17 +601,25 @@ def stats(state: dict) -> dict:
     }
 
 
-def attempt_docs(state: dict) -> dict:
-    docs, records = {}, {}
-    for card_id, history in sorted(histories(state).items()):
+def quiz_docs(state: dict, mode: str, kind: str) -> dict:
+    docs = {}
+    for card_id, history in sorted(histories(state, mode).items()):
         ordered = puzzle_mistakes._ordered_history(history)
         if not ordered:
             continue
         last = ordered[-1]
         docs[card_id] = {
-            "pid": card_id, "set": SOURCE, "kind": last.get("motif"), "first": ordered[0], "last": last,
+            "pid": card_id, "set": mode, "kind": last.get(kind), "first": ordered[0], "last": last,
             "n": len(ordered), "updatedAt": last["at"], "history": ordered,
         }
+    return docs
+
+
+def attempt_docs(state: dict) -> dict:
+    docs = quiz_docs(state, SOURCE, "motif")
+    records = {}
+    for card_id, doc in docs.items():
+        last = doc["last"]
         records[card_id] = {
             "id": card_id, "expected": last.get("expected"), "best": last.get("best"),
             "best_san": last.get("best_san"), "motif": last.get("motif"),

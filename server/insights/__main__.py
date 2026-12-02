@@ -14,7 +14,9 @@ from server import config
 from server.core import analysis_cache
 from server.core import engine
 from server.core import history
+from server.core import puzzle_mistakes
 from server.core import puzzle_rating
+from server.core import puzzle_safety
 from server.core import puzzle_scan
 from server.core import settings
 from server.core.chesscom import _epoch_from_pgn_headers
@@ -25,6 +27,11 @@ from server.insights.openings import ALL
 from server.insights.tagger import PRIMARY_TAGS
 
 FORK = "allowed_fork"
+ATTEMPT_MODES = {
+    puzzle_scan.SOURCE: puzzle_scan.attempt_docs,
+    puzzle_safety.SOURCE: puzzle_safety.attempt_docs,
+    puzzle_mistakes.DECK: puzzle_mistakes.attempt_docs,
+}
 INSIGHTS_DIR = "insights"
 LAST_DAYS = 14
 
@@ -135,15 +142,21 @@ def build_parser():
     )
     attempts = commands.add_parser(
         "attempts",
-        help="print the board's quiz attempt histories as JSON for the 03:00 auto-checks (read only)",
+        help="print the board's puzzle attempt histories as JSON for the 03:00 auto-checks (read only)",
         description=(
-            "Read puzzles/state.json in the data folder without changing it and print, as JSON, "
-            '{"mode", "docs": {card id: {"pid", "set", "kind", "first", "last", "n", "updatedAt", "history"}}, '
-            '"records": {card id: {"id", "expected", "best", "best_san", "motif"}}} for the chosen quiz. '
-            "No engine."
+            'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
+            '"records"} for the chosen mode. For scan and safety, "docs" maps each answered card id to {"pid", "set", '
+            '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
+            '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
+            '(safety). For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
+            '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
+            '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
+            'card that has one, and "queue" maps each day the deck served on to its starting {"due", "new"}; deck '
+            'also reads the history file and '
+            f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),
     )
-    attempts.add_argument("--mode", choices=(puzzle_scan.SOURCE,), default=puzzle_scan.SOURCE, help="the quiz to print")
+    attempts.add_argument("--mode", choices=tuple(ATTEMPT_MODES), default=puzzle_scan.SOURCE, help="the puzzle mode to print")
     attempts.add_argument("--data-dir", metavar="PATH", help="the data folder to read (default: the board's own)")
     build = commands.add_parser(
         "build",
@@ -669,7 +682,7 @@ def attempts(args):
             state = json.load(fh)
     except FileNotFoundError:
         state = {}
-    print(json.dumps(puzzle_scan.attempt_docs(state), ensure_ascii=False, indent=1))
+    print(json.dumps(ATTEMPT_MODES[args.mode](state), ensure_ascii=False, indent=1))
     return 0
 
 

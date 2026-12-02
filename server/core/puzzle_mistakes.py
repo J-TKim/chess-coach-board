@@ -37,6 +37,8 @@ _NEW_PER_DAY = 10
 _LEGACY_RETIRE_SUCCESSES = 2
 _DECK_CLASSES = ("mistake", "blunder")
 EXTERNAL_FILE = "external.jsonl"
+DECK = "deck"
+QUEUE = "deck_queue"
 _PREPARE_WIDTH = 8
 # How many recently-served mistake keys to remember and skip, so pressing "Skip" (or interleave)
 # gives a genuinely different position instead of re-serving the single top-ranked one.
@@ -77,7 +79,7 @@ def _moment(at: str) -> datetime:
 
 def _day(at: str) -> str:
     moment = _moment(at)
-    return (moment.astimezone() if moment.tzinfo else moment).date().isoformat()
+    return config.training_day(moment.astimezone() if moment.tzinfo else moment).isoformat()
 
 
 def _add_days(day: str, days: int) -> str:
@@ -295,11 +297,11 @@ def _legacy_history(key: str, entry: dict) -> list[dict]:
     streak = _RETIRE_SUCCESSES if successes >= _LEGACY_RETIRE_SUCCESSES else successes
     day = _day(last)
     if streak == 0:
-        return [{"id": f"legacy:{key}:0", "at": f"{day}T00:00:00", "ok": False, "played": None}]
+        return [{"id": f"legacy:{key}:0", "at": f"{day}T{config.DAY_START_HOUR:02d}:00:00", "ok": False, "played": None}]
     out = []
     for index in range(streak):
         back = sum(_REVIEW_GAPS[index:streak - 1])
-        out.append({"id": f"legacy:{key}:{index}", "at": f"{_add_days(day, -back)}T00:00:00", "ok": True, "played": None})
+        out.append({"id": f"legacy:{key}:{index}", "at": f"{_add_days(day, -back)}T{config.DAY_START_HOUR:02d}:00:00", "ok": True, "played": None})
     return out
 
 
@@ -372,33 +374,35 @@ def _external_card(raw: object) -> Optional[dict]:
     if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
         return None
     moves, fen = raw.get("moves"), raw.get("fen")
-    if not isinstance(fen, str) or not isinstance(moves, list) or len(moves) < 2:
+    first = 1 if isinstance(fen, str) else 0
+    start = fen if first else raw.get("solve_fen")
+    if not isinstance(start, str) or not isinstance(moves, list) or len(moves) <= first:
         return None
-    puzzle = {"id": raw["id"], "fen": fen, "moves": [str(m) for m in moves]}
+    puzzle = {"id": raw["id"], "fen": start, "moves": [str(m) for m in moves]}
     try:
-        replay = chess.Board(fen)
+        replay = chess.Board(start)
         for uci in puzzle["moves"]:
             replay.push_uci(uci)
         if not all(puzzles_mod.validate_step(puzzle, ply, puzzle["moves"][ply])["correct"]
-                   for ply in range(1, len(moves), 2)):
+                   for ply in range(first, len(moves), 2)):
             return None
-        solver = puzzles_mod._with_side(puzzle)
-        setup_board = chess.Board(fen)
-        setup_san = setup_board.san(chess.Move.from_uci(puzzle["moves"][0]))
+        solver = puzzles_mod._with_side({"fen": start, "moves": puzzle["moves"][:first]})
+        setup_san = chess.Board(start).san(chess.Move.from_uci(puzzle["moves"][0])) if first else None
         solve_board = chess.Board(solver["solve_fen"])
-        best_san = solve_board.san(chess.Move.from_uci(puzzle["moves"][1]))
+        best_san = solve_board.san(chess.Move.from_uci(puzzle["moves"][first]))
     except ValueError:
         return None
-    progress = raw.get("progress")
+    progress, label = raw.get("progress"), raw.get("label")
     return {
         "key": f"external:{raw['id']}", "external": True, "game_id": None, "reviewed_side": None, "ply": None,
         "fen": solver["solve_fen"], "side_to_move": solver["side_to_move"], "moves": puzzle["moves"],
         "win_drop": float(raw.get("win_swing", 0.0) or 0.0), "accept_swing": _DEFAULT_ACCEPT_SWING,
-        "played_uci": None, "played_san": None, "best_uci": puzzle["moves"][1], "best_san": best_san,
+        "played_uci": None, "played_san": None, "best_uci": puzzle["moves"][first], "best_san": best_san,
         "classification": None, "motifs": list(raw.get("themes") or []), "tag": None,
         "white": None, "black": None, "speed": None, "date": raw.get("date"), "game_url": None,
-        "prev_fen": fen, "setup_uci": puzzle["moves"][0], "setup_san": setup_san,
+        "prev_fen": fen if first else None, "setup_uci": puzzle["moves"][0] if first else None, "setup_san": setup_san,
         "games": 1, "alias_keys": [], "dates": [], "progress": progress if isinstance(progress, (int, float)) else None,
+        "label": label if isinstance(label, str) and label.strip() else None,
     }
 
 
@@ -493,7 +497,7 @@ def is_solved(card: dict, verdict: dict) -> bool:
 
 
 def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
-    today = today or _now().date().isoformat()
+    today = today or config.training_day(_now()).isoformat()
     cards, canonical = _canonical_cards(_deck_candidates(data_dir), state)
     ordered = external_cards(data_dir) + _serving_order(cards, state, data_dir)
     histories = _deck_histories(state, canonical)
@@ -526,6 +530,25 @@ def deck_status(state: dict, data_dir: Optional[str] = None, today: Optional[str
     }
 
 
+def attempt_docs(state: dict, data_dir: Optional[str] = None) -> dict:
+    cards, canonical = _canonical_cards(_deck_candidates(data_dir), state)
+    docs = {}
+    for key, attempts in sorted(_deck_histories(state, canonical).items()):
+        ordered = _ordered_history(attempts)
+        if ordered:
+            docs[key] = {**deck_state(ordered), "lastOk": bool(ordered[-1]["ok"]), "history": ordered}
+    records = {}
+    for card in external_cards(data_dir) + cards:
+        record = {"id": card["key"], "best": card["best_uci"], "best_san": card["best_san"]}
+        if card["played_uci"]:
+            record.update(played=card["played_uci"], played_san=card["played_san"])
+        if card.get("label"):
+            record["label"] = card["label"]
+        records[card["key"]] = record
+    queue = state.get(QUEUE) or {}
+    return {"mode": DECK, "docs": docs, "records": records, "queue": {day: queue[day] for day in sorted(queue)}}
+
+
 def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Optional[dict]:
     """Serve the next card of the mistake deck, or None when nothing is due or new today.
 
@@ -535,8 +558,10 @@ def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Opti
     gives a different card. Only mistakes and blunders are cards, and copies of one mistake are
     served as their canonical card.
     """
+    today = today or config.training_day(_now()).isoformat()
     deck = build_deck(state, data_dir, today)
     plan = deck["plan"]
+    state.setdefault(QUEUE, {}).setdefault(today, {"due": len(plan["due"]), "new": len(plan["fresh"])})
     ordered = plan["due"] + plan["fresh"]
     if not ordered:
         return None

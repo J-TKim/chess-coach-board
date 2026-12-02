@@ -1,0 +1,379 @@
+"""The Safety source through the board's routes: cards built from synthetic games (an unsafe move from each
+game, paired with a safe move of the same game), served without their answer, answered Safe or Unsafe and the
+piece you lose, the attempt history, the serving order, the day line, the stats, the rating left alone and the
+`attempts` command. Stockfish must never start: Safety cards come from the cached analysis only. No network."""
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import io
+import json
+from datetime import datetime, timedelta
+
+import chess
+import chess.engine
+import pytest
+from fastapi.testclient import TestClient
+
+from server import config
+from server.core import puzzle_rating
+from server.core import puzzle_safety as ps
+from server.core import puzzle_session
+from server.insights import __main__ as insights_cli
+from server.web import app as app_module
+from server.web import routes_puzzles as rp
+from test_insights_openings import synthetic_game
+
+ITALIAN = ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3", "Nf6", "d3", "d6", "O-O", "O-O", "h3", "h6", "Nbd2", "a6",
+           "Ng5", "hxg5"]
+SCHOLAR = ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]
+HUNG, BEST, PLAYED, MATED = "saf-g1-17", "saf-g1-13", "saf-g1-15", "saf-g2-6"
+
+
+def italian_game():
+    # White's 9.Ng5 hangs the knight to 9...hxg5. 7.h3 is an inaccuracy whose best line, 7.Nbd2 Bxf2+, lets White
+    # take back; 8.Nbd2 is a quiet move that loses nothing.
+    game = synthetic_game(1, "white", ITALIAN, drops={13: ("inaccuracy", 6.0), 17: ("blunder", 30.0)},
+                          best={13: "Nbd2", 17: "Re1"})
+    lines = {13: ["b1d2", "c5f2"], 17: ["f1e1"]}
+    for review in game.session.all_moves:
+        review.best_line_uci = lines.get(review.ply, [])
+        review.seconds_spent = 12.0
+    game.session.timeline[17]["best_uci"] = "h6g5"
+    return game
+
+
+def scholar_game():
+    # Black's 3...Nf6 allows 4.Qxf7# from a won position, so it is a thrown win.
+    game = synthetic_game(2, "black", SCHOLAR, drops={6: ("blunder", 80.0)}, best={6: "g6"})
+    for review in game.session.all_moves:
+        if review.ply == 6:
+            review.win_before, review.win_after = 80.0, 0.0
+            review.best_line_uci = ["g7g6"]
+    game.session.timeline[6]["best_uci"] = "h5f7"
+    return game
+
+
+@pytest.fixture
+def board(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(rp, "_has_engine", lambda: True)
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone())
+    games = [italian_game(), scholar_game()]
+    monkeypatch.setattr(ps.dataset, "load_games", lambda: (games, {}))
+    monkeypatch.setattr(ps.dataset, "history_key", lambda: ("synthetic",))
+    monkeypatch.setattr(ps, "_POOL", {})
+
+    def no_engine(path):
+        raise AssertionError("Safety must not start the engine")
+
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", no_engine)
+    puzzle_session.clear_current()
+    yield TestClient(app_module.create_app())
+    puzzle_session.clear_current()
+
+
+def _next(client):
+    return client.get("/api/puzzle/next", params={"source": "safety"})
+
+
+def _answer(client, card_id, call, square=None):
+    return client.post("/api/puzzle/answer", json={"id": card_id, "call": call, "square": square})
+
+
+def _history(card_id):
+    return puzzle_rating.load_state()["quizzes"]["safety"][card_id]["history"]
+
+
+def _card(card_id):
+    return next(card for card in ps.pool()["cards"] if card["id"] == card_id)
+
+
+# --- the cards -------------------------------------------------------------------------------------
+
+def test_each_unsafe_move_is_paired_with_one_safe_move_of_its_game_and_thrown_wins_come_first(board):
+    cards = ps.pool()["cards"]
+    assert [(card["id"], card["expected"], card["pair"]) for card in cards] == [
+        (MATED, "unsafe", None), (BEST, "safe", HUNG), (HUNG, "unsafe", None)]
+    assert ps.pool()["held"] == {}
+
+
+def test_a_hung_piece_card_names_the_lost_piece_and_its_line(board):
+    card = _card(HUNG)
+    assert (card["move"], card["move_san"], card["kind"], card["tags"], card["thrown_win"]) == (
+        "f3g5", "Ng5", "hung_piece", ["hung a piece"], False)
+    assert card["squares"] == ["f3", "g5"] and card["line"] == ["h6g5"] and card["line_san"] == ["hxg5"]
+    assert card["explain"] == "After your move in the game (Ng5) you lose a knight. Your winning chances drop from 55% to 25%."
+    assert (card["prev_fen"] is not None, card["setup"], card["setup_san"]) == (True, "a7a6", "a6")
+    assert card["note"] == "In the game you played Ng5 in 12s."
+
+
+def test_an_allowed_mate_card_marks_the_king(board):
+    card = _card(MATED)
+    assert (card["kind"], card["tags"], card["thrown_win"], card["squares"], card["line_san"]) == (
+        "allowed_mate", ["allowed mate"], True, ["e8"], ["Qxf7#"])
+    assert card["explain"] == "After your move in the game (Nf6) you get mated. They mate in 1."
+
+
+def test_a_flagged_move_gives_a_safe_card_from_the_engines_best_move(board):
+    card = _card(BEST)
+    assert (card["move"], card["move_san"], card["squares"], card["line"]) == ("b1d2", "Nbd2", [], ["c5f2"])
+    assert card["explain"] == (
+        "Safe. It is the engine's best move, so your winning chances stay at 55%. "
+        "After it nothing hangs and there is no mate in one.")
+    assert card["note"] == "In the game you played h3 in 12s."
+
+
+def test_an_unflagged_quiet_move_is_a_safe_candidate_without_a_reply():
+    game = italian_game()
+    unsafe, safe, held = ps.game_cards(game)
+    assert [card["id"] for card in unsafe] == [HUNG] and not held
+    played = next(card for card in safe if card["id"] == PLAYED)
+    assert (played["move"], played["move_san"], played["line"]) == ("b1d2", "Nbd2", [])
+    assert played["explain"] == (
+        "Safe. After this move nothing hangs and there is no mate in one. Your winning chances stay at 55%.")
+
+
+def test_a_cached_reply_that_does_not_show_the_loss_is_held_for_the_engine():
+    before = chess.Board()
+    for san in ("Nf3", "d6"):
+        before.push_san(san)
+    after = before.copy()
+    after.push_uci("f3e5")
+    assert ps.refutation(before, after, ["a7a6"], "hung_piece") == {"held": "engine"}
+    assert ps.refutation(before, after, ["a7a6", "h2h3", "b7b6", "h3h4", "d6e5"], "hung_piece") == {"held": "long"}
+    shown = ps.refutation(before, after, ["d6e5"], "hung_piece")
+    assert [move.uci() for move in shown["moves"]] == ["d6e5"] and shown["final"] == -3
+    assert ps.refutation(before, after, ["a7a6"], "allowed_mate") == {"held": "engine"}
+
+
+def test_a_safe_candidate_is_dropped_when_a_piece_hangs_or_mate_in_one_is_allowed():
+    game = italian_game()
+    review = next(review for review in game.session.all_moves if review.ply == 15)
+    row = {"tag": "below_threshold", "flagged": False, "loss": 0.0, "win_before": 55.0, "win_after": 55.0,
+           "thrown_win": False, "date": "2026-11-02"}
+    cand = ps.candidate(game, review, row)
+    assert ps.safe_card(cand) is not None
+    assert ps.safe_card({**cand, "played": "f3g5"}) is None
+    assert ps.safe_card({**cand, "eval_before": 900.0}) is None
+    assert ps.safe_card({**cand, "move_number": 6}) is None
+    assert ps.safe_card({**cand, "row": {**row, "flagged": True}, "best_line": []}) is None
+
+
+# --- serving and answering -------------------------------------------------------------------------
+
+def test_next_serves_the_first_card_without_its_answer(board):
+    client = board
+    served = _next(client).json()
+    for hidden in ("expected", "squares", "line", "line_san", "explain", "kind", "tags", "thrown_win", "pair", "loss", "note"):
+        assert hidden not in served, hidden
+    assert (served["id"], served["source"], served["move"], served["move_san"]) == (MATED, "safety", "g8f6", "Nf6")
+    assert (served["setup_move"], served["setup_san"], served["side_to_move"]) == ("d1h5", "Qh5", "black")
+    assert served["question"] == "Safe to play your knight to f6 (Nf6)?"
+    assert served["day"] == {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"}
+    assert served["badge"]["speed"] == "rapid"
+
+
+def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board):
+    client = board
+    _next(client)
+    res = _answer(client, MATED, "safe").json()
+    assert (res["ok"], res["outcome"], res["headline"]) == (False, "missed", "This move was unsafe. See the marked squares")
+    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "Was winning"]
+    assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8"], "pick": None, "pick_ok": False}
+    assert res["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
+    assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes f7 (Qxf7#) · mate"]
+    assert res["why"] == []
+    assert res["day"]["text"] == "Today 1/10 · right first try 0/1"
+    attempt = _history(MATED)[0]
+    assert {key: attempt[key] for key in ("ok", "expected", "answer", "kind", "move", "move_san")} == {
+        "ok": False, "expected": "unsafe", "answer": "safe", "kind": "allowed_mate", "move": "g8f6", "move_san": "Nf6"}
+    assert attempt["id"] == f"{MATED}@{attempt['at']}" and attempt["at"].startswith("2026-12-10T10:00:00")
+    assert attempt["secs"] is not None
+
+
+def test_unsafe_and_the_lost_piece_is_right_and_another_piece_is_half_right(board):
+    client = board
+    _next(client)
+    res = _answer(client, MATED, "unsafe", "e8").json()
+    assert (res["ok"], res["outcome"], res["headline"]) == (True, "caught", "Correct. You spotted the danger")
+    assert res["marks"]["pick"] == "e8" and res["marks"]["pick_ok"] is True
+    served = _next(client).json()
+    assert served["id"] == BEST
+    res = _answer(client, BEST, "unsafe", "f3").json()
+    assert (res["ok"], res["outcome"], res["headline"]) == (False, "false_alarm", "This move was safe")
+    assert _next(client).json()["id"] == HUNG
+    res = _answer(client, HUNG, "unsafe", "c4").json()
+    assert (res["ok"], res["outcome"]) == (False, "wrong_piece")
+    assert res["headline"] == "Unsafe, yes, but not that piece. See the marked squares"
+
+
+def test_the_arrows_end_square_counts_as_the_moved_piece(board):
+    client = board
+    for card_id in (MATED, BEST):
+        _next(client)
+        _answer(client, card_id, "safe")
+    assert _next(client).json()["id"] == HUNG
+    assert _answer(client, HUNG, "unsafe", "g5").json()["outcome"] == "caught"
+
+
+def test_a_safe_move_called_safe_shows_their_best_reply_and_that_you_can_take_back(board):
+    client = board
+    _next(client)
+    _answer(client, MATED, "safe")
+    _next(client)
+    res = _answer(client, BEST, "safe").json()
+    assert (res["ok"], res["outcome"], res["headline"], res["title"]) == (
+        True, "trusted", "Correct. It's a safe move", "Safe move: Nbd2")
+    assert res["steps_lead"] == "Their best reply" and res["tags"] == []
+    assert res["steps"] == ["They: bishop takes f2 (Bxf2+) · check. You can take back"]
+    # Explain why: what the safe move itself does, then the stored line, at most three plies.
+    assert res["why"] == ["You: knight to d2 (Nbd2)", "They: bishop takes f2 (Bxf2+) · check"]
+    assert res["marks"] == {"move": "b1d2", "threat": None, "squares": [], "pick": None, "pick_ok": True}
+
+
+def test_a_tap_that_is_not_your_piece_or_the_arrows_end_is_refused_and_the_card_stays_open(board):
+    client = board
+    _next(client)
+    for square in ("d4", "zz", None):
+        refused = _answer(client, MATED, "unsafe", square)
+        assert refused.status_code == 400 and refused.json()["error"] == "Tap the piece you lose, or the arrow's end square."
+    assert _answer(client, MATED, "maybe").status_code == 400
+    assert _answer(client, MATED, "unsafe", "f6").json()["outcome"] == "wrong_piece"
+    again = _answer(client, MATED, "safe")
+    assert again.status_code == 400 and again.json()["error"] == "This card is already answered."
+    assert len(_history(MATED)) == 1
+
+
+def test_moves_hints_solutions_and_resume_are_off(board):
+    client = board
+    _next(client)
+    assert client.post("/api/puzzle/move", json={"id": MATED, "uci": "g8f6"}).status_code == 400
+    assert client.post("/api/puzzle/hint", json={"id": MATED}).json()["error"] == "Safety has no hints."
+    assert client.post("/api/puzzle/giveup", json={"id": MATED}).status_code == 400
+    assert client.get("/api/puzzle/current").json() == {"active": False}
+    assert _answer(client, "saf-other-1", "safe").status_code == 409
+
+
+def test_unanswered_cards_come_first_then_misses_then_the_rest(board, monkeypatch):
+    client = board
+    ticks = iter(range(1000))
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone() + timedelta(minutes=next(ticks)))
+    _next(client)
+    _answer(client, MATED, "unsafe", "e8")
+    _next(client)
+    _answer(client, BEST, "unsafe", "f3")
+    _next(client)
+    _answer(client, HUNG, "unsafe", "f3")
+    assert _next(client).json()["id"] == BEST
+    _answer(client, BEST, "safe")
+    assert _next(client).json()["id"] == MATED
+
+
+def test_the_day_line_counts_toward_ten_and_says_done_at_ten():
+    def attempt(minute, ok):
+        at = f"2026-12-10T10:{minute:02d}:00"
+        return {"id": f"x@{at}", "at": at, "ok": ok}
+
+    state = {"quizzes": {"safety": {f"saf-g{n}-1": {"history": [attempt(n, n % 3 != 0)]} for n in range(1, 11)}}}
+    today = datetime(2026, 12, 10).date()
+    assert ps.day_status(state, today) == {"done": 10, "goal": 10, "clean": 7, "text": "Today 10/10 done · right first try 7/10"}
+    del state["quizzes"]["safety"]["saf-g10-1"]
+    assert ps.day_status(state, today)["text"] == "Today 9/10 · right first try 6/9"
+    assert ps.day_status(state, datetime(2026, 12, 11).date())["text"] == "Today 0/10"
+
+
+def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day(board, monkeypatch):
+    client = board
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 1, 0).astimezone())
+    served = _next(client).json()
+    assert served["day"]["text"] == "Today 0/10"
+    assert _answer(client, MATED, "safe").json()["day"]["text"] == "Today 1/10 · right first try 0/1"
+    state = puzzle_rating.load_state()
+    assert ps.day_status(state, datetime(2026, 12, 10).date())["done"] == 1
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 3, 0).astimezone())
+    assert ps.day_status(state)["text"] == "Today 0/10"
+
+
+def test_a_capture_asks_whether_it_is_safe_to_take():
+    after_e4_d5 = "rnbqkbnr/ppp1pppp/8/3p4/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2"
+    assert ps.question({"fen": after_e4_d5, "move": "e4d5", "move_san": "exd5"}) == "Safe to take on d5 with your pawn (exd5)?"
+    assert ps.question({"fen": after_e4_d5, "move": "g1f3", "move_san": "Nf3"}) == "Safe to play your knight to f3 (Nf3)?"
+
+
+def test_no_games_means_no_cards(board, monkeypatch):
+    client = board
+    monkeypatch.setattr(ps.dataset, "load_games", lambda: ([], {}))
+    monkeypatch.setattr(ps, "_POOL", {})
+    missing = _next(client)
+    assert missing.status_code == 404 and missing.json()["error"].startswith("No Safety cards yet")
+
+
+# --- stats and the daily check ----------------------------------------------------------------------
+
+def test_the_stats_report_right_first_try_per_side_by_kind_and_time(board):
+    client = board
+    assert client.get("/api/puzzle/state").json()["safety"] == {"n": 0, "lines": []}
+    for card_id, call, square in ((MATED, "unsafe", "e8"), (BEST, "unsafe", "f3"), (HUNG, "safe", None)):
+        _next(client)
+        _answer(client, card_id, call, square)
+    _next(client)
+    _answer(client, BEST, "safe")
+    safety = client.get("/api/puzzle/state").json()["safety"]
+    assert safety["n"] == 3
+    assert safety["lines"][:3] == [
+        "Unsafe moves: right first try 1/2 (50%) · saw the danger 1/2",
+        "Safe moves: right first try 0/1 (0%)",
+        "By kind (right/seen): allowed mate 1/1 · hung a piece 0/1",
+    ]
+    assert safety["lines"][3].startswith("Time per card: median ") and safety["lines"][3].endswith("(n=4)")
+
+
+def _attempts_output(data_dir, mode):
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        assert insights_cli.main(["attempts", "--mode", mode, "--data-dir", data_dir]) == 0
+    return json.loads(out.getvalue())
+
+
+def test_the_attempts_command_prints_the_history_for_the_daily_check_without_writing(board, tmp_path, monkeypatch):
+    client = board
+    _next(client)
+    _answer(client, MATED, "unsafe", "e8")
+    _next(client)
+    _answer(client, BEST, "unsafe", "f3")
+    state_path = tmp_path / "puzzles" / "state.json"
+    before = hashlib.sha256(state_path.read_bytes()).hexdigest()
+    monkeypatch.setattr(config, "DATA_DIR", "/nowhere")
+    dump = _attempts_output(str(tmp_path), "safety")
+    assert hashlib.sha256(state_path.read_bytes()).hexdigest() == before
+    assert dump["mode"] == "safety" and sorted(dump["docs"]) == [BEST, MATED]
+    doc = dump["docs"][MATED]
+    assert set(doc) == {"pid", "set", "kind", "first", "last", "n", "updatedAt", "history"}
+    assert (doc["pid"], doc["set"], doc["kind"], doc["n"]) == (MATED, "safety", "allowed_mate", 1)
+    assert doc["first"] == doc["last"] == doc["history"][0] and doc["updatedAt"] == doc["last"]["at"]
+    assert dump["records"][BEST] == {
+        "id": BEST, "expected": "safe", "move": "b1d2", "move_san": "Nbd2", "kind": None, "kind_label": None}
+    assert (dump["records"][MATED]["kind"], dump["records"][MATED]["kind_label"]) == ("allowed_mate", "allowed mate")
+
+
+def test_the_attempts_command_reads_a_missing_state_as_empty(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "elsewhere"))
+    assert _attempts_output(str(tmp_path), "safety") == {"mode": "safety", "docs": {}, "records": {}}
+    assert not (tmp_path / "puzzles").exists()
+
+
+def test_a_safety_attempt_leaves_the_puzzle_rating_streaks_and_history_alone(board):
+    client = board
+    before = puzzle_rating.load_state()
+    rating = client.get("/api/puzzle/config").json()
+    for card_id in (MATED, BEST):
+        _next(client)
+        _answer(client, card_id, "safe")
+    after = puzzle_rating.load_state()
+    assert {key: value for key, value in after.items() if key != "quizzes"} == {
+        key: value for key, value in before.items() if key != "quizzes"}
+    assert sorted(after["quizzes"]["safety"]) == [BEST, MATED]
+    again = client.get("/api/puzzle/config").json()
+    for key in ("your_rating", "rd", "streak", "best_streak", "daily_streak", "best_daily_streak"):
+        assert again[key] == rating[key], key

@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from server import config
 from server.core import puzzle_mistakes as pm
 
 ROOT = Path(__file__).resolve().parent
@@ -28,6 +29,7 @@ def test_the_constants_match_the_vectors():
     assert list(pm._REVIEW_GAPS) == constants["review_gaps"]
     assert pm._RETIRE_SUCCESSES == constants["retire_streak"]
     assert pm._NEW_PER_DAY == constants["new_per_day"]
+    assert config.DAY_START_HOUR == constants["day_start_hour"]
 
 
 @pytest.mark.parametrize("vector", _names("srs_state"))

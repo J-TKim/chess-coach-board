@@ -299,8 +299,8 @@ def test_answered_cards_wait_their_turn_and_wrong_answers_come_back_first():
 
 
 def test_cards_answered_today_stay_in_todays_list():
-    # 16:00 UTC on 12-02 is already 12-03 in Korea.
-    attempts = {"scn-f3": [{"at": "2026-12-02T16:00:00Z", "ok": True}], "scn-o1": [{"at": "2026-12-02T16:30:00Z", "ok": False}]}
+    # 19:00 UTC on 12-02 is 04:00 on 12-03 in Korea, after the 03:00 start of the training day.
+    attempts = {"scn-f3": [{"at": "2026-12-02T19:00:00Z", "ok": True}], "scn-o1": [{"at": "2026-12-02T19:30:00Z", "ok": False}]}
     picked = ids(daily_mix(_mix_pool(), attempts, TODAY, KST))
     assert "scn-f3" in picked and "scn-o1" in picked
     assert len(picked) == 10
@@ -309,6 +309,8 @@ def test_cards_answered_today_stay_in_todays_list():
 
 
 def test_the_board_counts_days_in_its_own_local_zone_by_default():
+    # 00:30 local time belongs to the training day that started at 03:00 the day before.
     local = datetime.datetime(2026, 12, 3, 0, 30).astimezone()
     attempts = {"scn-f3": [{"at": local.isoformat(), "ok": True}]}
-    assert "scn-f3" in ids(daily_mix(_mix_pool(), attempts, local.date()))
+    assert "scn-f3" in ids(daily_mix(_mix_pool(), attempts, config.training_day(local)))
+    assert "scn-f3" in ids(daily_mix(_mix_pool(), attempts, datetime.date(2026, 12, 2)))

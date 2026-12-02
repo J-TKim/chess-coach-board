@@ -1,0 +1,480 @@
+{
+ "comment": "Golden output of `python -m server.insights attempts` for the safety and deck modes. The 03:00 close_day check reads it as its board dump: docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
+ "state": {
+  "deck_queue": {
+   "2026-11-26": {
+    "due": 1,
+    "new": 3
+   },
+   "2026-11-25": {
+    "due": 0,
+    "new": 4
+   }
+  },
+  "practiced": {
+   "g1:white:1": {
+    "history": [
+     {
+      "id": "g1:white:1@2026-11-25T09:00:00",
+      "at": "2026-11-25T09:00:00",
+      "ok": false,
+      "played": "a2a3",
+      "secs": 7.5
+     }
+    ]
+   },
+   "g2:white:1": {
+    "history": [
+     {
+      "id": "g2:white:1@2026-11-26T09:00:00",
+      "at": "2026-11-26T09:00:00",
+      "ok": true,
+      "played": "e2e4",
+      "secs": 4.0
+     }
+    ]
+   },
+   "g1:white:3": {
+    "successes": 1,
+    "last": "2026-11-27T08:00:00"
+   },
+   "external:ck-2": {
+    "history": [
+     {
+      "id": "external:ck-2@2026-11-28T09:30:00",
+      "at": "2026-11-28T09:30:00",
+      "ok": true,
+      "played": "e7e5",
+      "secs": 3.1
+     }
+    ]
+   }
+  },
+  "quizzes": {
+   "safety": {
+    "saf-g7-21": {
+     "history": [
+      {
+       "id": "saf-g7-21@2026-12-02T10:05:00",
+       "at": "2026-12-02T10:05:00",
+       "ok": true,
+       "expected": "unsafe",
+       "answer": "f3",
+       "kind": "hung_piece",
+       "move": "f3g5",
+       "move_san": "Ng5",
+       "secs": 5.4
+      },
+      {
+       "id": "saf-g7-21@2026-12-01T10:00:00",
+       "at": "2026-12-01T10:00:00",
+       "ok": false,
+       "expected": "unsafe",
+       "answer": "safe",
+       "kind": "hung_piece",
+       "move": "f3g5",
+       "move_san": "Ng5",
+       "secs": 6.2
+      }
+     ]
+    },
+    "saf-g7-24": {
+     "history": [
+      {
+       "id": "saf-g7-24@2026-12-02T10:06:00",
+       "at": "2026-12-02T10:06:00",
+       "ok": true,
+       "expected": "safe",
+       "answer": "safe",
+       "kind": null,
+       "move": "b1d2",
+       "move_san": "Nbd2",
+       "secs": 3.0
+      }
+     ]
+    },
+    "saf-g8-6": {
+     "history": [
+      {
+       "id": "saf-g8-6@2026-12-02T10:07:00",
+       "at": "2026-12-02T10:07:00",
+       "ok": false,
+       "expected": "unsafe",
+       "answer": "e8",
+       "kind": "allowed_mate",
+       "move": "g8f6",
+       "move_san": "Nf6",
+       "secs": 8.0
+      }
+     ]
+    }
+   }
+  }
+ },
+ "history": [
+  {
+   "game_id": "g1",
+   "reviewed_side": "white",
+   "thresholds": [
+    5,
+    10,
+    15
+   ],
+   "white": "Alpha",
+   "black": "Beta",
+   "speed": "rapid",
+   "date": "2026.11.01",
+   "game_url": null,
+   "mistakes": [
+    {
+     "ply": 1,
+     "fen_before": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+     "uci": "a2a3",
+     "san": "a3",
+     "best_uci": "e2e4",
+     "best_san": "e4",
+     "win_drop": 30.0,
+     "classification": "mistake",
+     "color": "white",
+     "motifs": [],
+     "tag": null
+    },
+    {
+     "ply": 3,
+     "fen_before": "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2",
+     "uci": "f2f3",
+     "san": "f3",
+     "best_uci": "g1f3",
+     "best_san": "Nf3",
+     "win_drop": 45.0,
+     "classification": "blunder",
+     "color": "white",
+     "motifs": [],
+     "tag": null
+    }
+   ]
+  },
+  {
+   "game_id": "g2",
+   "reviewed_side": "white",
+   "thresholds": [
+    5,
+    10,
+    15
+   ],
+   "white": "Alpha",
+   "black": "Beta",
+   "speed": "rapid",
+   "date": "2026.11.20",
+   "game_url": null,
+   "mistakes": [
+    {
+     "ply": 1,
+     "fen_before": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 4 9",
+     "uci": "a2a3",
+     "san": "a3",
+     "best_uci": "e2e4",
+     "best_san": "e4",
+     "win_drop": 30.0,
+     "classification": "mistake",
+     "color": "white",
+     "motifs": [],
+     "tag": null
+    }
+   ]
+  }
+ ],
+ "external": [
+  {
+   "id": "ck-1",
+   "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
+   "moves": [
+    "e2e4",
+    "e7e5",
+    "g1f3"
+   ],
+   "themes": [
+    "fork"
+   ],
+   "progress": 3,
+   "label": "Study list · Forks"
+  },
+  {
+   "id": "ck-2",
+   "solve_fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
+   "moves": [
+    "e7e5",
+    "g1f3"
+   ],
+   "themes": [
+    "pin"
+   ]
+  }
+ ],
+ "expect": {
+  "safety": {
+   "mode": "safety",
+   "docs": {
+    "saf-g7-21": {
+     "pid": "saf-g7-21",
+     "set": "safety",
+     "kind": "hung_piece",
+     "first": {
+      "id": "saf-g7-21@2026-12-01T10:00:00",
+      "at": "2026-12-01T10:00:00",
+      "ok": false,
+      "expected": "unsafe",
+      "answer": "safe",
+      "kind": "hung_piece",
+      "move": "f3g5",
+      "move_san": "Ng5",
+      "secs": 6.2
+     },
+     "last": {
+      "id": "saf-g7-21@2026-12-02T10:05:00",
+      "at": "2026-12-02T10:05:00",
+      "ok": true,
+      "expected": "unsafe",
+      "answer": "f3",
+      "kind": "hung_piece",
+      "move": "f3g5",
+      "move_san": "Ng5",
+      "secs": 5.4
+     },
+     "n": 2,
+     "updatedAt": "2026-12-02T10:05:00",
+     "history": [
+      {
+       "id": "saf-g7-21@2026-12-01T10:00:00",
+       "at": "2026-12-01T10:00:00",
+       "ok": false,
+       "expected": "unsafe",
+       "answer": "safe",
+       "kind": "hung_piece",
+       "move": "f3g5",
+       "move_san": "Ng5",
+       "secs": 6.2
+      },
+      {
+       "id": "saf-g7-21@2026-12-02T10:05:00",
+       "at": "2026-12-02T10:05:00",
+       "ok": true,
+       "expected": "unsafe",
+       "answer": "f3",
+       "kind": "hung_piece",
+       "move": "f3g5",
+       "move_san": "Ng5",
+       "secs": 5.4
+      }
+     ]
+    },
+    "saf-g7-24": {
+     "pid": "saf-g7-24",
+     "set": "safety",
+     "kind": null,
+     "first": {
+      "id": "saf-g7-24@2026-12-02T10:06:00",
+      "at": "2026-12-02T10:06:00",
+      "ok": true,
+      "expected": "safe",
+      "answer": "safe",
+      "kind": null,
+      "move": "b1d2",
+      "move_san": "Nbd2",
+      "secs": 3.0
+     },
+     "last": {
+      "id": "saf-g7-24@2026-12-02T10:06:00",
+      "at": "2026-12-02T10:06:00",
+      "ok": true,
+      "expected": "safe",
+      "answer": "safe",
+      "kind": null,
+      "move": "b1d2",
+      "move_san": "Nbd2",
+      "secs": 3.0
+     },
+     "n": 1,
+     "updatedAt": "2026-12-02T10:06:00",
+     "history": [
+      {
+       "id": "saf-g7-24@2026-12-02T10:06:00",
+       "at": "2026-12-02T10:06:00",
+       "ok": true,
+       "expected": "safe",
+       "answer": "safe",
+       "kind": null,
+       "move": "b1d2",
+       "move_san": "Nbd2",
+       "secs": 3.0
+      }
+     ]
+    },
+    "saf-g8-6": {
+     "pid": "saf-g8-6",
+     "set": "safety",
+     "kind": "allowed_mate",
+     "first": {
+      "id": "saf-g8-6@2026-12-02T10:07:00",
+      "at": "2026-12-02T10:07:00",
+      "ok": false,
+      "expected": "unsafe",
+      "answer": "e8",
+      "kind": "allowed_mate",
+      "move": "g8f6",
+      "move_san": "Nf6",
+      "secs": 8.0
+     },
+     "last": {
+      "id": "saf-g8-6@2026-12-02T10:07:00",
+      "at": "2026-12-02T10:07:00",
+      "ok": false,
+      "expected": "unsafe",
+      "answer": "e8",
+      "kind": "allowed_mate",
+      "move": "g8f6",
+      "move_san": "Nf6",
+      "secs": 8.0
+     },
+     "n": 1,
+     "updatedAt": "2026-12-02T10:07:00",
+     "history": [
+      {
+       "id": "saf-g8-6@2026-12-02T10:07:00",
+       "at": "2026-12-02T10:07:00",
+       "ok": false,
+       "expected": "unsafe",
+       "answer": "e8",
+       "kind": "allowed_mate",
+       "move": "g8f6",
+       "move_san": "Nf6",
+       "secs": 8.0
+      }
+     ]
+    }
+   },
+   "records": {
+    "saf-g7-21": {
+     "id": "saf-g7-21",
+     "expected": "unsafe",
+     "move": "f3g5",
+     "move_san": "Ng5",
+     "kind": "hung_piece",
+     "kind_label": "hung a piece"
+    },
+    "saf-g7-24": {
+     "id": "saf-g7-24",
+     "expected": "safe",
+     "move": "b1d2",
+     "move_san": "Nbd2",
+     "kind": null,
+     "kind_label": null
+    },
+    "saf-g8-6": {
+     "id": "saf-g8-6",
+     "expected": "unsafe",
+     "move": "g8f6",
+     "move_san": "Nf6",
+     "kind": "allowed_mate",
+     "kind_label": "allowed mate"
+    }
+   }
+  },
+  "deck": {
+   "mode": "deck",
+   "docs": {
+    "external:ck-2": {
+     "streak": 1,
+     "due": "2026-12-01",
+     "retired": false,
+     "n": 1,
+     "lastOk": true,
+     "history": [
+      {
+       "id": "external:ck-2@2026-11-28T09:30:00",
+       "at": "2026-11-28T09:30:00",
+       "ok": true,
+       "played": "e7e5",
+       "secs": 3.1
+      }
+     ]
+    },
+    "g1:white:3": {
+     "streak": 1,
+     "due": "2026-11-30",
+     "retired": false,
+     "n": 1,
+     "lastOk": true,
+     "history": [
+      {
+       "id": "legacy:g1:white:3:0",
+       "at": "2026-11-27T03:00:00",
+       "ok": true,
+       "played": null
+      }
+     ]
+    },
+    "g2:white:1": {
+     "streak": 1,
+     "due": "2026-11-29",
+     "retired": false,
+     "n": 2,
+     "lastOk": true,
+     "history": [
+      {
+       "id": "g1:white:1@2026-11-25T09:00:00",
+       "at": "2026-11-25T09:00:00",
+       "ok": false,
+       "played": "a2a3",
+       "secs": 7.5
+      },
+      {
+       "id": "g2:white:1@2026-11-26T09:00:00",
+       "at": "2026-11-26T09:00:00",
+       "ok": true,
+       "played": "e2e4",
+       "secs": 4.0
+      }
+     ]
+    }
+   },
+   "records": {
+    "external:ck-1": {
+     "id": "external:ck-1",
+     "best": "e7e5",
+     "best_san": "e5",
+     "label": "Study list · Forks"
+    },
+    "external:ck-2": {
+     "id": "external:ck-2",
+     "best": "e7e5",
+     "best_san": "e5"
+    },
+    "g2:white:1": {
+     "id": "g2:white:1",
+     "best": "e2e4",
+     "best_san": "e4",
+     "played": "a2a3",
+     "played_san": "a3"
+    },
+    "g1:white:3": {
+     "id": "g1:white:3",
+     "best": "g1f3",
+     "best_san": "Nf3",
+     "played": "f2f3",
+     "played_san": "f3"
+    }
+   },
+   "queue": {
+    "2026-11-25": {
+     "due": 0,
+     "new": 4
+    },
+    "2026-11-26": {
+     "due": 1,
+     "new": 3
+    }
+   }
+  }
+ }
+}

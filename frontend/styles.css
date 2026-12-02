@@ -1484,7 +1484,9 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-status { color: var(--muted); font-size: 13px; min-height: 18px; }
 
 /* Source segmented control (Tactics | From your games). */
-.pz-source { display: inline-flex; border: 1px solid var(--panel2); border-radius: 8px; overflow: hidden; align-self: flex-start; }
+.pz-source { display: flex; flex-direction: column; gap: 6px; }
+.pz-source-row { display: flex; border: 1px solid var(--panel2); border-radius: 8px; overflow: hidden; }
+.pz-source-row .pz-src-seg { flex: 1 1 auto; white-space: nowrap; }
 .pz-src-seg {
   background: transparent;
   color: var(--muted);
@@ -1623,6 +1625,11 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-scan-btn.yes { background: var(--puzzle-accent); color: #fff; }
 .pz-scan-btn.no { background: var(--panel2); color: var(--text); }
 .pz-scan-btn:hover { filter: brightness(1.08); }
+.pz-scan-btn[aria-pressed="true"] { background: var(--blunder); color: #fff; }
+.pz-scan-btn:disabled { opacity: 0.45; cursor: default; }
+body.puzzle-quiz #pz-rating,
+body.puzzle-quiz #pz-streak,
+body.puzzle-quiz #pz-progress { display: none; }
 .pz-scan-note {
   background: var(--panel);
   border-left: 3px solid var(--blunder);
@@ -1636,7 +1643,8 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-scan-words { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.45; }
 .pz-scan-result { display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.45; }
 .pz-scan-result p { margin: 0; }
-.pz-scan-result .pz-ghost { align-self: flex-start; }
+.pz-scan-result .pz-ghost,
+.pz-scan-result .pz-statcard-toggle { align-self: flex-start; }
 .pz-scan-reveal { font-weight: 600; }
 .pz-scan-h {
   margin-top: 4px;
@@ -1667,6 +1675,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-scan-try { border-left-color: var(--blunder); }
 .pz-scan-try .pz-scan-words { padding-left: 18px; }
 .pz-scan-more { display: flex; flex-direction: column; gap: 8px; }
+.pz-scan-more[hidden] { display: none; }
 .pz-scan-time { color: var(--muted); font-size: 12px; }
 .pz-scan-stats-body { margin-top: 8px; }
 .pz-scan-stats-body p { margin: 4px 0; font-size: 13px; line-height: 1.4; }
@@ -1828,6 +1837,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
     --toolbar-h: 56px;
   }
   body.puzzle-mode { --board-size: calc(100vw - 2 * var(--phone-gutter)); }
+  body.puzzle-mode header { position: static; }
 
   /* iOS Safari zooms the whole page when an input under 16px gets focus. */
   input:not([type="checkbox"]):not([type="range"]):not([type="file"]),

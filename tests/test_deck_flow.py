@@ -244,6 +244,87 @@ def test_an_external_card_is_served_first_and_checked_by_its_solution(board, mon
     assert [a["ok"] for a in _practiced("external:ck-1")] == [False]
 
 
+AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+
+
+def test_an_external_card_without_a_setup_move_starts_at_its_solve_position(board, monkeypatch, tmp_path):
+    # A study position that has no move before it: `solve_fen` instead of `fen`, and the solver moves first.
+    client, calls = board
+    _history(monkeypatch)
+    (tmp_path / "puzzles").mkdir(exist_ok=True)
+    lines = [
+        json.dumps({"id": "ck-2", "solve_fen": AFTER_E4, "moves": ["e7e5", "g1f3"], "themes": ["pin"], "label": "Study list"}),
+        json.dumps({"id": "illegal", "solve_fen": AFTER_E4, "moves": ["e2e4"]}),
+        json.dumps({"id": "empty", "solve_fen": AFTER_E4, "moves": []}),
+        json.dumps({"id": "nofen", "moves": ["e7e5"]}),
+    ]
+    (tmp_path / "puzzles" / "external.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    cards = pm.external_cards()
+    assert [c["key"] for c in cards] == ["external:ck-2"]
+    found = cards[0]
+    assert (found["setup_uci"], found["setup_san"], found["prev_fen"]) == (None, None, None)
+    assert (found["fen"], found["side_to_move"], found["best_uci"], found["best_san"]) == (AFTER_E4, "black", "e7e5", "e5")
+    assert found["label"] == "Study list"
+    card = _next(client).json()
+    assert card["id"] == "external:ck-2" and card["setup_move"] is None and card["setup_san"] is None
+    assert card["label"] == "Study list"
+    assert card["fen"] == card["solve_fen"] == AFTER_E4 and card["side_to_move"] == "black"
+    wrong = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d7d5"}).json()
+    assert wrong["correct"] is False
+    right = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e7e5"}).json()
+    assert right["correct"] and right["is_complete"]
+    assert calls == []
+    assert [a["ok"] for a in _practiced("external:ck-2")] == [False]
+
+
+def test_the_deck_records_the_queue_it_first_showed_each_day(board, monkeypatch, tmp_path):
+    # An older state file has no queue record; it still loads, and the first serve of the day adds one.
+    client, _ = board
+    state = puzzle_rating.load_state()
+    del state["deck_queue"]
+    (tmp_path / "puzzles" / "state.json").write_text(json.dumps(state), encoding="utf-8")
+    assert puzzle_rating.load_state()["deck_queue"] == {}
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g3", [_mistake(1, "b2b3")], date="2026.11.05"))
+    first = _next(client).json()
+    assert first["deck"] == {"due": 0, "new": 2}
+    client.post("/api/puzzle/move", json={"id": first["id"], "uci": "e2e4"})
+    assert _next(client).json()["deck"] == {"due": 0, "new": 1}
+    assert puzzle_rating.load_state()["deck_queue"] == {"2026-12-10": {"due": 0, "new": 2}}
+
+
+def test_the_training_day_starts_at_the_day_start_hour():
+    assert config.DAY_START_HOUR == 3
+    assert config.training_day(datetime(2026, 12, 11, 1, 0)) == datetime(2026, 12, 10).date()
+    assert config.training_day(datetime(2026, 12, 11, 3, 0)) == datetime(2026, 12, 11).date()
+    assert pm._day("2026-12-11T02:59:00") == "2026-12-10" and pm._day("2026-12-11T03:00:00") == "2026-12-11"
+
+
+def test_a_late_session_keeps_its_new_card_allowance_and_queue_past_midnight(board, monkeypatch):
+    # New cards answered at 23:30 and 00:30 belong to one training day, so the allowance doesn't reset at
+    # midnight; the first serve at 00:20 still records the previous day's queue. After 03:00 a new day starts.
+    client, _ = board
+    _history(monkeypatch, *[_record(f"g{n}", [_mistake(1, uci)]) for n, uci in enumerate(("a2a3", "b2b3", "c2c3"), 1)])
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 10, 23, 30).astimezone())
+    late = puzzle_rating.load_state()
+    late["practiced"] = {"g1:white:1": {"history": [{"id": "x@1", "at": "2026-12-10T23:30:00", "ok": True}]}}
+    puzzle_rating.save_state(late)
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 11, 0, 20).astimezone())
+    plan = pm.build_deck(puzzle_rating.load_state())["plan"]
+    assert plan["introduced"] == ["g1:white:1"] and len(plan["fresh"]) == 2
+    assert pm.deck_plan(["a", "b", "c"], {"a": [{"at": "2026-12-10T23:30:00", "ok": True}]}, "2026-12-10", cap=2)["fresh"] == ["b"]
+    assert _next(client).json()["deck"] == {"due": 0, "new": 2}
+    assert puzzle_rating.load_state()["deck_queue"] == {"2026-12-10": {"due": 0, "new": 2}}
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 11, 3, 30).astimezone())
+    plan = pm.build_deck(puzzle_rating.load_state())["plan"]
+    assert plan["introduced"] == [] and len(plan["fresh"]) == 2
+
+
+def test_a_legacy_entry_keeps_the_day_it_was_practised():
+    history = pm._legacy_history("g1:white:1", {"successes": 0, "last": "2026-12-10T20:00:00"})
+    assert [pm._day(attempt["at"]) for attempt in history] == ["2026-12-10"]
+    assert pm.deck_state(history)["due"] == "2026-12-11"
+
+
 def test_a_missing_external_file_is_no_cards(board, monkeypatch):
     _history(monkeypatch)
     assert pm.external_cards() == []

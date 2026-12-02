@@ -83,6 +83,8 @@ let puzzleChatFen = null; // the position the follow-up chat grounds on (the puz
 let puzzleChatBusy = false;
 let scanPicks = new Set();
 let scanPhase = null;
+let safetyPhase = null;
+const QUIZ_TITLES = { scan: "Tactic or not? stats", safety: "Safety stats" };
 
 // --- puzzle storm (timed rush) ---
 // A sub-mode of puzzle mode: `stormShown` = the storm scoreboard is on screen (vs the Solve
@@ -398,6 +400,7 @@ async function resumeCurrentPuzzle() {
     solve_fen: cur.fen,
     played_uci: cur.played_uci,
     played_san: cur.played_san,
+    label: cur.label,
   };
   puzzleSource = puzzleData.source;
   puzzleDone = false;
@@ -487,13 +490,16 @@ function applyPuzzle(p) {
   $("pz-prompt-line").textContent = (puzzleSolveColor === "white" ? "White" : "Black") + " to move";
   const isMine = p.source === "your_games";
   const scan = isScan(p);
+  const safety = isSafety(p);
   $("pz-prompt-sub").textContent = isMine && p.played_uci ? "Find a better move than you played" : "Find the best move";
-  renderPuzzleBadge(isMine || scan ? p : null);
+  renderPuzzleBadge(isMine || scan || safety ? p : null);
   $("pz-scan").hidden = !scan;
-  $("pz-scan-result").hidden = true;
-  $("pz-scan-result").innerHTML = "";
-  $("pz-next").textContent = scan ? "Next card →" : "Next puzzle →";
+  $("pz-safety").hidden = !safety;
+  $("pz-quiz-result").hidden = true;
+  $("pz-quiz-result").innerHTML = "";
+  $("pz-next").textContent = scan || safety ? "Next card →" : "Next puzzle →";
   if (scan) applyScan(p);
+  else if (safety) applySafety(p);
   else setGhosts(null);
   if (p.deck) renderDeckStatus(p.deck);
   if (puzzleConfigCache) updatePuzzleStats(p.your_rating, puzzleConfigCache.streak);
@@ -519,7 +525,8 @@ function applyPuzzle(p) {
       chess.move({ from: su.slice(0, 2), to: su.slice(2, 4), promotion: su.slice(4) || undefined });
       puzzleLastMove = [su.slice(0, 2), su.slice(2, 4)];
     }
-    renderPuzzleBoard(!scan || scanPhase === "line");
+    if (safety) puzzleShapes = safetyShapes({ move: p.move, squares: [] });
+    renderPuzzleBoard(!safety && (!scan || scanPhase === "line"));
     puzzleBusy = false;
   }, 430);
   updatePrevPuzzleButton(); // show "‹ Previous" if we just auto-advanced off a finished puzzle
@@ -571,9 +578,9 @@ function renderScanChips(locked) {
     .join("");
 }
 
-function renderScanDay(day) {
-  const el = $("pz-scan-day");
-  const show = puzzleSource === "scan" && !!day;
+function renderQuizDay(day) {
+  const el = $("pz-quiz-day");
+  const show = !!QUIZ_TITLES[puzzleSource] && !!day;
   el.hidden = !show;
   el.textContent = show ? day.text : "";
 }
@@ -595,7 +602,7 @@ function applyScan(p) {
   renderScanChips(false);
   $("pz-scan-odds").textContent = scanOddsLine();
   setGhosts("call");
-  renderScanDay(p.day);
+  renderQuizDay(p.day);
 }
 
 function toggleScanChip(name) {
@@ -727,7 +734,7 @@ function showScanChip(name) {
   puzzleLastMove = null;
   puzzleShapes = chipShapes(chip);
   renderPuzzleBoard(false);
-  for (const row of document.querySelectorAll("#pz-scan-result [data-scan-chip]")) {
+  for (const row of document.querySelectorAll("#pz-quiz-result [data-scan-chip]")) {
     row.classList.toggle("shown", row.dataset.scanChip === name);
   }
 }
@@ -789,7 +796,7 @@ function renderScanResult(result, extra) {
   parts.push(`<div class="pz-scan-h">Conditions: you and the detector</div>` + chipRows(result.chips));
   parts.push(`<p class="pz-scan-odds">${escapeHtml(result.odds)}</p>`);
   if (result.times && result.times.text) parts.push(`<p class="pz-scan-time">${escapeHtml(result.times.text)}</p>`);
-  const el = $("pz-scan-result");
+  const el = $("pz-quiz-result");
   el.innerHTML = parts.join("");
   el.hidden = false;
 }
@@ -813,7 +820,7 @@ function finishScan(result, extra = {}) {
   replay.hidden = !puzzleData.game_id;
   replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
   $("pz-explain").hidden = !(puzzleConfigCache && puzzleConfigCache.has_llm && result.expected === "tactic");
-  renderScanDay(result.day);
+  renderQuizDay(result.day);
   loadPuzzleStatCard();
   const which = result.line ? "line" : result.your_move ? "yours" : "0";
   const line = scanLine(result, which);
@@ -824,22 +831,25 @@ function finishScan(result, extra = {}) {
   }
 }
 
-function renderScanStats(scan) {
-  const card = $("pz-scan-stats");
-  if (!scan || !scan.n || puzzleSource !== "scan") {
+function renderQuizStats(st) {
+  const card = $("pz-quiz-stats");
+  const block = st && QUIZ_TITLES[puzzleSource] ? st[puzzleSource] : null;
+  if (!block || !block.n) {
     card.hidden = true;
     card.innerHTML = "";
     return;
   }
-  const open = lsGet("pzScanStatsOpen") === "1";
-  const lines = scan.lines.concat(scan.motifs ? [scan.motifs] : []);
+  const open = lsGet("pzQuizStatsOpen") === "1";
+  const lines = block.lines.concat(block.motifs ? [block.motifs] : []);
+  const chips = block.chips
+    ? `<div class="pz-scan-h">Spotting the conditions</div>` + block.chips.map((line) => `<p>${escapeHtml(line)}</p>`).join("")
+    : "";
   card.innerHTML =
     `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
-      `Tactic or not? stats <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
+      `${escapeHtml(QUIZ_TITLES[puzzleSource])} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
     `<div class="pz-scan-stats-body"${open ? "" : " hidden"}>` +
       lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
-      `<div class="pz-scan-h">Spotting the conditions</div>` +
-      scan.chips.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
+      chips +
     `</div>`;
   card.hidden = false;
   card.querySelector(".pz-statcard-toggle").addEventListener("click", () => {
@@ -848,8 +858,121 @@ function renderScanStats(scan) {
     body.hidden = !nowOpen;
     card.querySelector(".pz-statcard-caret").textContent = nowOpen ? "▾" : "▸";
     card.querySelector(".pz-statcard-toggle").setAttribute("aria-expanded", String(nowOpen));
-    lsSet("pzScanStatsOpen", nowOpen ? "1" : "0");
+    lsSet("pzQuizStatsOpen", nowOpen ? "1" : "0");
   });
+}
+
+function isSafety(p = puzzleData) {
+  return !!p && p.source === "safety";
+}
+
+function isQuizSource() {
+  return !stormShown && !!QUIZ_TITLES[puzzleSource];
+}
+
+function safetyShapes(marks) {
+  const shapes = [{ orig: marks.move.slice(0, 2), dest: marks.move.slice(2, 4), brush: "blue" }];
+  if (marks.threat) shapes.push({ orig: marks.threat.slice(0, 2), dest: marks.threat.slice(2, 4), brush: "red" });
+  for (const square of marks.squares) shapes.push({ orig: square, brush: "red" });
+  if (marks.pick) shapes.push({ orig: marks.pick, brush: marks.pick_ok ? "green" : "yellow" });
+  return shapes;
+}
+
+function applySafety(p) {
+  safetyPhase = "ask";
+  $("pz-safety-safe").disabled = false;
+  $("pz-safety-unsafe").setAttribute("aria-pressed", "false");
+  $("pz-prompt-sub").textContent = p.question;
+  setGhosts("call");
+  renderQuizDay(p.day);
+}
+
+function safetyUnsafe() {
+  if (!isSafety() || safetyPhase !== "ask" || puzzleBusy || puzzleDone) return;
+  safetyPhase = "pick";
+  $("pz-safety-safe").disabled = true;
+  $("pz-prev").hidden = true;
+  $("pz-safety-unsafe").setAttribute("aria-pressed", "true");
+  $("pz-prompt-sub").textContent = "What do you lose? Tap that piece, or your king if it's mate.";
+  pzStatus("");
+}
+
+export function onPuzzleSquare(square) {
+  if (!puzzleMode || stormShown || !isSafety() || puzzleBusy || puzzleDone) return;
+  if (safetyPhase === "pick") safetyAnswer("unsafe", square);
+  else if (safetyPhase === "ask") pzStatus("Tap Safe or Unsafe first.");
+}
+
+async function safetyAnswer(call, square = null) {
+  if (!isSafety() || puzzleBusy || puzzleDone || safetyPhase !== (call === "safe" ? "ask" : "pick")) return;
+  const myGen = puzzleGen;
+  puzzleBusy = true;
+  let res;
+  try {
+    res = await fetch("/api/puzzle/answer", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: puzzleData.id, call, square }),
+    }).then((r) => r.json());
+  } catch (_) {
+    if (myGen === puzzleGen) puzzleBusy = false;
+    pzStatus("Couldn't send your answer. Try again.");
+    return;
+  }
+  if (myGen !== puzzleGen) return;
+  puzzleBusy = false;
+  if (res.error) {
+    pzStatus(res.error);
+    return;
+  }
+  pzStatus("");
+  finishSafety(res);
+}
+
+function renderSafetyResult(result) {
+  const parts = [`<p class="pz-scan-reveal">${escapeHtml(result.title)}</p>`, `<p>${escapeHtml(result.explain)}</p>`];
+  if (result.steps.length) parts.push(`<div class="pz-scan-h">${escapeHtml(result.steps_lead)}</div>` + wordsList(result.steps));
+  if (result.why.length) {
+    parts.push(`<button type="button" class="pz-statcard-toggle" data-safety-why aria-expanded="false">` +
+      `Explain why <span class="pz-statcard-caret">▸</span></button><div hidden>${wordsList(result.why)}</div>`);
+  }
+  parts.push(`<button type="button" class="pz-ghost" data-safety-play>▶ Play line</button>`);
+  parts.push(`<p class="pz-scan-time">${escapeHtml(result.note)}</p>`);
+  if (result.times && result.times.text) parts.push(`<p class="pz-scan-time">${escapeHtml(result.times.text)}</p>`);
+  const el = $("pz-quiz-result");
+  el.innerHTML = parts.join("");
+  el.hidden = false;
+}
+
+function finishSafety(result) {
+  puzzleDone = true;
+  safetyPhase = "done";
+  puzzleData._safetyResult = result;
+  puzzleData._outcome = result.ok ? "solved_first_try" : "failed";
+  puzzleData._yourMove = null;
+  $("pz-prompt").hidden = true;
+  $("pz-ghosts").hidden = true;
+  $("pz-safety").hidden = true;
+  $("pz-result").hidden = false;
+  const verdict = $("pz-verdict");
+  verdict.className = "pz-verdict " + (result.ok ? "ok" : result.outcome === "wrong_piece" ? "part" : "bad");
+  verdict.textContent = result.headline;
+  $("pz-theme").innerHTML = result.tags.length ? `<b>${escapeHtml(result.tags.join(" · "))}</b>` : "";
+  renderSafetyResult(result);
+  const replay = $("pz-replay");
+  replay.hidden = !puzzleData.game_id;
+  replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
+  $("pz-explain").hidden = true;
+  renderQuizDay(result.day);
+  loadPuzzleStatCard();
+  clearSolutionPlayback();
+  puzzleShapes = safetyShapes(result.marks);
+  renderPuzzleBoard(false);
+}
+
+function playSafetyLine() {
+  const result = puzzleData && puzzleData._safetyResult;
+  if (result) startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });
 }
 
 // --- puzzle follow-up chat (revealed only after "Explain why") -----------------------------------
@@ -1044,6 +1167,7 @@ function setStormMode(on) {
   $("pz-mode-storm").classList.toggle("active", on);
   $("pz-solve").hidden = on;
   $("pz-storm").hidden = !on;
+  document.body.classList.toggle("puzzle-quiz", isQuizSource());
   if (on) {
     // Leaving the Solve trainer: cancel any in-flight puzzle handler + clear its board state.
     puzzleGen++;
@@ -1570,7 +1694,7 @@ function updateSolutionNav() {
   const nav = $("pz-review-nav");
   const p = solutionPlay;
   if (!p) {
-    if (!puzzleMode) {
+    if (!puzzleMode || isQuizSource()) {
       nav.hidden = true; // the step-through row only exists in puzzle mode
       return;
     }
@@ -1647,7 +1771,7 @@ function renderPuzzleBadge(p) {
   if (!p) { el.hidden = true; el.textContent = ""; return; }
   const b = p.badge || {};
   const opp = p.reviewed_side === "white" ? b.black : b.white;
-  const bits = [p.game_id ? "From your game" : "From your study list"];
+  const bits = [p.game_id ? "From your game" : p.label || "From your study list"];
   if (opp) bits.push("vs " + opp);
   if (b.speed && b.speed !== "unknown") bits.push(b.speed);
   if (b.date) bits.push(b.date);
@@ -1713,8 +1837,8 @@ function capturePrevPuzzle() {
     explainOutHidden: $("pz-explain-out").hidden,
     chatHTML: $("pz-chat-messages").innerHTML,
     chatHidden: $("pz-chat").hidden,
-    scanResultHTML: $("pz-scan-result").innerHTML,
-    scanResultHidden: $("pz-scan-result").hidden,
+    quizResultHTML: $("pz-quiz-result").innerHTML,
+    quizResultHidden: $("pz-quiz-result").hidden,
   };
   updatePrevPuzzleButton();
 }
@@ -1758,8 +1882,9 @@ function restorePrevPuzzle() {
   $("pz-chat").hidden = s.chatHidden;
   $("pz-chat-messages").innerHTML = s.chatHTML;
   $("pz-scan").hidden = true;
-  $("pz-scan-result").innerHTML = s.scanResultHTML;
-  $("pz-scan-result").hidden = s.scanResultHidden;
+  $("pz-safety").hidden = true;
+  $("pz-quiz-result").innerHTML = s.quizResultHTML;
+  $("pz-quiz-result").hidden = s.quizResultHidden;
 
   renderPuzzleBoard(false); // locked (done): draws the stored solution/refutation arrows
   pzStatus("Reviewing your previous puzzle — press Explain or ask below, then Next to continue.");
@@ -1878,7 +2003,7 @@ async function loadPuzzleStatCard() {
   // Daily streak + the discrete rating curve ride on the same state fetch.
   renderDailyStreak(st && st.daily_streak, st && st.best_daily_streak);
   renderRatingCurve(st && st.history);
-  renderScanStats(st && st.scan);
+  renderQuizStats(st);
   // The server already filters to trainable motifs (no metadata tags like master/oneMove) and
   // ranks them worst-first, so the card just renders what it's given.
   const weak = (st && st.weak_themes) || [];
@@ -2008,15 +2133,16 @@ async function puzzleHint() {
 function syncSourceUI() {
   const mine = puzzleSource === "your_games";
   const scan = puzzleSource === "scan";
-  $("pz-src-tactics").classList.toggle("active", !mine && !scan);
+  const safety = puzzleSource === "safety";
+  $("pz-src-tactics").classList.toggle("active", !mine && !scan && !safety);
   $("pz-src-mine").classList.toggle("active", mine);
   $("pz-src-scan").classList.toggle("active", scan);
-  $("pz-controls").style.display = mine || scan ? "none" : "";
+  $("pz-src-safety").classList.toggle("active", safety);
+  $("pz-controls").style.display = mine || scan || safety ? "none" : "";
   renderDeckStatus(deckStatus);
-  if (!scan) {
-    renderScanDay(null);
-    $("pz-scan-stats").hidden = true;
-  }
+  renderQuizDay(null);
+  $("pz-quiz-stats").hidden = true;
+  document.body.classList.toggle("puzzle-quiz", isQuizSource());
 }
 
 function renderDeckStatus(deck) {
@@ -2060,20 +2186,32 @@ export function initTraining() {
   $("pz-src-tactics").addEventListener("click", () => setPuzzleSource("lichess"));
   $("pz-src-mine").addEventListener("click", () => setPuzzleSource("your_games"));
   $("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));
+  $("pz-src-safety").addEventListener("click", () => setPuzzleSource("safety"));
+  $("pz-safety-safe").addEventListener("click", () => safetyAnswer("safe"));
+  $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
   $("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));
   $("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));
   $("pz-scan-chips").addEventListener("click", (e) => {
     const chip = e.target.closest("[data-chip]");
     if (chip) toggleScanChip(chip.dataset.chip);
   });
-  $("pz-scan-result").addEventListener("click", (e) => {
+  $("pz-quiz-result").addEventListener("click", (e) => {
     const chip = e.target.closest("[data-scan-chip]");
     if (chip) return showScanChip(chip.dataset.scanChip);
     const play = e.target.closest("[data-scan-play]");
     if (play) return playScanLine(play.dataset.scanPlay);
+    if (e.target.closest("[data-safety-play]")) return playSafetyLine();
+    const why = e.target.closest("[data-safety-why]");
+    if (why) {
+      const open = why.getAttribute("aria-expanded") !== "true";
+      why.setAttribute("aria-expanded", String(open));
+      why.querySelector(".pz-statcard-caret").textContent = open ? "▾" : "▸";
+      why.nextElementSibling.hidden = !open;
+      return;
+    }
     const more = e.target.closest("[data-scan-more]");
     if (more) {
-      $("pz-scan-result").querySelector(".pz-scan-more").hidden = false;
+      $("pz-quiz-result").querySelector(".pz-scan-more").hidden = false;
       more.hidden = true;
     }
   });
