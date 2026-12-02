@@ -12,7 +12,11 @@ import chess.engine
 import pytest
 
 from server import config
-from server.core import engine
+from fastapi.testclient import TestClient
+
+from server import claude_bridge
+from server.core import engine, lines
+from server.web import app as app_module
 
 FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
 
@@ -179,3 +183,82 @@ def test_the_store_follows_the_data_folder(fake, tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "other"))
     assert pool.stored_count() == 0
     assert engine.store_path() == os.path.join(str(tmp_path / "other"), engine.STORE_FILE)
+
+
+# Line facts: the engine_line calls behind /api/evaluate's `facts` and the note check read and write
+# this cache. A trade left hanging (Nxb5 axb5, Bxb5 available) makes the material settling search on.
+TRADE = "6k1/8/p7/Pn6/8/N7/4B3/6K1 w - - 0 1"
+
+
+@pytest.fixture
+def process(monkeypatch):
+    # Each call stands for a fresh server process: a new pool, so only the file can answer.
+    def restart():
+        monkeypatch.setattr(engine, "_POOL", engine._EnginePool())
+
+    restart()
+    return restart
+
+
+def _evaluate(fen: str, move: str) -> dict:
+    return TestClient(app_module.create_app()).post("/api/evaluate", json={"fen": fen, "move": move}).json()
+
+
+def test_a_second_line_facts_request_is_served_from_the_cache_without_the_engine(fake, process):
+    first = _evaluate(TRADE, "a3b5")
+    searched = _searches(fake)
+    assert searched >= 3 and first["facts"]["material_delta"] is not None
+    assert len(_stored_lines()) == searched
+    assert _evaluate(TRADE, "a3b5") == first
+    assert _searches(fake) == searched
+    process()
+    assert _evaluate(TRADE, "a3b5") == first
+    assert _searches(fake) == searched
+
+
+def test_the_note_check_facts_read_and_write_the_same_cache(fake, process):
+    first = claude_bridge._engine_move_facts(TRADE, "a3b5", "Nxb5", 15.0, with_best=True)
+    searched = _searches(fake)
+    assert searched >= 3
+    process()
+    assert claude_bridge._engine_move_facts(TRADE, "a3b5", "Nxb5", 15.0, with_best=True) == first
+    assert _searches(fake) == searched
+
+
+def test_the_boards_best_move_reads_what_line_facts_stored_but_stores_nothing(fake, process):
+    client = TestClient(app_module.create_app())
+    client.post("/api/best-move", json={"fen": TRADE})
+    assert not os.path.exists(engine.store_path())
+    _evaluate(TRADE, "a3b5")
+    searched = _searches(fake)
+    process()
+    client.post("/api/best-move", json={"fen": TRADE})
+    assert _searches(fake) == searched
+
+
+def test_settling_material_adds_only_the_leaf_searches_to_the_cache(fake, process):
+    lines.engine_line(TRADE, move="a3b5", persist=True)
+    unsettled = _searches(fake)
+    assert len(_stored_lines()) == unsettled
+    process()
+    lines.engine_line(TRADE, move="a3b5", settle_material=True, persist=True)
+    assert _searches(fake) > unsettled
+    assert len(_stored_lines()) == _searches(fake)
+    settled = _searches(fake)
+    process()
+    lines.engine_line(TRADE, move="a3b5", settle_material=True, persist=True)
+    assert _searches(fake) == settled
+
+
+def test_line_facts_are_searched_again_at_another_depth_or_after_an_engine_change(fake, process):
+    lines.engine_line(TRADE, move="a3b5", depth=9, settle_material=True, persist=True)
+    first = _searches(fake)
+    process()
+    lines.engine_line(TRADE, move="a3b5", depth=9, settle_material=True, persist=True)
+    assert _searches(fake) == first
+    lines.engine_line(TRADE, move="a3b5", depth=10, settle_material=True, persist=True)
+    assert _searches(fake) == 2 * first
+    fake["name"] = "Fake 2"
+    process()
+    lines.engine_line(TRADE, move="a3b5", depth=9, settle_material=True, persist=True)
+    assert _searches(fake) == 3 * first

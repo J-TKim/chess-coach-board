@@ -304,7 +304,7 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
         chess.Board(body.fen)  # validate before handing to the engine
     except ValueError as exc:
         return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
-    info = lines.engine_line(body.fen, move=body.move, settle_material=True)
+    info = lines.engine_line(body.fen, move=body.move, settle_material=True, persist=True)
     if info.get("move"):
         sess = session_mod.get_session()
         threshold = dataset.thresholds_of(sess)[1] if sess is not None else DEFAULT_THRESHOLDS[1]
@@ -319,7 +319,7 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
 
 def _game_move(fen: str, played: str, info: dict) -> dict | None:
     try:
-        game = lines.engine_line(fen, move=played, depth=info["depth"])
+        game = lines.engine_line(fen, move=played, depth=info["depth"], persist=True)
     except Exception:
         return None
     move = game.get("move")
