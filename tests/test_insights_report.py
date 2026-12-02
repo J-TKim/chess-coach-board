@@ -24,6 +24,36 @@ def test_a_level_line_carries_cost_ci_share_and_n():
     assert report.level_line({**LEVEL, "loss_per_game_ci": None}).startswith("**hung_piece**: 3.1 win%/game (95% CI n/a)")
 
 
+def test_a_level_line_can_name_another_base_for_its_share():
+    # The Openings tab splits the opening's own loss, so its shares are of that, not of all loss.
+    assert report.level_line(LEVEL, share_of="opening loss") == (
+        "**hung_piece**: 3.1 win%/game (95% CI 1.2 to 5.0), 12.5% of opening loss (6.0 to 19.4); 34 moves in 21 games"
+    )
+
+
+NODE = {
+    "line": "1. e4 e5 2. Nf3", "games": 6, "wins": 3, "draws": 1, "losses": 2, "score_pct": 58.3,
+    "score_pct_ci": [25.0, 91.7], "opening_cost_per_game": 4.2, "opening_cost_per_game_ci": [1.5, 7.8],
+    "not_enough_data": False,
+}
+
+
+def test_a_tree_node_shows_its_record_score_and_cost_with_intervals():
+    assert report.branch_summary(NODE) == (
+        "6 games (3-1-2), score 58.3% (95% CI 25.0 to 91.7), opening cost 4.2/game (1.5 to 7.8)"
+    )
+    assert report.branch_summary({**NODE, "games": 3, "not_enough_data": True}).endswith("(1.5 to 7.8) · not enough data")
+    assert report.branch_text("white", NODE) == f"White `1. e4 e5 2. Nf3`: {report.branch_summary(NODE)}"
+
+
+def test_a_leak_game_and_the_scope_line_name_their_dates():
+    mistake = {"date": "2026-11-02", "move_number": 3, "played": "Bg5", "classification": "mistake", "loss": 13.0}
+    assert report.leak_game_text("white", mistake) == "2026-11-02: you played 3. Bg5 (mistake, 13.0 win% lost)"
+    assert report.leak_game_text("black", mistake) == "2026-11-02: you played 3... Bg5 (mistake, 13.0 win% lost)"
+    assert report.scope_line(_window(games=12)) == "12 games, 2026-11-12 … 2026-11-30"
+    assert report.scope_line(_window(games=0, **{"from": None, "to": None})) == "0 games"
+
+
 def test_scarce_levels_say_not_enough_data():
     assert report.scarce(True) == " · not enough data"
     assert report.scarce(False) == ""

@@ -4,9 +4,10 @@ from collections import Counter, defaultdict
 import chess
 
 from server.core import history
+from server.core.openings import classify_from_fens
 
-from server.insights.dataset import UNKNOWN, opening_family, percent_of
-from server.insights.stats import MIN_GAMES, interval, mean_of, resample, weighted
+from server.insights.dataset import NO_TACTIC, RESIDUAL_TAGS, UNKNOWN, opening_family, percent_of
+from server.insights.stats import MIN_GAMES, cost_table, interval, mean_of, resample, weighted
 
 SIDES = ("white", "black")
 OPENING = "opening"
@@ -35,7 +36,7 @@ DEFINITIONS = {
     "leak_position": "the FEN before your move without the move counters (python-chess EPD); reached_games = games of the window where you were to move there",
     "repeated": "positions with an opening mistake in >= repeat_min_games games, ranked by the total win% lost there; line = the latest mistake game's move order, move_orders = distinct orders among the mistake games",
     "costliest": "single opening mistakes ranked by win% lost",
-    "tree": "first 8 plies by move order, branches with >= tree_min_games games; opening_cost_per_game = average opening cost of the games through the node",
+    "tree": "first 8 plies by move order, branches with >= tree_min_games games; each node has the same stats as a family (W-D-L, score and opening cost with their 95% bootstrap intervals), game_id = the latest game through it, label = its move with the move number, name = the deepest book name along its line (server.core.openings)",
     "weakest_branches": "tree nodes at least branch_min_plies deep with >= min_games games, highest opening cost per game first, skipping a node on the same path as one already listed",
     "not_enough_data": "fewer than min_games games",
 }
@@ -100,6 +101,7 @@ def game_record(game, rows):
         "start": start,
         "ucis": ucis[:LINE_PLIES],
         "sans": [node["move_san"] for node in moves[:LINE_PLIES]],
+        "fens": [node["fen"] for node in sess.timeline[1 : LINE_PLIES + 1]],
         "positions": {position(row["fen_before"]) for row in rows},
         "mistakes": [mistake(row, start, ucis) for row in misses],
     }
@@ -174,7 +176,10 @@ def leak(key, entries, reached):
         "total_cost": round(sum(entry["loss"] for entry in entries), 1),
         "dates": [entry["date"] for entry in entries],
         "mistakes": [
-            {name: entry[name] for name in ("game_id", "date", "played", "best", "classification", "loss")}
+            {
+                name: entry[name]
+                for name in ("game_id", "date", "fen", "move_number", "played", "best", "classification", "loss")
+            }
             for entry in entries
         ],
     }
@@ -207,6 +212,15 @@ def leaks(records):
     }
 
 
+def tag_levels(rows):
+    chosen = [
+        {**row, "tag": NO_TACTIC if row["tag"] in RESIDUAL_TAGS else row["tag"]}
+        for row in rows
+        if row["phase"] == OPENING
+    ]
+    return cost_table(chosen, ("tag",)).get("tag", [])
+
+
 def branches(records, depth=0):
     children = defaultdict(list)
     for record in records:
@@ -217,14 +231,16 @@ def branches(records, depth=0):
         if len(chosen) < TREE_MIN_GAMES:
             continue
         sample = chosen[0]
+        before = sample["fens"][depth - 1] if depth else sample["start"]
         nodes.append(
             {
                 "move": sample["sans"][depth],
+                "label": numbered(before, sample["ucis"][depth : depth + 1]),
                 "line": numbered(sample["start"], sample["ucis"][: depth + 1]),
+                "name": classify_from_fens(sample["fens"][: depth + 1])[1],
                 "plies": depth + 1,
-                "games": len(chosen),
-                "score_pct": percent_of(sum(record["score"] for record in chosen), len(chosen)),
-                "opening_cost_per_game": round(mean_of(chosen, "cost"), 2),
+                "game_id": chosen[-1]["game_id"],
+                **group_stats(chosen),
                 "children": branches(chosen, depth + 1),
             }
         )

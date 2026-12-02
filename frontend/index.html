@@ -33,11 +33,10 @@
           </span>
         </span>
       </h1>
-      <!-- Top-level activity switch (Analyze vs Puzzles). Hidden until /api/puzzle/config says
-           puzzles are available. Switching swaps the whole workspace to the focused solve layout. -->
-      <div id="mode-switch" class="mode-switch" hidden role="tablist" aria-label="Mode">
+      <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Mode">
         <button id="mode-analyze" class="mode-seg active" type="button">Analyze</button>
-        <button id="mode-puzzles" class="mode-seg" type="button">Puzzles</button>
+        <button id="mode-puzzles" class="mode-seg" type="button" hidden>Puzzles</button>
+        <button id="mode-openings" class="mode-seg" type="button">Openings</button>
       </div>
       <div id="game-meta" class="muted">Waiting to open a game…</div>
       <!-- Right-aligned header actions, kept together as one group so they never split across rows
@@ -241,6 +240,30 @@
         <div id="pz-status" class="pz-status"></div>
       </aside>
 
+      <section id="openings-view" class="openings-view" hidden>
+        <div class="op-filters">
+          <select id="openings-class" title="Time class" aria-label="Openings time class">
+            <option value="all">All classes</option>
+            <option value="rapid" selected>Rapid</option>
+            <option value="blitz">Blitz</option>
+            <option value="bullet">Bullet</option>
+            <option value="classical">Classical</option>
+            <option value="correspondence">Correspondence</option>
+          </select>
+          <div id="openings-period" class="seg op-seg" role="tablist" aria-label="Openings period">
+            <button type="button" class="active" data-days="0">All time</button>
+            <button type="button" data-days="30">Last 30 days</button>
+          </div>
+        </div>
+        <div id="openings-scope" class="insights-body"></div>
+        <div id="openings-side" class="seg op-seg" role="tablist" aria-label="Your colour">
+          <button type="button" class="active" data-side="white">White</button>
+          <button type="button" data-side="black">Black</button>
+        </div>
+        <div id="openings-status" class="op-status"></div>
+        <div id="openings-body" class="insights-body op-body"></div>
+      </section>
+
       <!-- iPad-split-view-style drag handle: drag left/right to resize the board (and reflow the
            analysis column); double-click to reset to the responsive default. position:fixed in CSS,
            so its DOM position here doesn't affect layout. Behaviour: main.js initBoardResizer(). -->
@@ -423,11 +446,9 @@
             <select id="insights-factor" title="Factor" aria-label="Importance table factor"></select>
             <div id="insights-costs-body" class="insights-body"></div>
           </details>
-          <div id="insights-openings" class="insights-body"></div>
-          <details id="insights-leaks" class="insights-more">
-            <summary>Opening leaks and weakest branches</summary>
-            <div id="insights-leaks-body" class="insights-body"></div>
-          </details>
+          <p id="insights-openings" class="insights-body ins-pointer">
+            Openings → <button type="button" id="insights-openings-link" class="linklike">Openings tab</button>
+          </p>
         </section>
       </aside>
     </main>

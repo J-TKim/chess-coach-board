@@ -72,7 +72,6 @@ let prevPuzzleSnapshot = null;
 // P3/P3.5 selection prefs. `puzzleSource` + the puzzle/analyze mode are persisted in localStorage
 // (keyed to this host:port origin), so closing the app and reopening it via ANY launcher
 // (.app/.command/.bat) returns to where you left off — the mode AND the sub-tab.
-const PZ_MODE_KEY = "pzLastMode"; // "1" = was in puzzle mode
 const PZ_SOURCE_KEY = "pzSource"; // "lichess" | "your_games"
 let puzzleSource = lsGet(PZ_SOURCE_KEY) || "lichess"; // "lichess" curated tactics | "your_games" own-game mistakes
 let puzzleDifficulty = null; // null | "easier" | "harder"
@@ -304,8 +303,6 @@ export async function setPuzzleMode(on, opts = {}) {
   cancelAutoAdvance(); // don't let a queued advance fire after switching activities
   puzzleMode = on;
   document.body.classList.toggle("puzzle-mode", on);
-  $("mode-analyze").classList.toggle("active", !on);
-  $("mode-puzzles").classList.toggle("active", on);
   // Puzzle mode frees the eval-bar + Games-column width, so the two modes have different board-size
   // bounds. Re-clamp any user override to the mode we're entering (also redraws the board).
   if (boardSizeUser != null) applyBoardSize();
@@ -317,7 +314,6 @@ export async function setPuzzleMode(on, opts = {}) {
     positionResizer(); // eval bar hides/shows, so the panel's right edge (and the handle) moves
   });
   if (on) {
-    lsSet(PZ_MODE_KEY, "1"); // remember across reloads AND full app restarts (any launcher)
     closeHistoryDrawer();
     clearBoardShapes();
     loadPuzzleResults();
@@ -342,7 +338,6 @@ export async function setPuzzleMode(on, opts = {}) {
     if (opts.resume && (await resumeCurrentPuzzle())) return;
     await loadNextPuzzle();
   } else {
-    lsSet(PZ_MODE_KEY, "0"); // back in analyze mode -> next open lands on analyze
     // Supersede every in-flight puzzle handler (a setup move still animating in, a pending "Next
     // puzzle" fetch, a solution playback). They all check puzzleGen; without this bump, leaving right
     // after "Next puzzle" let the delayed setup move land on the analysis board ("Invalid move").
@@ -1709,8 +1704,6 @@ function setPuzzleDifficulty(which) {
 }
 
 export function initTraining() {
-  $("mode-analyze").addEventListener("click", () => setPuzzleMode(false));
-  $("mode-puzzles").addEventListener("click", () => setPuzzleMode(true));
   $("pz-next").addEventListener("click", () => (inStormReview ? closeStormReview() : loadNextPuzzle()));
   $("pz-skip").addEventListener("click", () => loadNextPuzzle());
   $("pz-prev").addEventListener("click", restorePrevPuzzle);
@@ -1739,8 +1732,4 @@ export function setPuzzleSettings(s) {
 export function setPuzzleConfig(cfg) {
   puzzleConfigCache = cfg;
   deckStatus = cfg.deck || null;
-}
-
-export function wasInPuzzleMode() {
-  return lsGet(PZ_MODE_KEY) === "1";
 }

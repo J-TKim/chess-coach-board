@@ -1,31 +1,50 @@
-import { $, escapeHtml, lsGet, lsSet, openGameAt, renderMarkdown } from "/main.js";
+import { Chessground } from "/vendor/chessground.min.js";
+import {
+  $,
+  closeHistoryDrawer,
+  drawArrows,
+  escapeHtml,
+  ground,
+  lsGet,
+  lsSet,
+  openGameAt,
+  positionResizer,
+  renderMarkdown,
+  setActivity,
+} from "/main.js";
 
 // --- insights panel --------------------------------------------------------
 // Cross-game themes + stats for the configured user over a chosen time window, aggregated
 // server-side from the analyzed-games history (GET /api/insights). Refreshed whenever the
 // history list reloads (i.e. as new games are analyzed) and when the period changes.
 const CLASS_KEY = "insightsTimeClass";
+const OPENINGS_CLASS_KEY = "openingsTimeClass";
+const NOT_OPENED = "Could not open that game here: its PGN isn't stored, or the game list didn't load.";
 let insightsDays = 30;
 let insightsClass = "all";
 let insightsFactor = "tag";
 let importance = null;
 let importanceQuery = "";
-let leaksQuery = "";
-const loads = { summary: 0, importance: 0, leaks: 0 };
+export let openingsMode = false;
+let openingsDays = 0;
+let openingsClass = "rapid";
+let openingsSide = "white";
+let openings = null;
+let openingsQuery = "";
+const loads = { summary: 0, importance: 0, openings: 0 };
 
-function query() {
-  return `days=${insightsDays}&time_class=${encodeURIComponent(insightsClass)}`;
+function query(days, timeClass) {
+  return `days=${days}&time_class=${encodeURIComponent(timeClass)}`;
 }
 
 export async function loadInsights() {
   const body = $("insights-body");
   if (!body) return;
   if ($("insights-costs").open) loadImportance();
-  if ($("insights-leaks").open) loadLeaks();
   const seq = ++loads.summary;
   let data;
   try {
-    data = await fetch(`/api/insights?${query()}`).then((r) => r.json());
+    data = await fetch(`/api/insights?${query(insightsDays, insightsClass)}`).then((r) => r.json());
   } catch (_) {
     data = { error: "Could not load insights." };
   }
@@ -35,8 +54,6 @@ export async function loadInsights() {
 
 function renderInsights(d) {
   const body = $("insights-body");
-  const openings = $("insights-openings");
-  openings.innerHTML = "";
   if (!d || d.error) {
     body.innerHTML = `<p class="muted">${escapeHtml((d && d.error) || "No data.")}</p>`;
     return;
@@ -74,20 +91,6 @@ function renderInsights(d) {
     parts.push(`<div class="ins-stat ins-phase">Weakest phase: ${renderMarkdown(d.weakest_phase_text)}</div>`);
   }
   body.innerHTML = parts.join("");
-  const ops = (d.openings || []).slice(0, 3);
-  if (ops.length) {
-    openings.innerHTML =
-      `<h3>Most played openings</h3><ul class="ins-list">` +
-      ops
-        .map(
-          (o) =>
-            `<li>${escapeHtml(o.opening)} <span class="muted">×${o.games}` +
-            (o.avg_accuracy != null ? ` · ${o.avg_accuracy}%` : "") +
-            `</span></li>`
-        )
-        .join("") +
-      `</ul>`;
-  }
 }
 
 function sectionNote(box, text) {
@@ -99,9 +102,21 @@ function scopeHtml(d) {
   return notes.map((text) => `<div class="ins-stat muted">${escapeHtml(text)}</div>`).join("");
 }
 
+function rankedHtml(lines, notes) {
+  const parts = [
+    lines.length
+      ? `<ol class="ins-list ins-themes ins-rank">${lines.map((t) => `<li>${renderMarkdown(t)}</li>`).join("")}</ol>`
+      : `<p class="muted">Not enough data for a ranking yet.</p>`,
+  ];
+  for (const text of notes) {
+    if (text) parts.push(`<p class="ins-stat muted">${escapeHtml(text)}</p>`);
+  }
+  return parts.join("");
+}
+
 async function loadImportance() {
   const box = $("insights-costs-body");
-  const q = query();
+  const q = query(insightsDays, insightsClass);
   const seq = ++loads.importance;
   if (q !== importanceQuery) sectionNote(box, "Ranking every game… the first load takes a few seconds.");
   let data;
@@ -126,73 +141,204 @@ function renderImportance() {
   if (!d.factors.some((f) => f.factor === insightsFactor)) insightsFactor = d.factors[0].factor;
   for (const f of d.factors) picker.add(new Option(f.title, f.factor, false, f.factor === insightsFactor));
   const factor = d.factors.find((f) => f.factor === insightsFactor);
-  const parts = [scopeHtml(d)];
-  parts.push(
-    factor.lines.length
-      ? `<ol class="ins-list ins-themes ins-rank">${factor.lines.map((t) => `<li>${renderMarkdown(t)}</li>`).join("")}</ol>`
-      : `<p class="muted">Not enough data for a ranking yet.</p>`
-  );
-  for (const text of [factor.unranked, factor.note]) {
-    if (text) parts.push(`<p class="ins-stat muted">${escapeHtml(text)}</p>`);
-  }
-  box.innerHTML = parts.join("");
+  box.innerHTML = scopeHtml(d) + rankedHtml(factor.lines, [factor.unranked, factor.note]);
 }
 
-async function loadLeaks() {
-  const box = $("insights-leaks-body");
-  const q = query();
-  const seq = ++loads.leaks;
-  if (q !== leaksQuery) sectionNote(box, "Looking for opening leaks… the first load takes a few seconds.");
+export function setOpeningsMode(on) {
+  if (on === openingsMode) return;
+  openingsMode = on;
+  document.body.classList.toggle("openings-mode", on);
+  if (on) {
+    if (ground) drawArrows();
+    closeHistoryDrawer();
+    window.scrollTo(0, 0);
+    loadOpenings();
+    return;
+  }
+  requestAnimationFrame(() => {
+    if (ground) {
+      ground.redrawAll();
+      drawArrows();
+    }
+    positionResizer();
+  });
+}
+
+async function loadOpenings() {
+  const q = query(openingsDays, openingsClass);
+  const seq = ++loads.openings;
+  if (q !== openingsQuery) {
+    openings = null;
+    $("openings-scope").innerHTML = "";
+    sectionNote($("openings-body"), "Reading your openings… the first load takes a few seconds.");
+  }
   let data;
   try {
     data = await fetch(`/api/insights/openings?${q}`).then((r) => r.json());
   } catch (_) {
-    data = { error: "Could not load the opening leaks." };
+    data = { error: "Could not load your openings." };
   }
-  if (seq !== loads.leaks) return;
-  leaksQuery = q;
-  renderLeaks(data);
+  if (seq !== loads.openings) return;
+  openings = data;
+  openingsQuery = q;
+  renderOpenings();
 }
 
-function leakList(box, title, rows) {
-  if (!rows.length) return;
-  const heading = document.createElement("h3");
-  heading.textContent = title;
+function renderOpenings() {
+  const d = openings;
+  const box = $("openings-body");
+  $("openings-status").textContent = "";
+  $("openings-scope").innerHTML = d && d.games ? scopeHtml({ ...d, summary: d.scope }) : "";
+  if (!d || d.error) return sectionNote(box, (d && d.error) || "No data.");
+  if (!d.games) return sectionNote(box, `No games match: ${d.filter}.`);
+  box.innerHTML = "";
+  renderSide(box, d.sides[openingsSide]);
+  box.append(heading("Repeated leaks"));
+  box.insertAdjacentHTML("beforeend", `<div class="ins-stat muted">${escapeHtml(d.summary)}</div>`);
+  for (const row of d.leaks) box.appendChild(leakCard(row));
+  if (d.costliest.length) box.append(heading("Costliest opening mistakes"), openList(d.costliest, true));
+  box.append(heading("Opening loss by mistake type"));
+  box.insertAdjacentHTML("beforeend", rankedHtml(d.tags.lines, [d.tags.unranked]));
+}
+
+function heading(text) {
+  const h = document.createElement("h3");
+  h.textContent = text;
+  return h;
+}
+
+function renderSide(box, side) {
+  if (!side) {
+    box.insertAdjacentHTML("beforeend", `<p class="muted">No game with this colour matches the filter.</p>`);
+    return;
+  }
+  box.insertAdjacentHTML(
+    "beforeend",
+    `<div class="ins-stat">${escapeHtml(side.summary)}</div>` +
+      (side.families ? `<div class="ins-stat muted">Most played: ${escapeHtml(side.families)}</div>` : "")
+  );
+  box.append(heading("Repertoire tree"));
+  if (side.tree.length) box.appendChild(treeList(side.tree, null));
+  else box.insertAdjacentHTML("beforeend", `<p class="muted">No line repeats often enough for a tree yet.</p>`);
+}
+
+function hasWeak(node) {
+  return node.weak || node.children.some(hasWeak);
+}
+
+function treeList(nodes, parentName) {
+  const list = document.createElement("div");
+  list.className = "op-tree";
+  for (const node of nodes) list.appendChild(treeNode(node, parentName));
+  return list;
+}
+
+function treeNode(node, parentName) {
+  const leaf = !node.children.length;
+  const item = document.createElement(leaf ? "div" : "details");
+  item.className = node.weak ? "op-node weak" : "op-node";
+  const row = document.createElement(leaf ? "div" : "summary");
+  row.className = "op-row";
+  row.innerHTML =
+    `<span class="op-line"><b class="op-move">${escapeHtml(node.label)}</b>` +
+    (node.name && node.name !== parentName ? `<span class="op-name">${escapeHtml(node.name)}</span>` : "") +
+    `<span class="op-stats">${escapeHtml(node.text)}</span></span>`;
+  row.appendChild(openButton(node));
+  item.appendChild(row);
+  if (!leaf) {
+    item.open = node.children.some(hasWeak);
+    item.appendChild(treeList(node.children, node.name));
+  }
+  return item;
+}
+
+function openButton(row) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "op-open";
+  button.textContent = "Open ›";
+  button.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openRow(row);
+  });
+  return button;
+}
+
+async function openRow(row, options) {
+  if (!(await openGameAt(row.game_id, row.side, row.node, options))) $("openings-status").textContent = NOT_OPENED;
+}
+
+function thumbnail(fen, side) {
+  const board = document.createElement("div");
+  board.className = "op-thumb";
+  Chessground(board, { fen, orientation: side, viewOnly: true, coordinates: false });
+  return board;
+}
+
+function leakCard(row) {
+  const card = document.createElement("div");
+  card.className = "op-card";
+  const head = document.createElement("div");
+  head.className = "op-card-head";
+  const text = document.createElement("div");
+  text.className = "op-card-text";
+  text.innerHTML = renderMarkdown(row.text);
+  head.append(thumbnail(row.fen, row.side), text);
+  const practise = document.createElement("button");
+  practise.type = "button";
+  practise.className = "op-practise";
+  practise.textContent = "Practise from here";
+  practise.addEventListener("click", () => openRow(row, { practice: true }));
+  const games = document.createElement("details");
+  games.className = "op-games";
+  const summary = document.createElement("summary");
+  summary.textContent = `${row.games.length} games`;
+  games.append(summary, openList(row.games, false));
+  card.append(head, practise, games);
+  return card;
+}
+
+function openList(rows, boards) {
   const list = document.createElement("ul");
-  list.className = "ins-list ins-themes ins-open";
+  list.className = "ins-list ins-themes ins-open op-rows";
   for (const row of rows) {
     const li = document.createElement("li");
     li.title = "Open this position in its game";
-    li.innerHTML = renderMarkdown(row.text);
-    li.addEventListener("click", async () => {
-      if (!(await openGameAt(row.game_id, row.side, row.node))) {
-        $("insights-leaks-status").textContent =
-          "Could not open that game here: its PGN isn't stored, or the game list didn't load.";
-      }
-    });
+    if (boards) li.appendChild(thumbnail(row.fen, row.side));
+    const text = document.createElement("div");
+    text.innerHTML = renderMarkdown(row.text);
+    li.appendChild(text);
+    li.addEventListener("click", () => openRow(row));
     list.appendChild(li);
   }
-  box.append(heading, list);
+  return list;
 }
 
-function renderLeaks(d) {
-  const box = $("insights-leaks-body");
-  if (!d || d.error) return sectionNote(box, (d && d.error) || "No data.");
-  if (!d.games) return sectionNote(box, `No games match: ${d.filter}.`);
-  box.innerHTML = scopeHtml(d) + `<div id="insights-leaks-status" class="ins-stat muted"></div>`;
-  leakList(box, "Repertoire leaks", d.leaks);
-  leakList(box, "Costliest opening mistakes", d.costliest);
-  leakList(box, "Weakest branches", d.branches);
+function classPicker(id, key, initial, choose) {
+  const picker = $(id);
+  const saved = lsGet(key);
+  picker.value = [...picker.options].some((o) => o.value === saved) ? saved : initial;
+  picker.addEventListener("change", (e) => {
+    lsSet(key, e.target.value);
+    choose(e.target.value);
+  });
+  return picker.value;
+}
+
+function segment(id, key, choose) {
+  const buttons = [...$(id).querySelectorAll("button")];
+  for (const button of buttons) {
+    button.addEventListener("click", () => {
+      for (const other of buttons) other.classList.toggle("active", other === button);
+      choose(button.dataset[key]);
+    });
+  }
 }
 
 export function initInsights() {
-  const classes = $("insights-class");
-  const saved = lsGet(CLASS_KEY);
-  if ([...classes.options].some((o) => o.value === saved)) insightsClass = saved;
-  classes.value = insightsClass;
-  classes.addEventListener("change", (e) => {
-    insightsClass = e.target.value;
-    lsSet(CLASS_KEY, insightsClass);
+  insightsClass = classPicker("insights-class", CLASS_KEY, insightsClass, (value) => {
+    insightsClass = value;
     loadInsights();
   });
   $("insights-period").addEventListener("change", (e) => {
@@ -201,12 +347,22 @@ export function initInsights() {
   });
   $("insights-factor").addEventListener("change", (e) => {
     insightsFactor = e.target.value;
-    if (importanceQuery === query()) renderImportance();
+    if (importanceQuery === query(insightsDays, insightsClass)) renderImportance();
   });
   $("insights-costs").addEventListener("toggle", (e) => {
     if (e.target.open) loadImportance();
   });
-  $("insights-leaks").addEventListener("toggle", (e) => {
-    if (e.target.open) loadLeaks();
+  $("insights-openings-link").addEventListener("click", () => setActivity("openings"));
+  openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {
+    openingsClass = value;
+    loadOpenings();
+  });
+  segment("openings-period", "days", (value) => {
+    openingsDays = Number(value);
+    loadOpenings();
+  });
+  segment("openings-side", "side", (value) => {
+    openingsSide = value;
+    if (openings) renderOpenings();
   });
 }
