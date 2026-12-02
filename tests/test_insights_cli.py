@@ -404,8 +404,8 @@ def test_explain_batch_labels_an_item_with_a_player_and_leaves_the_others_as_the
     code, out, _ = _explain(capsys, monkeypatch, "--batch", stdin=json.dumps(items))
     assert code == 0
     black, white, bad, plain = json.loads(out)
-    assert black["moves"][0]["text"] == "You: knight takes d5 (Nxd5)"
-    assert white["moves"][0]["text"] == "They: knight takes d5 (Nxd5)"
+    assert black["moves"][0]["text"] == "You: knight takes the knight on d5 (Nxd5)"
+    assert white["moves"][0]["text"] == "They: knight takes the knight on d5 (Nxd5)"
     assert black["moves"][0]["tags"] == plain["moves"][0]["tags"] == [{"tag": "capture", "text": "captures the knight"}]
     assert bad == {"id": "x", "fen": RETAKE_ON_D5, "error": "bad player 'me', expected white or black"}
     assert plain["moves"][0]["text"] == "Knight d5 (Nxd5) · captures the knight"

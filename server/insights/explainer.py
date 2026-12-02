@@ -257,15 +257,37 @@ def check_answer(board, move):
     return CHECK_BLOCKED
 
 
+def sided_head(board, move, explained, who):
+    if not board.is_capture(move):
+        return f"{who}: {explained['piece']} to {explained['square']} ({explained['san']})"
+    taken = captured_square(board, move)
+    head = f"{who}: {explained['piece']} takes the {piece_name(board.piece_type_at(taken))} on {chess.square_name(taken)}"
+    if board.is_en_passant(move):
+        head += " en passant"
+    if move.promotion:
+        head += f" and promotes to a {piece_name(move.promotion)}"
+    return f"{head} ({explained['san']})"
+
+
+def sided_tags(board, move, tags):
+    texts = []
+    for tag in tags:
+        if tag["tag"] in CAPTURE_TAGS:
+            note = tag["text"].partition(" (")[2]
+            if note:
+                texts.append(note[:-1])
+        elif tag["tag"] != "promotion" or not board.is_capture(move):
+            texts.append(tag["text"])
+    return [text.replace(RULES_OUT, STOPS) for text in texts]
+
+
 def sided_text(board, move, explained, player):
     who = YOU if explained["color"] == player else THEY
-    verb = "takes" if board.is_capture(move) else "to"
-    head = f"{who}: {explained['piece']} {verb} {explained['square']} ({explained['san']})"
     if board.is_check():
-        texts = [check_answer(board, move)] + (["mate"] if play(board, [move]).is_checkmate() else [])
+        texts = [check_answer(board, move)] + [tag["text"] for tag in explained["tags"] if tag["tag"] in ("mate", "check")]
     else:
-        texts = [tag["text"] for tag in explained["tags"] if tag["tag"] not in CAPTURE_TAGS or " (" in tag["text"]]
-    return head + (HEAD_JOIN + TAG_JOIN.join(texts) if texts else "")
+        texts = sided_tags(board, move, explained["tags"])
+    return sided_head(board, move, explained, who) + (HEAD_JOIN + TAG_JOIN.join(texts) if texts else "")
 
 
 def explain_move(board, move, recapture_square=None, player=None):

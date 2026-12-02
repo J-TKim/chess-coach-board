@@ -349,7 +349,7 @@ def test_a_decoy_called_no_tactic_is_right_and_shows_why_nothing_works(board):
     (tried,) = res["tries"]
     assert tried["san"] == "Nxe5" and tried["ucis"] == NXE5["line_uci"] and tried["sans"] == NXE5["line_san"]
     assert tried["text"] == "Nxe5: loses 2 points of material"
-    assert tried["words"][0].startswith("You: knight takes e5 (Nxe5)")
+    assert tried["words"][0].startswith("You: knight takes the pawn on e5 (Nxe5)")
 
 
 def test_a_decoy_called_tactic_looks_like_a_tactic_card_until_the_first_move(board):
@@ -362,7 +362,7 @@ def test_a_decoy_called_tactic_looks_like_a_tactic_card_until_the_first_move(boa
     result = res["result"]
     assert (result["outcome"], result["ok"], result["headline"]) == ("false_alarm", False, "False alarm: no tactic here")
     assert result["your_move"]["san"] == "Nxe5" and result["your_move"]["best"] is False
-    assert result["your_move"]["words"][1].startswith("They: knight takes e5 (Nxe5)")
+    assert result["your_move"]["words"][1].startswith("They: knight takes the knight on e5 (Nxe5)")
     assert result["your_move"]["ucis"] == ["f3e5", "c6e5", "d2d4"] and result["your_move"]["sans"] == ["Nxe5", "Nxe5", "d4"]
     assert result["tries"] == [] and result["tries_more"] is None
     assert result["tries_note"] == "Nxe5 was the only check or capture."

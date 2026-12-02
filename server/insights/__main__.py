@@ -137,7 +137,8 @@ def build_parser():
         "--batch",
         action="store_true",
         help='read a JSON list of {"fen": ..., "moves": [...] or "...", "recapture_square": optional, "player": optional '
-        '"white" or "black" to start each line with "You:" or "They:", "id": optional} '
+        '"white" or "black" to start each line with "You:" or "They:", name what each capture takes and write every '
+        f'stopped threat as \'{explainer.STOPS} <move>\', "id": optional}} '
         'from stdin and print a JSON list in the same order: {"id", "fen", "moves"} per item, or {"id", "fen", "error"} '
         "when that item is invalid",
     )
