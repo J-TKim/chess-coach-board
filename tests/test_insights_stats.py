@@ -6,9 +6,9 @@ import datetime
 
 import pytest
 
-from server.insights.dataset import iso_week, opening_family, opponent_line, time_bucket
-from server.insights.stats import MIN_GAMES, MIN_MOVES, cost_table, interval, resample
-from server.insights.tagger import SIMPLE_CAPTURE
+from server.insights.dataset import iso_week, opening_family, opponent_line, time_bucket, week_bounds
+from server.insights.stats import MIN_GAMES, MIN_MOVES, cost_table, interval, planner_inputs, resample, window
+from server.insights.tagger import BELOW_THRESHOLD, PRIMARY_TAGS, SIMPLE_CAPTURE, SUB_TYPES
 
 AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
 
@@ -95,6 +95,46 @@ def test_time_buckets():
 def test_iso_weeks_run_monday_to_sunday():
     assert iso_week(datetime.date(2026, 11, 29)) == "2026-W48"
     assert iso_week(datetime.date(2026, 11, 30)) == "2026-W49"
+    assert week_bounds("2026-W49") == ("2026-11-30", "2026-12-06")
+
+
+# --- windows and the planner block ---------------------------------------------------------------
+
+def test_a_window_counts_its_games_moves_and_loss_and_ranks_every_factor():
+    rows = [_row(f"g{g}", 2.0, tag="hung_piece") for g in range(MIN_GAMES) for _ in range(MIN_MOVES // MIN_GAMES)]
+    rows += [_row("g0", 4.0, tag="below_threshold")]
+    found = window("all", rows, "2026-11-01", "2026-11-30")
+    assert {key: found[key] for key in ("label", "from", "to", "games", "moves", "flagged", "total_loss")} == {
+        "label": "all", "from": "2026-11-01", "to": "2026-11-30", "games": MIN_GAMES, "moves": MIN_MOVES + 1,
+        "flagged": MIN_MOVES, "total_loss": 64.0,
+    }
+    assert found["loss_per_game"] == round(64.0 / MIN_GAMES, 2)
+    assert found["factors"]["tag"][0]["level"] == "hung_piece" and found["factors"]["tag"][0]["rank"] == 1
+    empty = window("last_14_days", [], "2026-11-17", "2026-11-30")
+    assert (empty["games"], empty["loss_per_game"], empty["factors"]) == (0, None, {})
+
+
+def test_the_planner_block_lists_every_tag_and_sub_type_with_rankable_flags():
+    rows = [_row(f"g{g}", 2.0, tag="hung_piece") for g in range(MIN_GAMES) for _ in range(MIN_MOVES // MIN_GAMES)]
+    rows += [_row("g0", 40.0, tag="missed_tactic", sub="pin")]
+    block = planner_inputs({
+        "all": window("all", rows, "2026-11-01", "2026-11-30"),
+        "last_14_days": window("last_14_days", [], "2026-11-17", "2026-11-30"),
+    })
+    entries = {(e["tag"], e["sub"]): e for e in block["all"]["entries"]}
+    expected = {(tag, None) for tag in PRIMARY_TAGS + (BELOW_THRESHOLD,)}
+    expected |= {(tag, sub) for tag, subs in SUB_TYPES.items() for sub in subs}
+    assert set(entries) == expected
+    assert entries[("hung_piece", None)]["rankable"]
+    assert entries[("hung_piece", None)]["moves"] == MIN_MOVES
+    assert not entries[("missed_tactic", "pin")]["rankable"]
+    assert entries[("missed_tactic", "pin")]["games"] == 1
+    assert entries[("allowed_fork", None)] == {
+        "tag": "allowed_fork", "sub": None, "share_pct": 0.0, "share_pct_ci": None, "moves": 0, "games": 0,
+        "rankable": False,
+    }
+    assert round(sum(e["share_pct"] for e in block["all"]["entries"] if e["sub"] is None)) == 100
+    assert len(block["last_14_days"]["entries"]) == len(expected)
 
 
 def test_opponent_line_is_parsed_from_the_cached_comment():

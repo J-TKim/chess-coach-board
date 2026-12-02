@@ -191,6 +191,46 @@ def test_the_insights_panel_lives_in_insights_js_and_shows_the_formatter_text():
     assert "m.count" not in body
 
 
+def test_the_insights_panel_filters_by_time_class_and_ranks_only_while_a_section_is_open():
+    # P2: a time-class filter for the whole panel, "What costs you most" with a factor picker, and the
+    # opening leaks under the most played openings. The two ranked sections load when opened.
+    from server.insights.filters import TIME_CLASSES
+
+    index = TestClient(app_module.create_app()).get("/").text
+    head = index[index.index('id="insights-class"') : index.index("</select>", index.index('id="insights-class"'))]
+    assert [value for value in TIME_CLASSES if f'value="{value}"' in head] == list(TIME_CLASSES)
+    assert "What costs you most" in index and 'id="insights-factor"' in index
+    order = ['id="insights-body"', 'id="insights-costs"', 'id="insights-openings"', 'id="insights-leaks"']
+    assert [index.index(element) for element in order] == sorted(index.index(element) for element in order)
+    insights_js = _served_js("insights.js")
+    assert "/api/insights/importance?" in insights_js and "/api/insights/openings?" in insights_js
+    assert "time_class=${encodeURIComponent(insightsClass)}" in _body(insights_js, "function query(")
+    load = _body(insights_js, "export async function loadInsights(")
+    assert '$("insights-costs").open) loadImportance()' in load and '$("insights-leaks").open) loadLeaks()' in load
+    # A slower, older response never paints over a newer one.
+    assert "if (seq !== loads.summary) return;" in load
+    assert "if (seq !== loads.importance) return;" in _body(insights_js, "async function loadImportance(")
+    assert "if (seq !== loads.leaks) return;" in _body(insights_js, "async function loadLeaks(")
+    init = _body(insights_js, "export function initInsights(")
+    assert '"toggle"' in init and "lsSet(CLASS_KEY, insightsClass)" in init
+    # Every ranked line is the server's formatter text; the factor names come from the server too.
+    ranked = _body(insights_js, "function renderImportance(")
+    assert "renderMarkdown(t)" in ranked and "f.title" in ranked
+    for formatting in ("95% CI", "win%/game", "toFixed("):
+        assert formatting not in insights_js, formatting
+
+
+def test_a_leak_row_opens_its_game_at_the_position():
+    insights_js, main_js = _served_js("insights.js"), _served_main_js()
+    assert "openGameAt(row.game_id, row.side, row.node)" in _body(insights_js, "function leakList(")
+    opener = _body(main_js, "export async function openGameAt(")
+    assert '(await fetch("/api/history").then((r) => r.json())).games' in opener
+    assert "pendingGotoPly = node" in opener and "openGame(row.pgn, row.reviewed_side)" in opener
+    # "Replay in full game" from a mistake puzzle takes the same path.
+    replay = _body(main_js, "async function replayMistake(")
+    assert "openGameAt(p.game_id, p.reviewed_side" in replay and "/api/history" not in replay
+
+
 def test_review_other_side_rechecked_after_timeline_loads():
     # Regression guard: "Review other side" needs the game's timeline, but applySession() checks the
     # button BEFORE applyTimeline() fills it in, so the button stayed hidden for every opened game.

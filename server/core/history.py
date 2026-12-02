@@ -29,6 +29,7 @@ from typing import Optional
 import chess
 
 from server import config
+from server.core import multipgn
 from server.core import openings
 from server.core import session as session_mod
 from server.core.evaluation import (
@@ -1003,11 +1004,28 @@ def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None
 def _record_day(r: dict) -> str:
     """The day a game belongs to, as YYYY-MM-DD: when it was PLAYED (the PGN date) if known,
     else when it was analysed. Lexicographic compare works for cutoffs."""
+    from server.insights import dataset
+
+    played = dataset.played_at(multipgn.headers_of(r["pgn"]), None) if r.get("pgn") else None
+    if played:
+        return played.date().isoformat()
     d = (r.get("date") or "").strip()
     return d if d else (r.get("analyzed_at") or "")[:10]
 
 
-def insights(days: Optional[int] = None, data_dir: Optional[str] = None) -> dict:
+def my_records_in(
+    days: Optional[int] = None, time_class: Optional[str] = None, data_dir: Optional[str] = None
+) -> list[dict]:
+    records = my_records(data_dir)
+    if time_class:
+        records = [r for r in records if r.get("speed") == time_class]
+    if days and days > 0:
+        cutoff = (datetime.now().date() - timedelta(days=days - 1)).isoformat()
+        records = [r for r in records if _record_day(r) >= cutoff]
+    return records
+
+
+def insights(days: Optional[int] = None, data_dir: Optional[str] = None, time_class: Optional[str] = None) -> dict:
     """Aggregate stats + recurring themes for the configured user's games in a time window.
 
     `days` limits to games from the last N days (by played date, falling back to analysed
@@ -1017,10 +1035,7 @@ def insights(days: Optional[int] = None, data_dir: Optional[str] = None) -> dict
     me = my_player_id(data_dir)
     # With an identity configured, insights are about "you". Without one (e.g. a paste-only user
     # who never set a username), aggregate everything — same philosophy as the "My games" list.
-    records = my_records(data_dir)
-    if days and days > 0:
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%d")
-        records = [r for r in records if _record_day(r) >= cutoff]
+    records = my_records_in(days, time_class, data_dir)
 
     window = _window(records, days=days) if days and days > 0 else _window(records)
     return {"player_id": me, "days": days or 0, **_aggregate(records, window)}

@@ -56,9 +56,13 @@ It has **two modes**, side by side in the same board:
 - **Chess.com auto-sync.** If your Chess.com username is set, your latest games will be fetched
  and analyzed (alternatively you can use the ⟳ Sync button on the Chess.com tab).
 - **Insights panel.** Recurring themes and stats aggregated across every analyzed game in a chosen
-  period (today / past 7 days / past 30 days / all time). Insights include record, average accuracy,
-  your costliest mistake themes (each with its win% cost per game, n and 95% CI), weakest phase, and
-  most-played openings.
+  period (today / past 7 days / past 30 days / all time) and time class (rapid, blitz, … or all).
+  Insights include record, average accuracy, your costliest mistake themes (each with its win% cost
+  per game, n and 95% CI), weakest phase, and most-played openings. **What costs you most** ranks the
+  top 5 levels of any factor you pick (mistake type and sub-type, time spent, phase, opening, colour,
+  thrown wins, your game number in a session, the previous game's result, the hour, the opponent's
+  rating), and **Opening leaks and weakest branches** lists the positions you keep going wrong in;
+  click a row to open that position in its game.
 - **In-browser AI coach (Snowie).** A "why? / what now?" chat powered by headless `claude -p`
   (your Claude subscription), fed pre-computed engine facts so answers are grounded, not estimated.
 - **Move notes.** On any of your own moves, write down why you played it. **Check my reasoning** has
@@ -468,9 +472,9 @@ opt in).
 
 ### Command-line tools (`python -m server.insights`)
 
-Engine-free tools over the same history and analysis cache. A run that writes must name its data
-folder with `--data-dir`, and writing the board's own data folder also needs `--yes`, so a forgotten
-setting can never touch your real history:
+Tools over the same history and analysis cache; only `build --engine` starts the engine. A run that
+changes your history must name its data folder with `--data-dir`, and writing the board's own data
+folder also needs `--yes`, so a forgotten setting can never touch your real history:
 
 ```bash
 DATA="<your data folder>"   # shown under ⚙ Settings → About
@@ -479,6 +483,8 @@ uv run python -m server.insights retag --data-dir "$DATA" --yes        # store e
 uv run python -m server.insights retag --dry-run --data-dir "$DATA" --last-games 60   # tag counts, last 60 rapid games
 uv run python -m server.insights import-review-cache <folder> --data-dir "$DATA" --yes   # import {game, session} JSON files
 uv run python -m server.insights explain --fen "<FEN>" e4 e5    # what each move does (piece, purpose)
+uv run python -m server.insights build                          # the importance table of your rapid games
+uv run python -m server.insights build --time-class blitz --last-games 60   # any filter, its own folder
 ```
 
 - `retag` rewrites `history/games.jsonl` atomically, after copying it to a timestamped
@@ -490,6 +496,16 @@ uv run python -m server.insights explain --fen "<FEN>" e4 e5    # what each move
   `retag` for those), never replaces a cache entry, and stops if the import would push older reviews
   out of the cache (`CHESS_ANALYSIS_CACHE_MAX`).
 - `explain --batch` reads a JSON list of `{fen, moves, recapture_square?, id?}` from stdin.
+- `build` writes `insights.json`, `insights.md` and `moves.json` to `insights/` in the data folder (a
+  filtered run to `insights/<filter>/`, such as `insights/time-class-blitz/`): the cost of every factor
+  with its share of the lost win%, n and a 95% bootstrap interval, over all games, the last 14 days and
+  each week; the session, hour and opponent factors; and the opening block (score and opening cost per
+  family, repertoire leaks, weakest branches). It reads your history and never changes it, so it needs
+  no `--data-dir`. No engine runs unless you add `--engine`, which adds a test of thinking time in
+  critical positions: two Stockfish searches per position (its two best lines, and the position after
+  a pass), on the board's engine pool, stored in
+  `engine-cache.jsonl` in the data folder (keyed by position, depth, lines, engine version, threads
+  and hash), so a second run searches nothing.
 
 ### Who is "you"? (identity & aliases)
 
@@ -627,11 +643,12 @@ server/
   core/              # engine pool, evaluation math, game analysis, session, engine_line,
                      #   history (game records + motifs + coaching profile), lifecycle watchdog,
                      #   puzzles (Glicko-2 rating, shard fetch, mistake puzzles, storm)
-  insights/          # engine-confirmed tagger, cost tables (bootstrap CI), move explainer,
-                     #   the shared ranking formatter, and the `python -m server.insights` CLI
+  insights/          # engine-confirmed tagger, cost tables (bootstrap CI), opening leaks, session
+                     #   factors, the time test, move explainer, the shared ranking formatter, and
+                     #   the `python -m server.insights` CLI
   mcp_server.py      # MCP tools; boots the web server in a background thread
   claude_bridge.py   # headless `claude -p` for the chat + puzzle coach (subscription)
-  web/               # FastAPI app + board/chat/puzzle routes + uvicorn runner
+  web/               # FastAPI app + board/chat/insights/puzzle routes + uvicorn runner
 frontend/            # no-build single page (index.html + main.js and its ES modules notes.js and
                      #   insights.js + styles.css, vendored chessground)
 scripts/             # run_web.py (standalone board), validation/smoke scripts

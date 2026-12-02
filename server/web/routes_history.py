@@ -76,15 +76,6 @@ def get_history() -> dict:
     return {"player_id": history.my_player_id(), "games": rows}
 
 
-@router.get("/insights")
-def get_insights(days: int = 0) -> dict:
-    """Cross-game insights for the configured user within a time window (days=0 -> all time)."""
-    try:
-        return history.insights(days if days > 0 else None)
-    except Exception as exc:  # pragma: no cover - insights must never break the board
-        return {"games": 0, "error": str(exc)}
-
-
 @router.get("/lichess/games")
 def get_lichess_games(username: str = "", max: int = config.LICHESS_DEFAULT_MAX, perf: str = "") -> JSONResponse:
     """Recent Lichess games (newest first) for `username` (blank -> configured CHESS_USERNAME)."""

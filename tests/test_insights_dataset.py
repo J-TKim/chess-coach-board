@@ -65,6 +65,21 @@ def test_games_are_history_records_joined_to_the_analysis_cache():
     assert by_id[first["game_id"]].speed == "rapid" and by_id[first["game_id"]].base == 600.0
 
 
+def test_a_game_reviewed_from_both_sides_counts_once_from_its_latest_review():
+    # Without a configured username every record is "yours", so "Review other side" leaves two records
+    # of one game. Their moves must not merge into one game; the latest review stands.
+    end = {"EndDate": "2026.11.30", "EndTime": "23:30:00"}
+    pgn = _pgn(0, end)
+    for side, analyzed_at in (("white", "2026-11-30T23:40:00Z"), ("black", "2026-11-30T23:45:00Z")):
+        sess = game_analysis.analyze_game(pgn, player=side)
+        analysis_cache.store(sess)
+        history.append_record({**history.build_game_record(sess), "analyzed_at": analyzed_at})
+    games, skipped = dataset.load_games()
+    assert [game.session.player for game in games] == ["black"]
+    assert skipped == {"other_side": 1}
+    assert {row["color"] for row in dataset.build_rows(games)} == {"black"}
+
+
 def test_without_date_headers_the_analysis_time_stands_in():
     assert dataset.played_at({}, "2026-11-30T10:00:00Z") == datetime.datetime(
         2026, 11, 30, 10, 0, tzinfo=datetime.timezone.utc

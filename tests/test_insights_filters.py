@@ -3,6 +3,7 @@ the opening-family "other" folding, and the folder name and description of a fil
 from __future__ import annotations
 
 import datetime
+import os
 from dataclasses import replace
 
 import chess
@@ -10,7 +11,7 @@ import pytest
 
 from server.core.session import MoveReview, ReviewSession
 from server.insights.dataset import OTHER, Game, opening_family
-from server.insights.filters import DEFAULTS, canonical_line, conditions, describe, select
+from server.insights.filters import DEFAULTS, canonical_line, colors_text, conditions, describe, out_dir, select, slug
 from server.insights.stats import MIN_GAMES
 
 # A fixed +09:00 zone, so a game's calendar date never depends on the machine's local zone.
@@ -303,3 +304,33 @@ def test_the_description_lists_every_condition_with_last_games_applied_last():
         )
         == "every time class, last 14 days (2026-11-18 … 2026-12-01), opening name contains 'Scandinavian'"
     )
+
+
+# --- folder names --------------------------------------------------------------------------------
+
+def test_a_build_without_filter_flags_writes_the_usual_folder():
+    assert slug(conditions({})) == ""
+    assert out_dir("insights", conditions({})) == "insights"
+    assert out_dir("insights", conditions({"time_class": "rapid"})) == "insights"
+
+
+@pytest.mark.parametrize(
+    ("values", "name"),
+    [
+        ({"last_games": 20}, "last-games-20"),
+        ({"days": 14}, "days-14"),
+        ({"color": "black", "line": "1.e4 d5"}, "color-black_line-e4-d5"),
+        ({"line": "1.e4 e5 2.Qh5 Nc6 3.Bc4 Nf6 4.Qxf7#"}, "line-e4-e5-Qh5-Nc6-Bc4-Nf6-Qxf7"),
+        ({"time_class": "all", "time_control": "600+5"}, "time-class-all_time-control-600+5"),
+        ({"opening": "Caro-Kann Defense"}, "opening-caro-kann-defense"),
+        ({"since": "2026-11-01", "until": "2026-11-30"}, "since-2026-11-01_until-2026-11-30"),
+        ({"line": "1.e4 d5", "color": "black", "last_games": 20}, "last-games-20_color-black_line-e4-d5"),
+    ],
+)
+def test_a_filtered_build_writes_a_folder_named_after_its_conditions(values, name):
+    assert slug(conditions(values)) == name
+    assert out_dir("insights", conditions(values)) == os.path.join("insights", name)
+
+
+def test_the_colours_read_as_a_sentence():
+    assert colors_text({"white": 3, "black": 2}) == "3 as White, 2 as Black"

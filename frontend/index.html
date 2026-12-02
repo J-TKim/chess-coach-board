@@ -399,14 +399,34 @@
         <section id="insights" class="insights">
           <div class="insights-head">
             <h2>Insights</h2>
-            <select id="insights-period" title="Time period" aria-label="Insights time period">
-              <option value="1">Today</option>
-              <option value="7">Last 7 days</option>
-              <option value="30" selected>Last 30 days</option>
-              <option value="0">All time</option>
-            </select>
+            <div class="insights-filters">
+              <select id="insights-class" title="Time class" aria-label="Insights time class">
+                <option value="all" selected>All classes</option>
+                <option value="rapid">Rapid</option>
+                <option value="blitz">Blitz</option>
+                <option value="bullet">Bullet</option>
+                <option value="classical">Classical</option>
+                <option value="correspondence">Correspondence</option>
+              </select>
+              <select id="insights-period" title="Time period" aria-label="Insights time period">
+                <option value="1">Today</option>
+                <option value="7">Last 7 days</option>
+                <option value="30" selected>Last 30 days</option>
+                <option value="0">All time</option>
+              </select>
+            </div>
           </div>
           <div id="insights-body" class="insights-body"></div>
+          <details id="insights-costs" class="insights-more">
+            <summary>What costs you most</summary>
+            <select id="insights-factor" title="Factor" aria-label="Importance table factor"></select>
+            <div id="insights-costs-body" class="insights-body"></div>
+          </details>
+          <div id="insights-openings" class="insights-body"></div>
+          <details id="insights-leaks" class="insights-more">
+            <summary>Opening leaks and weakest branches</summary>
+            <div id="insights-leaks-body" class="insights-body"></div>
+          </details>
         </section>
       </aside>
     </main>

@@ -1,7 +1,7 @@
 import random
 from collections import defaultdict
 
-from server.insights.tagger import SIMPLE_CAPTURE
+from server.insights.tagger import BELOW_THRESHOLD, PRIMARY_TAGS, SIMPLE_CAPTURE, SUB_TYPES
 
 BOOTSTRAP_SAMPLES = 2000
 BOOTSTRAP_SEED = 20261201
@@ -36,6 +36,14 @@ def interval(values, digits=1):
     if not values:
         return None
     return [round(percentile(values, CI_LOW), digits), round(percentile(values, CI_HIGH), digits)]
+
+
+def weighted(weights, values):
+    return sum(w * v for w, v in zip(weights, values))
+
+
+def mean_of(rows, key):
+    return sum(r[key] for r in rows) / len(rows)
 
 
 def level_of(row, factor):
@@ -122,4 +130,52 @@ def cost_table(rows, factors=FACTORS):
     return {
         factor: factor_table(rows, factor, positions, len(game_ids), total, draws, boot_totals)
         for factor in factors
+    }
+
+
+def planner_entry(tag, sub, level):
+    return {
+        "tag": tag,
+        "sub": sub,
+        "share_pct": level["share_pct"] if level else 0.0,
+        "share_pct_ci": level["share_pct_ci"] if level else None,
+        "moves": level["n_moves"] if level else 0,
+        "games": level["n_games"] if level else 0,
+        "rankable": bool(level) and not level["not_enough_data"],
+    }
+
+
+def planner_window(window):
+    factors = window["factors"]
+    tags = {level["level"]: level for level in factors.get("tag", [])}
+    subs = {level["level"]: level for level in factors.get("sub", [])}
+    entries = [planner_entry(tag, None, tags.get(tag)) for tag in PRIMARY_TAGS + (BELOW_THRESHOLD,)]
+    entries += [
+        planner_entry(tag, sub, subs.get(f"{tag}:{sub}")) for tag, names in SUB_TYPES.items() for sub in names
+    ]
+    return {"from": window["from"], "to": window["to"], "games": window["games"], "moves": window["moves"], "entries": entries}
+
+
+def planner_inputs(windows):
+    return {
+        "rankable_rule": {"min_games": MIN_GAMES, "min_moves": MIN_MOVES},
+        "share_of": "the window's total win% loss on the user's moves; 95% bootstrap interval over games",
+        "last_14_days": planner_window(windows["last_14_days"]),
+        "all": planner_window(windows["all"]),
+    }
+
+
+def window(label, rows, start, end):
+    games = {row["game_id"] for row in rows}
+    total = sum(row["loss"] for row in rows)
+    return {
+        "label": label,
+        "from": start,
+        "to": end,
+        "games": len(games),
+        "moves": len(rows),
+        "flagged": sum(1 for row in rows if row["flagged"]),
+        "total_loss": round(total, 1),
+        "loss_per_game": round(total / len(games), 2) if games else None,
+        "factors": cost_table(rows),
     }
