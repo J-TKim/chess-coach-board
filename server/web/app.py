@@ -147,7 +147,7 @@ _FRONTEND_DIR = _resolve_frontend_dir()
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Chess Review board", docs_url="/api/docs")
+    app = FastAPI(title="Chess Coach Board", docs_url="/api/docs")
 
     # In app mode (double-click launcher), self-exit shortly after the browser tab is closed.
     # No-op for the MCP-driven board and tests (config.APP_MODE is off there).

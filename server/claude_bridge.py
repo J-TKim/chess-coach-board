@@ -484,10 +484,10 @@ _APP_HELP = (
     "- Move arrows: grey = the move actually played, green = the engine's best move(s) (toggle "
     "\"Show best move\"), red = the refutation of a move you try on the board.\n"
     "- Mistakes list + per-move comments explain each flagged move; the ✨ \"Generate AI coach "
-    "(Snowie) summary\" button writes an end-of-game summary.\n"
+    "summary\" button writes an end-of-game summary.\n"
     "- Move notes: under a move's comment, on any of the user's own moves, \"Why did you play this?\" "
     "takes a note, shows the line facts (best line, the line after the move, material, and why), and "
-    "\"Check my reasoning\" has Snowie check the note against those facts; notes and feedback are "
+    "\"Check my reasoning\" has Coach check the note against those facts; notes and feedback are "
     "saved.\n"
     "- \"Review other side\" re-analyses the same game from the opponent's perspective.\n"
     "- Games panel (☰ Games, the right column): tabs for \"My games\" (past analyses), \"Lichess\" "
@@ -526,7 +526,7 @@ _APP_HELP_WORDS = {
     "button", "buttons", "settings", "menu", "panel", "sidebar", "drawer",
     "keyboard", "shortcut", "shortcuts", "hotkey", "hotkeys",
     "upload", "import", "paste", "pgn", "install", "download",
-    "puzzle", "puzzles", "storm", "snowie", "insights",
+    "puzzle", "puzzles", "storm", "insights",
     "phone", "phones", "iphone", "android", "tablet", "ipad", "mobile",
     "wifi", "wi-fi", "qr", "lan", "ip", "network", "vpn", "firewall", "router",
 }
@@ -1554,9 +1554,9 @@ def _checklist_text(catalog: list[dict]) -> str:
 
 def _note_prompt(node: dict, note: str, facts: str, catalog: list[dict], misses: list[str]) -> str:
     rules = [
-        "You are Snowie, a chess coach. The player wrote down why they played a move in one of their own "
-        "games. Check that reasoning against the facts. The facts come from the engine and python-chess; "
-        "trust them and do not recompute or invent lines.",
+        "You are Coach, the chess coach in Chess Coach Board. The player wrote down why they played a move "
+        "in one of their own games. Check that reasoning against the facts. The facts come from the engine "
+        "and python-chess; trust them and do not recompute or invent lines.",
         "Rules:",
         "- Discuss only moves and squares that appear in the facts. Never name any other move or square.",
         "- Write in the language the note is written in.",
@@ -1637,7 +1637,7 @@ def check_note(sess, ply: int, note: str, tried: list[list[str]], catalog: list[
                 "session_id": session_id,
             }
     raise ChatError(
-        "Snowie's feedback didn't pass the check against the facts (" + "; ".join(misses)
+        "Coach's feedback didn't pass the check against the facts (" + "; ".join(misses)
         + "), so it wasn't saved. Your note is saved; try the check again."
     )
 

@@ -90,7 +90,7 @@ def probe(fen: str) -> dict | None:
         resp = httpx.get(
             f"{config.TABLEBASE_API_BASE}/standard",
             params={"fen": fen},
-            headers={"User-Agent": "chess-analysis-mcp"},
+            headers={"User-Agent": config.USER_AGENT},
             timeout=config.TABLEBASE_TIMEOUT,
         )
         resp.raise_for_status()

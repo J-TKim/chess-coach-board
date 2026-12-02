@@ -1,8 +1,12 @@
 """Tests for the update-check layer (version compare, channel detection, sentinel; network mocked)."""
 from __future__ import annotations
 
+import importlib
+import json
 import os
+import time
 
+import httpx
 import pytest
 
 from server import config
@@ -116,6 +120,70 @@ def test_check_disabled(monkeypatch):
 
     monkeypatch.setattr(updates, "_fetch_latest_release", _boom)
     assert updates.check_for_update(force=True)["update_available"] is False
+
+
+# --- which repo the updates come from --------------------------------------------------------------
+
+def test_updates_come_from_this_project_by_default(monkeypatch):
+    # Pointing at the upstream repo would offer its releases and let "Update now" pull its code.
+    try:
+        with monkeypatch.context() as patch:
+            patch.delenv("CHESS_UPDATE_REPO", raising=False)
+            importlib.reload(config)
+            assert config.UPDATE_REPO == "J-TKim/chess-coach-board"
+    finally:
+        importlib.reload(config)
+
+
+def test_the_release_lookup_asks_the_update_repo_with_the_app_user_agent(monkeypatch):
+    seen = {}
+
+    def fake_get(url, headers=None, timeout=None, follow_redirects=None):
+        seen.update(url=url, headers=headers)
+        raise httpx.ConnectError("offline")
+
+    monkeypatch.setattr(config, "UPDATE_REPO", "J-TKim/chess-coach-board")
+    monkeypatch.setattr(updates.httpx, "get", fake_get)
+    assert updates._fetch_latest_release() is None
+    assert seen["url"] == "https://api.github.com/repos/J-TKim/chess-coach-board/releases/latest"
+    assert seen["headers"]["User-Agent"] == config.USER_AGENT
+
+
+@pytest.mark.parametrize("repo", ["another-owner/another-repo", None])
+def test_a_cached_release_of_another_repo_is_ignored(tmp_path, monkeypatch, repo):
+    # Like the upstream repo the app checked before the rename. None: the cache format older
+    # versions wrote, with no repo in it.
+    monkeypatch.setattr(config, "UPDATE_REPO", "J-TKim/chess-coach-board")
+    monkeypatch.setattr(config, "APP_VERSION", "2.2.6")
+    entry = {"tag": "v9.0.0", "url": "https://example/other", "title": "9.0.0", "checked_at": time.time()}
+    if repo:
+        entry["repo"] = repo
+    (tmp_path / "update-check.json").write_text(json.dumps(entry))
+    monkeypatch.setattr(updates, "_fetch_latest_release", lambda: None)
+    out = updates.check_for_update()
+    assert out["update_available"] is False and out["latest"] == ""
+    assert json.loads((tmp_path / "update-check.json").read_text())["repo"] == "J-TKim/chess-coach-board"
+
+
+def test_a_cached_release_of_this_repo_is_reused_after_a_restart(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "UPDATE_REPO", "J-TKim/chess-coach-board")
+    monkeypatch.setattr(config, "APP_VERSION", "2.2.6")
+    lookups = []
+
+    def fetch():
+        lookups.append(1)
+        return {"tag": "v3.0.0", "url": "https://example/r", "title": "3.0.0"}
+
+    monkeypatch.setattr(updates, "_fetch_latest_release", fetch)
+    assert updates.check_for_update()["latest"] == "3.0.0"
+    assert json.loads((tmp_path / "update-check.json").read_text())["repo"] == "J-TKim/chess-coach-board"
+    monkeypatch.setattr(updates, "_CACHE", None)  # a restart: only the disk cache is left
+    assert updates.check_for_update()["latest"] == "3.0.0"
+    assert len(lookups) == 1
+    # Pointing the app at another repo drops the cached answer and asks again.
+    monkeypatch.setattr(config, "UPDATE_REPO", "someone/another-repo")
+    updates.check_for_update()
+    assert len(lookups) == 2
 
 
 # --- sentinel -----------------------------------------------------------------------------------

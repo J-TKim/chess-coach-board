@@ -125,10 +125,10 @@ def test_settings_file_is_owner_only(app_env):
 
 
 def test_redact_only_touches_non_empty_values():
-    values = {"lichess_token": "", "anthropic_api_key": "sk-ant-x", "username": "tintin"}
+    values = {"lichess_token": "", "anthropic_api_key": "sk-ant-x", "username": "player"}
     hidden = settings_mod.redact(values)
     assert hidden == ["anthropic_api_key"]
-    assert values == {"lichess_token": "", "anthropic_api_key": "", "username": "tintin"}
+    assert values == {"lichess_token": "", "anthropic_api_key": "", "username": "player"}
 
 
 # --- platform behaviour --------------------------------------------------------------------------
@@ -148,5 +148,5 @@ def test_save_survives_a_filesystem_that_refuses_chmod(app_env, monkeypatch):
         raise OSError("chmod is not supported here")
 
     monkeypatch.setattr(settings_mod.os, "chmod", refuse)
-    settings_mod.save({"username": "tintin", "anthropic_api_key": "sk-ant-x"}, str(app_env))
-    assert settings_mod.load(str(app_env))["username"] == "tintin"
+    settings_mod.save({"username": "player", "anthropic_api_key": "sk-ant-x"}, str(app_env))
+    assert settings_mod.load(str(app_env))["username"] == "player"

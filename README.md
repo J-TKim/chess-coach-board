@@ -1,8 +1,10 @@
-# Chess Review MCP
+# Chess Coach Board
 
-[![CI](https://github.com/Chess-analysis-mcp/tintins-chess-analysis/actions/workflows/ci.yml/badge.svg)](https://github.com/Chess-analysis-mcp/tintins-chess-analysis/actions/workflows/ci.yml)
+[![CI](https://github.com/J-TKim/chess-coach-board/actions/workflows/ci.yml/badge.svg)](https://github.com/J-TKim/chess-coach-board/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
-[![Website](https://img.shields.io/badge/Website-chess--analysis--mcp.github.io-2ea44f)](https://chess-analysis-mcp.github.io/tintins-chess-analysis/)
+[![Website](https://img.shields.io/badge/Website-j--tkim.github.io-2ea44f)](https://j-tkim.github.io/chess-coach-board/)
+
+Based on [Tintin's AI Chess Analysis](https://github.com/Chess-analysis-mcp/tintins-chess-analysis) by Dmitri Demler (MIT).
 
 A chess coach you can actually **talk to**, and one that **doesn't make things up**. Ask why a move
 was a mistake or what you should have played, and get a straight answer **in words**, grounded in
@@ -21,10 +23,10 @@ It has **two modes**, side by side in the same board:
   rush, and, uniquely, an AI coach that **teaches the pattern** behind each solution. It can also
   turn your **own past blunders** into practice puzzles. See [Puzzle trainer](#puzzle-trainer).
 
-![Chess Review board: the board with played, best, and refutation arrows, an eval bar, a win graph, the mistake list, the Snowie AI coach, and the Games panel](docs/screenshots/chess_new_pipeline.png)
+![The Chess Coach Board: the board with played, best, and refutation arrows, an eval bar, a win graph, the mistake list, the AI coach, and the Games panel](docs/screenshots/chess_new_pipeline.png)
 
-> **Requires a Claude subscription** *(or a local model)***.** The AI-coach explanations and chat
-> (Snowie), the whole "explained in words" part, run on **headless `claude`, using your existing
+> **Requires a Claude subscription** *(or a local model)***.** The AI-coach explanations and chat,
+> the whole "explained in words" part, run on **headless `claude`, using your existing
 > Claude subscription** (no API key, no per-token billing). You need the [`claude`
 > CLI](https://docs.claude.com/en/docs/claude-code/overview) installed and logged in
 > (`claude login`). Prefer your own model? You can instead point the AI coach at a **local model**
@@ -36,7 +38,7 @@ It has **two modes**, side by side in the same board:
 > **New here? Pick your goal:**
 > - 🎯 **I just want to review my games (and train puzzles)** → [get the app](#-i-just-want-to-review-my-games) (download on Mac, or double-click the launcher on Windows/Linux; it sets itself up).
 > - 🤖 **I want chess analysis inside Claude Code** → [run the installer](#-i-want-it-inside-claude-code).
-> - 🌐 **I just want to see what it looks like** → [the project website](https://chess-analysis-mcp.github.io/tintins-chess-analysis/) (screenshots, a tour of both modes, and the download button).
+> - 🌐 **I just want to see what it looks like** → [the project website](https://j-tkim.github.io/chess-coach-board/) (screenshots, a tour of both modes, and the download button).
 
 ---
 
@@ -63,10 +65,10 @@ It has **two modes**, side by side in the same board:
   thrown wins, your game number in a session, the previous game's result, the hour, the opponent's
   rating), and **Opening leaks and weakest branches** lists the positions you keep going wrong in;
   click a row to open that position in its game.
-- **In-browser AI coach (Snowie).** A "why? / what now?" chat powered by headless `claude -p`
+- **Coach, the in-browser AI coach.** A "why? / what now?" chat powered by headless `claude -p`
   (your Claude subscription), fed pre-computed engine facts so answers are grounded, not estimated.
 - **Move notes.** On any of your own moves, write down why you played it. **Check my reasoning** has
-  Snowie check the reason against the engine's line facts and name which steps of your own checklist
+  Coach check the reason against the engine's line facts and name which steps of your own checklist
   it covered or skipped. See [Move notes](#move-notes-and-check-my-reasoning).
 - **Cross-game history + coaching profile.** Every reviewed game is saved locally, each flagged move
   tagged from the engine's own lines (hung piece, walked into a fork, missed tactic, allowed mate,
@@ -112,8 +114,8 @@ play on **Lichess** or **Chess.com**, just give it your username and it loads yo
 
 <a id="review-mac"></a>
 **macOS: the app.** Download the zip from the
-[Releases page](https://github.com/Chess-analysis-mcp/tintins-chess-analysis/releases). Unzipping it
-gives you **`Tintin's AI Chess Analysis.app`**. Drag that into **Applications**, and open it.
+[Releases page](https://github.com/J-TKim/chess-coach-board/releases). Unzipping it
+gives you **`Chess Coach Board.app`**. Drag that into **Applications**, and open it.
 
 - **First open:** it's unsigned, so macOS blocks it once. Double-click it (you'll get a "cannot
   verify" / "blocked" message, click **Done**), then go to **System Settings → Privacy &
@@ -121,7 +123,7 @@ gives you **`Tintin's AI Chess Analysis.app`**. Drag that into **Applications**,
   do this once. *(On older macOS you can instead right-click the app → **Open** → **Open**.)*
 - The app installs Stockfish + its Python env on first run (needs internet once), then opens the
   board. Its environment and your games/settings live in
-  `~/Library/Application Support/Tintin AI Chess Analysis/`, **outside** the app, so your data
+  `~/Library/Application Support/Chess Coach Board/`, **outside** the app, so your data
   survives updates. Setup problems show in a dialog; logs go to that folder's `launch.log`.
 
 <a id="review-windows-linux"></a>
@@ -135,13 +137,13 @@ click the green **`< > Code`** button, and choose **Download ZIP** (see the circ
 </p>
 
 **Step 2: unzip it.** Double-click the downloaded `.zip` to extract it. You'll get a folder named
-something like **`tintins-chess-analysis`**; open it. (On Windows, if it opens "inside" the zip
+something like **`chess-coach-board`**; open it. (On Windows, if it opens "inside" the zip
 first, drag the folder out to your Desktop, or right-click the zip → **Extract All**.)
 
 **Step 3: double-click the launcher** inside that folder:
 
-- **Windows:** **`Tintin's AI Chess Analysis.bat`** (if SmartScreen warns: **More info → Run anyway**)
-- **Linux:** **`Tintin's AI Chess Analysis.command`**
+- **Windows:** **`Chess Coach Board.bat`** (if SmartScreen warns: **More info → Run anyway**)
+- **Linux:** **`Chess Coach Board.command`**
 
 The **first launch** installs everything (uv + Stockfish + the env) and can take a couple of
 minutes; a loading page opens in your browser while it works. Every launch after opens straight to
@@ -196,13 +198,13 @@ web board for free; see [Usage](#usage).
 Releases page ships:
 
 ```bash
-./scripts/build_app.sh        # → Tintin's AI Chess Analysis.app (in the repo root)
+./scripts/build_app.sh        # → Chess Coach Board.app (in the repo root)
 ```
 
 Drag it into **/Applications** and open it (first time, unsigned: double-click, then **System
 Settings → Privacy & Security → Open Anyway**). The bundle is
 immutable at runtime; its Python env + your data live under
-`~/Library/Application Support/Tintin AI Chess Analysis/`. To customise the icon, replace
+`~/Library/Application Support/Chess Coach Board/`. To customise the icon, replace
 `assets/app_icon.png` (1024×1024) or drop an `assets/AppIcon.icns`, then rebuild. It still needs the
 network on first run and the `claude` CLI for the in-browser chat.
 
@@ -291,7 +293,7 @@ up the `chess` server), then:
 Tools exposed: `mcp__chess__analyze_game`, `mcp__chess__fetch_games`, `mcp__chess__fetch_game`,
 `mcp__chess__get_engine_line`, `mcp__chess__goto_mistake`, `mcp__chess__get_player_profile` (your
 cross-game coaching profile, see below), `mcp__chess__get_move_notes` (your
-[move notes](#move-notes-and-check-my-reasoning) with Snowie's checked feedback), and the
+[move notes](#move-notes-and-check-my-reasoning) with Coach's checked feedback), and the
 puzzle-trainer pair `mcp__chess__next_puzzle` /
 `mcp__chess__solve_puzzle` (drive the same puzzle session as the board; see
 [Puzzle trainer](#puzzle-trainer)).
@@ -307,11 +309,11 @@ puzzle-trainer pair `mcp__chess__next_puzzle` /
 >
 > 📊 Open the interactive board: http://127.0.0.1:8765
 
-### Snowie: the in-browser AI coach
+### Coach, the in-browser AI coach
 
-**Snowie** is the chat panel: it answers position-aware questions using your Claude subscription.
+**Coach** is the chat panel: it answers position-aware questions using your Claude subscription.
 Each question is handed the **current board** (for *"what should I do here?"*) and the **move in
-question** (for *"why is this bad?"*), each with pre-computed Stockfish facts, so Snowie reasons
+question** (for *"why is this bad?"*), each with pre-computed Stockfish facts, so Coach reasons
 from real lines. Follow-up questions remember the conversation.
 
 The puzzle explanations, the Storm recap, the AI game summary and
@@ -329,10 +331,10 @@ Under a move's comment, on any of your own moves, the board asks **"Why did you 
   computed **why**: a mate threat in the line, the material it wins or loses, a trade the reply
   forces, or else the mistake's tag. A move you try on the board gets the same facts under its
   verdict. Flagged mistakes need no engine for this; other moves take one engine call.
-- **Check my reasoning** saves your note, then Snowie checks it against those facts, the lines you
-  tried from that position, up to two moves the note names, and the squares it names. Snowie answers
+- **Check my reasoning** saves your note, then Coach checks it against those facts, the lines you
+  tried from that position, up to two moves the note names, and the squares it names. Coach answers
   in the note's language and may only name moves and squares that are in the facts: anything else
-  gets one retry, and a second miss isn't saved (your note always is). Ask Snowie a follow-up in the
+  gets one retry, and a second miss isn't saved (your note always is). Ask Coach a follow-up in the
   chat right after a check and it continues from the feedback.
 - **Your checklist.** With a `principles.json` in your data folder, the feedback ends with the
   checklist steps the reason covered or skipped:
@@ -580,12 +582,15 @@ How the update is applied depends on how you installed:
 
 | Install | Update |
 | --- | --- |
-| macOS `.app` | The banner walks you through it: download the new `…-macos.zip`, unzip, drag into Applications replacing the old one. A launched `.app` is read-only, so it cannot replace itself. |
-| Double-click launcher (`.command` / `.bat`) | **Update now** stages it; the launcher applies it the next time you open the app. |
+| macOS `.app` | The banner walks you through it: download the new `…-macos.zip`, unzip, drag into Applications replacing the old one. A launched `.app` is read-only, so it cannot replace itself. If you still have `Tintin's AI Chess Analysis.app` (the name before the rename), delete it first: opening it again would bring back its old data folder. |
+| Double-click launcher (`.command` / `.bat`) | **Update now** stages it; the launcher applies it the next time you open the app. On Windows, the first update after the rename may close the window without restarting the board; start it again and it finishes the update. |
 | `git clone`, run directly or via Claude Code | **Update now** runs `git pull --ff-only` right away, then asks you to restart. A checkout with uncommitted changes is refused untouched, so your work in progress is never stashed or clobbered; run `git pull` yourself once it is clean. |
 
 Your games, analysis cache, puzzle progress and settings live outside the app folder, so updates
-never touch them. Set `CHESS_UPDATE_CHECK=0` to turn the check off entirely.
+never touch them. The first start after the rename to Chess Coach Board moves the old data folder
+(`Tintin AI Chess Analysis`, or `tintin-ai-chess-analysis` on Linux) to its new name, unless you set
+`CHESS_DATA_DIR`; if both folders exist, the new one is used and the old one is left as it is. Set
+`CHESS_UPDATE_CHECK=0` to turn the check off entirely.
 
 ---
 
@@ -713,9 +718,21 @@ restart the app (or reload Claude Code) and the AI coach will work. Full details
 
 Created and developed by **[Dmitri Demler](https://github.com/DimaPdemler)**.
 
-Project website: **[chess-analysis-mcp.github.io/tintins-chess-analysis](https://chess-analysis-mcp.github.io/tintins-chess-analysis/)**.
+Chess Coach Board continues
+[Tintin's AI Chess Analysis](https://github.com/Chess-analysis-mcp/tintins-chess-analysis) under a
+new name and is maintained by J-TKim.
 
-This project is licensed under the **MIT License**. See [`LICENSE`](LICENSE).
+Project website: **[j-tkim.github.io/chess-coach-board](https://j-tkim.github.io/chess-coach-board/)**.
+
+This project is licensed under the **MIT License**. See [`LICENSE`](LICENSE). Third-party components
+keep their own licenses:
+
+| Component | License | How it is used |
+| --- | --- | --- |
+| [chessground](https://github.com/lichess-org/chessground) | GPL-3.0 | Vendored under `frontend/vendor/` |
+| [python-chess](https://python-chess.readthedocs.io/) | GPL-3.0 | Python dependency |
+| [Stockfish](https://stockfishchess.org/) | GPLv3 | Separate binary, run as its own process |
+| [chess.js](https://github.com/jhlywa/chess.js) | BSD-2-Clause | Vendored under `frontend/vendor/` |
 
 With thanks to contributors:
 

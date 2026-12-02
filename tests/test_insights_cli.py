@@ -32,6 +32,9 @@ RETAKE_ON_D5 = "4k3/6p1/5n2/3N4/8/8/8/4K3 b - - 0 1"
 @pytest.fixture(autouse=True)
 def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "data"))
+    # A run on the board's own folder first moves its folder from before the rename; keep that move
+    # away from the real one.
+    monkeypatch.setattr(config, "_legacy_app_dir", lambda: str(tmp_path / "old-app-folder"))
     monkeypatch.setattr(config, "USERNAME", "")
     monkeypatch.setattr(config, "USERNAME_ALIASES", [])
     monkeypatch.setattr(config, "PLAYER_ELO", None)

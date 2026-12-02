@@ -649,7 +649,7 @@ main {
   line-height: 1.5;
   color: var(--text);
 }
-/* Toggle that collapses the quick summary once the AI (Snowie) summary is shown. */
+/* Toggle that collapses the quick summary once the AI coach summary is shown. */
 .coach-toggle {
   background: none;
   border: 0;

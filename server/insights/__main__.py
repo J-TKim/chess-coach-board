@@ -672,6 +672,7 @@ def main(argv=None):
     if refusal:
         log(f"error: {refusal}")
         return 2
+    config.move_legacy_data_dir()
     log(f"data folder: {config.DATA_DIR}")
     settings.apply_saved()
     return COMMANDS[args.command](args)

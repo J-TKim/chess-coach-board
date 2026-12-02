@@ -58,7 +58,7 @@ class GameSummary:
 
 def _headers() -> dict[str, str]:
     # Chess.com blocks requests without a real User-Agent; identify ourselves politely.
-    return {"User-Agent": "chess-analysis-mcp (github.com/Chess-analysis-mcp)"}
+    return {"User-Agent": config.USER_AGENT}
 
 
 def _get_json(url: str) -> dict:

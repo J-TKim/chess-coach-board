@@ -1,1 +1,1 @@
-"""Chess Review MCP server package."""
+"""Chess Coach Board server package."""

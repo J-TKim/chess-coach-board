@@ -1,5 +1,5 @@
 """The shared ranking formatter (server/insights/report.py): every ranking states its n, its window
-and its 95% CI, or "not enough data". The API returns this text and the board, MCP and Snowie's
+and its 95% CI, or "not enough data". The API returns this text and the board, MCP and Coach's
 prompts quote it as is, so there is no second formatter in JavaScript."""
 from __future__ import annotations
 

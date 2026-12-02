@@ -375,8 +375,8 @@ function renderFeedback(note, message = "", fresh = false) {
     if (tags) parts.push(`<div class="note-tags">${tags}</div>`);
     const when = note.checked_at ? new Date(note.checked_at).toLocaleString() : "";
     parts.push(
-      `<div class="note-meta">Checked by Snowie ${escapeHtml(when)}` +
-        (fresh ? " · ask Snowie below to follow up." : "") +
+      `<div class="note-meta">Checked by Coach ${escapeHtml(when)}` +
+        (fresh ? " · ask Coach below to follow up." : "") +
         `</div>`
     );
   }
@@ -428,7 +428,7 @@ async function checkNote() {
     return;
   }
   const nd = timeline[node];
-  setNoteBusy(true, "Snowie is checking your reasoning…");
+  setNoteBusy(true, "Coach is checking your reasoning…");
   let res = null;
   let failure = "";
   try {
