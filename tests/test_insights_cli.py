@@ -394,6 +394,23 @@ def test_explain_batch_keeps_order_and_ids_and_reports_bad_items_in_place(capsys
     assert fourth["moves"][0]["tags"] == [{"tag": "recapture", "text": "recaptures the knight"}]
 
 
+def test_explain_batch_labels_an_item_with_a_player_and_leaves_the_others_as_they_were(capsys, monkeypatch):
+    items = [
+        {"id": "b", "fen": RETAKE_ON_D5, "moves": ["Nxd5"], "player": "black"},
+        {"id": "w", "fen": RETAKE_ON_D5, "moves": ["Nxd5"], "player": "white"},
+        {"id": "x", "fen": RETAKE_ON_D5, "moves": ["Nxd5"], "player": "me"},
+        {"id": "n", "fen": RETAKE_ON_D5, "moves": ["Nxd5"]},
+    ]
+    code, out, _ = _explain(capsys, monkeypatch, "--batch", stdin=json.dumps(items))
+    assert code == 0
+    black, white, bad, plain = json.loads(out)
+    assert black["moves"][0]["text"] == "You: knight takes d5 (Nxd5)"
+    assert white["moves"][0]["text"] == "They: knight takes d5 (Nxd5)"
+    assert black["moves"][0]["tags"] == plain["moves"][0]["tags"] == [{"tag": "capture", "text": "captures the knight"}]
+    assert bad == {"id": "x", "fen": RETAKE_ON_D5, "error": "bad player 'me', expected white or black"}
+    assert plain["moves"][0]["text"] == "Knight d5 (Nxd5) · captures the knight"
+
+
 def test_explain_usage_errors_exit_2(capsys, monkeypatch):
     assert _explain(capsys, monkeypatch, "Nf3")[0] == 2
     assert _explain(capsys, monkeypatch, "--fen", SUPPORT, "Qxh7")[0] == 2

@@ -104,6 +104,47 @@ def test_kf1_why_is_the_mate_threat_after_qb6(fake_engine):
     assert facts["played"][0] == "King f1 (Kf1)"
 
 
+# The facts texts /api/evaluate served at 7980d43, before the They/You labels, with no game open.
+NO_GAME_TEXTS = {
+    (GAME2, "e1f1"): {
+        "best": ["Knight c3 (Nc3) · offers a knight trade", "Queen b6 (Qb6)", "King g1 (O-O) · castles"],
+        "played": ["King f1 (Kf1)", "Queen b6 (Qb6)", "Pawn d4 (d4) · blocks the f2 diagonal (rules out Qxf2#)"],
+        "why": "…Qb6 threatens Qxf2#",
+    },
+    (GAME2, "e1g1"): {
+        "best": ["Knight c3 (Nc3) · offers a knight trade", "Queen b6 (Qb6)", "King g1 (O-O) · castles"],
+        "played": ["King g1 (O-O) · castles", "Queen b6 (Qb6)", "Knight c3 (Nc3) · offers a knight trade"],
+        "why": "Nc3 offers a knight trade",
+    },
+    (GAME1, "e3d4"): {
+        "best": ["Knight d5 (Nd5) · attacks the queen"],
+        "played": [
+            "Bishop d4 (Bd4) · attacks the queen",
+            "Queen e6 (Qe6) · offers a queen trade + escapes",
+            "Queen e6 (Qxe6+) · captures the queen + check",
+        ],
+        "why": "…Qe6 offers a queen trade",
+    },
+}
+
+
+@pytest.mark.parametrize(("fen", "move"), list(NO_GAME_TEXTS), ids=["Kf1", "O-O", "Bd4"])
+def test_with_no_game_open_the_facts_texts_are_unchanged_and_unlabelled(fake_engine, fen, move):
+    facts = _evaluate(fen, move)["facts"]
+    assert {key: facts[key] for key in ("best", "played", "why")} == NO_GAME_TEXTS[(fen, move)]
+    assert not any(text.startswith(("You:", "They:")) for text in facts["best"] + facts["played"])
+
+
+def test_facts_name_the_reviewed_side_you_once_a_game_is_open(fake_engine):
+    # With no game open the texts stay as they were; with one, the reviewed side's moves read "You:".
+    assert _evaluate(GAME2, "e1f1")["facts"]["played"][0] == "King f1 (Kf1)"
+    for side, who in (("white", "You"), ("black", "They")):
+        session_mod.set_session(ReviewSession(pgn="", player=side))
+        facts = _evaluate(GAME2, "e1f1")["facts"]
+        assert facts["played"][0] == f"{who}: king to f1 (Kf1)"
+        assert facts["best"][0].startswith(f"{who}: knight to c3 (Nc3)")
+
+
 def test_trying_castling_compares_against_the_best_and_has_no_mate_threat(fake_engine):
     kf1, castle = _evaluate(GAME2, "e1f1"), _evaluate(GAME2, "O-O")
     assert castle["move"]["move_san"] == "O-O" and castle["move"]["better_move_san"] == "Nc3"

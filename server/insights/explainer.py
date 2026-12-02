@@ -7,6 +7,7 @@ from server.core.lines import material_balance, parse_move
 
 from server.insights.dataset import FLAGGED, flagged_move, thresholds_of
 from server.insights.filters import MOVE_NUMBER
+from server.insights.openings import SIDES
 from server.insights.tagger import (
     MINOR_PIECE,
     FlaggedMove,
@@ -303,6 +304,8 @@ def explain_line(fen, moves, recapture_square=None, player=None):
         raise ValueError(f"bad FEN {fen!r}: {board.status()!r}")
     if recapture_square is not None and recapture_square not in chess.SQUARE_NAMES:
         raise ValueError(f"bad recapture square {recapture_square!r}")
+    if player is not None and player not in SIDES:
+        raise ValueError(f"bad player {player!r}, expected {' or '.join(SIDES)}")
     tokens = move_tokens(moves)
     if not tokens:
         raise ValueError("no moves given")
@@ -387,7 +390,7 @@ def tag_reason(flagged):
     return tag_label(tag.primary, tag.sub)
 
 
-def move_facts(flagged, classification, material_delta):
+def move_facts(flagged, classification, material_delta, player=None):
     board = chess.Board(flagged.fen_before)
     move = chess.Move.from_uci(flagged.move_uci)
     after = play(board, [move])
@@ -396,11 +399,12 @@ def move_facts(flagged, classification, material_delta):
     if why is None and classification in FLAGGED:
         why = tag_reason(flagged)
     return {
-        "best": described(flagged.fen_before, flagged.best_line[:LINE_PLIES], flagged.recapture_square),
+        "best": described(flagged.fen_before, flagged.best_line[:LINE_PLIES], flagged.recapture_square, player),
         "played": described(
             flagged.fen_before,
             (flagged.move_uci,) + flagged.reply_line[: LINE_PLIES - 1],
             flagged.recapture_square,
+            player,
         ),
         "best_line": steps(board, legal_prefix(board, flagged.best_line)[:STEP_PLIES], board.turn),
         "played_line": steps(board, [move] + reply[:STEP_PLIES], board.turn),
@@ -409,20 +413,20 @@ def move_facts(flagged, classification, material_delta):
     }
 
 
-def review_facts(sess, review, mistake_threshold):
+def review_facts(sess, review, mistake_threshold, player=None):
     flagged = flagged_move(sess, review, mistake_threshold)
     board = chess.Board(flagged.fen_before)
     move = chess.Move.from_uci(flagged.move_uci)
     line = [move] + legal_prefix(play(board, [move]), flagged.reply_line)
     delta = material_balance(play(board, line), board.turn) - material_balance(board, board.turn)
-    return move_facts(flagged, review.classification, delta)
+    return move_facts(flagged, review.classification, delta, player)
 
 
 def mate_in(evaluation):
     return int(evaluation[1:]) if evaluation.startswith("#") and evaluation[1:] else None
 
 
-def engine_facts(fen, info, mistake_threshold):
+def engine_facts(fen, info, mistake_threshold, player=None):
     move = info["move"]
     flagged = FlaggedMove(
         fen_before=fen,
@@ -437,9 +441,9 @@ def engine_facts(fen, info, mistake_threshold):
         move_number=chess.Board(fen).fullmove_number,
         recapture_square=None,
     )
-    return move_facts(flagged, move["classification"], move["material_delta"])
+    return move_facts(flagged, move["classification"], move["material_delta"], player)
 
 
 def mistake_lines(sess):
     mistake_threshold = thresholds_of(sess)[1]
-    return [review_facts(sess, review, mistake_threshold) for review in sess.mistakes]
+    return [review_facts(sess, review, mistake_threshold, sess.player) for review in sess.mistakes]

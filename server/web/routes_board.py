@@ -309,7 +309,7 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
         sess = session_mod.get_session()
         threshold = dataset.thresholds_of(sess)[1] if sess is not None else DEFAULT_THRESHOLDS[1]
         try:
-            info["facts"] = explainer.engine_facts(body.fen, info, threshold)
+            info["facts"] = explainer.engine_facts(body.fen, info, threshold, sess.player if sess is not None else None)
         except Exception:
             info["facts"] = None
         if info["facts"] is not None and body.played:
