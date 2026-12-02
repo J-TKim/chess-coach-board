@@ -41,7 +41,7 @@ ENGINE = {
 
 @pytest.fixture
 def fake_engine(monkeypatch):
-    def analyse(fen, *, depth=config.DEFAULT_DEPTH, multipv=1):
+    def analyse(fen, *, depth=config.DEFAULT_DEPTH, multipv=1, persist=False):
         cp, pv = ENGINE.get(fen, (0, []))
         return engine.AnalysisResult(fen=fen, depth=depth, lines=[engine.EngineLine(cp=cp, mate=None, pv_uci=pv)])
 
@@ -117,9 +117,9 @@ def test_a_tried_move_is_compared_with_the_game_move_at_the_same_depth(fake_engi
     searched = []
     fake = engine.analyse
 
-    def spy(fen, *, depth=config.DEFAULT_DEPTH, multipv=1):
+    def spy(fen, *, depth=config.DEFAULT_DEPTH, multipv=1, persist=False):
         searched.append((fen, depth))
-        return fake(fen, depth=depth, multipv=multipv)
+        return fake(fen, depth=depth, multipv=multipv, persist=persist)
 
     monkeypatch.setattr(engine, "analyse", spy)
     client = TestClient(app_module.create_app())
@@ -170,7 +170,7 @@ def test_evaluate_settles_material_for_the_facts(fake_engine, monkeypatch):
 
     monkeypatch.setattr(lines, "engine_line", spy)
     _evaluate(GAME2, "e1f1")
-    assert seen == [{"move": "e1f1", "settle_material": True}]
+    assert seen == [{"move": "e1f1", "settle_material": True, "persist": True}]
 
 
 # Two knights that hit each other; after 1.Kh1 the engine's line shuffles the kings for 12 plies and

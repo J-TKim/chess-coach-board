@@ -101,7 +101,7 @@ def _isolated(tmp_path, monkeypatch):
 def engine_calls(monkeypatch):
     calls = []
 
-    def analyse(fen, *, depth=config.DEFAULT_DEPTH, multipv=1):
+    def analyse(fen, *, depth=config.DEFAULT_DEPTH, multipv=1, persist=False):
         calls.append(fen)
         cp, pv = ENGINE.get(fen, (0, []))
         return engine.AnalysisResult(fen=fen, depth=depth, lines=[engine.EngineLine(cp=cp, mate=None, pv_uci=pv)])

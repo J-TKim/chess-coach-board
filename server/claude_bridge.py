@@ -1427,7 +1427,7 @@ def _move_facts_text(facts: dict, label: str, *, with_best: bool) -> list[str]:
 
 
 def _engine_move_facts(fen: str, uci: str, label: str, threshold: float, *, with_best: bool) -> list[str]:
-    info = lines.engine_line(fen, move=uci, settle_material=True)
+    info = lines.engine_line(fen, move=uci, settle_material=True, persist=True)
     mv = info.get("move")
     if not mv:
         return [f"- {label}: {info.get('error') or 'no engine verdict'}."]
