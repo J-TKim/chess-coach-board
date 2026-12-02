@@ -3,12 +3,15 @@ import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
 import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
+  hiddenAnswerNode,
+  hideAnswerAt,
   initNotes,
   loadNotes,
   recordTriedLine,
   renderComment,
   renderMoveBadge,
   renderVerdict,
+  revealAnswer,
   updateStatus,
 } from "/notes.js";
 import {
@@ -522,7 +525,7 @@ async function onUserMove(orig, dest) {
   const uci = orig + dest + (promo ?? "");
 
   // Following the actual game move while on the timeline → just advance.
-  if (!exploring && timeline[cur] && timeline[cur].move_uci === uci) {
+  if (!exploring && cur !== hiddenAnswerNode && timeline[cur] && timeline[cur].move_uci === uci) {
     const fm = chess.move({ from: orig, to: dest, promotion: promo });
     chatFen = fenBefore;
     chatMove = (fm && fm.san) || null;
@@ -580,6 +583,7 @@ async function onUserMove(orig, dest) {
   exploreVerdict = res.move || (res.error ? { error: true } : null);
   updateStatus(); // surface good/mistake/blunder in the always-visible banner under the board
   renderVerdict(res, line);
+  if (line.node === hiddenAnswerNode) revealAnswer();
   if (res.move) {
     setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
     evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
@@ -1033,11 +1037,11 @@ function renderCoach(session) {
 // Collapse the templated quick summary behind a toggle once the fuller AI coach summary is on
 // screen — the AI one is the richer version, so the quick summary is redundant but kept one click
 // away. With no AI summary the quick summary shows outright (no toggle).
-function syncQuickSummary() {
+export function syncQuickSummary() {
   const el = $("coach");
   const toggle = $("coach-toggle");
   if (!el || !toggle) return;
-  if (!quickSummaryHasText) {
+  if (!quickSummaryHasText || hiddenAnswerNode >= 0) {
     el.hidden = true;
     toggle.hidden = true;
     return;
@@ -1817,6 +1821,7 @@ function renderProgress(st) {
 function beginProvisional(pgn, side, metaText) {
   analyzing = true;
   practicing = false;
+  revealAnswer();
   currentMistake = -1;
   anchorNode = 0;
   mistakes = [];
@@ -2010,6 +2015,7 @@ async function onAnalysisReady() {
       threatArrowOn = false;
       $("best-toggle").checked = false;
       $("threat-toggle").checked = false;
+      hideAnswerAt(node);
     }
     const at = mistakes.findIndex((m) => m.node_index === node);
     if (at >= 0) selectMistake(at);

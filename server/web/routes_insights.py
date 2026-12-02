@@ -57,11 +57,12 @@ def _side(block: dict, side: str) -> dict | None:
     }
 
 
+def _named(factor: str, levels: list[dict]) -> list[dict]:
+    return [{**level, "level": report.cost_level_name(factor, level["level"])} for level in levels]
+
+
 def _opening_tags(rows: list[dict]) -> dict:
-    levels = [
-        {**level, "level": history._MOTIF_LABELS.get(level["level"], level["level"])}
-        for level in openings.tag_levels(rows)
-    ]
+    levels = _named("tag", openings.tag_levels(rows))
     return {
         "lines": [report.level_line(level, share_of="opening loss") for level in report.ranked(levels)],
         "unranked": report.unranked_line(levels),
@@ -74,6 +75,7 @@ def _factor(name: str, title: str, lines: list[str], unranked: str | None = None
 
 def _importance(head: dict, games: list, rows: list[dict], cached: list) -> dict:
     window = stats.window(ALL, rows, min(row["date"] for row in rows), max(row["date"] for row in rows))
+    named = {name: _named(name, levels) for name, levels in window["factors"].items()}
     factors = [
         _factor(
             name,
@@ -81,7 +83,7 @@ def _importance(head: dict, games: list, rows: list[dict], cached: list) -> dict
             [report.level_line(level) for level in report.ranked(levels)[: report.TOP]],
             report.unranked_line(levels),
         )
-        for name, levels in window["factors"].items()
+        for name, levels in named.items()
     ]
     records = sessions.game_records(games, rows, sessions.game_context(cached))
     block = sessions.game_factors(records, len(games))
@@ -104,7 +106,8 @@ def _before(plies: dict, game_id: str, side: str, fen: str) -> dict:
 def _leak(leak: dict, plies: dict) -> dict:
     side = leak["side"]
     return {
-        "text": report.repeated_text(leak),
+        "text": report.repeated_text(leak, with_best=False),
+        "best": report.leak_best_text(leak),
         "fen": leak["fen"],
         **_before(plies, leak["mistakes"][-1]["game_id"], side, leak["fen"]),
         "games": [

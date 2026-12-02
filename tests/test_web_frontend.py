@@ -293,6 +293,61 @@ def test_practise_and_open_select_the_mistake_and_practice_turns_the_arrows_off(
     assert "practicing = false" in _body(main_js, "function beginProvisional(")
 
 
+def test_a_practice_landing_hides_the_answer_until_a_move_or_show_answer():
+    # The practice landing showed "Better was d4…", the better and played lines and the line chips
+    # before any move. They stay hidden until a move from that position or "Show answer".
+    client = TestClient(app_module.create_app())
+    index = client.get("/").text
+    assert "hidden" in _tag(index, "show-answer") and ">Show answer</button>" in index
+    assert index.index('id="show-answer"') < index.index('id="comment"') < index.index('id="note"')
+    main_js, notes_js = _served_main_js(), _served_js("notes.js")
+    ready = _body(main_js, "async function onAnalysisReady(")
+    start = ready.index("if (practicing) {")
+    assert "hideAnswerAt(node)" in ready[start : ready.index("}", start)]
+    sync = _body(notes_js, "function syncAnswer(")
+    for toggle in ('$("comment").hidden = hidden', '$("note-facts").hidden = hidden', '$("show-answer").hidden = !hidden'):
+        assert toggle in sync, toggle
+    assert '$("show-answer").addEventListener("click", revealAnswer)' in _body(notes_js, "export function initNotes(")
+    # A move from that position, even the game's own move, goes through /api/evaluate: its verdict
+    # shows first, then the rest. A failed evaluation reveals nothing.
+    move = _body(main_js, "async function onUserMove(")
+    assert "if (!exploring && cur !== hiddenAnswerNode && timeline[cur] && timeline[cur].move_uci === uci)" in move
+    assert move.index("renderVerdict(res, line);") < move.index("if (line.node === hiddenAnswerNode) revealAnswer();")
+    failed = move.index("} catch (err) {")
+    assert "revealAnswer" not in move[failed : move.index("return;", failed)]
+    # Phone layout: the button takes the comment's slot right under the status.
+    assert "#show-answer, #comment, #note { order: 6; }" in client.get("/styles.css").text
+
+
+def test_the_quick_coach_summary_hides_with_the_answer():
+    # The quick summary can name the better move ("… d4 was stronger."), so it stays hidden while the
+    # answer is, its "Show quick summary" toggle too, and comes back with the rest.
+    main_js, notes_js = _served_main_js(), _served_js("notes.js")
+    assert "syncQuickSummary();" in _body(notes_js, "function syncAnswer(")
+    assert "syncQuickSummary," in notes_js[: notes_js.index('} from "/main.js";')]
+    quick = _body(main_js, "export function syncQuickSummary(")
+    gate = quick.index("if (!quickSummaryHasText || hiddenAnswerNode >= 0) {")
+    assert quick.index("el.hidden = true;", gate) < quick.index("toggle.hidden = true;", gate) < quick.index("return;", gate)
+    # Every other path that shows the summary goes through syncQuickSummary, so the gate holds.
+    assert "syncQuickSummary();" in _body(main_js, "function renderCoach(")
+    assert "syncQuickSummary();" in _body(main_js, "function setCoachAI(")
+    assert '$("coach").hidden = false' not in main_js
+
+
+def test_opening_a_game_without_practice_never_hides_the_answer():
+    main_js, notes_js = _served_main_js(), _served_js("notes.js")
+    assert main_js.count("hideAnswerAt(") == 1, "only the practice landing hides the answer"
+    assert "revealAnswer();" in _body(main_js, "function beginProvisional(")
+    assert "export let hiddenAnswerNode = -1;" in notes_js
+    assert "hiddenAnswerNode = -1;" in _body(notes_js, "export function revealAnswer(")
+    assert "hiddenAnswerNode = node;" in _body(notes_js, "export function hideAnswerAt(")
+    # With nothing hidden, the quick summary keeps its old rules: shown outright, or behind its toggle
+    # once an AI summary is up.
+    quick = _body(main_js, "export function syncQuickSummary(")
+    assert "if (!coachAiReady) {\n    el.hidden = false;\n    toggle.hidden = true;" in quick
+    assert "el.hidden = !quickSummaryUserExpanded;" in quick
+
+
 def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
     from server.insights.filters import TIME_CLASSES
 
@@ -322,6 +377,23 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
     assert "openRow(row)" in _body(insights_js, "function openList(") and "openRow(row)" in _body(insights_js, "function openButton(")
     for formatting in ("95% CI", "win%/game", "toFixed(", "Math.round("):
         assert formatting not in insights_js, formatting
+
+
+def test_a_leak_card_keeps_the_best_move_behind_show_best():
+    # The card said "you played 5. Nf3 ×4; best 5. d4" right above "Practise from here". The server sends
+    # the best move apart, and the card shows it only once "Show best ▾" is tapped.
+    insights_js = _served_js("insights.js")
+    card = _body(insights_js, "function leakCard(")
+    assert "text.innerHTML = renderMarkdown(row.text);" in card
+    assert "best.innerHTML = renderMarkdown(row.best);" in card
+    assert 'text.appendChild(disclosure("op-best", "Show best", best));' in card
+    assert 'disclosure("op-games", `${row.games.length} games`, openList(row.games, false))' in card
+    box = _body(insights_js, "function disclosure(")
+    assert 'document.createElement("details")' in box and 'document.createElement("summary")' in box
+    assert ".open" not in box, "the best move starts hidden"
+    css = TestClient(app_module.create_app()).get("/styles.css").text
+    assert '.op-games > summary::after, .op-best > summary::after { content: " ▾"; white-space: pre; }' in css
+    assert '.op-games[open] > summary::after, .op-best[open] > summary::after { content: " ▴"; }' in css
 
 
 def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():

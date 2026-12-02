@@ -345,10 +345,14 @@ def trade_reason(board, moves):
     return None
 
 
+def tag_label(primary, sub=None):
+    label = history._MOTIF_LABELS.get(primary, primary.replace("_", " "))
+    return f"{label}: {sub.replace('_', ' ')}" if sub else label
+
+
 def tag_reason(flagged):
     tag = tag_move(flagged)
-    label = history._MOTIF_LABELS.get(tag.primary, tag.primary.replace("_", " "))
-    return f"{label}: {tag.sub.replace('_', ' ')}" if tag.sub else label
+    return tag_label(tag.primary, tag.sub)
 
 
 def move_facts(flagged, classification, material_delta):

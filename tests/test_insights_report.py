@@ -4,8 +4,10 @@ prompts quote it as is, so there is no second formatter in JavaScript."""
 from __future__ import annotations
 
 from server.insights import report
+from server.insights.dataset import NO_TACTIC
 from server.insights.filters import DEFAULTS
-from server.insights.stats import FACTORS
+from server.insights.stats import FACTORS, REAL_TACTIC
+from server.insights.tagger import BELOW_THRESHOLD, PRIMARY_TAGS, SIMPLE_CAPTURE, SUB_TYPES
 
 LEVEL = {
     "level": "hung_piece", "loss_per_game": 3.1, "loss_per_game_ci": [1.2, 5.0], "share_pct": 12.5,
@@ -44,6 +46,27 @@ def test_a_tree_node_shows_its_record_score_and_cost_with_intervals():
     )
     assert report.branch_summary({**NODE, "games": 3, "not_enough_data": True}).endswith("(1.5 to 7.8) · not enough data")
     assert report.branch_text("white", NODE) == f"White `1. e4 e5 2. Nf3`: {report.branch_summary(NODE)}"
+
+
+LEAK = {
+    "side": "white", "move_number": 3, "line": "1. Nf3 d5 2. d4 Nf6", "move_orders": 2, "played": {"Bg5": 2},
+    "best": "c4", "reached_games": 3, "mistake_games": 2, "mistake_rate_pct": 66.7, "total_cost": 28.0,
+    "dates": ["2026-11-01", "2026-11-03"],
+}
+
+
+def test_a_repeated_leak_keeps_its_full_sentence_and_can_leave_the_best_move_out():
+    # The markdown keeps the whole sentence; the Openings tab shows the best move only on "Show best".
+    assert report.repeated_text(LEAK) == (
+        "**White, move 3** after `1. Nf3 d5 2. d4 Nf6` (2 move orders, latest shown): you played 3. Bg5 ×2; "
+        "best 3. c4. Reached in 3 games, went wrong in 2 (66.7%), 28.0 win% lost in total; 2026-11-01, 2026-11-03."
+    )
+    assert report.repeated_text(LEAK, with_best=False) == (
+        "**White, move 3** after `1. Nf3 d5 2. d4 Nf6` (2 move orders, latest shown): you played 3. Bg5 ×2. "
+        "Reached in 3 games, went wrong in 2 (66.7%), 28.0 win% lost in total; 2026-11-01, 2026-11-03."
+    )
+    assert report.leak_best_text(LEAK) == "best 3. c4"
+    assert report.leak_best_text({**LEAK, "side": "black"}) == "best 3... c4"
 
 
 def test_a_leak_game_and_the_scope_line_name_their_dates():
@@ -148,6 +171,30 @@ def test_a_game_factor_line_names_the_level_in_words():
     )
     assert report.game_level_line("session_game", {**level, "level": "5+", "not_enough_data": True}).startswith("game 5+: ")
     assert report.game_level_line("session_game", {**level, "not_enough_data": True}).endswith(" · not enough data")
+
+
+def test_a_cost_factor_names_its_tag_levels_in_words_and_keeps_the_others():
+    # The Openings tab's loss by type showed "below_threshold"; tag levels reach the board in words.
+    below = report.cost_level_name("tag", BELOW_THRESHOLD)
+    assert below == "small slips below the inaccuracy threshold"
+    assert report.level_line({**LEVEL, "level": below}).startswith("**small slips below the inaccuracy threshold**: 3.1 win%/game")
+    assert report.cost_level_name("tag", "hung_piece") == "hanging pieces (leaving a piece en prise)"
+    assert report.cost_level_name("sub", "missed_tactic:missed_capture_simple") == (
+        "missing tactics (a forcing best move): missed capture simple"
+    )
+    assert report.cost_level_name("tactic_kind", REAL_TACTIC) == "real tactic"
+    subs = [f"{tag}:{sub}" for tag, names in SUB_TYPES.items() for sub in names]
+    named = {
+        "tag": [*PRIMARY_TAGS, BELOW_THRESHOLD, NO_TACTIC],
+        "sub": subs,
+        "tactic_kind": [SIMPLE_CAPTURE, REAL_TACTIC],
+    }
+    assert set(FACTORS) - set(report.OTHER_FACTORS) == set(named)
+    for factor, levels in named.items():
+        for level in levels:
+            assert "_" not in report.cost_level_name(factor, level), (factor, level)
+    for factor, level in (("opening", "other"), ("time_bucket", "<5s"), ("thrown_win", "yes"), ("phase", "opening"), ("color", "white")):
+        assert report.cost_level_name(factor, level) == level
 
 
 def test_a_ranking_over_fewer_games_than_were_analysed_says_so():
