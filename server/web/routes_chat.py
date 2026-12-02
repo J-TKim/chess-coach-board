@@ -150,6 +150,7 @@ def post_note(body: NoteBody) -> JSONResponse:
     refused = _note_refusal(sess, body.ply)
     if refused is not None:
         return refused
+    assert sess is not None
     text = body.note.strip()
     if len(text) > NOTE_MAX_CHARS:
         return JSONResponse({"error": f"Keep the note under {NOTE_MAX_CHARS} characters."}, status_code=400)
@@ -162,6 +163,7 @@ def post_note_check(body: NoteCheckBody) -> JSONResponse:
     refused = _note_refusal(sess, body.ply)
     if refused is not None:
         return refused
+    assert sess is not None
     saved = next((note for note in note_store.get(sess) if note["ply"] == body.ply), None)
     if saved is None:
         return JSONResponse({"error": "Write and save a note first."}, status_code=400)

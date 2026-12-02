@@ -150,7 +150,7 @@ def load_games():
     games = {}
     skipped = Counter()
     for record in sorted(history.my_records(), key=lambda r: r.get("analyzed_at") or ""):
-        sess = analysis_cache.read(record.get("game_id"), record.get("reviewed_side"))
+        sess = analysis_cache.read(record.get("game_id") or "", record.get("reviewed_side") or "")
         if sess is None:
             skipped["not_cached"] += 1
             continue

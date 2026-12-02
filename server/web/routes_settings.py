@@ -118,9 +118,9 @@ def _probe_models(resp: httpx.Response) -> list[str] | None:
     data = body.get("data")
     if isinstance(data, list):
         names = [
-            m.get("name") or m.get("id")
+            name
             for m in data
-            if isinstance(m, dict) and (m.get("name") or m.get("id"))
+            if isinstance(m, dict) and (name := m.get("name") or m.get("id"))
         ]
         return names or None
     return None

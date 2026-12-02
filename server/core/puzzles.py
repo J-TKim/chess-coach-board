@@ -150,7 +150,7 @@ def _merged_pool() -> list[dict]:
     base = _baseline()
     if not dl:
         return base
-    seen: set[str] = set()
+    seen: set[str | None] = set()
     merged: list[dict] = []
     for p in (*dl, *base):
         pid = p.get("id")
