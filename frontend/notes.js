@@ -20,6 +20,7 @@ import {
   reviewedMoveNode,
   setChatSession,
   squareXY,
+  syncQuickSummary,
   timeline,
 } from "/main.js";
 import { puzzleMode } from "/training.js";
@@ -151,6 +152,7 @@ function explainLines(title, lines) {
 let notes = new Map();
 let notesGen = 0;
 let noteNode = -1;
+export let hiddenAnswerNode = -1;
 let commented = null;
 const drafts = new Map();
 const triedLines = new Map();
@@ -190,6 +192,25 @@ export function initNotes() {
   });
   $("note-save").addEventListener("click", saveNote);
   $("note-check").addEventListener("click", checkNote);
+  $("show-answer").addEventListener("click", revealAnswer);
+}
+
+export function hideAnswerAt(node) {
+  hiddenAnswerNode = node;
+  syncAnswer();
+}
+
+export function revealAnswer() {
+  hiddenAnswerNode = -1;
+  syncAnswer();
+}
+
+function syncAnswer() {
+  const hidden = hiddenAnswerNode >= 0;
+  $("comment").hidden = hidden;
+  $("note-facts").hidden = hidden;
+  $("show-answer").hidden = !hidden;
+  syncQuickSummary();
 }
 
 function ownMoveNode() {

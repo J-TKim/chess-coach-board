@@ -8,6 +8,7 @@ game id is made up."""
 from __future__ import annotations
 
 import datetime
+import re
 
 import chess
 import chess.pgn
@@ -16,7 +17,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import analysis_cache, game_analysis, history
-from server.insights import dataset, filters, openings, report, sessions, stats
+from server.insights import dataset, filters, openings, report, sessions, stats, tagger
 from server.web import app as app_module
 from server.web import routes_history, routes_insights
 
@@ -117,9 +118,10 @@ def test_every_factor_shows_its_top_five_through_the_shared_formatter(client):
     assert names == list(stats.FACTORS) + list(sessions.FACTORS)
     by_name = {factor["factor"]: factor for factor in found["factors"]}
     for name, levels in window["factors"].items():
+        named = [{**level, "level": report.cost_level_name(name, level["level"])} for level in levels]
         assert by_name[name]["title"] == report.COST_FACTOR_TITLES[name]
-        assert by_name[name]["lines"] == [report.level_line(level) for level in report.ranked(levels)[: report.TOP]]
-        assert by_name[name]["unranked"] == report.unranked_line(levels)
+        assert by_name[name]["lines"] == [report.level_line(level) for level in report.ranked(named)[: report.TOP]]
+        assert by_name[name]["unranked"] == report.unranked_line(named)
     assert any(by_name[name]["unranked"] for name in stats.FACTORS), "the fixture should leave a level unranked"
     block = sessions.game_factors(sessions.game_records(chosen, rows, sessions.game_context(games)), len(chosen))
     for name, levels in block["factors"].items():
@@ -202,7 +204,10 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
     block = openings.window_block(openings.ALL, None, records)
     leaks = block["leaks"]
     assert (found["scope"], found["summary"]) == (report.scope_line(block), report.leak_summary(leaks, len(records)))
-    assert [row["text"] for row in found["leaks"]] == [report.repeated_text(leak) for leak in leaks["repeated"][: report.TOP]]
+    shown = leaks["repeated"][: report.TOP]
+    assert [row["text"] for row in found["leaks"]] == [report.repeated_text(leak, with_best=False) for leak in shown]
+    assert [row["best"] for row in found["leaks"]] == [report.leak_best_text(leak) for leak in shown]
+    assert [row for row in found["leaks"] if "; best " in row["text"]] == []
     assert [row["text"] for row in found["costliest"]] == [report.single_text(e) for e in leaks["costliest"][: report.TOP]]
     assert found["leaks"] and found["costliest"], "the fixture should give every kind of row"
     for row, leak in zip(found["leaks"], leaks["repeated"]):
@@ -236,15 +241,26 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
 def test_the_opening_loss_by_mistake_type_uses_the_shared_formatter(client):
     found = client.get("/api/insights/openings?time_class=rapid&days=0").json()["tags"]
     _, _, rows = _selection("rapid")
-    levels = [
-        {**level, "level": history._MOTIF_LABELS.get(level["level"], level["level"])}
-        for level in openings.tag_levels(rows)
-    ]
+    levels = [{**level, "level": report.cost_level_name("tag", level["level"])} for level in openings.tag_levels(rows)]
     assert found["lines"] == [report.level_line(level, share_of="opening loss") for level in report.ranked(levels)]
     assert found["unranked"] == report.unranked_line(levels)
     assert found["lines"] and all("% of opening loss (" in line for line in found["lines"])
+    assert history._MOTIF_LABELS[tagger.BELOW_THRESHOLD] in "\n".join(found["lines"] + [found["unranked"] or ""])
     empty = client.get("/api/insights/openings?time_class=bullet").json()
     assert (empty["games"], empty["tags"], empty["sides"]) == (0, {"lines": [], "unranked": None}, {"white": None, "black": None})
+
+
+def test_no_raw_tag_key_reaches_the_board(client):
+    # The Openings tab showed "below_threshold", and the importance table showed every tag key as is.
+    raw_key = re.compile(r"\b[a-z]+_[a-z_]+\b")
+    importance = client.get("/api/insights/importance?time_class=rapid&days=0")
+    openings_tab = client.get("/api/insights/openings?time_class=rapid&days=0")
+    tags = openings_tab.json()["tags"]
+    texts = [text for factor in importance.json()["factors"] for text in factor["lines"] + [factor["unranked"] or ""]]
+    texts += tags["lines"] + [tags["unranked"] or ""]
+    assert texts and [text for text in texts if raw_key.search(text)] == []
+    for response in (importance, openings_tab):
+        assert tagger.BELOW_THRESHOLD not in response.text
 
 
 # --- caching -------------------------------------------------------------------------------------

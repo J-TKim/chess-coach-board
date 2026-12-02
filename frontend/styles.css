@@ -481,6 +481,7 @@ main {
   font-size: 12.5px;
   cursor: pointer;
 }
+#show-answer { margin-bottom: 12px; }
 .note-actions .note-check { background: var(--accent); border-color: var(--accent); color: #fff; }
 .note-actions button:disabled { opacity: 0.5; cursor: default; }
 .note-status { color: var(--muted); font-size: 12.5px; }
@@ -1137,14 +1138,14 @@ details.op-node[open] > .op-row::before { content: "▾"; }
   display: block; width: 100%; min-height: 44px; margin-top: 10px; background: var(--accent); color: #fff;
   border: none; border-radius: 6px; font-size: 15px; font-weight: 700; cursor: pointer;
 }
-.op-games { margin-top: 6px; }
-.op-games > summary {
+.op-games, .op-best { margin-top: 6px; }
+.op-games > summary, .op-best > summary {
   display: flex; align-items: center; min-height: 40px; color: var(--muted); font-weight: 600;
   cursor: pointer; list-style: none;
 }
-.op-games > summary::-webkit-details-marker { display: none; }
-.op-games > summary::after { content: " ▾"; white-space: pre; }
-.op-games[open] > summary::after { content: " ▴"; }
+.op-games > summary::-webkit-details-marker, .op-best > summary::-webkit-details-marker { display: none; }
+.op-games > summary::after, .op-best > summary::after { content: " ▾"; white-space: pre; }
+.op-games[open] > summary::after, .op-best[open] > summary::after { content: " ▴"; }
 .insights-body .op-rows li { display: flex; align-items: center; justify-content: flex-start; min-height: 44px; gap: 10px; }
 .insights-body .op-rows .op-thumb.cg-wrap { width: 76px; height: 76px; }
 
@@ -1788,7 +1789,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   .puzzle-rail { order: 3; }
   #verdict { order: 4; }
   #status { order: 5; }
-  #comment, #note { order: 6; }
+  #show-answer, #comment, #note { order: 6; }
   #movelist-panel { order: 7; }
   #graph-wrap { order: 8; }
   #scoreboard { order: 9; }
@@ -1866,6 +1867,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   .status > .glyph { margin-right: 6px; font-size: 13px; }
   .status.away button { padding: 5px 10px; font-size: 13px; }
   .comment { margin-bottom: 0; }
+  #show-answer { min-height: 44px; margin-bottom: 0; font-size: 14px; }
 
   /* --- move list as a horizontal strip --- */
   .movelist-panel { margin-bottom: 0; }

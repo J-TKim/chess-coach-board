@@ -276,6 +276,15 @@ function thumbnail(fen, side) {
   return board;
 }
 
+function disclosure(className, label, content) {
+  const box = document.createElement("details");
+  box.className = className;
+  const summary = document.createElement("summary");
+  summary.textContent = label;
+  box.append(summary, content);
+  return box;
+}
+
 function leakCard(row) {
   const card = document.createElement("div");
   card.className = "op-card";
@@ -284,18 +293,16 @@ function leakCard(row) {
   const text = document.createElement("div");
   text.className = "op-card-text";
   text.innerHTML = renderMarkdown(row.text);
+  const best = document.createElement("div");
+  best.innerHTML = renderMarkdown(row.best);
+  text.appendChild(disclosure("op-best", "Show best", best));
   head.append(thumbnail(row.fen, row.side), text);
   const practise = document.createElement("button");
   practise.type = "button";
   practise.className = "op-practise";
   practise.textContent = "Practise from here";
   practise.addEventListener("click", () => openRow(row, { practice: true }));
-  const games = document.createElement("details");
-  games.className = "op-games";
-  const summary = document.createElement("summary");
-  summary.textContent = `${row.games.length} games`;
-  games.append(summary, openList(row.games, false));
-  card.append(head, practise, games);
+  card.append(head, practise, disclosure("op-games", `${row.games.length} games`, openList(row.games, false)));
   return card;
 }
 

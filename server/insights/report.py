@@ -1,7 +1,7 @@
 import datetime
 
 from server.insights.critical import CLOCK_SPLITS, FAST_SECONDS
-from server.insights.explainer import ORDINALS
+from server.insights.explainer import ORDINALS, tag_label
 from server.insights.filters import colors_text, describe
 from server.insights.openings import ALL, SIDES, WORSE_THAN
 from server.insights.sessions import ELO_SCALE, RATING_STEP, SESSION_GAP_MINUTES
@@ -65,6 +65,13 @@ def level_line(level, share_of="all loss"):
         f"{level['share_pct']}% of {share_of} ({ci(level['share_pct_ci'])}); "
         f"{level['n_moves']} moves in {level['n_games']} games"
     )
+
+
+def cost_level_name(factor, level):
+    if factor in OTHER_FACTORS:
+        return level
+    primary, _, sub = level.partition(":")
+    return tag_label(primary, sub)
 
 
 def scarce(flag):
@@ -278,13 +285,18 @@ def branch_text(side, node):
     return f"{side.capitalize()} `{node['line']}`: {branch_summary(node)}"
 
 
-def repeated_text(leak):
+def leak_best_text(leak):
+    return f"best {move_text(leak['side'], leak['move_number'], leak['best'])}"
+
+
+def repeated_text(leak, with_best=True):
     side, number = leak["side"], leak["move_number"]
     played = ", ".join(f"{move_text(side, number, san)} ×{count}" for san, count in leak["played"].items())
     orders = f" ({leak['move_orders']} move orders, latest shown)" if leak["move_orders"] > 1 else ""
+    best = f"; {leak_best_text(leak)}" if with_best else ""
     return (
-        f"**{side.capitalize()}, move {number}** {after_line(leak['line'])}{orders}: you played {played}; "
-        f"best {move_text(side, number, leak['best'])}. Reached in {leak['reached_games']} games, went wrong in "
+        f"**{side.capitalize()}, move {number}** {after_line(leak['line'])}{orders}: you played {played}{best}. "
+        f"Reached in {leak['reached_games']} games, went wrong in "
         f"{leak['mistake_games']} ({shown(leak['mistake_rate_pct'], '%')}), {shown(leak['total_cost'])} win% lost "
         f"in total; {', '.join(leak['dates'])}."
     )

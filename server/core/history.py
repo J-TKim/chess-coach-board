@@ -262,6 +262,7 @@ _MOTIF_LABELS = {
     "delayed_material": "losing material a few moves later",
     "king_safety": "exposing your king",
     "no_tactical_motif": "no tactical motif (opening, positional and endgame slips)",
+    "below_threshold": "small slips below the inaccuracy threshold",
 }
 
 
