@@ -269,7 +269,7 @@ def _tablebase_move_fact(before: dict | None, after: dict | None, move_san: str)
     if not after_phrase:
         return None
     if before:
-        rb, ra = _TB_RANK.get(before.get("category")), _TB_RANK.get(after.get("category"))
+        rb, ra = _TB_RANK.get(before.get("category") or ""), _TB_RANK.get(after.get("category") or "")
         before_phrase = _tb_outcome_phrase(before)
         if rb is not None and ra is not None and before_phrase:
             if ra < rb:
@@ -398,7 +398,9 @@ def _speed_context() -> str | None:
         sess = session_mod.get_session()
     except Exception:
         return None
-    speed = getattr(sess, "speed", None) if sess is not None else None
+    if sess is None:
+        return None
+    speed = getattr(sess, "speed", None)
     if not speed or speed == "unknown":
         return None
     speed = _clean_text(speed, 20)
@@ -1505,7 +1507,11 @@ def _named_move_facts(board: chess.Board, after: chess.Board, note: str, known: 
 
 
 def _square_pieces(board: chess.Board, color: chess.Color, square: chess.Square) -> str:
-    pieces = [f"{chess.piece_name(board.piece_type_at(s))} {chess.square_name(s)}" for s in board.attackers(color, square)]
+    pieces = []
+    for s in board.attackers(color, square):
+        piece_type = board.piece_type_at(s)
+        assert piece_type is not None
+        pieces.append(f"{chess.piece_name(piece_type)} {chess.square_name(s)}")
     return ", ".join(pieces) or "none"
 
 

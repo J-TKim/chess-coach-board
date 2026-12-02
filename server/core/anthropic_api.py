@@ -16,8 +16,12 @@ engine fact into the prompt text.
 from __future__ import annotations
 
 import uuid
+from typing import TYPE_CHECKING
 
 from server import config
+
+if TYPE_CHECKING:
+    from anthropic.types import MessageParam
 
 # Local models are slow and cloud ones aren't, but the caller's timeout covers both paths.
 DEFAULT_TIMEOUT = 600
@@ -36,7 +40,7 @@ class AnthropicError(Exception):
 # In-process conversation store, keyed by a generated session id: the Messages API is stateless, so
 # a follow-up resends the whole thread. Same contract as `local_llm._CONVOS` (wiped on restart; an
 # unknown id just starts a fresh conversation).
-_CONVOS: dict[str, list[dict]] = {}
+_CONVOS: dict[str, list[MessageParam]] = {}
 
 
 def is_enabled() -> bool:
@@ -75,7 +79,7 @@ def _text_of(response) -> str:
     return "\n".join(parts).strip()
 
 
-def _post(messages: list[dict], *, timeout: int) -> str:
+def _post(messages: list[MessageParam], *, timeout: int) -> str:
     """POST the thread to the Messages API and return the assistant's text."""
     anthropic, client = _client(timeout)
     chosen = model()

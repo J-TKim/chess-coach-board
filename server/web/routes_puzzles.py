@@ -459,11 +459,11 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
-    in_session = bool(prog and prog.id == body.id)
-    puzzle = prog.puzzle if in_session else puzzles_mod.get_puzzle(body.id)
+    current = prog if prog is not None and prog.id == body.id else None
+    puzzle = current.puzzle if current is not None else puzzles_mod.get_puzzle(body.id)
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
-    tried = prog.tried if in_session else None
+    tried = current.tried if current is not None else None
     try:
         result = claude_bridge.explain_puzzle(
             puzzle, body.outcome, your_move=body.your_move, tried=tried

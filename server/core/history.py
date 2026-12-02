@@ -22,7 +22,7 @@ import os
 import re
 import sys
 import threading
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
@@ -332,11 +332,11 @@ def _is_fork(board: chess.Board, move: chess.Move) -> bool:
         return False
     a_val = _val(pf)
     targets = [
-        (sq, b.piece_at(sq))
+        (sq, piece)
         for sq in b.attacks(move.to_square)
-        if b.piece_at(sq)
-        and b.piece_at(sq).color != forker
-        and (b.piece_at(sq).piece_type == chess.KING or _val(b.piece_at(sq)) >= a_val)
+        if (piece := b.piece_at(sq)) is not None
+        and piece.color != forker
+        and (piece.piece_type == chess.KING or _val(piece) >= a_val)
     ]
     if len(targets) < 2:
         return False
@@ -577,7 +577,7 @@ def _top_engine_tag(sess: ReviewSession) -> Optional[str]:
         tags = dataset.session_tags(sess)
     except Exception:
         return None
-    costs: Counter = Counter()
+    costs: defaultdict[str, float] = defaultdict(float)
     for m in sess.mistakes:
         tag = tags[m.ply].primary
         if tag not in dataset.RESIDUAL_TAGS:
@@ -726,8 +726,8 @@ def _engine_review(sess: ReviewSession) -> Optional[dict]:
         tags = dataset.session_tags(sess)
     except Exception:
         return None
-    phase_loss_all = dict.fromkeys(dataset.PHASES, 0.0)
-    phase_moves = dict.fromkeys(dataset.PHASES, 0)
+    phase_loss_all: dict[str, float] = dict.fromkeys(dataset.PHASES, 0.0)
+    phase_moves: dict[str, int] = dict.fromkeys(dataset.PHASES, 0)
     for m in sess.all_moves:
         phase = _phase(m.fen_before, m.move_number)
         phase_loss_all[phase] += dataset.move_loss(m.win_before, m.win_after)
@@ -796,7 +796,7 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
     eco = headers.get("ECO") or None
     opening = headers.get("Opening") or None
     if not opening:
-        fens = [n.get("fen") for n in sess.timeline if n.get("fen")]
+        fens = [fen for n in sess.timeline if (fen := n.get("fen"))]
         eco2, name2 = openings.classify_from_fens(fens)
         eco = eco or eco2
         opening = name2
@@ -887,7 +887,7 @@ def has_record(sess: ReviewSession, data_dir: Optional[str] = None) -> bool:
 
 
 def list_players(data_dir: Optional[str] = None) -> list[str]:
-    return sorted({r.get("player_id") for r in load_records(data_dir=data_dir) if r.get("player_id")})
+    return sorted({player for r in load_records(data_dir=data_dir) if (player := r.get("player_id"))})
 
 
 def my_player_id(data_dir: Optional[str] = None) -> str:

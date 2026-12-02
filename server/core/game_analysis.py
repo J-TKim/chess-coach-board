@@ -142,7 +142,8 @@ def _resolve_review_elo(
     raw = headers.get("WhiteElo" if me == "white" else "BlackElo", "").strip()
     if raw.isdigit():
         platform = _detect_platform(headers)
-        return float(int(raw) + _ELO_OFFSETS.get(platform, 0)), (platform or "pgn")
+        offset = _ELO_OFFSETS.get(platform, 0) if platform is not None else 0
+        return float(int(raw) + offset), (platform or "pgn")
     return None, None
 
 
@@ -282,10 +283,11 @@ def analyze_game(
         # remaining time after my *previous* move (two plies back), or the base for my first move.
         # Needs [%clk] data; left None otherwise. Clamp to >= 0 to absorb clock-reading noise.
         seconds_spent: float | None = None
-        if clocks[i] is not None:
+        clock_after = clocks[i]
+        if clock_after is not None:
             prev_clock = clocks[i - 2] if i >= 2 else tc_base
             if prev_clock is not None:
-                spent = prev_clock - clocks[i] + tc_increment
+                spent = prev_clock - clock_after + tc_increment
                 seconds_spent = round(spent, 1) if spent >= 0 else None
 
         review = MoveReview(

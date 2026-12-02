@@ -74,6 +74,7 @@ def _open_rows(source: str | None):
     try:
         if zstd:
             proc = subprocess.Popen([zstd, "-dc", path], stdout=subprocess.PIPE)
+            assert proc.stdout is not None
             stream = io.TextIOWrapper(proc.stdout, encoding="utf-8", newline="")
             yield from stream
             proc.wait()

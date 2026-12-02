@@ -112,7 +112,7 @@ def resolve_opening(sess: ReviewSession) -> str:
     name = (sess.headers.get("Opening") or "").strip()
     if name:
         return name
-    fens = [n.get("fen") for n in sess.timeline if n.get("fen")]
+    fens = [fen for n in sess.timeline if (fen := n.get("fen"))]
     _, classified = openings.classify_from_fens(fens)
     return classified or (sess.headers.get("ECO") or "").strip()
 
@@ -130,13 +130,15 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
         for m in timed
         if m.seconds_spent is not None and first <= m.move_number <= last
     ]
+    last_clock_after = timed[-1].clock_after
+    assert last_clock_after is not None
     return {
         "checkpoints": [
             {"move_number": m.move_number, "clock_after": m.clock_after}
             for m in timed
             if m.move_number in CLOCK_CHECKPOINT_MOVES
         ],
-        "base_used_percent": round(max(0.0, base - timed[-1].clock_after) / base * 100.0, 1),
+        "base_used_percent": round(max(0.0, base - last_clock_after) / base * 100.0, 1),
         "median_seconds_spent": round(statistics.median(spents), 1) if spents else None,
         "avg_seconds_spent": round(sum(spents) / len(spents), 1) if spents else None,
         "fast_middlegame_moves": sum(1 for s in middlegame if s < FAST_MOVE_SECONDS),

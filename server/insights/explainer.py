@@ -166,7 +166,7 @@ def stopped_threat(after, null):
 def defence_tags(board, after, move, null, threat):
     reasons = mate_reasons(board, after, move, null, threat) if threat else []
     covered, blocks = guards(board, after, move, null)
-    mate_squares = [square for kind, square in reasons if kind == "guard"]
+    mate_squares = [square for kind, square in reasons if kind == "guard" and isinstance(square, int)]
     guarded = mate_squares + [square for square in covered if square not in mate_squares]
     tags = []
     if guarded:

@@ -250,7 +250,7 @@ def engine_line(
             "material_after_line": material_after_line,
             "material_delta": (
                 material_after_line - material_before
-                if material_after_line is not None
+                if material_after_line is not None and material_before is not None
                 else None
             ),
             "tablebase": move_tablebase,

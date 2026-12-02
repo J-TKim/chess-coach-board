@@ -25,7 +25,8 @@ def main() -> int:
         board = chess.Board()  # start position
         depth = config.DEFAULT_DEPTH
         info = engine.analyse(board, chess.engine.Limit(depth=depth))
-        score = info["score"]  # PovScore, white-relative by default for white-to-move
+        score = info.get("score")  # PovScore, white-relative by default for white-to-move
+        assert score is not None
         pv = info.get("pv", [])
         best = pv[0] if pv else None
         print(f"Depth {depth} eval (side-to-move relative): {score.relative}")

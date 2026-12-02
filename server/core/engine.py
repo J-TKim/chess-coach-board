@@ -111,7 +111,9 @@ class _EnginePool:
         self._store_read += complete
 
     def _store_key(self, fen: str, depth: int, multipv: int) -> tuple:
-        return (*self._identity, depth, multipv, fen)
+        identity = self._identity
+        assert identity is not None
+        return (*identity, depth, multipv, fen)
 
     def _stored(self, fen: str, depth: int, multipv: int) -> AnalysisResult | None:
         with self._store_lock:
@@ -133,9 +135,11 @@ class _EnginePool:
             self._load_store()
             if key in self._store:
                 return
+            store_file = self._store_path
+            assert store_file is not None
             try:
-                os.makedirs(os.path.dirname(self._store_path), exist_ok=True)
-                with open(self._store_path, "ab+") as fh:
+                os.makedirs(os.path.dirname(store_file), exist_ok=True)
+                with open(store_file, "ab+") as fh:
                     fh.seek(0, os.SEEK_END)
                     if fh.tell():
                         fh.seek(-1, os.SEEK_END)
@@ -207,7 +211,9 @@ class _EnginePool:
                     infos = [infos]
                 lines: list[EngineLine] = []
                 for info in infos:
-                    score = info["score"].pov(board.turn)  # side-to-move relative
+                    pov_score = info.get("score")
+                    assert pov_score is not None
+                    score = pov_score.pov(board.turn)  # side-to-move relative
                     lines.append(
                         EngineLine(
                             cp=score.score(),  # None if mate
