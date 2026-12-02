@@ -410,6 +410,7 @@ def test_mistake_move_accepts_below_threshold_and_never_rates(monkeypatch):
     prog = puzzle_session.set_current(dict(puzzle))
     monkeypatch.setattr(rp.puzzle_rating, "load_state", lambda *a, **k: {"practiced": {}})
     monkeypatch.setattr(rp.puzzle_rating, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(rp, "_has_engine", lambda: True)
     # The Glicko update must NEVER run for a mistake puzzle.
     monkeypatch.setattr(rp.puzzle_rating, "record_result",
                         lambda *a, **k: pytest.fail("mistake puzzle touched Glicko"))
@@ -429,6 +430,7 @@ def test_mistake_move_rejects_a_slip_with_refutation(monkeypatch):
     prog = puzzle_session.set_current(dict(puzzle))
     monkeypatch.setattr(rp.puzzle_rating, "load_state", lambda *a, **k: {"practiced": {}})
     monkeypatch.setattr(rp.puzzle_rating, "save_state", lambda *a, **k: None)
+    monkeypatch.setattr(rp, "_has_engine", lambda: True)
     monkeypatch.setattr(puzzle_flow.lines, "engine_line",
                         _engine(30.0, refutation_line_uci=["h1h7"], refutation_line_san=["Qxh7"]))
     body = json.loads(rp._mistake_move(prog, "g2g4").body)
