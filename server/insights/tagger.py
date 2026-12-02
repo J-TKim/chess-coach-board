@@ -26,6 +26,10 @@ OPENING_BALANCE = 20.0
 THROWN_WIN_BEFORE = 70.0
 THROWN_WIN_AFTER = 50.0
 SLIDERS = (chess.BISHOP, chess.ROOK, chess.QUEEN)
+SHELTER_DEPTH = 2
+SHELTER_MIN = 2
+LINE_TARGETS = (chess.KING, chess.QUEEN, chess.ROOK)
+CONDITION_LABELS = {"open_king": "open king", "loose": "loose and attacked", "overloaded": "overloaded", "line": "on one line"}
 
 
 @dataclass(frozen=True)
@@ -329,3 +333,133 @@ def tag_move(flagged):
     if reply:
         return Tag("positional", None, thrown)
     return Tag("other", None, thrown)
+
+
+def shelter_ranks(board, victim):
+    king = board.king(victim)
+    step = 1 if victim == chess.WHITE else -1
+    rank = chess.square_rank(king)
+    return [rank + step * depth for depth in range(1, SHELTER_DEPTH + 1) if 0 <= rank + step * depth <= 7]
+
+
+def shelter_files(board, victim):
+    king_file = chess.square_file(board.king(victim))
+    return [file for file in (king_file - 1, king_file, king_file + 1) if 0 <= file <= 7]
+
+
+def covered_files(board, victim):
+    pawn = chess.Piece(chess.PAWN, victim)
+    ranks = shelter_ranks(board, victim)
+    return [file for file in shelter_files(board, victim) if any(board.piece_at(chess.square(file, rank)) == pawn for rank in ranks)]
+
+
+def king_walked(board, victim):
+    rank = chess.square_rank(board.king(victim))
+    return rank >= 2 if victim == chess.WHITE else rank <= 5
+
+
+def open_king(board, victim):
+    if not board.pieces(chess.QUEEN, not victim):
+        return []
+    covered = covered_files(board, victim)
+    if len(covered) >= SHELTER_MIN and not king_walked(board, victim):
+        return []
+    holes = [chess.square(file, rank) for file in shelter_files(board, victim) if file not in covered for rank in shelter_ranks(board, victim)]
+    return [[board.king(victim), *holes]]
+
+
+def loose_attacked_pieces(board, victim):
+    return [
+        [square]
+        for square, piece in sorted(board.piece_map().items())
+        if piece.color == victim
+        and piece.piece_type not in (chess.PAWN, chess.KING)
+        and not board.attackers(victim, square)
+        and board.attackers(not victim, square)
+    ]
+
+
+def guard_jobs(board, victim, defender):
+    jobs = []
+    for target in board.attacks(defender):
+        piece = board.piece_at(target)
+        if piece is None or piece.color != victim or piece.piece_type == chess.KING:
+            continue
+        if history._val(piece) < MINOR_PIECE or not board.attackers(not victim, target) or history._is_hanging(board, target):
+            continue
+        without = board.copy(stack=False)
+        without.remove_piece_at(defender)
+        if history._is_hanging(without, target):
+            jobs.append(target)
+    return jobs
+
+
+def mate_duty(board, victim, defender, jobs):
+    without = board.copy(stack=False)
+    without.remove_piece_at(defender)
+    if without.is_attacked_by(not victim, without.king(victim)):
+        return False
+    for move in without.legal_moves:
+        if move.to_square in jobs:
+            continue
+        without.push(move)
+        mate = without.is_checkmate()
+        without.pop()
+        if mate:
+            return True
+    return False
+
+
+def overloaded_strict(board, victim):
+    mate_now = history._allowed_mate_in_1(board) is not None
+    found = []
+    for defender, piece in sorted(board.piece_map().items()):
+        if piece.color != victim or piece.piece_type == chess.KING:
+            continue
+        jobs = guard_jobs(board, victim, defender)
+        if not jobs:
+            continue
+        mate = not mate_now and len(jobs) < 2 and mate_duty(board, victim, defender, set(jobs))
+        if len(jobs) + mate >= 2:
+            found.append([defender, *jobs])
+    return found
+
+
+def moves_along(piece_type, origin, target):
+    straight = chess.square_file(origin) == chess.square_file(target) or chess.square_rank(origin) == chess.square_rank(target)
+    diagonal = abs(chess.square_file(origin) - chess.square_file(target)) == abs(chess.square_rank(origin) - chess.square_rank(target))
+    if piece_type == chess.ROOK:
+        return straight
+    if piece_type == chess.BISHOP:
+        return diagonal
+    return straight or diagonal
+
+
+def line_ups(board, victim):
+    targets = [square for piece_type in LINE_TARGETS for square in board.pieces(piece_type, victim)]
+    found = []
+    for slider in chess.SquareSet(board.occupied_co[not victim]):
+        slider_type = board.piece_type_at(slider)
+        if slider_type not in SLIDERS:
+            continue
+        for target in targets:
+            if not moves_along(slider_type, slider, target):
+                continue
+            between = chess.SquareSet(chess.between(slider, target)) & board.occupied
+            if len(between) > 1:
+                continue
+            if board.piece_type_at(target) != chess.KING and history._val(board.piece_at(target)) <= history._val(board.piece_at(slider)):
+                continue
+            found.append([slider, target, *between])
+    return found
+
+
+TACTIC_CONDITIONS = {"open_king": open_king, "loose": loose_attacked_pieces, "overloaded": overloaded_strict, "line": line_ups}
+
+
+def conditions_on(board, victim, rules):
+    return {name: rule(board, victim) for name, rule in rules.items()}
+
+
+def condition_count(found):
+    return sum(1 for finds in found.values() if finds)

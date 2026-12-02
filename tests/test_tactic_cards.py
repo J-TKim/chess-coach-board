@@ -1,0 +1,314 @@
+"""The "Tactic or not?" cards (server.insights.tactic_cards): forcing-win cards from the user's games with
+their chips, the odds table, the decoys read from the night run's refutations, where each card's line ends,
+and the daily mix. Engine-free: every game is synthetic, built with the openings tests' synthetic_game."""
+from __future__ import annotations
+
+import datetime
+import importlib
+import json
+import os
+
+import chess
+import pytest
+
+from server import config
+from server.insights import tactic_cards
+from server.insights.tactic_cards import (
+    NO_TACTIC,
+    TACTIC,
+    ambiguous_ids,
+    daily_mix,
+    decoy_pool,
+    game_ref,
+    odds_line,
+    read_refutations,
+    tactic_plies,
+    tactic_pool,
+)
+from test_insights_openings import synthetic_game
+
+# 2...Nd4 leaves the knight with no defender and 3.Nxd4 wins it; as White I play 3.c3 instead.
+LOOSE_KNIGHT = ["e4", "Nc6", "Nf3", "Nd4", "c3", "Nxf3+", "Qxf3"]
+# The same position, where I take the knight.
+LOOSE_KNIGHT_TAKEN = ["e4", "Nc6", "Nf3", "Nd4", "Nxd4"]
+# 3...Nf6 allows 4.Qxf7#, which I play.
+SCHOLAR = ["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]
+# After 2...Nc6 the best move is the quiet 3.Bb5; 3.Nxe5 is refuted by 3...Nxe5.
+QUIET = ["e4", "e5", "Nf3", "Nc6", "Bb5"]
+# 2...dxe4 takes the e4 pawn, and 3.Nxe4 takes back on the same square: forced in mid-exchange, not a tactic.
+TAKE_BACK = ["e4", "d5", "Nc3", "dxe4", "Nxe4"]
+TODAY = datetime.date(2026, 12, 3)
+KST = datetime.timezone(datetime.timedelta(hours=9))
+
+
+def game(number, sans, best=None, lines=None, drops=None, wins=None, url=""):
+    found = synthetic_game(number, "white", sans, drops=drops, best=best)
+    found.url = url
+    for review in found.session.all_moves:
+        if review.ply in (lines or {}):
+            review.best_line_uci = lines[review.ply]
+        if review.ply in (wins or {}):
+            review.win_before, review.win_after = wins[review.ply]
+    return found
+
+
+def missed_knight(url=""):
+    return game(0, LOOSE_KNIGHT, best={5: "Nxd4"}, lines={5: ["f3d4"]}, drops={5: ("mistake", 15.0)}, url=url)
+
+
+def found_mate():
+    # Before Black's 3...Nf6 I was already winning (90%), so the mate is not fresh.
+    return game(1, SCHOLAR, lines={7: ["h5f7"]}, wins={5: (90.0, 90.0)})
+
+
+def fen_after(sans):
+    board = chess.Board()
+    for san in sans:
+        board.push_san(san)
+    return board.fen()
+
+
+def refute_record(card, game_id, ply, sans, clean=True, dry_run=False, best="Bb5"):
+    # A record shaped like the night runner's out/night-refute.jsonl lines; the numbers are made up.
+    return {
+        "id": card, "game": game_id, "date": "2026-11-04", "ply": ply, "move_number": (ply + 1) // 2, "color": "white",
+        "fen": fen_after(sans), "sweep_best_san": best, "recapture": None, "win_before": 55.0, "prior_win": 55.0,
+        "balanced": True, "chips": {"C1": False, "C2_hit": False, "C3_strict": False, "C4": False}, "chip_count": 0, "c_count": 0,
+        "tries": [{"uci": "f3e5", "san": "Nxe5", "check": False, "capture": True, "recapture": False, "refutation_uci": ["c6e5", "d2d4"],
+                   "line_uci": ["f3e5", "c6e5", "d2d4"], "line_san": ["Nxe5", "Nxe5", "d4"], "win": 22.0, "drop": 33.0,
+                   "mate_for_us": False, "gain": -2, "wins": False}],
+        "clean": clean, "depth": 14, "searches": [], "dry_run": dry_run,
+    }
+
+
+def card(card_id, expected=TACTIC, fresh=False, balanced=False, missed=False):
+    return {"id": card_id, "expected": expected, "fresh": fresh, "balanced": balanced, "missed": missed}
+
+
+def ids(cards):
+    return [found["id"] for found in cards]
+
+
+@pytest.fixture
+def pool():
+    cards, odds = tactic_pool([missed_knight(), found_mate()])
+    return cards, odds
+
+
+# --- the pool ------------------------------------------------------------------------------------
+
+def test_every_forcing_win_becomes_a_card_misses_first(pool):
+    cards, _ = pool
+    knight, mate = cards
+    assert ids(cards) == ["scn-g0-5", "scn-g1-7"]
+    assert {key: knight[key] for key in ("expected", "best", "best_san", "line", "motif", "missed", "fresh", "free")} == {
+        "expected": TACTIC, "best": "f3d4", "best_san": "Nxd4", "line": ["f3d4"], "motif": "missed_capture_simple",
+        "missed": True, "fresh": True, "free": ["d4"],
+    }
+    assert (mate["best_san"], mate["motif"], mate["missed"], mate["fresh"]) == ("Qxf7#", "mate", False, False)
+
+
+def test_cards_carry_their_last_move_and_the_chip_squares(pool):
+    knight, mate = pool[0]
+    assert (knight["prev_fen"], knight["setup"], knight["setup_san"]) == (fen_after(LOOSE_KNIGHT[:3]), "c6d4", "Nd4")
+    assert knight["conditions"] == {"open_king": [], "loose": [["d4"]], "overloaded": [], "line": []}
+    assert (mate["conditions"]["line"], mate["count"]) == ([["h5", "e8", "f7"]], 1)
+
+
+def test_cards_carry_the_board_game_the_line_length_and_the_accept_threshold(pool):
+    knight, mate = pool[0]
+    assert {key: knight[key] for key in ("game_id", "reviewed_side", "plies", "recapture", "accept_swing")} == {
+        "game_id": "g0", "reviewed_side": "white", "plies": 1, "recapture": None, "accept_swing": 6.0,
+    }
+    assert mate["plies"] == 1
+
+
+def test_one_card_per_position_and_the_missed_copy_wins():
+    cards, _ = tactic_pool([game(2, LOOSE_KNIGHT_TAKEN, lines={5: ["f3d4"]}), missed_knight()])
+    assert ids(cards) == ["scn-g0-5"]
+
+
+def test_the_odds_count_every_position_by_its_chip_count(pool):
+    _, odds = pool
+    assert sum(band["positions"] for band in odds) == 8
+    assert sum(band["forcing_wins"] for band in odds) == 2
+    assert [band["conditions"] for band in odds] == [0, 1, 2, 3]
+    assert odds[1]["forcing_wins"] == 2
+
+
+def test_a_chess_com_game_is_named_by_its_link_and_any_other_by_the_board_id():
+    linked = missed_knight(url="https://www.chess.com/game/live/100000000001")
+    assert game_ref(linked) == "100000000001"
+    assert tactic_pool([linked])[0][0]["id"] == "scn-100000000001-5"
+    headers = missed_knight()
+    headers.session.headers["Link"] = "https://www.chess.com/game/daily/77"
+    assert game_ref(headers) == "77"
+    assert game_ref(missed_knight(url="https://lichess.org/abcd1234")) == "g0"
+
+
+# --- where the line ends --------------------------------------------------------------------------
+
+def _moves(fen, ucis):
+    return chess.Board(fen), [chess.Move.from_uci(uci) for uci in ucis]
+
+
+def test_a_free_piece_completes_on_the_first_move():
+    board, moves = _moves("4k3/8/8/3n4/8/8/3Q4/4K3 w - - 0 1", ["d2d5", "e8e7", "d5d4", "e7e6", "e1e2", "e6e7"])
+    assert tactic_plies(board, moves) == 1
+
+
+def test_a_fork_completes_when_the_forked_piece_falls():
+    board, moves = _moves("r3k3/8/8/1N6/8/8/8/4K3 w - - 0 1", ["b5c7", "e8d7", "c7a8", "d7c8", "e1e2", "c8b8"])
+    assert tactic_plies(board, moves) == 3
+
+
+def test_a_mate_completes_on_the_mating_move_even_past_six_plies():
+    board, moves = _moves(fen_after(SCHOLAR[:6]), ["h5f7"])
+    assert tactic_plies(board, moves) == 1
+    long_mate = "6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1"
+    board, moves = _moves(long_mate, ["g1f1", "g8h8", "f1e1", "h8g8", "e1d1", "g8h8", "a1a8"])
+    assert tactic_plies(board, moves) == 7
+
+
+def test_a_win_that_does_not_hold_falls_back_to_the_last_move_in_six_plies():
+    # 1.Qxd5 takes the knight, but the d8 rook takes the queen two moves later, so no move in six plies keeps the win.
+    board, moves = _moves("3rk3/8/8/3n4/8/8/3Q4/3K4 w - - 0 1", ["d2d5", "e8e7", "d1e1", "d8d5", "e1e2", "d5e5"])
+    assert tactic_plies(board, moves) == 5
+
+
+# --- odds lines ----------------------------------------------------------------------------------
+
+ODDS = [{"conditions": 0, "positions": 7296, "forcing_wins": 374}, {"conditions": 1, "positions": 3382, "forcing_wins": 596},
+        {"conditions": 2, "positions": 1063, "forcing_wins": 345}, {"conditions": 3, "positions": 0, "forcing_wins": 0}]
+
+
+def test_the_odds_line_names_the_band_its_share_and_counts():
+    assert odds_line(ODDS, 1) == "With 1 condition, 18% of your positions had a forcing win (596/3382)."
+    assert odds_line(ODDS, 2) == "With 2 conditions, 32% of your positions had a forcing win (345/1063)."
+
+
+def test_three_or_four_share_the_top_band_and_an_empty_band_says_so():
+    assert odds_line(ODDS, 4) == "With 3+ conditions: no positions in your games yet."
+
+
+# --- decoys from the night run -------------------------------------------------------------------
+
+@pytest.fixture
+def night(tmp_path):
+    path = tmp_path / "night-refute.jsonl"
+    records = [
+        refute_record("scn-g3-5", "g3", 5, QUIET[:4]),
+        refute_record("scn-g4-5", "g4", 5, QUIET[:4], clean=False),
+        refute_record("scn-g5-5", "g5", 5, QUIET[:4], dry_run=True),
+        refute_record("scn-g9-5", "g9", 5, QUIET[:4]),
+    ]
+    path.write_text(
+        "\n".join(json.dumps(record) for record in records[:2]) + "\n{not json\n"
+        + "\n".join(json.dumps(record) for record in records[2:]) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_the_reader_skips_broken_lines_and_dry_runs(night, tmp_path, monkeypatch):
+    assert [record["id"] for record in read_refutations(str(night))] == ["scn-g3-5", "scn-g4-5", "scn-g9-5"]
+    assert read_refutations(str(tmp_path / "missing.jsonl")) == []
+    monkeypatch.setattr(config, "TACTIC_REFUTATIONS", str(night))
+    assert len(read_refutations()) == 3
+
+
+def test_the_refutations_path_defaults_to_the_puzzle_folder_and_follows_the_environment(monkeypatch):
+    try:
+        with monkeypatch.context() as patch:
+            patch.delenv("CHESS_TACTIC_REFUTATIONS", raising=False)
+            importlib.reload(config)
+            assert config.TACTIC_REFUTATIONS == os.path.join(config.DATA_DIR, "puzzles", "tactic-refutations.jsonl")
+            patch.setenv("CHESS_TACTIC_REFUTATIONS", "/data/refute.jsonl")
+            importlib.reload(config)
+            assert config.TACTIC_REFUTATIONS == "/data/refute.jsonl"
+    finally:
+        importlib.reload(config)
+
+
+def test_only_clean_cards_of_loaded_games_become_decoys(night):
+    games = [game(3, QUIET), game(4, QUIET)]
+    (decoy,) = decoy_pool(read_refutations(str(night)), games)
+    assert {key: decoy[key] for key in ("id", "expected", "best", "best_san", "setup", "setup_san", "balanced", "fresh", "missed", "count")} == {
+        "id": "scn-g3-5", "expected": NO_TACTIC, "best": "f1b5", "best_san": "Bb5", "setup": "b8c6", "setup_san": "Nc6",
+        "balanced": True, "fresh": False, "missed": False, "count": 0,
+    }
+    assert [found["line_san"] for found in decoy["tries"]] == [["Nxe5", "Nxe5", "d4"]]
+    assert (decoy["game_id"], decoy["accept_swing"]) == ("g3", 6.0)
+
+
+def test_a_decoy_whose_best_move_takes_back_on_their_capture_square_is_left_out():
+    games = [game(6, TAKE_BACK), game(3, QUIET)]
+    records = [refute_record("scn-g6-5", "g6", 5, TAKE_BACK[:4], best="Nxe4"), refute_record("scn-g3-5", "g3", 5, QUIET[:4])]
+    assert ids(decoy_pool(records, games)) == ["scn-g3-5"]
+    assert tactic_cards.plain_recapture(records[0], games[0])
+    assert not tactic_cards.plain_recapture(records[1], games[1])
+
+
+def test_a_game_without_a_link_joins_its_decoy_by_position_when_only_it_has_that_position():
+    # The night run names the game by its Chess.com id; this board game has no link, so the id can't match.
+    record = refute_record("scn-100000000002-5", "100000000002", 5, QUIET[:4])
+    (decoy,) = decoy_pool([record], [game(3, QUIET), game(6, TAKE_BACK)])
+    assert (decoy["id"], decoy["game_id"]) == ("scn-100000000002-5", "g3")
+    # Two link-less games reach the same position at the same ply: no guess.
+    assert decoy_pool([record], [game(3, QUIET), game(4, QUIET)]) == []
+    # A linked game is never matched by position, only by its id.
+    assert decoy_pool([record], [game(3, QUIET, url="https://www.chess.com/game/live/1")]) == []
+
+
+# --- old scan cards and the daily mix ------------------------------------------------------------
+
+def test_old_scan_cards_without_a_forcing_win_are_left_out_of_the_mix(pool):
+    cards, _ = pool
+    old = [{"id": "scn-g0-5", "best_san": "Nxd4"}, {"id": "scn-g7-9", "best_san": "exd5"}]
+    assert ambiguous_ids(old, cards) == ["scn-g7-9"]
+    assert "scn-g7-9" not in ids(daily_mix(cards, {}, TODAY))
+
+
+def _mix_pool(fresh=5, rest=3, balanced=6, other=2):
+    cards = [card(f"scn-f{n}", fresh=True, missed=n in (2, 4)) for n in range(fresh)]
+    cards += [card(f"scn-r{n}", missed=n == 1) for n in range(rest)]
+    cards += [card(f"scn-b{n}", NO_TACTIC, balanced=True) for n in range(balanced)]
+    cards += [card(f"scn-o{n}", NO_TACTIC) for n in range(other)]
+    return cards
+
+
+def test_five_tactics_with_three_fresh_and_five_balanced_decoys_misses_first():
+    picked = daily_mix(_mix_pool(), {}, TODAY, KST)
+    assert ids(picked) == sorted(["scn-f2", "scn-f4", "scn-f0", "scn-r1", "scn-r0", "scn-b0", "scn-b1", "scn-b2", "scn-b3", "scn-b4"])
+
+
+def test_short_groups_are_filled_from_the_other_side():
+    picked = ids(daily_mix(_mix_pool(fresh=2, balanced=3), {}, TODAY, KST))
+    assert sorted(found for found in picked if found.startswith(("scn-f", "scn-r"))) == ["scn-f0", "scn-f1", "scn-r0", "scn-r1", "scn-r2"]
+    assert sorted(found for found in picked if found.startswith(("scn-b", "scn-o"))) == ["scn-b0", "scn-b1", "scn-b2", "scn-o0", "scn-o1"]
+
+
+def test_answered_cards_wait_their_turn_and_wrong_answers_come_back_first():
+    yesterday = "2026-12-02T10:00:00Z"
+    attempts = {"scn-f2": [{"at": yesterday, "ok": True}], "scn-f4": [{"at": yesterday, "ok": False}],
+                "scn-f0": [{"at": yesterday, "ok": True}], "scn-f1": [{"at": yesterday, "ok": True}]}
+    picked = ids(daily_mix(_mix_pool(), attempts, TODAY, KST))
+    # f3 is the only fresh card not yet served. Of the served ones, f4 was answered wrong and comes next,
+    # then f2, a miss in the game, ahead of f0 and f1.
+    assert sorted(found for found in picked if found.startswith("scn-f")) == ["scn-f2", "scn-f3", "scn-f4"]
+
+
+def test_cards_answered_today_stay_in_todays_list():
+    # 16:00 UTC on 12-02 is already 12-03 in Korea.
+    attempts = {"scn-f3": [{"at": "2026-12-02T16:00:00Z", "ok": True}], "scn-o1": [{"at": "2026-12-02T16:30:00Z", "ok": False}]}
+    picked = ids(daily_mix(_mix_pool(), attempts, TODAY, KST))
+    assert "scn-f3" in picked and "scn-o1" in picked
+    assert len(picked) == 10
+    assert sum(1 for found in picked if found.startswith("scn-f")) == 3
+    assert sum(1 for found in picked if found.startswith("scn-b")) == 4
+
+
+def test_the_board_counts_days_in_its_own_local_zone_by_default():
+    local = datetime.datetime(2026, 12, 3, 0, 30).astimezone()
+    attempts = {"scn-f3": [{"at": local.isoformat(), "ok": True}]}
+    assert "scn-f3" in ids(daily_mix(_mix_pool(), attempts, local.date()))

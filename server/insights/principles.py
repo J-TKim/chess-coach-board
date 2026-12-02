@@ -1,14 +1,26 @@
 import datetime
 import json
 import os
+from dataclasses import dataclass
+from typing import Optional
+
+import chess
 
 from server import config
+from server.core import history
+from server.core.lines import material_balance
+from server.insights.dataset import mate_for, opponent_line, recapture_square
+from server.insights.tagger import NET_LOSS_MIN, legal_prefix, play, settled
 
 AUTO = "auto"
 MANUAL = "manual"
 STATUSES = (AUTO, MANUAL)
 FIELDS = ("id", "name", "rule", "sources", "studied_on", "detector", "status")
 TEXT_FIELDS = ("id", "name", "rule")
+KEPT = "kept"
+MISSED = "missed"
+FOUND_PLIES = 6
+FORCING_MARKS = "+#x"
 DETECTORS = (
     "safe_move",
     "threat_piece",
@@ -127,3 +139,121 @@ def load_catalog(path=None, aliases=None):
     if problems:
         raise ValueError(f"{path}: " + "; ".join(problems))
     return [dict(entry, status=statuses[entry["status"]]) for entry in entries]
+
+
+@dataclass(frozen=True)
+class UserMove:
+    game_id: str
+    date: str
+    ply: int
+    move_number: int
+    san: str
+    best_san: Optional[str]
+    loss: float
+    bad: bool
+    board: chess.Board
+    move: chess.Move
+    after: chess.Board
+    recapture: Optional[str]
+    reply: tuple
+    best_line: tuple
+    mate_before: Optional[int]
+    mate_after: Optional[int]
+    clock_after: Optional[float]
+    time_control: Optional[str]
+    mine: frozenset
+    theirs: frozenset
+    mine_after: frozenset
+    mine_previous: Optional[frozenset]
+    theirs_previous: Optional[frozenset]
+
+
+def en_prise(board, color):
+    return frozenset(
+        square
+        for square, piece in board.piece_map().items()
+        if piece.color == color and piece.piece_type != chess.KING and history._is_hanging(board, square)
+    )
+
+
+def user_moves(game, rows):
+    sess = game.session
+    by_ply = {row["ply"]: row for row in rows}
+    for review in sess.all_moves:
+        row = by_ply.get(review.ply)
+        if row is None:
+            continue
+        board = chess.Board(review.fen_before)
+        us = board.turn
+        move = chess.Move.from_uci(review.move_uci)
+        after = play(board, [move])
+        previous = chess.Board(sess.timeline[review.ply - 2]["fen"]) if review.ply > 2 else None
+        after_node = sess.timeline[review.ply] if review.ply < len(sess.timeline) else {}
+        yield UserMove(
+            game_id=row["game_id"],
+            date=row["date"],
+            ply=row["ply"],
+            move_number=row["move_number"],
+            san=row["san"],
+            best_san=row["best_san"],
+            loss=row["loss"],
+            bad=row["loss"] >= row["mistake_threshold"],
+            board=board,
+            move=move,
+            after=after,
+            recapture=recapture_square(sess, review),
+            reply=tuple(legal_prefix(after, opponent_line(review.comment, review.fen_after, after_node.get("best_uci")))),
+            best_line=tuple(legal_prefix(board, review.best_line_uci)),
+            mate_before=mate_for(sess.timeline[review.ply - 1], sess.player),
+            mate_after=mate_for(after_node, sess.player) if after_node else None,
+            clock_after=row["clock_after"],
+            time_control=sess.headers.get("TimeControl"),
+            mine=en_prise(board, us),
+            theirs=en_prise(board, not us),
+            mine_after=en_prise(after, us),
+            mine_previous=None if previous is None else en_prise(previous, us),
+            theirs_previous=None if previous is None else en_prise(previous, not us),
+        )
+
+
+def takes_back(square, san):
+    return square is not None and "x" in san and square in san
+
+
+def forcing_best(user_move, marks):
+    best = user_move.best_san or ""
+    if not any(mark in best for mark in marks):
+        return None
+    if takes_back(user_move.recapture, best):
+        return None
+    return best
+
+
+def forcing_verdict(user_move, marks):
+    best = forcing_best(user_move, marks)
+    if best is None:
+        return None
+    if user_move.san == best:
+        return KEPT
+    return MISSED if user_move.bad else None
+
+
+def forcing_with_mate(user_move):
+    return forcing_verdict(user_move, FORCING_MARKS)
+
+
+def line_gain(board, line):
+    return material_balance(settled(board, list(line), FOUND_PLIES), board.turn) - material_balance(board, board.turn)
+
+
+def mating(user_move):
+    return user_move.mate_before is not None and user_move.mate_before > 0
+
+
+def forcing_win(user_move):
+    best = forcing_best(user_move, FORCING_MARKS)
+    if best is None:
+        return False
+    if mating(user_move) or "#" in best:
+        return True
+    return bool(user_move.best_line) and line_gain(user_move.board, user_move.best_line) >= NET_LOSS_MIN

@@ -168,6 +168,7 @@ class _EnginePool:
         depth: int = config.DEFAULT_DEPTH,
         multipv: int = 1,
         persist: bool = False,
+        seconds: float | None = None,
     ) -> AnalysisResult:
         multipv = max(1, multipv)
         # Normalise FEN for stable cache keys (en passant / move counters matter to
@@ -196,7 +197,7 @@ class _EnginePool:
             eng = self._pool.get()
             try:
                 infos = eng.analyse(
-                    board, chess.engine.Limit(depth=depth), multipv=multipv
+                    board, chess.engine.Limit(depth=depth, time=seconds), multipv=multipv
                 )
             except chess.engine.EngineError as exc:
                 last_exc = exc
@@ -221,9 +222,12 @@ class _EnginePool:
                             pv_uci=[m.uci() for m in info.get("pv", [])],
                         )
                     )
+                reached = min(int(info.get("depth", depth)) for info in infos)
                 result = AnalysisResult(fen=fen, depth=depth, lines=lines)
             finally:
                 self._pool.put(eng)
+            if seconds is not None and reached < depth:
+                return AnalysisResult(fen=fen, depth=reached, lines=lines)
             self._remember(key, result)
             if persist:
                 self._persist(result, multipv)
@@ -266,10 +270,15 @@ _POOL = _EnginePool()
 
 
 def analyse(
-    fen: str, *, depth: int = config.DEFAULT_DEPTH, multipv: int = 1, persist: bool = False
+    fen: str,
+    *,
+    depth: int = config.DEFAULT_DEPTH,
+    multipv: int = 1,
+    persist: bool = False,
+    seconds: float | None = None,
 ) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
-    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist)
+    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds)
 
 
 def store_path() -> str:

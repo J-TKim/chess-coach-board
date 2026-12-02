@@ -800,6 +800,12 @@ def _puzzle_dir() -> str:
     return os.path.join(DATA_DIR, "puzzles")
 
 
+TACTIC_REFUTATIONS: str = os.path.expanduser(
+    os.environ.get("CHESS_TACTIC_REFUTATIONS", "").strip()
+    or os.path.join(_puzzle_dir(), "tactic-refutations.jsonl")
+)
+
+
 # --- Auto-update (server.core.updates) ----------------------------------------------------------
 # The app version (canonical = pyproject.toml). Surfaced via /api/app-config and compared against
 # the latest GitHub release tag so the board can show a non-blocking "update available" notice.

@@ -595,3 +595,75 @@ def test_the_phone_popover_can_make_a_new_pairing_key():
     assert 'fetch("/api/phone-access")' in runner and "await renderPhonePop(st);" in runner
     # Nothing on the page still says a restart changes the key.
     assert "changes the key" not in main_js and "changes the pairing key" not in main_js
+
+
+def test_tactic_or_not_is_the_third_puzzle_source():
+    index = TestClient(app_module.create_app()).get("/").text
+    source = index[index.index('id="pz-source"') : index.index("</div>", index.index('id="pz-source"'))]
+    assert source.index('id="pz-src-tactics"') < source.index('id="pz-src-mine"') < source.index('id="pz-src-scan"')
+    assert ">Tactic or not?</button>" in source
+    result = index[index.index('id="pz-result"') : index.index('id="pz-next"')]
+    assert 'id="pz-scan-result"' in result
+    for element in ("pz-scan-day", "pz-scan-chips", "pz-scan-odds", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-scan-stats"):
+        assert f'id="{element}"' in index, element
+    training_js = _served_js("training.js")
+    wiring = _body(training_js, "export function initTraining(")
+    assert '$("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));' in wiring
+    assert '$("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));' in wiring
+    assert '$("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));' in wiring
+    sync = _body(training_js, "function syncSourceUI(")
+    assert '$("pz-src-scan").classList.toggle("active", scan);' in sync
+    assert '$("pz-controls").style.display = mine || scan ? "none" : "";' in sync
+    assert '$("pz-scan-stats").hidden = true;' in sync
+    assert "loadPuzzleStatCard();" in _body(training_js, "function setPuzzleSource(")
+
+
+def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():
+    training_js = _served_js("training.js")
+    apply = _body(training_js, "function applyPuzzle(")
+    assert "if (scan) applyScan(p);" in apply and 'renderPuzzleBoard(!scan || scanPhase === "line");' in apply
+    assert "scanPicks.size" in _body(training_js, "function scanOddsLine(")
+    assert '$("pz-scan-odds").textContent = scanOddsLine();' in _body(training_js, "function toggleScanChip(")
+    call = _body(training_js, "async function scanCall(")
+    assert 'fetch("/api/puzzle/answer"' in call and "chips: [...scanPicks]" in call
+    assert '$("pz-scan-odds").textContent = res.odds;' in call and "renderPuzzleBoard(true);" in call
+    assert "finishScan(res);" in call
+
+
+def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
+    training_js = _served_js("training.js")
+    assert "if (isScan()) return scanMoveResult(res, dest, myGen);" in _body(training_js, "export async function onPuzzleMove(")
+    moves = _body(training_js, "async function scanMoveResult(")
+    assert "res.opponent_reply_uci" in moves and 'res.verdict === "keeps"' in moves
+    assert "puzzleShapes = refutationShapes(res.refutation_uci);" in moves
+    # The miss line comes from the server, and "One more try." sits inside the note box, not in the status line.
+    assert 'showScanNote(res.headline, res.refutation, "One more try.");' in moves
+    assert 'pzStatus("One more try.")' not in moves
+    note = _body(training_js, "function showScanNote(")
+    assert '`<p class="pz-scan-retry">${escapeHtml(tail)}</p>`' in note
+    assert "await playLine(res.solution_uci || [], myGen);" in moves
+    assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation });" in moves
+    shown = _body(training_js, "async function puzzleShowSolution(")
+    assert "await playLine(line, myGen);" in shown and "finishScan(res.result, { headline: res.headline });" in shown
+
+
+def test_the_scan_result_and_stats_show_only_server_text():
+    training_js = _served_js("training.js")
+    finish = _body(training_js, "function finishScan(")
+    assert "verdict.textContent = result.headline;" in finish and "renderScanResult(result, extra);" in finish
+    render = _body(training_js, "function renderScanResult(")
+    for text in ("result.credit.text", "result.free", "result.odds", "result.times.text", "t.text"):
+        assert f"escapeHtml({text})" in render, text
+    assert "chipRows(result.chips)" in render and 'data-scan-play="line"' in render
+    # Three tries in the server's order, the rest behind the server's "Show all (N)" label.
+    assert "result.tries.slice(0, result.tries_shown)" in render and "result.tries.slice(result.tries_shown)" in render
+    assert "escapeHtml(result.tries_more)" in render and "escapeHtml(result.tries_note)" in render
+    wiring = _body(training_js, "export function initTraining(")
+    assert 'e.target.closest("[data-scan-more]")' in wiring and '.querySelector(".pz-scan-more").hidden = false;' in wiring
+    assert "escapeHtml(c.text)" in _body(training_js, "function chipRows(")
+    stats = _body(training_js, "function renderScanStats(")
+    assert "scan.lines.concat(scan.motifs ? [scan.motifs] : [])" in stats and "scan.chips.map(" in stats
+    start = training_js.index("function isScan(")
+    section = training_js[start : training_js.index("// --- puzzle follow-up chat", start)]
+    for formatting in ("toFixed(", "Math.round(", "%"):
+        assert formatting not in section, formatting

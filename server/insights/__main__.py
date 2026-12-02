@@ -14,6 +14,8 @@ from server import config
 from server.core import analysis_cache
 from server.core import engine
 from server.core import history
+from server.core import puzzle_rating
+from server.core import puzzle_scan
 from server.core import settings
 from server.core.chesscom import _epoch_from_pgn_headers
 from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS
@@ -131,6 +133,18 @@ def build_parser():
         'from stdin and print a JSON list in the same order: {"id", "fen", "moves"} per item, or {"id", "fen", "error"} '
         "when that item is invalid",
     )
+    attempts = commands.add_parser(
+        "attempts",
+        help="print the board's quiz attempt histories as JSON for the 03:00 auto-checks (read only)",
+        description=(
+            "Read puzzles/state.json in the data folder without changing it and print, as JSON, "
+            '{"mode", "docs": {card id: {"pid", "set", "kind", "first", "last", "n", "updatedAt", "history"}}, '
+            '"records": {card id: {"id", "expected", "best", "best_san", "motif"}}} for the chosen quiz. '
+            "No engine."
+        ),
+    )
+    attempts.add_argument("--mode", choices=(puzzle_scan.SOURCE,), default=puzzle_scan.SOURCE, help="the quiz to print")
+    attempts.add_argument("--data-dir", metavar="PATH", help="the data folder to read (default: the board's own)")
     build = commands.add_parser(
         "build",
         help="write the importance table, game factors and opening leaks of the games a filter chooses",
@@ -649,7 +663,24 @@ def build(args):
     return 0
 
 
-COMMANDS = {"retag": retag, "import-review-cache": import_review_cache, "explain": explain, "build": build}
+def attempts(args):
+    try:
+        with open(puzzle_rating._state_path(), encoding="utf-8") as fh:
+            state = json.load(fh)
+    except FileNotFoundError:
+        state = {}
+    print(json.dumps(puzzle_scan.attempt_docs(state), ensure_ascii=False, indent=1))
+    return 0
+
+
+COMMANDS = {
+    "retag": retag,
+    "import-review-cache": import_review_cache,
+    "explain": explain,
+    "build": build,
+    "attempts": attempts,
+}
+READ_ONLY = ("build", "attempts")
 
 
 def write_refusal(args):
@@ -668,7 +699,7 @@ def main(argv=None):
         return explain(args)
     if args.data_dir:
         config.DATA_DIR = os.path.abspath(os.path.expanduser(args.data_dir))
-    refusal = None if args.command == "build" else write_refusal(args)
+    refusal = None if args.command in READ_ONLY else write_refusal(args)
     if refusal:
         log(f"error: {refusal}")
         return 2

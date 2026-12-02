@@ -1589,6 +1589,88 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 
 .pz-deck { color: var(--muted); font-size: 12px; align-self: flex-start; }
 
+.pz-scan { display: flex; flex-direction: column; gap: 10px; }
+.pz-scan-chips { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pz-scan-chip {
+  min-height: 44px;
+  padding: 8px 10px;
+  border: 1px solid var(--panel2);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.2;
+  cursor: pointer;
+}
+.pz-scan-chip.on {
+  background: color-mix(in srgb, var(--puzzle-accent) 24%, transparent);
+  border-color: var(--puzzle-accent);
+  color: var(--text);
+  font-weight: 600;
+}
+.pz-scan-chip:disabled { cursor: default; }
+.pz-scan-chip:disabled:not(.on) { opacity: 0.55; }
+.pz-scan-odds { color: var(--muted); font-size: 13px; line-height: 1.45; }
+.pz-scan-call { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.pz-scan-btn {
+  min-height: 50px;
+  border: 0;
+  border-radius: 9px;
+  font-size: 17px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pz-scan-btn.yes { background: var(--puzzle-accent); color: #fff; }
+.pz-scan-btn.no { background: var(--panel2); color: var(--text); }
+.pz-scan-btn:hover { filter: brightness(1.08); }
+.pz-scan-note {
+  background: var(--panel);
+  border-left: 3px solid var(--blunder);
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+.pz-scan-note.safe { border-left-color: var(--mistake); }
+.pz-scan-retry { margin: 8px 0 0; font-weight: 600; color: var(--text); }
+.pz-scan-words { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: 13px; line-height: 1.45; }
+.pz-scan-result { display: flex; flex-direction: column; gap: 8px; font-size: 14px; line-height: 1.45; }
+.pz-scan-result p { margin: 0; }
+.pz-scan-result .pz-ghost { align-self: flex-start; }
+.pz-scan-reveal { font-weight: 600; }
+.pz-scan-h {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.pz-scan-cmp,
+.pz-scan-try {
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 10px;
+  background: var(--panel2);
+  border: 1px solid transparent;
+  border-left: 3px solid var(--accent);
+  border-radius: 7px;
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.pz-scan-cmp { display: grid; grid-template-columns: 1fr auto auto; gap: 2px 10px; align-items: center; }
+.pz-scan-cmp.differ { border-left-color: var(--mistake); }
+.pz-scan-cmp.shown { border-color: var(--puzzle-accent); }
+.pz-scan-cmp-label { font-weight: 600; }
+.pz-scan-cmp-text { grid-column: 1 / -1; color: var(--muted); font-size: 12px; }
+.pz-scan-try { border-left-color: var(--blunder); }
+.pz-scan-try .pz-scan-words { padding-left: 18px; }
+.pz-scan-more { display: flex; flex-direction: column; gap: 8px; }
+.pz-scan-time { color: var(--muted); font-size: 12px; }
+.pz-scan-stats-body { margin-top: 8px; }
+.pz-scan-stats-body p { margin: 4px 0; font-size: 13px; line-height: 1.4; }
+
 /* "From your game" badge (mistake puzzles): warm amber to read as personal, not curated. */
 .pz-source-badge {
   align-self: flex-start;
