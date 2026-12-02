@@ -470,10 +470,10 @@ def _attempts_output(data_dir):
 
 def test_the_attempts_command_prints_the_history_for_the_daily_check_without_writing(board, tmp_path, monkeypatch):
     client, cards, _ = board
-    cards[:] = [FORK, MATE]
-    for _ in range(2):
+    cards[:] = [FORK, MATE, DECOY]
+    for _ in range(3):
         card_id = _next(client).json()["id"]
-        if card_id == FORK["id"]:
+        if card_id in (FORK["id"], DECOY["id"]):
             _call(client, card_id, NO_TACTIC)
         else:
             _call(client, card_id, TACTIC)
@@ -483,13 +483,16 @@ def test_the_attempts_command_prints_the_history_for_the_daily_check_without_wri
     monkeypatch.setattr(config, "DATA_DIR", "/nowhere")
     dump = _attempts_output(str(tmp_path))
     assert hashlib.sha256(state_path.read_bytes()).hexdigest() == before
-    assert dump["mode"] == "scan" and sorted(dump["docs"]) == [FORK["id"], MATE["id"]]
+    assert dump["mode"] == "scan" and sorted(dump["docs"]) == [FORK["id"], MATE["id"], DECOY["id"]]
     doc = dump["docs"][MATE["id"]]
     assert set(doc) == {"pid", "set", "kind", "first", "last", "n", "updatedAt", "history"}
     assert (doc["pid"], doc["set"], doc["n"], doc["first"], doc["last"]) == (MATE["id"], "scan", 1, doc["history"][0], doc["history"][0])
     assert {key: doc["last"][key] for key in ("ok", "expected", "call")} == {"ok": True, "expected": TACTIC, "call": TACTIC}
     assert doc["last"]["at"].startswith("2026-12-10T10:00:00")
-    assert dump["records"][FORK["id"]] == {"id": FORK["id"], "expected": TACTIC, "best": "b5c7", "best_san": "Nc7+", "motif": "fork"}
+    assert dump["records"][FORK["id"]] == {
+        "id": FORK["id"], "expected": TACTIC, "best": "b5c7", "best_san": "Nc7+", "motif": "fork", "motif_label": "fork"}
+    assert {card_id: (record["motif"], record["motif_label"]) for card_id, record in dump["records"].items()} == {
+        FORK["id"]: ("fork", "fork"), MATE["id"]: ("missed_capture_simple", "free piece"), DECOY["id"]: (None, None)}
 
 
 def test_the_attempts_command_reads_a_missing_state_as_empty(tmp_path, monkeypatch):

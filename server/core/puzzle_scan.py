@@ -614,5 +614,6 @@ def attempt_docs(state: dict) -> dict:
         records[card_id] = {
             "id": card_id, "expected": last.get("expected"), "best": last.get("best"),
             "best_san": last.get("best_san"), "motif": last.get("motif"),
+            "motif_label": MOTIF_LABELS.get(last["motif"], last["motif"]) if last.get("motif") else None,
         }
     return {"mode": SOURCE, "docs": docs, "records": records}
