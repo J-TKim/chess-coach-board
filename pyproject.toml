@@ -24,7 +24,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "pyright==1.1.414"]
 
 # Recommended setup for users is uv (see ./install.sh): `uv sync` builds the env and
 # downloads a compatible Python automatically; `uv run python -m server.mcp_server`
@@ -52,3 +52,20 @@ packages = ["server"]
 # source/editable runs.
 [tool.hatch.build.targets.wheel.force-include]
 "frontend" = "server/_frontend"
+
+[tool.pyright]
+include = ["server", "scripts"]
+pythonVersion = "3.13"
+typeCheckingMode = "standard"
+strict = [
+    "scripts/smoke_phase0.py",
+    "scripts/validate_phase2.py",
+    "scripts/vendor_frontend_assets.py",
+    "server/core/app_liveness.py",
+    "server/core/evaluation.py",
+    "server/core/lifecycle.py",
+    "server/core/openings.py",
+    "server/core/power.py",
+    "server/web/local_client.py",
+    "server/web/runner.py",
+]
