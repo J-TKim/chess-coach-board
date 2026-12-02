@@ -253,25 +253,99 @@ def test_a_line_seen_from_the_player_names_whose_move_it_is_and_takes_or_to():
     assert _sided(fen, "Bd8+ Bc7 Bxc7#", "white") == [
         "They: bishop to d8 (Bd8+) · check",
         "You: bishop to c7 (Bc7) · blocks the check",
-        "They: bishop takes c7 (Bxc7#) · mate",
+        "They: bishop takes the bishop on c7 (Bxc7#) · mate",
     ]
     assert _sided(fen, "Bd8+ Bc7 Bxc7#", "black")[0] == "You: bishop to d8 (Bd8+) · check"
 
 
-def test_a_reply_to_check_says_only_how_it_answers_the_check():
+def test_a_reply_to_check_says_how_it_answers_the_check():
     assert _sided("4r1k1/8/8/8/8/8/8/4K3 w - - 0 1", "Kd1", "white") == ["You: king to d1 (Kd1) · king steps out"]
-    assert _sided("4k3/8/8/8/8/8/3q4/4K3 w - - 0 1", "Kxd2", "white") == ["You: king takes d2 (Kxd2) · takes the checker"]
+    assert _sided("4k3/8/8/8/8/8/3q4/4K3 w - - 0 1", "Kxd2", "white") == ["You: king takes the queen on d2 (Kxd2) · takes the checker"]
     assert _sided("4k3/8/8/b7/8/8/8/2B1K3 w - - 0 1", "Bd2", "black") == ["They: bishop to d2 (Bd2) · blocks the check"]
 
 
-def test_a_capture_drops_its_capture_words_but_keeps_a_note_and_other_purposes():
+def test_a_capture_names_what_it_takes_and_keeps_a_note_and_other_purposes():
     assert _sided(BACK_RANK, "Kh1", "white") == ["You: king to h1 (Kh1)"]
     assert _sided("r5k1/1B3ppp/8/8/8/8/5PPP/6K1 w - - 0 1", "Bxa8", "white") == [
-        "You: bishop takes a8 (Bxa8) · captures the rook (rules out Ra1#)"]
+        "You: bishop takes the rook on a8 (Bxa8) · stops Ra1#"]
     assert _sided(EXCHANGE_ON_D5, "Nxd5 Nxd5", "white") == [
-        "You: knight takes d5 (Nxd5) · aims at the knight", "They: knight takes d5 (Nxd5)"]
+        "You: knight takes the pawn on d5 (Nxd5) · aims at the knight", "They: knight takes the knight on d5 (Nxd5)"]
 
 
 def test_without_a_player_the_words_are_unchanged():
     assert _texts("4r1k1/8/8/8/8/8/8/4K3 w - - 0 1", "Kd1") == ["King d1 (Kd1) · escapes check"]
     assert explain_line(BACK_RANK, "Kh1")[0]["text"] == "King h1 (Kh1)"
+
+
+CAPTURES = [
+    pytest.param("6k1/8/4b3/8/8/8/8/4RK2 w - - 0 1", "Rxe6", "white",
+                 ["You: rook takes the bishop on e6 (Rxe6)"], ["Rook e6 (Rxe6) · captures the bishop"], id="plain"),
+    pytest.param("4k3/8/8/3n4/4P3/8/8/4K3 w - - 0 1", "exd5", "black",
+                 ["They: pawn takes the knight on d5 (exd5)"], ["Pawn d5 (exd5) · captures the knight"], id="pawn"),
+    pytest.param("k6K/5n2/8/8/8/8/8/5Q2 w - - 0 1", "Qxf7", "white",
+                 ["You: queen takes the knight on f7 (Qxf7) · takes the checker"], ["Queen f7 (Qxf7) · captures the knight"],
+                 id="answers-check"),
+    pytest.param(EXCHANGE_ON_D5, "Nxd5 Nxd5", "white",
+                 ["You: knight takes the pawn on d5 (Nxd5) · aims at the knight", "They: knight takes the knight on d5 (Nxd5)"],
+                 ["Knight d5 (Nxd5) · captures the pawn + aims at the knight", "Knight d5 (Nxd5) · recaptures the knight"],
+                 id="recapture-in-a-line"),
+    pytest.param("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "exd6", "white",
+                 ["You: pawn takes the pawn on d5 en passant (exd6)"], ["Pawn d6 (exd6) · captures the pawn"], id="en-passant"),
+    pytest.param("r7/1P6/8/8/8/8/p7/k3K3 w - - 0 1", "bxa8=Q", "white",
+                 ["You: pawn takes the rook on a8 and promotes to a queen (bxa8=Q)"],
+                 ["Pawn a8 (bxa8=Q) · captures the rook + promotes to a queen"], id="promotion"),
+    pytest.param("r3k3/1P6/8/8/8/8/8/4K3 w - - 0 1", "bxa8=Q+", "white",
+                 ["You: pawn takes the rook on a8 and promotes to a queen (bxa8=Q+) · check"],
+                 ["Pawn a8 (bxa8=Q+) · captures the rook + promotes to a queen + check"], id="promotion-with-check"),
+    pytest.param("4k3/8/4b3/8/8/8/8/4RK2 w - - 0 1", "Rxe6+", "white",
+                 ["You: rook takes the bishop on e6 (Rxe6+) · check"], ["Rook e6 (Rxe6+) · captures the bishop + check"],
+                 id="check"),
+    pytest.param("4r1k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", "Rxe8#", "white",
+                 ["You: rook takes the rook on e8 (Rxe8#) · mate"], ["Rook e8 (Rxe8#) · captures the rook + mate"], id="mate"),
+    pytest.param("r3k3/2p5/8/3N4/8/8/8/4K3 w - - 0 1", "Nxc7+", "white",
+                 ["You: knight takes the pawn on c7 (Nxc7+) · check + forks the king and rook"],
+                 ["Knight c7 (Nxc7+) · captures the pawn + check + forks the king and rook"], id="fork"),
+]
+
+
+@pytest.mark.parametrize(("fen", "moves", "player", "labelled", "unlabelled"), CAPTURES)
+def test_a_labelled_capture_names_the_piece_it_takes_and_the_unlabelled_text_stays_as_it_was(fen, moves, player, labelled, unlabelled):
+    assert _sided(fen, moves, player) == labelled
+    assert _texts(fen, moves) == unlabelled
+
+
+CHECK_REPLIES = [
+    pytest.param("7K/1k3n2/8/8/8/8/8/5Q2 w - - 0 1", "Qxf7+", "white",
+                 ["You: queen takes the knight on f7 (Qxf7+) · takes the checker + check"],
+                 ["Queen f7 (Qxf7+) · captures the knight + check"], id="takes-the-checker-with-check"),
+    pytest.param("3k4/K6r/8/4B3/8/8/8/8 w - - 0 1", "Bc7+", "white",
+                 ["You: bishop to c7 (Bc7+) · blocks the check + check"],
+                 ["Bishop c7 (Bc7+) · check + blocks the check"], id="blocks-with-check"),
+    # The a1 bishop sits behind the d4 king, so any king move off the long diagonal mates on h8.
+    pytest.param("6bk/7p/8/2p5/3K4/8/8/B7 w - - 0 1", "Kd3#", "white",
+                 ["You: king to d3 (Kd3#) · king steps out + mate"], ["King d3 (Kd3#) · mate"], id="king-steps-out-with-mate"),
+    pytest.param("6bk/7p/8/2p5/3K4/8/8/B7 w - - 0 1", "Kxc5#", "white",
+                 ["You: king takes the pawn on c5 (Kxc5#) · takes the checker + mate"],
+                 ["King c5 (Kxc5#) · captures the pawn + mate"], id="king-takes-the-checker-with-mate"),
+]
+
+
+@pytest.mark.parametrize(("fen", "moves", "player", "labelled", "unlabelled"), CHECK_REPLIES)
+def test_a_reply_to_check_that_gives_check_or_mate_says_so_after_the_answer(fen, moves, player, labelled, unlabelled):
+    assert _sided(fen, moves, player) == labelled
+    assert _texts(fen, moves) == unlabelled
+
+
+STOPPED = [
+    pytest.param(LONG_DIAGONAL, "c3", "white", ["You: pawn to c3 (c3) · blocks the a1 diagonal (stops Qa1#)"],
+                 ["Pawn c3 (c3) · blocks the a1 diagonal (rules out Qa1#)"], id="blocks-a-mate"),
+    pytest.param("4k3/8/8/8/6b1/8/5P2/3QK3 w - - 0 1", "f3", "white",
+                 ["You: pawn to f3 (f3) · attacks the bishop + blocks the d1 diagonal (stops Bxd1)"],
+                 ["Pawn f3 (f3) · attacks the bishop + blocks the d1 diagonal (rules out Bxd1)"], id="blocks-a-capture"),
+]
+
+
+@pytest.mark.parametrize(("fen", "moves", "player", "labelled", "unlabelled"), STOPPED)
+def test_labelled_text_says_stops_where_the_unlabelled_text_says_rules_out(fen, moves, player, labelled, unlabelled):
+    assert _sided(fen, moves, player) == labelled
+    assert _texts(fen, moves) == unlabelled

@@ -183,7 +183,7 @@ def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board
     assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "Was winning"]
     assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8"], "pick": None, "pick_ok": False}
     assert res["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
-    assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes f7 (Qxf7#) · mate"]
+    assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes the pawn on f7 (Qxf7#) · mate"]
     assert res["why"] == []
     assert res["day"]["text"] == "Today 1/3 · right first try 0/1"
     attempt = _history(MATED)[0]
@@ -227,9 +227,9 @@ def test_a_safe_move_called_safe_shows_their_best_reply_and_that_you_can_take_ba
     assert (res["ok"], res["outcome"], res["headline"], res["title"]) == (
         True, "trusted", "Correct. It's a safe move", "Safe move: Nbd2")
     assert res["steps_lead"] == "Their best reply" and res["tags"] == []
-    assert res["steps"] == ["They: bishop takes f2 (Bxf2+) · check. You can take back"]
+    assert res["steps"] == ["They: bishop takes the pawn on f2 (Bxf2+) · check. You can take back"]
     # Explain why: what the safe move itself does, then the stored line, at most three plies.
-    assert res["why"] == ["You: knight to d2 (Nbd2)", "They: bishop takes f2 (Bxf2+) · check"]
+    assert res["why"] == ["You: knight to d2 (Nbd2)", "They: bishop takes the pawn on f2 (Bxf2+) · check"]
     assert res["marks"] == {"move": "b1d2", "threat": None, "squares": [], "pick": None, "pick_ok": True}
 
 
