@@ -70,6 +70,7 @@ def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
             "played_uci": "e2e4", "played_san": "e4", "best_uci": "d2d4", "win_drop": 12.3}
     monkeypatch.setattr(rp, "_has_engine", lambda: True)
     monkeypatch.setattr(rp.puzzle_mistakes, "next_mistake_puzzle", lambda *a, **k: dict(fake))
+    monkeypatch.setattr(rp.puzzle_mistakes, "deck_status", lambda *a, **k: {"due": 1, "new": 0, "cards": 1})
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)  # force the swap
     nx = client.get("/api/puzzle/next").json()

@@ -21,6 +21,9 @@ from typing import Optional
 from server import config
 from server.core import analysis_cache
 from server.core import history
+from server.core import power
+from server.core import puzzle_mistakes
+from server.core import puzzle_rating
 from server.core import session as session_mod
 from server.core.game_analysis import analyze_game as _analyze_game
 
@@ -41,6 +44,11 @@ _state: dict = {
 }
 
 
+def _eta(started: float, done: int, total: int) -> Optional[float]:
+    elapsed = time.monotonic() - started
+    return (elapsed / done) * (total - done) if done >= 2 and total > done else None
+
+
 def _set(**kw) -> None:
     with _lock:
         _state.update(kw)
@@ -59,13 +67,9 @@ def _run(pgn: str, player: str, token: int) -> None:
         # Project ETA from the average per-position time so far. We wait for a couple of positions
         # before trusting the rate (the engine pool warms up on the first call), leaving eta=None
         # until then so the frontend can show an indeterminate bar.
-        elapsed = time.monotonic() - started
-        eta = None
-        if done >= 2 and total > done:
-            eta = (elapsed / done) * (total - done)
         with _lock:
             if token == _state["token"]:  # ignore reports from a superseded job
-                _state.update(done=done, total=total, eta_seconds=eta)
+                _state.update(done=done, total=total, eta_seconds=_eta(started, done, total))
 
     try:
         sess = _analyze_game(pgn, player=player, on_progress=_progress)
@@ -164,11 +168,9 @@ def _run_batch(
         started = time.monotonic()
 
         def _progress(done: int, total: int, _started=started) -> None:
-            elapsed = time.monotonic() - _started
-            eta = (elapsed / done) * (total - done) if done >= 2 and total > done else None
             with _lock:
                 if token == _state["token"]:
-                    _state.update(done=done, total=total, eta_seconds=eta)
+                    _state.update(done=done, total=total, eta_seconds=_eta(_started, done, total))
 
         sess = analysis_cache.load(pgn, side)  # re-uploaded games skip the sweep entirely
         was_cached = sess is not None
@@ -220,3 +222,90 @@ def start_batch(
         name="chess-analyze-batch", daemon=True,
     ).start()
     return status()
+
+
+_PREPARE_POLL_SECONDS = 1.0
+_PREPARE_DEFAULT_SECONDS = 3.0
+
+_prepare_lock = threading.Lock()
+_prepare_state: dict = {
+    "status": "idle",
+    "error": None,
+    "token": 0,
+    "done": 0,
+    "total": 0,
+    "eta_seconds": None,
+    "paused": False,
+}
+
+
+def prepare_status() -> dict:
+    with _prepare_lock:
+        return dict(_prepare_state)
+
+
+def prepare_plan(state: dict) -> dict:
+    pending = len(puzzle_mistakes.prepare_targets(state))
+    return {"pending": pending, "estimate_seconds": round(pending * state.get("prepare_seconds", _PREPARE_DEFAULT_SECONDS))}
+
+
+def _prepare_current(token: int) -> bool:
+    with _prepare_lock:
+        return token == _prepare_state["token"]
+
+
+def _prepare_set(token: int, **kw) -> None:
+    with _prepare_lock:
+        if token == _prepare_state["token"]:
+            _prepare_state.update(kw)
+
+
+def _yield_to_analysis(token: int) -> bool:
+    while status()["status"] == "pending":
+        if not _prepare_current(token):
+            return False
+        _prepare_set(token, paused=True)
+        time.sleep(_PREPARE_POLL_SECONDS)
+    _prepare_set(token, paused=False)
+    return _prepare_current(token)
+
+
+def _run_prepare(cards: list[dict], token: int) -> None:
+    started = time.monotonic()
+    for index, card in enumerate(cards):
+        if not _yield_to_analysis(token):
+            return
+        try:
+            if power.on_battery():
+                _prepare_set(token, status="error", error="Stopped: the computer is on battery power.", paused=False)
+                return
+            if puzzle_mistakes.needs_prepare(puzzle_rating.load_state(), card):
+                found: dict = {}
+                puzzle_mistakes.prepare_card(found, card)
+                puzzle_rating.update_state(lambda state: state.setdefault("accepts", {}).update(found.get("accepts", {})))
+        except Exception as exc:
+            _prepare_set(token, status="error", error=str(exc), paused=False)
+            return
+        done = index + 1
+        _prepare_set(token, done=done, eta_seconds=_eta(started, done, len(cards)))
+    seconds = (time.monotonic() - started) / max(1, len(cards))
+    puzzle_rating.update_state(lambda state: state.update(prepare_seconds=seconds))
+    _prepare_set(token, status="ready", error=None, eta_seconds=0.0)
+
+
+def start_prepare(cards: list[dict]) -> dict:
+    with _prepare_lock:
+        _prepare_state["token"] += 1
+        token = _prepare_state["token"]
+        _prepare_state.update(
+            status="pending", error=None, done=0, total=len(cards), eta_seconds=None, paused=False,
+        )
+    threading.Thread(target=_run_prepare, args=(cards, token), name="chess-prepare", daemon=True).start()
+    return prepare_status()
+
+
+def cancel_prepare() -> dict:
+    with _prepare_lock:
+        _prepare_state["token"] += 1
+        _prepare_state.update(status="idle", error=None, eta_seconds=None, paused=False)
+    return prepare_status()

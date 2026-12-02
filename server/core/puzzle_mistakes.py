@@ -14,19 +14,30 @@ failure just yields no puzzle, never an exception into the board.
 from __future__ import annotations
 
 import io
-import time
+import json
+import os
+from datetime import date, datetime, timedelta
 from typing import Optional
 
 import chess
 import chess.pgn
 
+from server import config
 from server.insights.report import TOP
 
+from . import engine
 from . import history
 from . import puzzle_rating
+from . import puzzles as puzzles_mod
 
-# A position retires from the queue after this many clean solves; a failure resets it (resurface).
-_RETIRE_SUCCESSES = 2
+# A card retires after this many first-try solves in a row; a miss brings it back the next day.
+_RETIRE_SUCCESSES = 3
+_REVIEW_GAPS = (3, 7)
+_NEW_PER_DAY = 10
+_LEGACY_RETIRE_SUCCESSES = 2
+_DECK_CLASSES = ("mistake", "blunder")
+EXTERNAL_FILE = "external.jsonl"
+_PREPARE_WIDTH = 8
 # How many recently-served mistake keys to remember and skip, so pressing "Skip" (or interleave)
 # gives a genuinely different position instead of re-serving the single top-ranked one.
 _RECENT_MAX = 15
@@ -50,6 +61,107 @@ _PCT_HI, _PCT_LO = 0.95, 0.35  # low skill -> 0.95 (biggest swings); high skill 
 
 def practice_key(game_id: str, side: str, ply: int) -> str:
     return f"{game_id}:{side}:{ply}"
+
+
+def merge_key(fen: str, played_uci: str) -> tuple[str, str]:
+    return " ".join(fen.split()[:4]), played_uci
+
+
+def _iso_date(value: Optional[str]) -> str:
+    return (value or "").replace(".", "-")
+
+
+def _moment(at: str) -> datetime:
+    return datetime.fromisoformat(at.replace("Z", "+00:00"))
+
+
+def _day(at: str) -> str:
+    moment = _moment(at)
+    return (moment.astimezone() if moment.tzinfo else moment).date().isoformat()
+
+
+def _add_days(day: str, days: int) -> str:
+    return (date.fromisoformat(day) + timedelta(days=days)).isoformat()
+
+
+def merge_cards(cards: list[dict]) -> dict:
+    ordered = sorted(cards, key=lambda c: (c.get("ply") or 0, str(c["id"])))
+    ordered.sort(key=lambda c: str(c.get("game") or ""), reverse=True)
+    ordered.sort(key=lambda c: _iso_date(c.get("date")), reverse=True)
+    first: dict[tuple[str, str], str] = {}
+    games: dict[str, set] = {}
+    canonical: dict[str, str] = {}
+    for card in ordered:
+        head = first.setdefault(merge_key(card["fen"], card["played"]), card["id"])
+        canonical[card["id"]] = head
+        games.setdefault(head, set()).add(card.get("game"))
+    return {"canonical": canonical, "games": {head: len(found) for head, found in games.items()}}
+
+
+def merge_histories(histories: dict[str, list], canonical: dict[str, str]) -> dict[str, list]:
+    merged: dict[str, list] = {}
+    for card_id, attempts in histories.items():
+        merged.setdefault(canonical.get(card_id, card_id), []).extend(attempts)
+    return merged
+
+
+def _ordered_history(history: list[dict]) -> list[dict]:
+    seen: set = set()
+    unique = []
+    for attempt in history:
+        identity = attempt.get("id") or (attempt["at"], bool(attempt["ok"]), attempt.get("played"))
+        if identity not in seen:
+            seen.add(identity)
+            unique.append(attempt)
+    return sorted(unique, key=lambda a: _moment(a["at"]).timestamp())
+
+
+def deck_state(history: list[dict]) -> dict:
+    ordered = _ordered_history(history)
+    streak, due, retired = 0, None, False
+    for attempt in ordered:
+        day = _day(attempt["at"])
+        if retired or (due is not None and day < due):
+            continue
+        if not attempt["ok"]:
+            streak, due = 0, _add_days(day, 1)
+            continue
+        streak += 1
+        if streak >= _RETIRE_SUCCESSES:
+            retired, due = True, None
+        else:
+            due = _add_days(day, _REVIEW_GAPS[streak - 1])
+    return {"streak": streak, "due": due, "retired": retired, "n": len(ordered)}
+
+
+def is_due(state: dict, today: str) -> bool:
+    return not state["retired"] and (state["due"] is None or state["due"] <= today)
+
+
+def deck_plan(ids: list[str], histories: dict[str, list], today: str, cap: int = _NEW_PER_DAY) -> dict:
+    due: list[tuple[str, int, str]] = []
+    introduced: list[str] = []
+    unseen: list[str] = []
+    retired = 0
+    for index, card_id in enumerate(ids):
+        history = _ordered_history(histories.get(card_id, []))
+        if not history:
+            unseen.append(card_id)
+            continue
+        state = deck_state(history)
+        retired += state["retired"]
+        if _day(history[0]["at"]) == today:
+            introduced.append(card_id)
+        elif is_due(state, today):
+            due.append((state["due"] or "", index, card_id))
+    fresh = unseen[: max(0, cap - len(introduced))]
+    return {
+        "due": [card_id for _, _, card_id in sorted(due)],
+        "introduced": introduced,
+        "fresh": fresh,
+        "unseen": len(unseen),
+        "retired": retired,
+    }
 
 
 def _target_percentile(skill: float) -> float:
@@ -147,11 +259,6 @@ def _prev_move(pgn: Optional[str], ply: Optional[int]) -> Optional[dict]:
         return None
 
 
-def _is_retired(state: dict, key: str) -> bool:
-    entry = (state.get("practiced") or {}).get(key)
-    return bool(entry and entry.get("successes", 0) >= _RETIRE_SUCCESSES)
-
-
 def _dedup(candidates: list[dict]) -> list[dict]:
     """Collapse near-identical mistakes so the same tactic served over consecutive plies (the engine
     flags every ply the same shot was available) doesn't resurface as "essentially the same puzzle".
@@ -176,41 +283,273 @@ def mark_mistake_served(state: dict, key: str) -> None:
     del recent[:-_RECENT_MAX]
 
 
-def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None) -> Optional[dict]:
-    """Pick the most instructive un-retired own-game mistake for the player's skill.
+def _now() -> datetime:
+    return datetime.now().astimezone()
 
-    Skill proxy = the puzzle Glicko rating (always present). Order by closeness to a skill-relative
-    percentile of the *player's own* win%-swing distribution (beginners -> big blunders, strong
-    players -> subtle misses), breaking ties toward recurring motifs. Near-duplicate positions are
-    collapsed and recently-served ones skipped, so consecutive picks stay varied. Returns a puzzle
-    dict with `source="your_games"` (no forced line — the solve position IS `fen`), or None when
-    there's nothing eligible.
-    """
-    candidates = _dedup([c for c in _candidate_mistakes(data_dir) if not _is_retired(state, c["key"])])
-    if not candidates:
-        return None
-    # Skip positions served in the last few picks; if that leaves nothing, allow them again.
-    recent = set(state.get("mistake_recent", []))
-    candidates = [c for c in candidates if c["key"] not in recent] or candidates
 
+def _legacy_history(key: str, entry: dict) -> list[dict]:
+    last = entry.get("last")
+    if not last:
+        return []
+    successes = int(entry.get("successes", 0) or 0)
+    streak = _RETIRE_SUCCESSES if successes >= _LEGACY_RETIRE_SUCCESSES else successes
+    day = _day(last)
+    if streak == 0:
+        return [{"id": f"legacy:{key}:0", "at": f"{day}T00:00:00", "ok": False, "played": None}]
+    out = []
+    for index in range(streak):
+        back = sum(_REVIEW_GAPS[index:streak - 1])
+        out.append({"id": f"legacy:{key}:{index}", "at": f"{_add_days(day, -back)}T00:00:00", "ok": True, "played": None})
+    return out
+
+
+def _entry_history(key: str, entry: Optional[dict]) -> list[dict]:
+    if not entry:
+        return []
+    history = entry.get("history")
+    return list(history) if history is not None else _legacy_history(key, entry)
+
+
+def _card_view(candidate: dict) -> dict:
+    return {
+        "id": candidate["key"], "fen": candidate["fen"], "played": candidate["played_uci"],
+        "date": candidate.get("date"), "game": candidate["game_id"], "ply": candidate.get("ply"),
+    }
+
+
+def _deck_candidates(data_dir: Optional[str]) -> list[dict]:
+    return _dedup([
+        c for c in _candidate_mistakes(data_dir)
+        if c.get("classification") in _DECK_CLASSES and c.get("played_uci")
+    ])
+
+
+def _canonical_cards(candidates: list[dict], state: dict) -> tuple[list[dict], dict[str, str]]:
+    merged = merge_cards([_card_view(c) for c in candidates])
+    canonical = merged["canonical"]
+    by_key = {c["key"]: c for c in candidates}
+    cards = []
+    for key, head in canonical.items():
+        if key == head:
+            card = dict(by_key[key])
+            card["games"] = merged["games"][key]
+            card["alias_keys"] = sorted(k for k, h in canonical.items() if h == key and k != key)
+            card["dates"] = sorted({_iso_date(by_key[k].get("date")) for k, h in canonical.items() if h == key})
+            cards.append(card)
+    stored = state.setdefault("aliases", {})
+    stored.update({key: head for key, head in canonical.items() if key != head})
+    return cards, {**stored, **canonical}
+
+
+def _deck_histories(state: dict, canonical: dict[str, str]) -> dict[str, list]:
+    return merge_histories(
+        {key: _entry_history(key, entry) for key, entry in (state.get("practiced") or {}).items()}, canonical
+    )
+
+
+def _serving_order(cards: list[dict], state: dict, data_dir: Optional[str]) -> list[dict]:
     skill = float(state.get("rating", 1500.0) or 1500.0)
-    swings = sorted(c["win_drop"] for c in candidates)
-    target = _percentile(swings, _target_percentile(skill))
-
+    target = _percentile(sorted(c["win_drop"] for c in cards), _target_percentile(skill))
     recurring = _recurring_tags(data_dir)
 
     def sort_key(c: dict) -> tuple:
-        return (round(abs(c["win_drop"] - target), 1), 0 if c.get("tag") in recurring else 1, -c["win_drop"])
+        return (
+            -c["games"],
+            round(abs(c["win_drop"] - target), 1),
+            0 if c.get("tag") in recurring else 1,
+            -c["win_drop"],
+        )
 
-    candidates.sort(key=sort_key)
-    chosen = dict(candidates[0])
+    return sorted(cards, key=sort_key)
+
+
+def _external_path(data_dir: Optional[str]) -> str:
+    base = os.path.join(data_dir, "puzzles") if data_dir else config._puzzle_dir()
+    return os.path.join(base, EXTERNAL_FILE)
+
+
+def _external_card(raw: object) -> Optional[dict]:
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+        return None
+    moves, fen = raw.get("moves"), raw.get("fen")
+    if not isinstance(fen, str) or not isinstance(moves, list) or len(moves) < 2:
+        return None
+    puzzle = {"id": raw["id"], "fen": fen, "moves": [str(m) for m in moves]}
+    try:
+        replay = chess.Board(fen)
+        for uci in puzzle["moves"]:
+            replay.push_uci(uci)
+        if not all(puzzles_mod.validate_step(puzzle, ply, puzzle["moves"][ply])["correct"]
+                   for ply in range(1, len(moves), 2)):
+            return None
+        solver = puzzles_mod._with_side(puzzle)
+        setup_board = chess.Board(fen)
+        setup_san = setup_board.san(chess.Move.from_uci(puzzle["moves"][0]))
+        solve_board = chess.Board(solver["solve_fen"])
+        best_san = solve_board.san(chess.Move.from_uci(puzzle["moves"][1]))
+    except ValueError:
+        return None
+    progress = raw.get("progress")
+    return {
+        "key": f"external:{raw['id']}", "external": True, "game_id": None, "reviewed_side": None, "ply": None,
+        "fen": solver["solve_fen"], "side_to_move": solver["side_to_move"], "moves": puzzle["moves"],
+        "win_drop": float(raw.get("win_swing", 0.0) or 0.0), "accept_swing": _DEFAULT_ACCEPT_SWING,
+        "played_uci": None, "played_san": None, "best_uci": puzzle["moves"][1], "best_san": best_san,
+        "classification": None, "motifs": list(raw.get("themes") or []), "tag": None,
+        "white": None, "black": None, "speed": None, "date": raw.get("date"), "game_url": None,
+        "prev_fen": fen, "setup_uci": puzzle["moves"][0], "setup_san": setup_san,
+        "games": 1, "alias_keys": [], "dates": [], "progress": progress if isinstance(progress, (int, float)) else None,
+    }
+
+
+def external_cards(data_dir: Optional[str] = None) -> list[dict]:
+    try:
+        with open(_external_path(data_dir), encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return []
+    cards = []
+    for line in lines:
+        try:
+            card = _external_card(json.loads(line))
+        except ValueError:
+            continue
+        if card:
+            cards.append(card)
+    cards.sort(key=lambda c: (c["progress"] is None, c["progress"] or 0, c["key"]))
+    return cards
+
+
+def position_key(fen: str) -> str:
+    return " ".join(fen.split()[:4])
+
+
+def _verdict(move: dict) -> dict:
+    return {
+        "win_swing": float(move.get("win_swing", 99.0)),
+        "better_move_san": move.get("better_move_san"),
+        "is_engine_best": move.get("is_engine_best"),
+        "refutation_san": list(move.get("refutation_line_san") or []),
+        "refutation_uci": list(move.get("refutation_line_uci") or []),
+    }
+
+
+def cached_verdict(state: dict, card: dict, uci: str) -> Optional[dict]:
+    entry = (state.get("accepts") or {}).get(position_key(card["fen"]))
+    if not entry or entry.get("swing") != card["accept_swing"]:
+        return None
+    found = entry["moves"].get(uci)
+    if found is not None:
+        return found
+    if entry.get("complete"):
+        return {"win_swing": None, "better_move_san": None, "is_engine_best": False,
+                "refutation_san": [], "refutation_uci": []}
+    return None
+
+
+def _accept_entry(state: dict, card: dict) -> dict:
+    key, swing = position_key(card["fen"]), card["accept_swing"]
+    accepts = state.setdefault("accepts", {})
+    entry = accepts.get(key)
+    if not entry or entry.get("swing") != swing:
+        entry = accepts[key] = {"swing": swing, "complete": False, "moves": {}}
+    return entry
+
+
+def remember_verdict(state: dict, card: dict, uci: str, move: dict) -> None:
+    _accept_entry(state, card)["moves"][uci] = _verdict(move)
+
+
+def needs_prepare(state: dict, card: dict) -> bool:
+    entry = (state.get("accepts") or {}).get(position_key(card["fen"]))
+    return not (entry and entry.get("swing") == card["accept_swing"] and entry.get("complete"))
+
+
+def prepare_card(state: dict, card: dict, *, depth: int = config.DEFAULT_DEPTH) -> None:
+    board = chess.Board(card["fen"])
+    legal = board.legal_moves.count()
+    for width in dict.fromkeys((min(_PREPARE_WIDTH, legal), legal)):
+        result = engine.analyse(card["fen"], depth=depth, multipv=width, persist=True)
+        if not result.lines:
+            return
+        best = result.lines[0]
+        best_san = board.san(chess.Move.from_uci(best.pv_uci[0])) if best.pv_uci else None
+        outside = False
+        for index, line in enumerate(result.lines):
+            drop = best.win_percent - line.win_percent
+            if drop >= card["accept_swing"]:
+                outside = True
+            elif line.pv_uci:
+                remember_verdict(state, card, line.pv_uci[0], {
+                    "win_swing": drop, "better_move_san": best_san, "is_engine_best": index == 0,
+                })
+        if outside or width >= legal:
+            _accept_entry(state, card)["complete"] = True
+            return
+
+
+def is_solved(card: dict, verdict: dict) -> bool:
+    return verdict["win_swing"] is not None and verdict["win_swing"] < card["accept_swing"]
+
+
+def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
+    today = today or _now().date().isoformat()
+    cards, canonical = _canonical_cards(_deck_candidates(data_dir), state)
+    ordered = external_cards(data_dir) + _serving_order(cards, state, data_dir)
+    histories = _deck_histories(state, canonical)
+    plan = deck_plan([c["key"] for c in ordered], histories, today)
+    return {
+        "cards": {c["key"]: c for c in ordered},
+        "plan": plan,
+        "states": {c["key"]: deck_state(histories.get(c["key"], [])) for c in ordered},
+    }
+
+
+def prepare_targets(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> list[dict]:
+    deck = build_deck(state, data_dir, today)
+    targets: dict[tuple[str, float], dict] = {}
+    for key, card in deck["cards"].items():
+        if not card.get("external") and not deck["states"][key]["retired"] and needs_prepare(state, card):
+            targets.setdefault((position_key(card["fen"]), card["accept_swing"]), card)
+    return list(targets.values())
+
+
+def deck_status(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
+    deck = build_deck(state, data_dir, today)
+    plan = deck["plan"]
+    upcoming = sorted(
+        s["due"] for k, s in deck["states"].items() if s["due"] and k not in plan["due"] and not s["retired"]
+    )
+    return {
+        "due": len(plan["due"]), "new": len(plan["fresh"]), "cards": len(deck["cards"]),
+        "retired": plan["retired"], "next_due": upcoming[0] if upcoming else None,
+    }
+
+
+def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Optional[dict]:
+    """Serve the next card of the mistake deck, or None when nothing is due or new today.
+
+    Due cards come first (oldest due date first), then unseen cards: the same mistake repeated in
+    more games first, then the closest to a skill-relative percentile of the player's own win%-swing
+    distribution, recurring engine tags breaking ties. Recently-served keys are passed over so Skip
+    gives a different card. Only mistakes and blunders are cards, and copies of one mistake are
+    served as their canonical card.
+    """
+    deck = build_deck(state, data_dir, today)
+    plan = deck["plan"]
+    ordered = plan["due"] + plan["fresh"]
+    if not ordered:
+        return None
+    recent = set(state.get("mistake_recent", []))
+    pick = next((key for key in ordered if key not in recent), ordered[0])
+    chosen = dict(deck["cards"][pick])
     chosen["source"] = "your_games"
-    chosen["id"] = chosen["key"]  # the stable key doubles as the puzzle id for /move + /explain
-    # Attach the opponent's preceding move so the board can play it in before the solver answers.
+    chosen["id"] = chosen["key"]
+    chosen["deck"] = {"due": len(plan["due"]), "new": len(plan["fresh"])}
     prev = _prev_move(chosen.get("pgn"), chosen.get("ply"))
     if prev:
         chosen.update(prev)
-    chosen.pop("pgn", None)  # don't carry the whole PGN into the session/response
+    chosen.pop("pgn", None)
     return chosen
 
 
@@ -226,12 +565,15 @@ def _recurring_tags(data_dir: Optional[str]) -> set[str]:
         return set()
 
 
-def record_practice_result(state: dict, key: str, solved: bool) -> None:
-    """Update spaced-repetition state after an attempt (caller persists). A clean solve advances
-    toward retirement; a failure resurfaces the position (successes reset to 0)."""
+def record_practice_result(
+    state: dict, key: str, solved: bool, *, played: Optional[str] = None, secs: Optional[float] = None,
+) -> None:
+    """File one finished attempt under the card's dated history (caller persists). `solved` means a
+    first-try solve with no hint; anything else is a miss. The review state is derived from it."""
     practiced = state.setdefault("practiced", {})
-    entry = practiced.setdefault(key, {"successes": 0})
-    entry["successes"] = entry.get("successes", 0) + 1 if solved else 0
-    entry["last"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-    # Mistake puzzles are unrated, but a completed one still counts as a day of practice.
+    entry = practiced.setdefault(key, {})
+    history = _entry_history(key, entry)
+    at = _now().isoformat(timespec="seconds")
+    history.append({"id": f"{key}@{at}", "at": at, "ok": bool(solved), "played": played, "secs": secs})
+    practiced[key] = {"history": history}
     puzzle_rating.touch_daily_streak(state)
