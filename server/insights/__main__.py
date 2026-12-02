@@ -136,7 +136,8 @@ def build_parser():
     explain.add_argument(
         "--batch",
         action="store_true",
-        help='read a JSON list of {"fen": ..., "moves": [...] or "...", "recapture_square": optional, "id": optional} '
+        help='read a JSON list of {"fen": ..., "moves": [...] or "...", "recapture_square": optional, "player": optional '
+        '"white" or "black" to start each line with "You:" or "They:", "id": optional} '
         'from stdin and print a JSON list in the same order: {"id", "fen", "moves"} per item, or {"id", "fen", "error"} '
         "when that item is invalid",
     )
@@ -449,7 +450,7 @@ def batch_item(item):
     result["fen"] = item.get("fen")
     try:
         result["moves"] = explainer.explain_line(
-            item.get("fen") or "", item.get("moves") or [], item.get("recapture_square")
+            item.get("fen") or "", item.get("moves") or [], item.get("recapture_square"), item.get("player")
         )
     except ValueError as exc:
         result["error"] = str(exc)
