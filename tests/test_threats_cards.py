@@ -108,8 +108,11 @@ def test_threat_explanation_uses_stored_material_then_the_shown_line(games):
     card = threats.threat_card(judged, review, {**pick, "won": 5, "others": ["c2c3", "f1b5"]})
     assert card["explain"] == "They threaten to win a rook. Other threats: c3 and Bb5."
     assert card["others"] == ["c2c3", "f1b5"]
-    assert threats.threat_card(judged, review, {**pick, "won": 2})["explain"] == "They threaten to win a piece."
-    quiet_line = threats.threat_card(judged, review, {**pick, "pv": ["c2c3"], "won": 2})
+    assert threats.threat_card(judged, review, {**pick, "won": 4})["explain"] == "They threaten to win 4 points of material."
+    assert threats.threat_card(judged, review, {**pick, "won": None})["explain"] == "They threaten to win a piece."
+    longer_line = threats.threat_card(judged, review, {**pick, "pv": ["f3d4", "e7e6", "d4e6"], "won": 0})
+    assert longer_line["explain"] == "They threaten to win 4 points of material."
+    quiet_line = threats.threat_card(judged, review, {**pick, "pv": ["c2c3"], "won": None})
     assert quiet_line["explain"] == "They threaten to win material."
 
 

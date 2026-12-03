@@ -330,12 +330,12 @@ def threat_card(game: Game, review, pick: dict) -> dict | None:
     if mate:
         explain = f"They threaten mate in {mate}."
     else:
-        words = explainer.MATERIAL_WORDS.get(won) if won is not None else None
-        if words is None:
+        points = won
+        if points is None or points < 1:
             mover = null_board.turn
-            gain = lines.material_balance(play(null_board, moves), mover) - lines.material_balance(null_board, mover)
-            words = explainer.MATERIAL_WORDS.get(gain, "material")
-        explain = f"They threaten to win {words}."
+            points = lines.material_balance(play(null_board, moves), mover) - lines.material_balance(null_board, mover)
+        amount = explainer.material_amount(points) if points >= 1 else "material"
+        explain = f"They threaten to win {amount}."
     if others:
         try:
             sans = [null_board.san(null_board.parse_uci(uci)) for uci in others]

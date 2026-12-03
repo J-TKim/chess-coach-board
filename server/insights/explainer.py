@@ -385,10 +385,14 @@ def mate_reason(board, moves):
     return None
 
 
+def material_amount(points):
+    return MATERIAL_WORDS.get(points, f"{points} points of material")
+
+
 def material_reason(delta):
     if delta is None or abs(delta) < 1:
         return None
-    amount = MATERIAL_WORDS.get(abs(delta), f"{abs(delta)} points of material")
+    amount = material_amount(abs(delta))
     return f"{'wins' if delta > 0 else 'loses'} {amount}"
 
 
