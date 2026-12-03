@@ -892,16 +892,17 @@ def test_unsafe_locks_the_pick_until_a_piece_is_tapped():
     assert 'answerPhase !== (call === "safe" ? "ask" : "pick")' in answer
 
 
-def test_quiz_sources_hide_the_tactics_rating_chrome():
+def test_unrated_sources_hide_the_tactics_rating_chrome():
     styles = _served_js("styles.css")
     for element in ("#pz-rating", "#pz-streak", "#pz-progress"):
-        assert f"body.puzzle-quiz {element}" in styles, element
+        assert f"body.puzzle-unrated {element}" in styles, element
     base = styles.split("@media", 1)[0]
     assert "body.puzzle-mode header { position: static; }" in base and "body.puzzle-mode .board-col { top: 0; }" in base
     training_js = _served_js("training.js")
     assert "return !stormShown && !!QUIZ_TITLES[puzzleSource];" in _body(training_js, "function isQuizSource(")
-    assert 'document.body.classList.toggle("puzzle-quiz", isQuizSource());' in _body(training_js, "function syncSourceUI(")
-    assert 'document.body.classList.toggle("puzzle-quiz", isQuizSource());' in _body(training_js, "function setStormMode(")
+    assert 'return isQuizSource() || (!stormShown && puzzleSource === "your_games");' in _body(training_js, "function isUnratedSource(")
+    assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function syncSourceUI(")
+    assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function setStormMode(")
     assert "if (!puzzleMode || isQuizSource()) {" in _body(training_js, "function updateSolutionNav(")
 
 

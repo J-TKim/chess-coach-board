@@ -1660,9 +1660,9 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-scan-btn[aria-pressed="true"] { background: var(--blunder); color: #fff; }
 .pz-scan-btn:disabled { opacity: 0.45; cursor: default; }
 #pz-threats .pz-scan-btn { grid-column: 1 / -1; }
-body.puzzle-quiz #pz-rating,
-body.puzzle-quiz #pz-streak,
-body.puzzle-quiz #pz-progress { display: none; }
+body.puzzle-unrated #pz-rating,
+body.puzzle-unrated #pz-streak,
+body.puzzle-unrated #pz-progress { display: none; }
 .pz-scan-note {
   background: var(--panel);
   border-left: 3px solid var(--blunder);
