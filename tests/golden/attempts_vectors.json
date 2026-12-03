@@ -65,6 +65,7 @@
        "expected": "unsafe",
        "answer": "f3",
        "kind": "hung_piece",
+       "origin": "created",
        "move": "f3g5",
        "move_san": "Ng5",
        "secs": 5.4
@@ -241,6 +242,7 @@
       "expected": "unsafe",
       "answer": "f3",
       "kind": "hung_piece",
+      "origin": "created",
       "move": "f3g5",
       "move_san": "Ng5",
       "secs": 5.4
@@ -266,6 +268,7 @@
        "expected": "unsafe",
        "answer": "f3",
        "kind": "hung_piece",
+       "origin": "created",
        "move": "f3g5",
        "move_san": "Ng5",
        "secs": 5.4
@@ -364,7 +367,9 @@
      "move": "f3g5",
      "move_san": "Ng5",
      "kind": "hung_piece",
-     "kind_label": "hung a piece"
+     "kind_label": "hung a piece",
+     "origin": "created",
+     "origin_label": "your move created it"
     },
     "saf-g7-24": {
      "id": "saf-g7-24",
@@ -372,7 +377,9 @@
      "move": "b1d2",
      "move_san": "Nbd2",
      "kind": null,
-     "kind_label": null
+     "kind_label": null,
+     "origin": null,
+     "origin_label": null
     },
     "saf-g8-6": {
      "id": "saf-g8-6",
@@ -380,7 +387,9 @@
      "move": "g8f6",
      "move_san": "Nf6",
      "kind": "allowed_mate",
-     "kind_label": "allowed mate"
+     "kind_label": "allowed mate",
+     "origin": null,
+     "origin_label": null
     }
    },
    "queue": {

@@ -101,7 +101,8 @@ def test_each_unsafe_move_is_paired_with_one_safe_move_of_its_game_and_thrown_wi
 def test_a_hung_piece_card_names_the_lost_piece_and_its_line(board):
     card = _card(HUNG)
     assert (card["move"], card["move_san"], card["kind"], card["tags"], card["thrown_win"]) == (
-        "f3g5", "Ng5", "hung_piece", ["hung a piece"], False)
+        "f3g5", "Ng5", "hung_piece", ["hung a piece", "your move created it"], False)
+    assert card["origin"] == "created"
     assert card["squares"] == ["f3", "g5"] and card["line"] == ["h6g5"] and card["line_san"] == ["hxg5"]
     assert card["explain"] == "After your move in the game (Ng5) you lose a knight. Your winning chances drop from 55% to 25%."
     assert (card["prev_fen"] is not None, card["setup"], card["setup_san"]) == (True, "a7a6", "a6")
@@ -111,12 +112,14 @@ def test_a_hung_piece_card_names_the_lost_piece_and_its_line(board):
 def test_an_allowed_mate_card_marks_the_king(board):
     card = _card(MATED)
     assert (card["kind"], card["tags"], card["thrown_win"], card["squares"], card["line_san"]) == (
-        "allowed_mate", ["allowed mate"], True, ["e8"], ["Qxf7#"])
+        "allowed_mate", ["allowed mate", "their threat was already there"], True, ["e8"], ["Qxf7#"])
+    assert card["origin"] == "already"
     assert card["explain"] == "After your move in the game (Nf6) you get mated. They mate in 1."
 
 
 def test_a_flagged_move_gives_a_safe_card_from_the_engines_best_move(board):
     card = _card(BEST)
+    assert card["origin"] is None
     assert (card["move"], card["move_san"], card["squares"], card["line"]) == ("b1d2", "Nbd2", [], ["c5f2"])
     assert card["explain"] == (
         "Safe. It is the engine's best move, so your winning chances stay at 55%. "
@@ -147,6 +150,35 @@ def test_a_cached_reply_that_does_not_show_the_loss_is_held_for_the_engine():
     assert ps.refutation(before, after, ["a7a6"], "allowed_mate") == {"held": "engine"}
 
 
+@pytest.mark.parametrize(("fen", "played", "kind", "line", "origin"), [
+    # The pawn on d5 can already take the knight on e4.
+    ("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", "hung_piece", ["d5e4"], "already"),
+    # The knight leaves one pawn's attack and lands in another's.
+    ("k7/8/8/3p4/8/4p3/5N2/7K w - - 0 1", "f2e4", "hung_piece", ["d5e4"], "created"),
+    # The bishop on f3 is the knight's only defender against the bishop on b7.
+    ("k7/1b6/8/8/4N3/5B2/8/7K w - - 0 1", "f3h5", "hung_piece", ["b7e4"], "created"),
+    # The king must get out of check, even though the knight already hangs.
+    ("k6r/8/8/3p4/4N3/8/8/7K w - - 0 1", "h1g1", "hung_piece", ["d5e4"], "created"),
+    # Moving the f-pawn does nothing to stop the back-rank mate.
+    ("r7/8/1k6/8/8/8/5PPP/7K w - - 0 1", "f2f3", "allowed_mate", ["a8a1"], "already"),
+    # The knight clears the a-file for the mating rook.
+    ("r7/8/1k6/N7/8/8/6PP/7K w - - 0 1", "a5b7", "allowed_mate", ["a8a1"], "created"),
+    # Ra1+ was legal, but the king could escape to h2 before its own rook went there.
+    ("r7/8/1k6/8/8/7R/6P1/7K w - - 0 1", "h3h2", "allowed_mate", ["a8a1"], "created"),
+    # After a pass, Ra1 is already mate and the rest of this particular line is illegal.
+    ("r7/1k6/8/3N4/8/8/6PP/7K w - - 0 1", "d5e3", "allowed_mate", ["a8a1", "e3f1", "a1f1"], "created"),
+])
+def test_threat_origin(fen, played, kind, line, origin):
+    before = chess.Board(fen)
+    assert before.is_valid()
+    move = before.parse_uci(played)
+    found = ps.refutation(before, ps.play(before, [move]), line, kind)
+    assert [reply.uci() for reply in found["moves"]] == line
+    mated = kind == "allowed_mate"
+    squares = ps.lost_squares(before, move, found["moves"], found["boards"], mated)
+    assert ps.threat_origin(before, move, line, squares, mated) == origin
+
+
 def test_a_safe_candidate_is_dropped_when_a_piece_hangs_or_mate_in_one_is_allowed():
     game = italian_game()
     review = next(review for review in game.session.all_moves if review.ply == 15)
@@ -167,6 +199,9 @@ def test_next_serves_the_first_card_without_its_answer(board):
     served = _next(client).json()
     for hidden in ("expected", "squares", "line", "line_san", "explain", "kind", "tags", "thrown_win", "pair", "loss", "note"):
         assert hidden not in served, hidden
+    payload = json.dumps(served)
+    for hidden in ('"origin"', '"origin_label"', "their threat was already there", "your move created it"):
+        assert hidden not in payload, hidden
     assert (served["id"], served["source"], served["move"], served["move_san"]) == (MATED, "safety", "g8f6", "Nf6")
     assert (served["setup_move"], served["setup_san"], served["side_to_move"]) == ("d1h5", "Qh5", "black")
     assert served["question"] == "Safe to play your knight to f6 (Nf6)?"
@@ -180,13 +215,14 @@ def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board
     _next(client)
     res = _answer(client, MATED, "safe").json()
     assert (res["ok"], res["outcome"], res["headline"]) == (False, "missed", "This move was unsafe. See the marked squares")
-    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "Was winning"]
+    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "their threat was already there", "Was winning"]
     assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8"], "pick": None, "pick_ok": False}
     assert res["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
     assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes the pawn on f7 (Qxf7#) · mate"]
     assert res["why"] == []
     assert res["day"]["text"] == "Today 1/3 · right first try 0/1"
     attempt = _history(MATED)[0]
+    assert attempt["origin"] == "already"
     assert {key: attempt[key] for key in ("ok", "expected", "answer", "kind", "move", "move_san")} == {
         "ok": False, "expected": "unsafe", "answer": "safe", "kind": "allowed_mate", "move": "g8f6", "move_san": "Nf6"}
     assert attempt["id"] == f"{MATED}@{attempt['at']}" and attempt["at"].startswith("2026-12-10T10:00:00")
@@ -206,6 +242,8 @@ def test_unsafe_and_the_lost_piece_is_right_and_another_piece_is_half_right(boar
     assert _next(client).json()["id"] == HUNG
     res = _answer(client, HUNG, "unsafe", "c4").json()
     assert (res["ok"], res["outcome"]) == (False, "wrong_piece")
+    assert res["tags"] == ["hung a piece", "your move created it"]
+    assert _history(HUNG)[0]["origin"] == "created"
     assert res["headline"] == "Unsafe, yes, but not that piece. See the marked squares"
 
 
@@ -227,6 +265,7 @@ def test_a_safe_move_called_safe_shows_their_best_reply_and_that_you_can_take_ba
     assert (res["ok"], res["outcome"], res["headline"], res["title"]) == (
         True, "trusted", "Correct. It's a safe move", "Safe move: Nbd2")
     assert res["steps_lead"] == "Their best reply" and res["tags"] == []
+    assert _history(BEST)[0]["origin"] is None
     assert res["steps"] == ["They: bishop takes the pawn on f2 (Bxf2+) · check. You can take back"]
     # Explain why: what the safe move itself does, then the stored line, at most three plies.
     assert res["why"] == ["You: knight to d2 (Nbd2)", "They: bishop takes the pawn on f2 (Bxf2+) · check"]
@@ -347,12 +386,22 @@ def test_the_stats_report_right_first_try_per_side_by_kind_and_time(board):
     _answer(client, BEST, "safe")
     safety = client.get("/api/puzzle/state").json()["safety"]
     assert safety["n"] == 3
-    assert safety["lines"][:3] == [
+    assert safety["lines"][:4] == [
         "Unsafe moves: right first try 1/2 (50%) · saw the danger 1/2",
         "Safe moves: right first try 0/1 (0%)",
         "By kind (right/seen): allowed mate 1/1 · hung a piece 0/1",
+        "Right first try by origin: their threat was already there 1/1 · your move created it 0/1",
     ]
-    assert safety["lines"][3].startswith("Time per card: median ") and safety["lines"][3].endswith("(n=4)")
+    assert safety["lines"][4].startswith("Time per card: median ") and safety["lines"][4].endswith("(n=4)")
+
+
+def test_origin_stats_count_only_first_attempts_with_a_known_origin():
+    first = {"at": "2026-12-10T10:00:00", "expected": "unsafe", "ok": False}
+    retry = {**first, "at": "2026-12-11T10:00:00", "ok": True, "origin": "created"}
+    state = {"quizzes": {"safety": {HUNG: {"history": [retry, first]}}}}
+    assert not any(line.startswith("Right first try by origin:") for line in ps.stats(state)["lines"])
+    first["origin"] = "created"
+    assert "Right first try by origin: your move created it 0/1" in ps.stats(state)["lines"]
 
 
 def _attempts_output(data_dir, mode):
@@ -379,8 +428,10 @@ def test_the_attempts_command_prints_the_history_for_the_daily_check_without_wri
     assert (doc["pid"], doc["set"], doc["kind"], doc["n"]) == (MATED, "safety", "allowed_mate", 1)
     assert doc["first"] == doc["last"] == doc["history"][0] and doc["updatedAt"] == doc["last"]["at"]
     assert dump["records"][BEST] == {
-        "id": BEST, "expected": "safe", "move": "b1d2", "move_san": "Nbd2", "kind": None, "kind_label": None}
+        "id": BEST, "expected": "safe", "move": "b1d2", "move_san": "Nbd2", "kind": None, "kind_label": None,
+        "origin": None, "origin_label": None}
     assert (dump["records"][MATED]["kind"], dump["records"][MATED]["kind_label"]) == ("allowed_mate", "allowed mate")
+    assert (dump["records"][MATED]["origin"], dump["records"][MATED]["origin_label"]) == ("already", "their threat was already there")
 
 
 def test_each_serve_records_the_days_goal_on_the_training_day_and_the_latest_serve_wins(board, monkeypatch):
