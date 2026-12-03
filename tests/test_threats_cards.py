@@ -1,0 +1,188 @@
+import chess
+import pytest
+
+from server import config
+from server.core import puzzle_safety, puzzle_threats as threats
+from server.insights import critical, dataset, tactic_cards
+from test_insights_openings import synthetic_game
+from test_tactic_cards import LOOSE_KNIGHT_TAKEN, game, missed_knight
+
+
+@pytest.fixture
+def games(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    loose = missed_knight()
+    tactic_cards.review_at(loose, 5).best_line_uci = ["f3d4", "g8f6", "b1c3", "a7a6"]
+    judged = synthetic_game(1, "black", ["e4", "Nc6", "Nf3", "Nd4", "h3", "d6"])
+    tactic_cards.review_at(judged, 6).seconds_spent = 12
+    threats.append_verdicts({
+        "game_id": judged.game_id, "side": "black", "picks": [
+            {"ply": 2, "expected": threats.NONE, "pv": ["g1f3", "g8f6", "b1c3", "a7a6"], "gain": 30, "missed": False},
+            {"ply": 6, "expected": threats.THREAT, "pv": ["f3d4", "g8f6", "d4b5", "a7a6"], "squares": ["d4"],
+             "mate": None, "won": 3, "gain": 270, "missed": True},
+        ],
+    })
+    return [loose, judged]
+
+
+def test_three_kinds_from_stored_picks_and_an_unjudged_game(games):
+    quiet, threat, free = threats.threats_pool(games, threats.read_verdicts())
+    assert [(c["id"], c["expected"], c["kind"], c["squares"], c["pv_san"]) for c in (quiet, threat, free)] == [
+        ("thr-g1-2", "none", None, [], []),
+        ("thr-g1-6", "threat", "hanging", ["d4"], ["Nxd4", "Nf6", "Nb5"]),
+        ("thr-g0-5", "free", "free", ["d4"], ["Nxd4", "Nf6", "Nc3"]),
+    ]
+    review = tactic_cards.review_at(games[1], 6)
+    assert (threat["game_id"], threat["reviewed_side"], threat["ply"]) == ("g1", "black", 6)
+    assert (threat["date"], threat["move_number"], threat["color"], threat["speed"]) == ("2026-11-02", 3, "black", "rapid")
+    assert (threat["game_url"], threat["white"], threat["black"]) == (None, None, None)
+    assert (threat["fen"], threat["prev_fen"]) == (review.fen_before, games[1].session.timeline[4]["fen"])
+    assert (threat["setup"], threat["setup_san"], threat["recapture"]) == ("h2h3", "h3", None)
+    assert (threat["pv"], threat["mate"], threat["won"], threat["gain"], threat["others"]) == (
+        ["f3d4", "g8f6", "d4b5"], None, 3, 270, [],
+    )
+    assert (threat["missed"], free["missed"], quiet["missed"]) == (True, True, False)
+    assert (threat["secs"], threat["played_san"], threat["note"]) == (12, "d6", "In the game you played d6 in 12s.")
+    assert threat["null_fen"] == critical.null_move_fen(review.fen_before)
+    assert free["null_fen"] == free["fen"]
+    assert threat["title"] == "Their threat: Nxd4"
+    assert threat["explain"] == "They threaten to win a piece."
+    assert free["title"] == "Free piece: Nxd4"
+    assert free["explain"] == "After Nd4, their knight on d4 is left unguarded."
+    assert free["note"] == "In the game you played c3."
+
+
+def test_steps_and_why_describe_the_line_from_the_players_side(games):
+    quiet, threat, free = threats.threats_pool(games, threats.read_verdicts())
+    assert (threat["steps_lead"], free["steps_lead"]) == ("Their line", "Answer line")
+    assert len(threat["steps"]) == len(free["steps"]) == 3
+    assert threat["steps"][0].startswith("They: knight takes the knight on d4 (Nxd4)")
+    assert free["steps"][0].startswith("You: knight takes the knight on d4 (Nxd4)")
+    assert threat["steps"][1].startswith("You:") and free["steps"][1].startswith("They:")
+    assert threat["why"] == free["why"] == quiet["steps"] == []
+    assert quiet["title"] == "No threat"
+    assert quiet["explain"] == "Even with a free move they gain little: nothing hangs and there is no mate threat."
+    assert quiet["null_pv"] == ["g1f3", "g8f6", "b1c3"]
+    assert len(quiet["why"]) == 3
+    assert quiet["why"][0].startswith("They: knight to f3 (Nf3)")
+    assert quiet["why"][1].startswith("You: knight to f6 (Nf6)")
+
+
+def test_pick_wins_over_free_pieces_even_with_different_move_counters(games):
+    loose, _ = games
+    repeated = game(2, ["Nf3", "Nf6", "Ng1", "Ng8", *LOOSE_KNIGHT_TAKEN], lines={9: ["f3d4"]})
+    threats.append_verdicts({"game_id": repeated.game_id, "side": "white", "picks": [{"ply": 9, "expected": threats.NONE}]})
+    (card,) = threats.threats_pool([loose, repeated], threats.read_verdicts())
+    assert (card["id"], card["expected"], card["null_pv"], card["why"], card["steps"]) == (
+        "thr-g2-9", "none", None, [], [],
+    )
+
+
+def test_free_piece_order_prefers_the_greatest_loss_then_game(games):
+    loose, _ = games
+    taken = game(3, LOOSE_KNIGHT_TAKEN, lines={5: ["f3d4"]})
+    other = game(2, ["a3", "a6", *LOOSE_KNIGHT_TAKEN], lines={7: ["f3d4"]})
+    tied = game(4, ["h3", "h6", *LOOSE_KNIGHT_TAKEN], lines={7: ["f3d4"]})
+    cards = threats.threats_pool([tied, taken, other, loose], {})
+    assert [(c["id"], c["missed"]) for c in cards] == [("thr-g0-5", True), ("thr-g2-7", False), ("thr-g4-7", False)]
+
+
+def test_free_piece_stops_at_the_first_illegal_cached_move(games):
+    loose, _ = games
+    review = tactic_cards.review_at(loose, 5)
+    review.best_line_uci = ["f3d4", "a8a6", "b1c3"]
+    (card,) = threats.threats_pool([loose], {})
+    assert (card["pv"], card["pv_san"], len(card["steps"])) == (["f3d4"], ["Nxd4"], 1)
+    review.best_line_uci = ["a1a4", "g8f6"]
+    assert threats.threats_pool([loose], {}) == []
+
+
+def test_free_piece_requires_a_cached_capture_line():
+    assert threats.threats_pool([game(2, LOOSE_KNIGHT_TAKEN)], {}) == []
+
+
+def test_threat_explanation_uses_stored_material_then_the_shown_line(games):
+    _, judged = games
+    review = tactic_cards.review_at(judged, 6)
+    pick = threats.read_verdicts()["g1", "black"]["picks"][1]
+    card = threats.threat_card(judged, review, {**pick, "won": 5, "others": ["c2c3", "f1b5"]})
+    assert card["explain"] == "They threaten to win a rook. Other threats: c3 and Bb5."
+    assert card["others"] == ["c2c3", "f1b5"]
+    assert threats.threat_card(judged, review, {**pick, "won": 2})["explain"] == "They threaten to win a piece."
+    quiet_line = threats.threat_card(judged, review, {**pick, "pv": ["c2c3"], "won": 2})
+    assert quiet_line["explain"] == "They threaten to win material."
+
+
+def test_mate_pick_text():
+    judged = synthetic_game(1, "black", ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6"])
+    pick = {"ply": 6, "expected": threats.THREAT, "mate": 1, "pv": ["h5f7"], "squares": ["e8", "f7"]}
+    card = threats.threat_card(judged, tactic_cards.review_at(judged, 6), pick)
+    assert (card["kind"], card["title"], card["explain"]) == ("mate", "Their threat: Qxf7#", "They threaten mate in 1.")
+
+
+@pytest.mark.parametrize(("fen", "pv", "kind"), [
+    ("4k3/8/8/8/8/8/1p6/7K w - - 0 7", ["b2b1q"], "promotion"),
+    ("4k3/8/8/8/8/1p6/8/7K w - - 0 7", ["b3b2", "h1h2", "b2b1q"], "promotion"),
+    ("4k3/8/8/8/1n6/8/8/R3K3 w - - 0 7", ["b4c2"], "fork"),
+    ("r3k3/8/8/8/8/8/P7/R3K3 w - - 0 7", ["a8a2"], "capture"),
+    ("r3k3/8/8/8/8/2N5/8/4K3 w - - 0 7", ["a8a3", "c3a2", "a3a2"], "attack"),
+    ("r3k3/8/8/8/8/2N5/8/4K3 w - - 0 7", ["a8a3"], "other"),
+])
+def test_threat_kind_from_the_opponents_line(fen, pv, kind):
+    assert threats.threat_kind(chess.Board(fen), pv, None) == kind
+
+
+def test_stale_ply_or_fen_drops_a_pick(games):
+    _, judged = games
+    review = tactic_cards.review_at(judged, 6)
+    pick = threats.read_verdicts()["g1", "black"]["picks"][1]
+    assert threats.threat_card(judged, review, {**pick, "ply": 2}) is None
+    assert threats.threat_card(judged, review, {**pick, "fen": chess.STARTING_FEN}) is None
+    assert threats.threat_card(judged, review, {**pick, "pv": ["a1a4"]}) is None
+    judged.session.timeline[5]["fen"] = chess.STARTING_FEN
+    threats.append_verdicts({"game_id": judged.game_id, "side": "black", "picks": [pick, {**pick, "ply": 8}]})
+    assert threats.threats_pool([judged], threats.read_verdicts()) == []
+
+
+def test_serving_order_balances_misses_with_quiet_cards_before_the_rest():
+    cards = [
+        {"id": str(index), "expected": expected, "missed": missed}
+        for index, (expected, missed) in enumerate([
+            (threats.NONE, False), (threats.FREE, True), (threats.THREAT, False), (threats.NONE, False),
+            (threats.THREAT, True), (threats.NONE, False), (threats.FREE, False), (threats.NONE, False),
+        ])
+    ]
+    quiet = sorted((c for c in cards if c["expected"] == threats.NONE), key=puzzle_safety.shuffle_key)
+    lead = [cards[1], cards[4], *quiet[:2]]
+    rest = [cards[2], cards[6], *quiet[2:]]
+    assert threats.serving_order(cards) == (
+        sorted(lead, key=puzzle_safety.shuffle_key) + sorted(rest, key=puzzle_safety.shuffle_key)
+    )
+
+
+def test_pool_rebuilds_on_new_and_changed_verdict_files(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(threats, "_POOL", {})
+    loose = missed_knight()
+    blitz = synthetic_game(3, "white", LOOSE_KNIGHT_TAKEN, speed="blitz")
+    games = [loose, blitz]
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    monkeypatch.setattr(dataset, "history_key", lambda: tuple(g.game_id for g in games))
+    first = threats.pool()
+    assert [(c["id"], c["expected"]) for c in first["cards"]] == [("thr-g0-5", "free")]
+    assert threats.pool() is first
+
+    record = {"game_id": loose.game_id, "side": "white", "picks": [{"ply": 5, "expected": threats.NONE}]}
+    threats.append_verdicts(record)
+    second = threats.pool()
+    assert [(c["id"], c["expected"]) for c in second["cards"]] == [("thr-g0-5", "none")]
+    assert threats.pool() is second
+
+    threats.append_verdicts({**record, "picks": []})
+    threats.append_verdicts({**record, "game_id": blitz.game_id, "picks": [{"ply": 3, "expected": threats.NONE}]})
+    third = threats.pool()
+    assert third == first and third is not first
+    assert threats.pool() is third
+
+    games.remove(loose)
+    assert threats.pool()["cards"] == []

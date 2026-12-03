@@ -3,20 +3,21 @@ from __future__ import annotations
 import datetime
 import json
 import os
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
 import chess
 
 from server import config
-from server.core import engine, lines, puzzle_safety
+from server.core import engine, history, lines, puzzle_safety, puzzle_scan
 from server.core.game_analysis import _signed_cp
 from server.core.puzzle_safety import DECIDED_CP
-from server.insights import critical, explainer
+from server.insights import critical, dataset, explainer, filters, principles, tactic_cards
 from server.insights.critical import THREAT_CP
 from server.insights.dataset import Game
 from server.insights.explainer import LINE_PLIES
-from server.insights.tagger import NET_LOSS_MIN
+from server.insights.tagger import NET_LOSS_MIN, legal_prefix, play
 
 SOURCE = "threats"
 QUEUE = "threat_queue"
@@ -25,6 +26,9 @@ MULTIPV = 3
 QUIET_CP = 100
 MATE_MAX = 3
 VERDICTS_FILE = "threat-verdicts.jsonl"
+
+_POOL: dict = {}
+_POOL_LOCK = threading.Lock()
 
 
 def _now() -> datetime.datetime:
@@ -232,3 +236,181 @@ def read_verdicts() -> dict[tuple[str, str], dict]:
 def pending_games(games: list[Game], verdicts: dict[tuple[str, str], dict]) -> list[Game]:
     pending = [game for game in games if (game.game_id, game.session.player) not in verdicts]
     return sorted(pending, key=lambda game: game.played, reverse=True)
+
+
+def card_id(game: Game, ply: int) -> str:
+    return f"thr-{tactic_cards.game_ref(game)}-{ply}"
+
+
+def threat_kind(board: chess.Board, pv: list[str], mate: int | None) -> str:
+    if mate:
+        return "mate"
+    null_board = chess.Board(critical.null_move_fen(board.fen()))
+    first = chess.Move.from_uci(pv[0])
+    if first.promotion:
+        return "promotion"
+    taken = explainer.captured_square(null_board, first) if null_board.is_capture(first) else None
+    if not puzzle_safety.takes_piece(null_board, taken) and history._is_fork(null_board, first):
+        return "fork"
+    if taken is not None:
+        return "hanging" if history._is_hanging(null_board, taken) else "capture"
+    if len(pv) >= 3:
+        after = play(null_board, [first, chess.Move.from_uci(pv[1])])
+        second = chess.Move.from_uci(pv[2])
+        if second.promotion:
+            return "promotion"
+        if after.is_capture(second):
+            return "attack"
+    return "other"
+
+
+def candidate(game: Game, review) -> dict | None:
+    ply = review.ply
+    timeline = game.session.timeline
+    if not 1 <= ply <= len(timeline) or timeline[ply - 1].get("fen") != review.fen_before:
+        return None
+    fields = tactic_cards.game_fields(game)
+    return {
+        "id": card_id(game, ply),
+        "ply": ply,
+        "fen": review.fen_before,
+        "date": game.played.date().isoformat(),
+        "move_number": review.move_number,
+        "color": review.color,
+        "secs": review.seconds_spent,
+        "played_san": review.move_san,
+        "recapture": dataset.recapture_square(game.session, review),
+        "note": puzzle_safety.played_note(review.seconds_spent, review.move_san),
+        **tactic_cards.setup_of(game, ply),
+        **{key: fields[key] for key in ("game_id", "reviewed_side", "game_url", "white", "black", "speed")},
+    }
+
+
+def threat_card(game: Game, review, pick: dict) -> dict | None:
+    if review is None or pick.get("ply") != review.ply or pick.get("fen", review.fen_before) != review.fen_before:
+        return None
+    card = candidate(game, review)
+    expected = pick.get("expected")
+    if card is None or expected not in (THREAT, NONE):
+        return None
+    null_fen = critical.null_move_fen(card["fen"])
+    if null_fen is None:
+        return None
+    null_board = chess.Board(null_fen)
+    pv = (pick.get("pv") or [])[:LINE_PLIES]
+    moves = legal_prefix(null_board, pv)
+    if len(moves) != len(pv) or (expected == THREAT and not moves):
+        return None
+    mate, won = pick.get("mate"), pick.get("won")
+    others = pick.get("others", [])
+    card.update(
+        expected=expected, null_fen=null_fen, mate=mate, gain=pick.get("gain"), won=won,
+        others=others, missed=pick.get("missed", False), squares=pick.get("squares", []),
+    )
+    steps = explainer.described(null_fen, pv, card["recapture"], card["color"]) if pv else []
+    if expected == NONE:
+        return {
+            **card, "kind": None, "pv": [], "pv_san": [], "null_pv": pv or None, "title": "No threat",
+            "explain": "Even with a free move they gain little: nothing hangs and there is no mate threat.",
+            "steps_lead": None, "steps": [], "why": steps,
+        }
+    if mate:
+        explain = f"They threaten mate in {mate}."
+    else:
+        words = explainer.MATERIAL_WORDS.get(won) if won is not None else None
+        if words is None:
+            mover = null_board.turn
+            gain = lines.material_balance(play(null_board, moves), mover) - lines.material_balance(null_board, mover)
+            words = explainer.MATERIAL_WORDS.get(gain, "material")
+        explain = f"They threaten to win {words}."
+    if others:
+        try:
+            sans = [null_board.san(null_board.parse_uci(uci)) for uci in others]
+        except ValueError:
+            return None
+        explain += f" Other threats: {explainer.listed(sans)}."
+    pv_san = lines.pv_to_san(null_board, pv)
+    return {
+        **card, "kind": threat_kind(chess.Board(card["fen"]), pv, mate), "pv": pv, "pv_san": pv_san,
+        "title": f"Their threat: {pv_san[0]}", "explain": explain,
+        "steps_lead": "Their line", "steps": steps, "why": [],
+    }
+
+
+def free_card(game: Game, user_move: principles.UserMove) -> dict | None:
+    status = principles.free_piece_no_recapture(user_move)
+    board = user_move.board
+    moves = user_move.best_line[:LINE_PLIES]
+    if status is None or not moves or not board.is_capture(moves[0]):
+        return None
+    review = tactic_cards.review_at(game, user_move.ply)
+    if review is None or review.fen_before != board.fen():
+        return None
+    card = candidate(game, review)
+    if card is None:
+        return None
+    square = explainer.captured_square(board, moves[0])
+    name = chess.square_name(square)
+    squares = sorted(principles.free_targets(user_move) - {user_move.recapture})
+    if name not in squares:
+        return None
+    piece = explainer.piece_name(board.piece_type_at(square))
+    pv = [move.uci() for move in moves]
+    pv_san = lines.pv_to_san(board, pv)
+    return {
+        **card, "expected": FREE, "kind": FREE, "squares": squares, "null_fen": card["fen"],
+        "pv": pv, "pv_san": pv_san, "mate": None, "gain": None, "won": None, "others": [],
+        "missed": status == principles.MISSED, "title": f"Free piece: {pv_san[0]}",
+        "explain": f"After {card['setup_san']}, their {piece} on {name} is left unguarded.",
+        "steps_lead": "Answer line", "steps": explainer.described(card["fen"], pv, card["recapture"], card["color"]),
+        "why": [],
+    }
+
+
+def threats_pool(games: list[Game], verdicts: dict[tuple[str, str], dict]) -> list[dict]:
+    cards = {}
+    free = []
+    for game in games:
+        if game.speed != dataset.RAPID:
+            continue
+        record = verdicts.get((game.game_id, game.session.player), {})
+        for pick in record.get("picks", []):
+            review = tactic_cards.review_at(game, pick.get("ply"))
+            card = threat_card(game, review, pick)
+            if card is not None:
+                cards.setdefault(tactic_cards.position_key(card["fen"]), card)
+        for move in principles.user_moves(game, dataset.move_rows(game)):
+            card = free_card(game, move)
+            if card is not None:
+                free.append((move.loss, card))
+    for _, card in sorted(free, key=lambda item: (-item[0], item[1]["game_id"], item[1]["ply"])):
+        cards.setdefault(tactic_cards.position_key(card["fen"]), card)
+    return list(cards.values())
+
+
+def serving_order(cards: list[dict]) -> list[dict]:
+    quiet_left = sum(card["missed"] for card in cards)
+    lead, rest = [], []
+    for card in sorted(cards, key=puzzle_safety.shuffle_key):
+        if card["missed"]:
+            lead.append(card)
+        elif card["expected"] == NONE and quiet_left:
+            lead.append(card)
+            quiet_left -= 1
+        else:
+            rest.append(card)
+    return lead + rest
+
+
+def _build_pool() -> dict:
+    games, _ = dataset.load_games()
+    rapid = filters.select(games, filters.conditions({}), _now().date())
+    return {"cards": serving_order(threats_pool(rapid, read_verdicts()))}
+
+
+def pool() -> dict:
+    key = (dataset.history_key(), puzzle_scan._file_key(verdicts_path()))
+    with _POOL_LOCK:
+        if _POOL.get("key") != key:
+            _POOL.update(key=key, value=_build_pool())
+        return _POOL["value"]
