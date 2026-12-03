@@ -415,6 +415,11 @@ def test_selected_weak_row_shows_up_to_three_leaks_inline_and_clicking_one_draws
     assert 'leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))' in select
     assert "matches.slice(0, 3)" in select and "button.textContent = leak.summary;" in select
     assert 'button.addEventListener("click", () => showLeak(leak, button));' in select
+    assert (
+        select.index("row.after(treeLeaks);")
+        < select.index("treeLeaks.appendChild(button);")
+        < select.index('treeLeaks.scrollIntoView({ block: "nearest" });')
+    )
     show = _body(js, "function showLeak(")
     assert "fen: leak.fen" in show and "orientation: leak.side" in show and "lastMove: leak.last_uci ?" in show
     assert '[[leak.played_uci, "red"], [leak.best_uci, "green"]]' in show and "treeBoard.setAutoShapes(arrows.map(" in show

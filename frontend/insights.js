@@ -286,6 +286,7 @@ function selectTreeNode(node, clickEvent) {
     button.addEventListener("click", () => showLeak(leak, button));
     treeLeaks.appendChild(button);
   }
+  treeLeaks.scrollIntoView({ block: "nearest" });
 }
 
 function showLeak(leak, button) {
