@@ -113,9 +113,11 @@ def matches(game, wanted, line, first, last):
     )
 
 
-def select(games, wanted, as_of):
+def select(games, wanted=None, as_of=None):
+    if wanted is None:
+        wanted = conditions({})
     line = [move.uci() for move in line_moves(wanted["line"] or "")]
-    first, last = date_bounds(wanted, as_of)
+    first, last = date_bounds(wanted, as_of or datetime.date.today())
     chosen = sorted((game for game in games if matches(game, wanted, line, first, last)), key=lambda game: game.played)
     if wanted["last_games"]:
         chosen = chosen[-wanted["last_games"] :]

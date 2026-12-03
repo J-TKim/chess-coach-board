@@ -4,6 +4,7 @@ import glob
 import json
 import os
 import shutil
+import statistics
 import sys
 import time
 from collections import Counter
@@ -14,10 +15,12 @@ from server import config
 from server.core import analysis_cache
 from server.core import engine
 from server.core import history
+from server.core import power
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_safety
 from server.core import puzzle_scan
+from server.core import puzzle_threats
 from server.core import settings
 from server.core.chesscom import _epoch_from_pgn_headers
 from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS
@@ -30,6 +33,7 @@ FORK = "allowed_fork"
 ATTEMPT_MODES = {
     puzzle_scan.SOURCE: puzzle_scan.attempt_docs,
     puzzle_safety.SOURCE: puzzle_safety.attempt_docs,
+    puzzle_threats.SOURCE: puzzle_threats.attempt_docs,
     puzzle_mistakes.DECK: puzzle_mistakes.attempt_docs,
 }
 INSIGHTS_DIR = "insights"
@@ -78,7 +82,7 @@ def window_sizes(text):
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="python -m server.insights",
-        description="Engine-free tools over the board's game history and analysis cache.",
+        description="Tools for the board's game history, analysis cache and puzzles.",
     )
     commands = parser.add_subparsers(dest="command", required=True)
     retag = commands.add_parser(
@@ -147,20 +151,28 @@ def build_parser():
         help="print the board's puzzle attempt histories as JSON for the 03:00 auto-checks (read only)",
         description=(
             'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
-            '"records", "queue"} for the chosen mode. For scan and safety, "docs" maps each answered card id to {"pid", "set", '
+            '"records", "queue"} for the chosen mode. For scan, safety and threats, "docs" maps each answered card id to {"pid", "set", '
             '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
             '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
-            '(safety). For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
+            '(safety). For threats, "records" maps each pool card id to {"id", "expected", "kind", "kind_label", '
+            '"pv", "pv_san", "missed"}. For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
             'card that has one. "queue" maps each training day the mode served on to that day\'s workload: the '
-            'starting {"due", "new"} for deck, the "Today x/N" N of the latest serve for scan and safety. Deck '
+            'starting {"due", "new"} for deck, the "Today x/N" N of the latest serve for scan, safety and threats. Deck '
             'also reads the history file and '
             f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),
     )
     attempts.add_argument("--mode", choices=tuple(ATTEMPT_MODES), default=puzzle_scan.SOURCE, help="the puzzle mode to print")
     attempts.add_argument("--data-dir", metavar="PATH", help="the data folder to read (default: the board's own)")
+    prepare = commands.add_parser("prepare", help="judge pending Threats games or check held Safety cards on AC power")
+    prepare.add_argument("--mode", choices=(puzzle_threats.SOURCE, puzzle_safety.SOURCE), required=True)
+    prepare.add_argument(
+        "--max", type=int, metavar="N", help="maximum games (Threats, default 15) or cards (Safety, default 100)"
+    )
+    prepare.add_argument("--dry-run", action="store_true", help="list pending work and estimate its duration")
+    add_data_dir(prepare)
     build = commands.add_parser(
         "build",
         help="write the importance table, game factors and opening leaks of the games a filter chooses",
@@ -689,23 +701,118 @@ def attempts(args):
     return 0
 
 
+def estimate_seconds(mode, count):
+    threats = mode == puzzle_threats.SOURCE
+    path = puzzle_threats.verdicts_path() if threats else puzzle_safety.replies_path()
+    timings = []
+    try:
+        with open(path, "rb") as fh:
+            for raw in fh:
+                try:
+                    line = json.loads(raw)
+                    seconds = line["seconds"]
+                    candidates = line["candidates"] if threats else 1
+                except (ValueError, KeyError, TypeError):
+                    continue
+                if type(seconds) not in (int, float) or not 0 <= seconds < float("inf"):
+                    continue
+                if type(candidates) is int and candidates > 0:
+                    timings.append(seconds / candidates)
+    except FileNotFoundError:
+        return None
+    return statistics.median(timings) * count if timings else None
+
+
+def prepare(args):
+    started = time.monotonic()
+    result = {"mode": args.mode}
+    stopped = None
+    try:
+        cached, _ = dataset.load_games()
+        games = filters.select(cached)
+        if args.mode == puzzle_threats.SOURCE:
+            pending = puzzle_threats.pending_games(games, puzzle_threats.read_verdicts())
+            chosen = pending[:15 if args.max is None else args.max]
+            if args.dry_run:
+                result["units"] = [
+                    f"{game.game_id}:{game.session.player} {game.played.date().isoformat()}" for game in chosen
+                ]
+                result["positions"] = sum(len(puzzle_threats.candidates(game)) for game in chosen)
+            else:
+                judged = positions = 0
+                picks = Counter({puzzle_threats.THREAT: 0, puzzle_threats.NONE: 0})
+                for game in chosen:
+                    if power.on_battery() is not False:
+                        stopped = "power"
+                        break
+                    line = puzzle_threats.judge_game(game)
+                    puzzle_threats.append_verdicts(line)
+                    judged += 1
+                    positions += line["candidates"]
+                    picks.update(pick["expected"] for pick in line["picks"])
+                    log(f"judged {judged}/{len(chosen)}: {game.game_id}:{game.session.player}")
+                result.update(judged=judged, positions=positions, picks=picks)
+        else:
+            replies = puzzle_safety.read_replies()
+            pending = puzzle_safety.prepare_targets(games, replies)
+            targets = pending[:100 if args.max is None else args.max]
+            if args.dry_run:
+                result["units"] = [f"{target['game_id']}:{target['side']}:{target['ply']}" for target in targets]
+            else:
+                by_game = {(game.game_id, game.session.player): game for game in games}
+                checked = kept = 0
+                for target in targets:
+                    if power.on_battery() is not False:
+                        stopped = "power"
+                        break
+                    mark = time.monotonic()
+                    reply = puzzle_safety.engine_reply(target)
+                    puzzle_safety.append_reply(target, reply, time.monotonic() - mark)
+                    game = by_game[target["game_id"], target["side"]]
+                    ply = target["ply"]
+                    replies[game.game_id, game.session.player, ply] = reply
+                    unsafe, _, _ = puzzle_safety.game_cards(game, replies)
+                    kept += any(card["ply"] == ply for card in unsafe)
+                    checked += 1
+                result.update(checked=checked, kept=kept, dropped=checked - kept)
+    finally:
+        if not args.dry_run:
+            engine.shutdown()
+    if args.dry_run:
+        this_run = len(result["units"])
+        seconds = estimate_seconds(args.mode, result.get("positions", this_run))
+        result.update(pending=len(pending), this_run=this_run, estimate_seconds=seconds)
+    else:
+        result.update(seconds=round(time.monotonic() - started, 1), stopped=stopped)
+    print(json.dumps(result))
+    return 2 if stopped else 0
+
+
 COMMANDS = {
     "retag": retag,
     "import-review-cache": import_review_cache,
     "explain": explain,
     "build": build,
     "attempts": attempts,
+    "prepare": prepare,
 }
 READ_ONLY = ("build", "attempts")
 
 
 def write_refusal(args):
-    if args.dry_run:
-        return None
-    if not args.data_dir:
-        return f"pass --data-dir with the folder to write (without it this run would write {config.DATA_DIR})"
-    if os.path.realpath(config.DATA_DIR) == os.path.realpath(config._default_data_dir()) and not args.yes:
-        return f"{config.DATA_DIR} is the board's own data folder; add --yes to write it"
+    if not args.dry_run:
+        if not args.data_dir:
+            return f"pass --data-dir with the folder to write (without it this run would write {config.DATA_DIR})"
+        if os.path.realpath(config.DATA_DIR) == os.path.realpath(config._default_data_dir()) and not args.yes:
+            return f"{config.DATA_DIR} is the board's own data folder; add --yes to write it"
+    if args.command == "prepare":
+        if args.max is not None and args.max < 0:
+            return "--max must be zero or greater"
+        if not args.dry_run:
+            if power.on_battery() is not False:
+                return "prepare requires AC power"
+            if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
+                return "prepare requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
     return None
 
 
@@ -719,7 +826,8 @@ def main(argv=None):
     if refusal:
         log(f"error: {refusal}")
         return 2
-    config.move_legacy_data_dir()
+    if args.command != "prepare":
+        config.move_legacy_data_dir()
     log(f"data folder: {config.DATA_DIR}")
     settings.apply_saved()
     return COMMANDS[args.command](args)

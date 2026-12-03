@@ -1,8 +1,8 @@
-"""The `attempts` command's JSON for the safety and deck modes, pinned by `tests/golden/attempts_vectors.json`.
+"""The `attempts` command's JSON for safety, deck and threats, pinned by `tests/golden/attempts_vectors.json`.
 The 03:00 close_day check reads this output as its board dump (docs and records keyed by card id), so a change
 to the shape shows up here first. The state, the history and the external file are synthetic: a deck copy whose
 attempts merge into its canonical card, a legacy deck entry, an external card with and one without a setup move,
-and safety answers filed out of order. No engine, no network."""
+and quiz answers filed out of order. No engine, no network."""
 from __future__ import annotations
 
 import contextlib
@@ -15,19 +15,23 @@ import pytest
 
 from server import config
 from server.core import puzzle_mistakes as pm
+from server.core import puzzle_threats
 from server.insights import __main__ as insights_cli
+from test_threats_cards import games
 
 VECTORS = json.loads((Path(__file__).resolve().parent / "golden" / "attempts_vectors.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
-def data_dir(tmp_path, monkeypatch):
+def data_dir(tmp_path, monkeypatch, games):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "elsewhere"))
+    monkeypatch.setattr(puzzle_threats.dataset, "load_games", lambda: (games, {}))
+    monkeypatch.setattr(puzzle_threats, "_POOL", {})
     monkeypatch.setattr(pm.history, "load_records", lambda **k: [dict(record) for record in VECTORS["history"]])
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
     puzzles = tmp_path / "puzzles"
-    puzzles.mkdir()
+    puzzles.mkdir(exist_ok=True)
     (puzzles / "state.json").write_text(json.dumps(VECTORS["state"]), encoding="utf-8")
     lines = [json.dumps(line, ensure_ascii=False) for line in VECTORS["external"]]
     (puzzles / pm.EXTERNAL_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -39,7 +43,7 @@ def _files(folder):
             for path in folder.rglob("*") if path.is_file()}
 
 
-@pytest.mark.parametrize("mode", ["safety", "deck"])
+@pytest.mark.parametrize("mode", ["safety", "deck", "threats"])
 def test_the_attempts_output_matches_the_golden_json_and_writes_nothing(data_dir, mode):
     before = _files(data_dir)
     out = io.StringIO()

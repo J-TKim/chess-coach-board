@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
+import os
 import threading
 import time
 from collections import Counter
@@ -14,6 +16,7 @@ from server.claude_bridge import _fmt_secs
 from server.insights import dataset, explainer, filters, tactic_cards
 from server.insights.tagger import MINOR_PIECE, NET_LOSS_MIN, legal_prefix, play
 
+from . import engine
 from . import history
 from . import lines
 from . import puzzle_mistakes
@@ -28,12 +31,14 @@ ASK, DONE = "ask", "done"
 TAGS = ("hung_piece", "allowed_mate")
 MATE_TAG = "allowed_mate"
 KIND_LABELS = {"hung_piece": "hung a piece", "allowed_mate": "allowed mate"}
-WAS_WINNING = "Was winning"
+ORIGIN_LABELS = {"already": "their threat was already there", "created": "your move created it"}
+WAS_WINNING = "was winning"
 SKIP_FIRST_MOVES = 6
 DAILY_GOAL = 10
 DECIDED_CP = 500
 SAFE_LOSS_MAX = 2.0
 ENGINE, LONG = "engine", "long"
+REPLIES_FILE = "safety-replies.jsonl"
 SAFE_REASON = "nothing hangs and there is no mate in one."
 TAKE_BACK = ". You can take back"
 PICK_ERROR = "Tap the piece you lose, or the arrow's end square."
@@ -203,6 +208,24 @@ def lost_squares(
     return sorted(chess.square_name(square) for square in squares)
 
 
+def threat_origin(before: chess.Board, move: chess.Move, line: list[str], squares: list[str], mated: bool) -> str:
+    if before.is_check():
+        return "created"
+    null = play(before, [chess.Move.null()])
+    if mated:
+        moves = legal_prefix(null, line)
+        end = play(null, moves)
+        if len(moves) == len(line) and end.turn == before.turn and end.is_checkmate():
+            return "already"
+        return "created"
+    for square in map(chess.parse_square, squares):
+        if square == move.from_square or null.color_at(square) != before.turn:
+            continue
+        if takes_piece(null, square) and history._is_hanging(null, square):
+            return "already"
+    return "created"
+
+
 def lost_and_gained(before: chess.Board, after: chess.Board, color: chess.Color) -> tuple[dict, dict]:
     lost, gained = {}, {}
     for piece_type in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT, chess.PAWN):
@@ -273,7 +296,7 @@ def safety_card(cand: dict, move_uci: str, expected: str, outcome: dict) -> dict
         "move_san": chess.Board(cand["fen"]).san(chess.Move.from_uci(move_uci)),
         "expected": expected,
         "kind": row["tag"] if unsafe else None,
-        "tags": [KIND_LABELS[row["tag"]]] if unsafe else [],
+        "tags": [KIND_LABELS[row["tag"]], ORIGIN_LABELS[outcome["origin"]]] if unsafe else [],
         "thrown_win": bool(row["thrown_win"]) if unsafe else False,
         "win_before": row["win_before"],
         **outcome,
@@ -305,10 +328,12 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
     if found["final"] is not None and found["final"] != net:
         explain += f" Played out, you end up {-found['final']} points down."
     ucis = [m.uci() for m in moves]
+    squares = lost_squares(before, move, moves, boards, mated)
     outcome = {
         "loss": row["loss"],
         "win_after": row["win_after"],
-        "squares": lost_squares(before, move, moves, boards, mated),
+        "squares": squares,
+        "origin": threat_origin(before, move, ucis, squares, mated),
         "line": ucis,
         "line_san": lines.pv_to_san(after, ucis, max_plies=explainer.LINE_PLIES),
         "explain": explain,
@@ -360,6 +385,7 @@ def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
         "loss": loss,
         "win_after": win_after,
         "squares": [],
+        "origin": None,
         "line": ucis,
         "line_san": lines.pv_to_san(after, ucis, max_plies=explainer.LINE_PLIES),
         "explain": explain,
@@ -369,7 +395,72 @@ def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
     return safety_card(cand, uci, SAFE, outcome), tense
 
 
-def game_cards(game) -> tuple[list[dict], list[dict], Counter]:
+def replies_path() -> str:
+    return os.path.join(config._puzzle_dir(), REPLIES_FILE)
+
+
+def read_replies() -> dict[tuple[str, str, int], list[str]]:
+    latest = {}
+    try:
+        with open(replies_path(), "rb") as fh:
+            for line in fh:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if (
+                    isinstance(record, dict)
+                    and isinstance(record.get("game_id"), str)
+                    and isinstance(record.get("side"), str)
+                    and type(record.get("ply")) is int
+                    and isinstance(record.get("reply"), list)
+                    and all(isinstance(move, str) for move in record["reply"])
+                ):
+                    latest[record["game_id"], record["side"], record["ply"]] = record["reply"]
+    except FileNotFoundError:
+        return {}
+    return latest
+
+
+def append_reply(target: dict, reply: list[str], seconds: float) -> None:
+    path = replies_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    record = {key: target[key] for key in ("game_id", "side", "ply")}
+    record.update(depth=config.PREPARE_DEPTH, reply=reply, seconds=seconds)
+    encoded = json.dumps(record, ensure_ascii=False) + "\n"
+    with open(path, "a", encoding="utf-8") as fh:
+        if fh.tell():
+            with open(path, "rb") as existing:
+                existing.seek(-1, os.SEEK_END)
+                if existing.read(1) != b"\n":
+                    encoded = "\n" + encoded
+        fh.write(encoded)
+
+
+def engine_reply(target: dict) -> list[str]:
+    return engine.analyse(target["after_fen"], depth=config.PREPARE_DEPTH, multipv=1, persist=True).best.pv_uci
+
+
+def prepare_targets(games, replies) -> list[dict]:
+    targets = []
+    for game in sorted(games, key=lambda game: game.played, reverse=True):
+        sess = game.session
+        rows = {row["ply"]: row for row in dataset.move_rows(game) if row["tag"] in TAGS}
+        for review in sess.all_moves:
+            row = rows.get(review.ply)
+            if row is None or review.ply >= len(sess.timeline):
+                continue
+            if (game.game_id, sess.player, review.ply) in replies:
+                continue
+            _, reason = unsafe_card(candidate(game, review, row))
+            if reason:
+                targets.append({
+                    "game_id": game.game_id, "side": sess.player, "ply": review.ply, "after_fen": review.fen_after,
+                })
+    return targets
+
+
+def game_cards(game, replies=None) -> tuple[list[dict], list[dict], Counter]:
     sess = game.session
     rows = {row["ply"]: row for row in dataset.move_rows(game)}
     unsafe, safe, held = [], [], Counter()
@@ -380,6 +471,11 @@ def game_cards(game) -> tuple[list[dict], list[dict], Counter]:
         cand = candidate(game, review, row)
         if row["tag"] in TAGS:
             found, reason = unsafe_card(cand)
+            key = (game.game_id, sess.player, review.ply)
+            if reason and replies and key in replies:
+                found, reason = unsafe_card({**cand, "reply": replies[key]})
+                if reason:
+                    reason = "dropped"
             if found:
                 unsafe.append(found)
             else:
@@ -392,10 +488,10 @@ def game_cards(game) -> tuple[list[dict], list[dict], Counter]:
     return unsafe, [found for found, _ in safe], held
 
 
-def safety_pool(games) -> tuple[list[dict], Counter]:
+def safety_pool(games, replies=None) -> tuple[list[dict], Counter]:
     cards, held = [], Counter()
     for game in games:
-        unsafe, safe, game_held = game_cards(game)
+        unsafe, safe, game_held = game_cards(game, replies)
         held.update(game_held)
         for found, partner in zip(unsafe, safe):
             partner["pair"] = found["id"]
@@ -423,13 +519,13 @@ def serving_order(cards: list[dict]) -> list[dict]:
 
 def _build_pool() -> dict:
     games, _ = dataset.load_games()
-    rapid = filters.select(games, filters.conditions({}), _now().date())
-    cards, held = safety_pool(rapid)
+    rapid = filters.select(games)
+    cards, held = safety_pool(rapid, read_replies())
     return {"cards": serving_order(cards), "held": dict(held)}
 
 
 def pool() -> dict:
-    key = dataset.history_key()
+    key = (dataset.history_key(), puzzle_scan._file_key(replies_path()))
     with _POOL_LOCK:
         if _POOL.get("key") != key:
             _POOL.update(key=key, value=_build_pool())
@@ -448,15 +544,21 @@ def daily_goal() -> int:
     return min(DAILY_GOAL, len(pool()["cards"]))
 
 
-def next_card(state: dict) -> Optional[dict]:
-    attempts = puzzle_scan.histories(state, SOURCE)
-    cards = pool()["cards"]
+def pick_next(cards: list[dict], attempts: dict[str, list]) -> Optional[dict]:
     if not cards:
         return None
     _, found = min(
         ((serve_key(attempts.get(card["id"], []), index), card) for index, card in enumerate(cards)),
         key=lambda keyed: keyed[0],
     )
+    return found
+
+
+def next_card(state: dict) -> Optional[dict]:
+    attempts = puzzle_scan.histories(state, SOURCE)
+    found = pick_next(pool()["cards"], attempts)
+    if found is None:
+        return None
     today, goal = config.training_day(_now()), daily_goal()
     puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
     return {**found, "source": SOURCE, "phase": ASK, "answer": None}
@@ -464,8 +566,11 @@ def next_card(state: dict) -> Optional[dict]:
 
 def day_status(state: dict, today: Optional[datetime.date] = None) -> dict:
     today = today or config.training_day(_now())
-    goal = daily_goal()
-    firsts = [puzzle_scan._first_today(attempts, today) for attempts in puzzle_scan.histories(state, SOURCE).values()]
+    return goal_status(state, SOURCE, daily_goal(), today)
+
+
+def goal_status(state: dict, mode: str, goal: int, today: datetime.date) -> dict:
+    firsts = [puzzle_scan._first_today(attempts, today) for attempts in puzzle_scan.histories(state, mode).values()]
     answered = [first for first in firsts if first]
     clean = sum(1 for first in answered if first.get("ok"))
     text = (
@@ -539,6 +644,7 @@ def _attempt(prog, at: str) -> dict:
         "expected": puzzle["expected"],
         "answer": choice,
         "kind": puzzle["kind"],
+        "origin": puzzle["origin"],
         "move": puzzle["move"],
         "move_san": puzzle["move_san"],
         "secs": round(time.time() - prog.started_at, 1),
@@ -629,6 +735,14 @@ def stats(state: dict) -> dict:
     if kinds:
         ranked = sorted(kinds.items(), key=lambda item: (-item[1], KIND_LABELS.get(item[0], item[0])))
         lines_out.append("By kind (right/seen): " + " · ".join(f"{KIND_LABELS.get(kind, kind)} {right[kind]}/{n}" for kind, n in ranked))
+    by_origin = []
+    for origin, label in ORIGIN_LABELS.items():
+        group = [a for a in unsafe if a.get("origin") == origin]
+        if group:
+            right_first = sum(1 for a in group if a.get("ok"))
+            by_origin.append(f"{label} {right_first}/{len(group)}")
+    if by_origin:
+        lines_out.append("Right first try by origin: " + " · ".join(by_origin))
     attempts = [a for found in histories.values() for a in found]
     secs = puzzle_scan._median([a.get("secs") for a in attempts])
     if secs is not None:
@@ -645,5 +759,6 @@ def attempt_docs(state: dict) -> dict:
             "id": card_id, "expected": last.get("expected"), "move": last.get("move"),
             "move_san": last.get("move_san"), "kind": last.get("kind"),
             "kind_label": KIND_LABELS.get(last["kind"], last["kind"]) if last.get("kind") else None,
+            "origin": last.get("origin"), "origin_label": ORIGIN_LABELS.get(last.get("origin")),
         }
     return {"mode": SOURCE, "docs": docs, "records": records, "queue": puzzle_mistakes.day_queue(state, QUEUE)}

@@ -242,6 +242,20 @@ def forcing_with_mate(user_move):
     return forcing_verdict(user_move, FORCING_MARKS)
 
 
+def free_targets(user_move):
+    best = user_move.best_san or ""
+    if user_move.theirs_previous is None or "x" not in best:
+        return set()
+    freed = user_move.theirs - user_move.theirs_previous
+    return {chess.square_name(square) for square in freed if chess.square_name(square) in best}
+
+
+def free_piece_no_recapture(user_move):
+    if not free_targets(user_move) - {user_move.recapture}:
+        return None
+    return MISSED if user_move.bad else KEPT
+
+
 def line_gain(board, line):
     return material_balance(settled(board, list(line), FOUND_PLIES), board.turn) - material_balance(board, board.turn)
 

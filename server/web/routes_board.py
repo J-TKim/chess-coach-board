@@ -18,6 +18,7 @@ from server.core import local_llm
 from server.core import history as history_mod
 from server.core import session as session_mod
 from server.core.evaluation import DEFAULT_THRESHOLDS
+from server.insights import critical
 from server.insights import dataset
 from server.insights import explainer
 from server.web.local_client import is_local_client
@@ -240,12 +241,14 @@ def threats(body: BestMovesBody) -> JSONResponse:
         board = chess.Board(body.fen)
     except ValueError as exc:
         return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
-    if board.is_check() or board.is_game_over():
+    if board.is_game_over():
         return JSONResponse({"moves": []})
-    board.push(chess.Move.null())
+    null_fen = critical.null_move_fen(body.fen)
+    if null_fen is None:
+        return JSONResponse({"moves": []})
 
     depth, multipv = _search_args(body)
-    info = lines.engine_line(board.fen(), depth=depth, multipv=multipv)
+    info = lines.engine_line(null_fen, depth=depth, multipv=multipv)
     src = info.get("lines") or [
         {
             "line_uci": info["line_uci"],

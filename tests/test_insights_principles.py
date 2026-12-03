@@ -8,8 +8,9 @@ import json
 import pytest
 
 from server import config
-from server.insights import principles
+from server.insights import dataset, principles
 from server.insights.principles import AUTO, MANUAL, load_catalog, status_names
+from test_tactic_cards import LOOSE_KNIGHT, LOOSE_KNIGHT_TAKEN, game, missed_knight
 
 
 @pytest.fixture(autouse=True)
@@ -164,3 +165,38 @@ def test_a_source_date_must_be_valid_and_not_before_the_principle(tmp_path):
     message = str(caught.value)
     assert "principle 1 (safe-move): source 'Course': studied_on 2026-01-04 is earlier than the principle's 2026-01-05" in message
     assert "principle 2 (b): source 'Book': studied_on expects YYYY-MM-DD, got 'Jan 9'" in message
+
+
+def test_a_mistake_that_misses_the_newly_loose_knight():
+    played = missed_knight()
+    move = next(move for move in principles.user_moves(played, dataset.move_rows(played)) if move.ply == 5)
+    assert principles.free_targets(move) == {"d4"}
+    assert principles.free_piece_no_recapture(move) == principles.MISSED
+
+
+def test_taking_the_newly_loose_knight():
+    played = game(0, LOOSE_KNIGHT_TAKEN)
+    move = next(move for move in principles.user_moves(played, dataset.move_rows(played)) if move.ply == 5)
+    assert principles.free_piece_no_recapture(move) == principles.KEPT
+
+
+def test_taking_back_the_knight_on_the_square_where_it_just_captured():
+    played = missed_knight()
+    move = next(move for move in principles.user_moves(played, dataset.move_rows(played)) if move.ply == 7)
+    assert principles.free_targets(move) == {move.recapture} == {"f3"}
+    assert principles.free_piece_no_recapture(move) is None
+
+
+def test_a_quiet_best_move_with_a_newly_loose_knight():
+    played = game(0, LOOSE_KNIGHT)
+    move = next(move for move in principles.user_moves(played, dataset.move_rows(played)) if move.ply == 5)
+    assert move.best_san == "c3"
+    assert principles.free_piece_no_recapture(move) is None
+
+
+def test_the_first_ply_has_no_previous_opponent_position():
+    played = missed_knight()
+    move = next(principles.user_moves(played, dataset.move_rows(played)))
+    assert move.ply == 1
+    assert move.theirs_previous is None
+    assert principles.free_piece_no_recapture(move) is None
