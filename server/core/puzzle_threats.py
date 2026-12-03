@@ -304,17 +304,15 @@ def candidate(game: Game, review) -> dict | None:
 
 def _material_threat(null_board: chess.Board, moves: list[chess.Move], won: int | None) -> str:
     captured = _captured_origins(null_board, moves)
-    pieces = Counter(explainer.piece_name(null_board.piece_type_at(sq)) for sq in captured)
+    pieces = Counter(null_board.piece_type_at(sq) for sq in captured)
     if pieces:
-        names = [f"two {name}s" if count == 2 else name for name, count in pieces.items()]
-        return f"They threaten to take your {explainer.listed(names)}."
+        return f"They threaten to take {explainer.piece_counts(pieces, 'your')}."
     if won is None or won < 1:
         mover = null_board.turn
         won = lines.material_balance(play(null_board, moves), mover) - lines.material_balance(null_board, mover)
     if won < 1:
         return "They threaten to win material."
-    unit = "point" if won == 1 else "points"
-    return f"They threaten to win {won} {unit} of material."
+    return f"They threaten to win {explainer.material_amount(won)}."
 
 
 def _other_threat_phrase(null_board: chess.Board, pv: list[str]) -> str:

@@ -21,7 +21,7 @@ from server.insights.tagger import (
 MAX_PLIES = 6
 LINE_PLIES = 3
 STEP_PLIES = 12
-MATERIAL_WORDS = {1: "a pawn", 3: "a piece", 5: "a rook", 9: "a queen"}
+NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 STOPS = "stops"
 RULES_OUT = "rules out"
 HEAD_JOIN = " · "
@@ -385,15 +385,67 @@ def mate_reason(board, moves):
     return None
 
 
+def lost_and_gained(before, after, color):
+    lost, gained = Counter(), Counter()
+    for piece_type in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT, chess.PAWN):
+        mine = len(before.pieces(piece_type, color)) - len(after.pieces(piece_type, color))
+        theirs = len(before.pieces(piece_type, not color)) - len(after.pieces(piece_type, not color))
+        lost[piece_type] = max(0, mine)
+        gained[piece_type] = max(0, theirs)
+    short, extra = lost - gained, gained - lost
+    for lost_minor, gained_minor in ((chess.KNIGHT, chess.BISHOP), (chess.BISHOP, chess.KNIGHT)):
+        traded = min(short[lost_minor], extra[gained_minor])
+        short[lost_minor] -= traded
+        extra[gained_minor] -= traded
+    return +short, +extra
+
+
+def piece_counts(counts, owner=None):
+    if not counts:
+        return ""
+    names = []
+    for piece_type, n in counts.items():
+        name = piece_name(piece_type)
+        if n == 1:
+            names.append(name if owner else f"a {name}")
+        else:
+            names.append(f"{NUMBER_WORDS[n]} {name}s")
+    return f"{owner} {listed(names)}" if owner else listed(names)
+
+
 def material_amount(points):
-    return MATERIAL_WORDS.get(points, f"{points} points of material")
+    unit = "point" if points == 1 else "points"
+    return f"{points} {unit} of material"
 
 
-def material_reason(delta):
+def material_reason(board, moves, delta, player=None, *, require_quiet=False, continuation=()):
+    if require_quiet:
+        after = play(board, moves[:-1])
+        for move in (*moves[-1:], *continuation):
+            capture = after.is_capture(move)
+            after.push(move)
+            can_recapture = capture and any(after.generate_legal_captures(to_mask=chess.BB_SQUARES[move.to_square]))
+            if not after.is_check() and not can_recapture:
+                break
+        else:
+            return None
+        delta = material_balance(after, board.turn) - material_balance(board, board.turn)
+    else:
+        after = play(board, moves)
     if delta is None or abs(delta) < 1:
         return None
-    amount = material_amount(abs(delta))
-    return f"{'wins' if delta > 0 else 'loses'} {amount}"
+    verb = "wins" if delta > 0 else "loses"
+    lost, gained = lost_and_gained(board, after, board.turn)
+    lost_value = sum(n * history._PIECE_VALUE[piece] for piece, n in lost.items())
+    gained_value = sum(n * history._PIECE_VALUE[piece] for piece, n in gained.items())
+    if any(move.promotion for move in after.move_stack) or max(len(lost), len(gained)) > 2 or gained_value - lost_value != delta:
+        return f"{verb} {material_amount(abs(delta))}"
+    mine = theirs = None
+    if player is not None:
+        mine, theirs = ("your", "their") if player == chess.COLOR_NAMES[board.turn] else ("their", "your")
+    loss, gain = piece_counts(lost, mine), piece_counts(gained, theirs)
+    first, second = (gain, loss) if delta > 0 else (loss, gain)
+    return f"{verb} {first} for {second}" if second else f"{verb} {first}"
 
 
 def trade_reason(board, moves):
@@ -421,7 +473,12 @@ def move_facts(flagged, classification, material_delta, player=None):
     move = chess.Move.from_uci(flagged.move_uci)
     after = play(board, [move])
     reply = legal_prefix(after, flagged.reply_line)
-    why = mate_reason(board, [move] + reply) or material_reason(material_delta) or trade_reason(after, reply)
+    played_line = [move] + reply[:STEP_PLIES]
+    why = (
+        mate_reason(board, [move] + reply)
+        or material_reason(board, played_line, material_delta, player, require_quiet=True, continuation=reply[STEP_PLIES:])
+        or trade_reason(after, reply)
+    )
     if why is None and classification in FLAGGED:
         why = tag_reason(flagged)
     return {
@@ -433,7 +490,7 @@ def move_facts(flagged, classification, material_delta, player=None):
             player,
         ),
         "best_line": steps(board, legal_prefix(board, flagged.best_line)[:STEP_PLIES], board.turn),
-        "played_line": steps(board, [move] + reply[:STEP_PLIES], board.turn),
+        "played_line": steps(board, played_line, board.turn),
         "material_delta": material_delta,
         "why": why,
     }

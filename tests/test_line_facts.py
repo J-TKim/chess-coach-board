@@ -271,12 +271,92 @@ def test_a_flagged_played_move_gets_its_facts_from_the_session_without_the_engin
     assert served[0]["why"] == "…Qb6 threatens Qxf2#"
 
 
-@pytest.mark.parametrize(
-    "delta, text",
-    [(0, None), (None, None), (-1, "loses a pawn"), (3, "wins a piece"), (-5, "loses a rook"), (-2, "loses 2 points of material")],
-)
-def test_material_is_named_from_a_pawn_up(delta, text):
-    assert explainer.material_reason(delta) == text
+@pytest.mark.parametrize(("fen", "ucis", "delta", "expected"), [
+    ("4k3/8/8/3n4/8/8/3r4/3QK3 w - - 0 1", "d1d2 e8e7 d2d5", 8,
+     {"white": "wins their rook and knight", "black": "wins your rook and knight", None: "wins a rook and a knight"}),
+    ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6", 1, {"white": "wins their pawn", None: "wins a pawn"}),
+    ("4k3/8/8/3n4/8/8/8/3QK3 w - - 0 1", "d1d5", 3, {"white": "wins their knight", None: "wins a knight"}),
+    ("4k3/8/8/2p5/3p4/8/8/3QK3 w - - 0 1", "d1d4 e8e7 d4c5", 2,
+     {"white": "wins their two pawns", None: "wins two pawns"}),
+    ("6k1/8/8/8/p1p1p3/8/8/Q3K3 w - - 0 1", "a1a4 g8h8 a4c4 h8h7 c4e4", 3, {"white": "wins their three pawns"}),
+    ("4k3/2n5/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6 e8f7 d6c7", 4,
+     {"white": "wins their knight and pawn", None: "wins a knight and a pawn"}),
+    ("4k3/1P6/8/8/8/8/8/4K3 w - - 0 1", "b7b8q", 8, {"white": "wins 8 points of material"}),
+    ("7r/6P1/k7/8/8/8/1p2K3/8 w - - 0 1", "g7h8q b2b1q", 5, {None: "wins 5 points of material"}),
+    ("4k3/8/8/2p5/3p4/8/4N3/4K3 w - - 0 1", "e2d4 c5d4", -2,
+     {"white": "loses your knight for their pawn", None: "loses a knight for a pawn"}),
+    ("4k3/8/8/p7/1p6/P7/3B4/4K3 w - - 0 1", "d2b4 a5b4 a3b4", -1,
+     {"white": "loses your bishop for their two pawns", None: "loses a bishop for two pawns"}),
+    ("4k3/1p6/2n5/1B2p3/8/8/4Q3/4K3 w - - 0 1", "b5c6 b7c6 e2e5", 1, {"white": "wins their pawn"}),
+    ("4k3/3n4/8/2N3B1/8/8/8/4K3 w - - 0 1", "c5d7 e8d7 g5e7 d7e7", -3, {"white": "loses your bishop"}),
+    ("3qk3/8/8/8/8/8/3R4/3NK3 w - - 0 1", "e1f2 d8d2 f2f3 d2d1", -8,
+     {"white": "loses your rook and knight", "black": "loses their rook and knight", None: "loses a rook and a knight"}),
+    ("3nk3/3r4/8/8/8/8/8/3QK3 b - - 0 1", "e8f7 d1d7", -5,
+     {"white": "loses their rook", "black": "loses your rook", None: "loses a rook"}),
+    ("4k3/8/8/3n4/8/8/3r4/3QK3 w - - 0 1", "d1d2", 8, {None: "wins 8 points of material"}),
+    ("4k3/8/8/2p5/3r4/8/4N3/4K3 w - - 0 1", "e2d4 c5d4", 2,
+     {"white": "wins their rook for your knight", None: "wins a rook for a knight"}),
+    ("7k/8/8/8/r1n1p3/8/1P6/Q3K3 w - - 0 1", "a1a4 h8g8 a4c4 g8h8 c4e4", 9,
+     {"white": "wins 9 points of material"}),
+    (chess.STARTING_FEN, "e2e4", -1, {None: "loses 1 point of material"}),
+    (chess.STARTING_FEN, "e2e4", 0, {None: None}),
+    (chess.STARTING_FEN, "e2e4", None, {None: None}),
+])
+def test_material_reason_names_the_pieces_in_the_shown_line(fen, ucis, delta, expected):
+    board = chess.Board(fen)
+    assert board.is_valid()
+    replay = board.copy()
+    moves = [replay.push_uci(uci) for uci in ucis.split()]
+    for player, text in expected.items():
+        assert explainer.material_reason(board, moves, delta, player) == text
+
+
+@pytest.mark.parametrize(("reply", "why"), [
+    (["b5a3"], "loses your knight"),
+    (SHUFFLE + ["b5a3"], "missing tactics (a forcing best move): missed capture simple"),
+])
+def test_move_facts_only_name_a_knight_taken_in_the_displayed_line(reply, why):
+    flagged = explainer.FlaggedMove(
+        fen_before=KNIGHTS, move_uci="g1h1", best_line=("a3b5",), reply_line=tuple(reply), reply_mate=None,
+        best_mate=None, win_before=50, win_after=25, mistake_threshold=10, move_number=1, recapture_square=None,
+    )
+    assert explainer.move_facts(flagged, "mistake", -3, "white")["why"] == why
+
+
+@pytest.mark.parametrize(("tail", "why"), [
+    (("e6f8", "e7f8"), "exposing your king"),
+    (("e6f8", "e7f8", "g8f8"), "loses your queen for their rook"),
+])
+def test_move_facts_settle_a_check_through_the_last_cached_recapture(tail, why):
+    fen = "5rk1/4B3/4n3/8/8/8/8/5QK1 w - - 0 1"
+    board = chess.Board(fen)
+    assert board.is_valid()
+    reply = (*SHUFFLE[:-1], "f1f8", *tail)
+    for uci in ("g1h1", *reply):
+        board.push_uci(uci)
+    flagged = explainer.FlaggedMove(
+        fen_before=fen, move_uci="g1h1", best_line=(), reply_line=reply, reply_mate=None,
+        best_mate=None, win_before=50, win_after=25, mistake_threshold=10, move_number=1, recapture_square=None,
+    )
+    facts = explainer.move_facts(flagged, "mistake", 5, "white")
+    assert len(facts["played_line"]) == 13 and facts["played_line"][-1]["san"] == "Qxf8+"
+    assert facts["why"] == why
+
+
+@pytest.mark.parametrize(("fen", "uci", "reply", "delta", "why"), [
+    ("3r2k1/8/8/8/3p4/8/8/3R2K1 w - - 0 1", "d1d4", (), 1, "endgame technique"),
+    ("3r2k1/8/8/4p3/3P4/8/8/3R2K1 w - - 0 1", "g1h1", ("d8d4", "d1g1"), -1, "…Rxd4 offers a rook trade"),
+    ("2k5/8/8/2p5/3p4/8/4N3/2R1K3 w - - 0 1", "e2d4", (), 1, "wins their pawn"),
+], ids=["immediate-recapture", "ends-in-check", "pinned-recapturer"])
+def test_move_facts_require_a_quiet_position_for_material(fen, uci, reply, delta, why):
+    assert chess.Board(fen).is_valid()
+    flagged = explainer.FlaggedMove(
+        fen_before=fen, move_uci=uci, best_line=(), reply_line=reply, reply_mate=None, best_mate=None,
+        win_before=50, win_after=25, mistake_threshold=10, move_number=1, recapture_square=None,
+    )
+    facts = explainer.move_facts(flagged, "mistake", delta, "white")
+    assert [step["uci"] for step in facts["played_line"]] == [uci, *reply]
+    assert facts["why"] == why
 
 
 def test_a_mate_threat_comes_before_material_and_a_lost_move_falls_back_to_its_tag():

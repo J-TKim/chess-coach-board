@@ -654,7 +654,7 @@ async function scanCall(call) {
 
 function showScanNote(head, refutation, tail) {
   const note = $("pz-scan-note");
-  const why = refutation ? ` ${refutation.san}: ${refutation.why}.` : "";
+  const why = refutation && refutation.why ? ` ${refutation.san}: ${refutation.why}.` : "";
   note.innerHTML = `<div><b>${escapeHtml(head)}</b>${escapeHtml(why)}</div>` + wordsList(refutation && refutation.words) +
     (tail ? `<p class="pz-scan-retry">${escapeHtml(tail)}</p>` : "");
   note.classList.toggle("safe", !refutation);
@@ -775,7 +775,8 @@ function renderScanResult(result, extra) {
   if (extra.headline) parts.push(`<p class="pz-scan-reveal">${escapeHtml(extra.headline)}</p>`);
   if (extra.refutation) {
     const wrong = extra.refutation;
-    parts.push(`<div class="pz-scan-try"><b>${escapeHtml(`Your move ${wrong.san}: ${wrong.why}.`)}</b>${wordsList(wrong.words)}</div>`);
+    const why = wrong.why ? `: ${wrong.why}` : "";
+    parts.push(`<div class="pz-scan-try"><b>${escapeHtml(`Your move ${wrong.san}${why}.`)}</b>${wordsList(wrong.words)}</div>`);
   }
   if (result.credit) parts.push(`<p>${escapeHtml(result.credit.text)}</p>`);
   if (result.free) parts.push(`<p>${escapeHtml(result.free)}</p>`);
