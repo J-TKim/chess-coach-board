@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import datetime
 import hashlib
+import json
+import os
 import threading
 import time
 from collections import Counter
@@ -14,6 +16,7 @@ from server.claude_bridge import _fmt_secs
 from server.insights import dataset, explainer, filters, tactic_cards
 from server.insights.tagger import MINOR_PIECE, NET_LOSS_MIN, legal_prefix, play
 
+from . import engine
 from . import history
 from . import lines
 from . import puzzle_mistakes
@@ -35,6 +38,7 @@ DAILY_GOAL = 10
 DECIDED_CP = 500
 SAFE_LOSS_MAX = 2.0
 ENGINE, LONG = "engine", "long"
+REPLIES_FILE = "safety-replies.jsonl"
 SAFE_REASON = "nothing hangs and there is no mate in one."
 TAKE_BACK = ". You can take back"
 PICK_ERROR = "Tap the piece you lose, or the arrow's end square."
@@ -391,7 +395,72 @@ def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
     return safety_card(cand, uci, SAFE, outcome), tense
 
 
-def game_cards(game) -> tuple[list[dict], list[dict], Counter]:
+def replies_path() -> str:
+    return os.path.join(config._puzzle_dir(), REPLIES_FILE)
+
+
+def read_replies() -> dict[tuple[str, str, int], list[str]]:
+    latest = {}
+    try:
+        with open(replies_path(), "rb") as fh:
+            for line in fh:
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    continue
+                if (
+                    isinstance(record, dict)
+                    and isinstance(record.get("game_id"), str)
+                    and isinstance(record.get("side"), str)
+                    and type(record.get("ply")) is int
+                    and isinstance(record.get("reply"), list)
+                    and all(isinstance(move, str) for move in record["reply"])
+                ):
+                    latest[record["game_id"], record["side"], record["ply"]] = record["reply"]
+    except FileNotFoundError:
+        return {}
+    return latest
+
+
+def append_reply(target: dict, reply: list[str], seconds: float) -> None:
+    path = replies_path()
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    record = {key: target[key] for key in ("game_id", "side", "ply")}
+    record.update(depth=config.PREPARE_DEPTH, reply=reply, seconds=seconds)
+    encoded = json.dumps(record, ensure_ascii=False) + "\n"
+    with open(path, "a", encoding="utf-8") as fh:
+        if fh.tell():
+            with open(path, "rb") as existing:
+                existing.seek(-1, os.SEEK_END)
+                if existing.read(1) != b"\n":
+                    encoded = "\n" + encoded
+        fh.write(encoded)
+
+
+def engine_reply(target: dict) -> list[str]:
+    return engine.analyse(target["after_fen"], depth=config.PREPARE_DEPTH, multipv=1, persist=True).best.pv_uci
+
+
+def prepare_targets(games, replies) -> list[dict]:
+    targets = []
+    for game in sorted(games, key=lambda game: game.played, reverse=True):
+        sess = game.session
+        rows = {row["ply"]: row for row in dataset.move_rows(game) if row["tag"] in TAGS}
+        for review in sess.all_moves:
+            row = rows.get(review.ply)
+            if row is None or review.ply >= len(sess.timeline):
+                continue
+            if (game.game_id, sess.player, review.ply) in replies:
+                continue
+            _, reason = unsafe_card(candidate(game, review, row))
+            if reason:
+                targets.append({
+                    "game_id": game.game_id, "side": sess.player, "ply": review.ply, "after_fen": review.fen_after,
+                })
+    return targets
+
+
+def game_cards(game, replies=None) -> tuple[list[dict], list[dict], Counter]:
     sess = game.session
     rows = {row["ply"]: row for row in dataset.move_rows(game)}
     unsafe, safe, held = [], [], Counter()
@@ -402,6 +471,11 @@ def game_cards(game) -> tuple[list[dict], list[dict], Counter]:
         cand = candidate(game, review, row)
         if row["tag"] in TAGS:
             found, reason = unsafe_card(cand)
+            key = (game.game_id, sess.player, review.ply)
+            if reason and replies and key in replies:
+                found, reason = unsafe_card({**cand, "reply": replies[key]})
+                if reason:
+                    reason = "dropped"
             if found:
                 unsafe.append(found)
             else:
@@ -414,10 +488,10 @@ def game_cards(game) -> tuple[list[dict], list[dict], Counter]:
     return unsafe, [found for found, _ in safe], held
 
 
-def safety_pool(games) -> tuple[list[dict], Counter]:
+def safety_pool(games, replies=None) -> tuple[list[dict], Counter]:
     cards, held = [], Counter()
     for game in games:
-        unsafe, safe, game_held = game_cards(game)
+        unsafe, safe, game_held = game_cards(game, replies)
         held.update(game_held)
         for found, partner in zip(unsafe, safe):
             partner["pair"] = found["id"]
@@ -446,12 +520,12 @@ def serving_order(cards: list[dict]) -> list[dict]:
 def _build_pool() -> dict:
     games, _ = dataset.load_games()
     rapid = filters.select(games, filters.conditions({}), _now().date())
-    cards, held = safety_pool(rapid)
+    cards, held = safety_pool(rapid, read_replies())
     return {"cards": serving_order(cards), "held": dict(held)}
 
 
 def pool() -> dict:
-    key = dataset.history_key()
+    key = (dataset.history_key(), puzzle_scan._file_key(replies_path()))
     with _POOL_LOCK:
         if _POOL.get("key") != key:
             _POOL.update(key=key, value=_build_pool())
