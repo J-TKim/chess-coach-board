@@ -38,8 +38,9 @@ def data_dir(tmp_path, monkeypatch):
 def threats(monkeypatch):
     # Repeating the knights' opening moves puts the mate threat on Black's seventh move.
     newer = synthetic_game(3, "black", ["Nf3", "Nf6", "Ng1", "Ng8"] * 2 + SCHOLAR[:-1])
+    blitz = replace(newer, game_id="g5", speed="blitz", played=newer.played + timedelta(days=2))
     games = [synthetic_game(1, "white", ITALIAN[:14]), synthetic_game(4, "white", ITALIAN),
-             newer, synthetic_game(2, "white", ITALIAN[:16])]
+             newer, synthetic_game(2, "white", ITALIAN[:16]), blitz]
     monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
     puzzle_threats.append_verdicts({"game_id": "g4", "side": "white", "picks": []})
 
@@ -49,12 +50,13 @@ def safety(held_game, monkeypatch):
     newer = scholar_game()
     newer.session.timeline[6]["best_uci"] = "a2a3"
     newer.session.all_moves[-1].comment = "Played line: a3 a6 a4 a5 Qxf7#."
-    games = [held_game, newer]
+    blitz = replace(newer, game_id="g5", speed="blitz", played=newer.played + timedelta(days=2))
+    games = [held_game, newer, blitz]
     monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
     return games
 
 
-def test_threats_dry_run_counts_only_the_selected_games_and_uses_all_timed_lines(data_dir, threats, capsys):
+def test_threats_dry_run_skips_blitz_and_uses_all_timed_lines(data_dir, threats, capsys):
     args = ["prepare", "--mode", "threats", "--max", "2", "--dry-run"]
     expected = {"mode": "threats", "pending": 3, "this_run": 2, "positions": 3,
                 "units": ["g3:black 2026-11-05", "g2:white 2026-11-04"], "estimate_seconds": None}
@@ -76,7 +78,7 @@ def test_threats_dry_run_counts_only_the_selected_games_and_uses_all_timed_lines
     engine.shutdown.assert_not_called()
 
 
-def test_safety_dry_run_lists_held_cards_and_uses_reply_timings(data_dir, safety, capsys):
+def test_safety_dry_run_skips_held_blitz_cards_and_uses_reply_timings(data_dir, safety, capsys):
     args = ["prepare", "--mode", "safety", "--dry-run", "--data-dir", str(data_dir)]
     before = _files(data_dir)
     assert cli.main(args) == 0
@@ -109,6 +111,26 @@ def test_default_and_zero_max(mode, limit, held_game, monkeypatch, capsys):
         result = json.loads(capsys.readouterr().out)
         assert result["pending"] == limit + 1
         assert result["this_run"] == len(result["units"]) == count
+
+
+@pytest.mark.parametrize("flags", [[], ["--dry-run"]])
+def test_negative_max_is_refused(flags, data_dir, capsys):
+    assert cli.main(["prepare", "--mode", "threats", "--data-dir", str(data_dir), "--max", "-1", *flags]) == 2
+    assert "--max must be zero or greater" in capsys.readouterr().err
+    dataset.load_games.assert_not_called()
+
+
+@pytest.mark.parametrize("mode", ["threats", "safety"])
+def test_dry_run_works_on_battery_with_two_engine_threads(mode, data_dir, monkeypatch, capsys):
+    power.on_battery.return_value = True
+    monkeypatch.setattr(config, "ENGINE_THREADS", 2)
+    before = _files(data_dir)
+    assert cli.main(["prepare", "--mode", mode, "--dry-run"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["mode"] == mode and result["units"] == []
+    power.on_battery.assert_not_called()
+    engine.analyse.assert_not_called()
+    assert _files(data_dir) == before
 
 
 @pytest.mark.parametrize(("battery", "threads", "pool", "folder", "message"), [

@@ -728,7 +728,8 @@ def prepare(args):
     result = {"mode": args.mode}
     stopped = None
     try:
-        games, _ = dataset.load_games()
+        cached, _ = dataset.load_games()
+        games = filters.select(cached)
         if args.mode == puzzle_threats.SOURCE:
             pending = puzzle_threats.pending_games(games, puzzle_threats.read_verdicts())
             chosen = pending[:15 if args.max is None else args.max]
@@ -807,10 +808,11 @@ def write_refusal(args):
     if args.command == "prepare":
         if args.max is not None and args.max < 0:
             return "--max must be zero or greater"
-        if power.on_battery() is not False:
-            return "prepare requires AC power"
-        if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
-            return "prepare requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
+        if not args.dry_run:
+            if power.on_battery() is not False:
+                return "prepare requires AC power"
+            if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
+                return "prepare requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
     return None
 
 

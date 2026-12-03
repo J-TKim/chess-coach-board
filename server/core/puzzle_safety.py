@@ -519,7 +519,7 @@ def serving_order(cards: list[dict]) -> list[dict]:
 
 def _build_pool() -> dict:
     games, _ = dataset.load_games()
-    rapid = filters.select(games, filters.conditions({}), _now().date())
+    rapid = filters.select(games)
     cards, held = safety_pool(rapid, read_replies())
     return {"cards": serving_order(cards), "held": dict(held)}
 
