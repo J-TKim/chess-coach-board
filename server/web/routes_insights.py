@@ -34,6 +34,9 @@ def _tree_node(side: str, node: dict, weak: set[str]) -> dict:
     return {
         "label": node["label"],
         "name": node["name"],
+        "fen": node["fen"],
+        "uci": node["uci"],
+        "games": node["games"],
         "text": report.branch_summary(node),
         "weak": node["line"] in weak,
         **_target(node["game_id"], side, node["plies"]),

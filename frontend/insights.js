@@ -31,6 +31,14 @@ let openingsClass = "rapid";
 let openingsSide = "white";
 let openings = null;
 let openingsQuery = "";
+const treeBoardElement = document.createElement("div");
+treeBoardElement.className = "op-board";
+const treeBoardCaption = document.createElement("figcaption");
+treeBoardCaption.className = "op-board-caption";
+let treeBoard = null;
+let selectedNode = null;
+const treeRows = new Map();
+const forwardNodes = [];
 const loads = { summary: 0, importance: 0, openings: 0 };
 
 function query(days, timeClass) {
@@ -187,6 +195,9 @@ async function loadOpenings() {
 function renderOpenings() {
   const d = openings;
   const box = $("openings-body");
+  selectedNode = null;
+  treeRows.clear();
+  forwardNodes.length = 0;
   $("openings-status").textContent = "";
   $("openings-scope").innerHTML = d && d.games ? scopeHtml({ ...d, summary: d.scope }) : "";
   if (!d || d.error) return sectionNote(box, (d && d.error) || "No data.");
@@ -218,22 +229,69 @@ function renderSide(box, side) {
       (side.families ? `<div class="ins-stat muted">Most played: ${escapeHtml(side.families)}</div>` : "")
   );
   box.append(heading("Repertoire tree"));
-  if (side.tree.length) box.appendChild(treeList(side.tree, null));
-  else box.insertAdjacentHTML("beforeend", `<p class="muted">No line repeats often enough for a tree yet.</p>`);
+  if (!side.tree.length) {
+    box.insertAdjacentHTML("beforeend", `<p class="muted">No line repeats often enough for a tree yet.</p>`);
+    return;
+  }
+  const wrapper = document.createElement("div");
+  wrapper.className = "op-board-tree";
+  const figure = document.createElement("figure");
+  figure.append(treeBoardElement, treeBoardCaption);
+  wrapper.append(figure, treeList(side.tree, null));
+  box.appendChild(wrapper);
+  if (!treeBoard) treeBoard = Chessground(treeBoardElement, { viewOnly: true });
+  selectTreeNode(side.tree[0]);
+}
+
+function selectTreeNode(node) {
+  if (selectedNode) treeRows.get(selectedNode).row.classList.remove("op-selected");
+  selectedNode = node;
+  treeBoardCaption.textContent = `${node.label} · ${node.games} games`;
+  treeRows.get(node).row.classList.add("op-selected");
+  treeBoard.set({
+    fen: node.fen,
+    orientation: openingsSide,
+    lastMove: [node.uci.slice(0, 2), node.uci.slice(2, 4)],
+  });
+  const children = [...node.children].sort((a, b) => Number(a.weak) - Number(b.weak));
+  treeBoard.setAutoShapes(children.map((child) => ({
+    orig: child.uci.slice(0, 2),
+    dest: child.uci.slice(2, 4),
+    brush: child.weak ? "red" : "paleBlue",
+    modifiers: { lineWidth: 4 + Math.floor(9 * child.games / node.games) },
+  })));
+}
+
+function navigateTree(e) {
+  if (!openingsMode || !openings || !selectedNode || e.defaultPrevented) return;
+  if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
+  const { parent, row } = treeRows.get(selectedNode);
+  if (e.key === "ArrowLeft" && parent) {
+    e.preventDefault();
+    forwardNodes.push(selectedNode);
+    selectTreeNode(parent);
+  } else if (e.key === "ArrowRight" && selectedNode.children.length) {
+    e.preventDefault();
+    row.parentElement.open = true;
+    const child = forwardNodes.pop() || selectedNode.children.reduce((best, next) =>
+      next.games > best.games ? next : best
+    );
+    selectTreeNode(child);
+  }
 }
 
 function hasWeak(node) {
   return node.weak || node.children.some(hasWeak);
 }
 
-function treeList(nodes, parentName) {
+function treeList(nodes, parent) {
   const list = document.createElement("div");
   list.className = "op-tree";
-  for (const node of nodes) list.appendChild(treeNode(node, parentName));
+  for (const node of nodes) list.appendChild(treeNode(node, parent));
   return list;
 }
 
-function treeNode(node, parentName) {
+function treeNode(node, parent) {
   const leaf = !node.children.length;
   const item = document.createElement(leaf ? "div" : "details");
   item.className = node.weak ? "op-node weak" : "op-node";
@@ -241,13 +299,19 @@ function treeNode(node, parentName) {
   row.className = "op-row";
   row.innerHTML =
     `<span class="op-line"><b class="op-move">${escapeHtml(node.label)}</b>` +
-    (node.name && node.name !== parentName ? `<span class="op-name">${escapeHtml(node.name)}</span>` : "") +
+    (node.name && node.name !== parent?.name ? `<span class="op-name">${escapeHtml(node.name)}</span>` : "") +
     `<span class="op-stats">${escapeHtml(node.text)}</span></span>`;
   row.appendChild(openButton(node));
+  treeRows.set(node, { parent, row });
+  row.addEventListener("click", (e) => {
+    if (node !== selectedNode && item.open && e.detail > 0) e.preventDefault();
+    forwardNodes.length = 0;
+    selectTreeNode(node);
+  });
   item.appendChild(row);
   if (!leaf) {
     item.open = node.children.some(hasWeak);
-    item.appendChild(treeList(node.children, node.name));
+    item.appendChild(treeList(node.children, node));
   }
   return item;
 }
@@ -344,6 +408,7 @@ function segment(id, key, choose) {
 }
 
 export function initInsights() {
+  window.addEventListener("keydown", navigateTree);
   insightsClass = classPicker("insights-class", CLASS_KEY, insightsClass, (value) => {
     insightsClass = value;
     loadInsights();

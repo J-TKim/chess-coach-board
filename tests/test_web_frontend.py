@@ -379,6 +379,57 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
         assert formatting not in insights_js, formatting
 
 
+def test_the_openings_tree_renders_its_board_before_the_move_list():
+    insights_js = _served_js("insights.js")
+    side = _body(insights_js, "function renderSide(")
+    assert 'wrapper.className = "op-board-tree";' in side
+    assert 'treeBoardElement.className = "op-board";' in insights_js
+    assert 'list.className = "op-tree";' in _body(insights_js, "function treeList(")
+    assert 'const treeBoardCaption = document.createElement("figcaption");' in insights_js
+    assert 'treeBoardCaption.className = "op-board-caption";' in insights_js
+    assert "figure.append(treeBoardElement, treeBoardCaption);" in side
+    assert "wrapper.append(figure, treeList(side.tree, null));" in side
+    assert 'treeBoardCaption.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
+    assert "box.appendChild(wrapper);" in side
+
+
+def test_the_openings_board_draws_weak_arrows_last_and_weights_by_games():
+    select = _body(_served_js("insights.js"), "function selectTreeNode(")
+    order = "const children = [...node.children].sort((a, b) => Number(a.weak) - Number(b.weak));"
+    assert select.index(order) < select.index("treeBoard.setAutoShapes(children.map(")
+    assert 'brush: child.weak ? "red" : "paleBlue"' in select
+    assert "lineWidth: 4 + Math.floor(9 * child.games / node.games)" in select
+
+
+def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles():
+    node = _body(_served_js("insights.js"), "function treeNode(")
+    click = node.split('row.addEventListener("click", (e) => {', 1)[1].split("});", 1)[0]
+    guard = "if (node !== selectedNode && item.open && e.detail > 0) e.preventDefault();"
+    assert click.index(guard) < click.index("selectTreeNode(node);")
+    assert click.count("preventDefault(") == 1
+
+
+def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
+    css = TestClient(app_module.create_app()).get("/styles.css").text
+    assert "body.openings-mode header { position: static; }" in css.split("@media", 1)[0]
+    layout = _body(css, ".op-board-tree {")
+    assert "display: grid;" in layout and "grid-template-columns: clamp(320px, 34vw, 440px) minmax(0, 1fr);" in layout
+    figure = _body(css, ".op-board-tree > figure {")
+    assert "position: sticky;" in figure and "top: 0;" in figure
+    assert ".op-board { width: 100%; height: auto; aspect-ratio: 1; }" in css
+    assert ".op-board-caption { white-space: nowrap;" in css
+    assert ".op-row.op-selected { outline: 2px solid var(--accent); }" in css
+
+
+def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
+    css = TestClient(app_module.create_app()).get("/styles.css").text
+    phone = _body(css, "@media (max-width: 640px)")
+    assert ".op-board-tree { display: flex; flex-direction: column;" in phone
+    board = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
+    assert "width: min(" in board and "100vw - 2 * var(--phone-gutter)" in board
+    assert "100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px - 1lh" in board
+
+
 def test_a_leak_card_keeps_the_best_move_behind_show_best():
     # The card said "you played 5. Nf3 ×4; best 5. d4" right above "Practise from here". The server sends
     # the best move apart, and the card shows it only once "Show best ▾" is tapped.

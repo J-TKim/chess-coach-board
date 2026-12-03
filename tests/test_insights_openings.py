@@ -293,6 +293,26 @@ def test_tree_nodes_carry_the_group_stats_the_latest_game_and_the_book_name():
     assert (node["label"], node["name"], node["plies"]) == ("4...Nf6", "Italian Game: Classical Variation", LINE_PLIES)
 
 
+@pytest.mark.parametrize("side", ["white", "black"])
+def test_each_tree_node_has_its_position_last_move_and_game_count(side):
+    main = ITALIAN[:8]
+    other = main[:6] + ["d3", "d6"]
+    lines = [main] * (TREE_MIN_GAMES + 1) + [other] * TREE_MIN_GAMES
+    games = [synthetic_game(n, side, line) for n, line in enumerate(lines)]
+    tree = build(games)["windows"]["all"]["tree"][side]
+
+    for line in (main, other):
+        board = chess.Board()
+        nodes = tree
+        for ply, san in enumerate(line, start=1):
+            node = next(node for node in nodes if node["move"] == san)
+            move = board.push_san(san)
+            assert (node["fen"], node["uci"]) == (board.fen(), move.uci())
+            assert type(node["games"]) is int
+            assert node["games"] == sum(played[:ply] == line[:ply] for played in lines)
+            nodes = node["children"]
+
+
 def test_the_tree_stops_after_eight_plies():
     games = [synthetic_game(n, "black", ITALIAN) for n in range(TREE_MIN_GAMES)]
     node = build(games)["windows"]["all"]["tree"]["black"][0]
