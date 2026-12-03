@@ -18,6 +18,7 @@ from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_safety
 from server.core import puzzle_scan
+from server.core import puzzle_threats
 from server.core import settings
 from server.core.chesscom import _epoch_from_pgn_headers
 from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS
@@ -30,6 +31,7 @@ FORK = "allowed_fork"
 ATTEMPT_MODES = {
     puzzle_scan.SOURCE: puzzle_scan.attempt_docs,
     puzzle_safety.SOURCE: puzzle_safety.attempt_docs,
+    puzzle_threats.SOURCE: puzzle_threats.attempt_docs,
     puzzle_mistakes.DECK: puzzle_mistakes.attempt_docs,
 }
 INSIGHTS_DIR = "insights"
@@ -147,14 +149,15 @@ def build_parser():
         help="print the board's puzzle attempt histories as JSON for the 03:00 auto-checks (read only)",
         description=(
             'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
-            '"records", "queue"} for the chosen mode. For scan and safety, "docs" maps each answered card id to {"pid", "set", '
+            '"records", "queue"} for the chosen mode. For scan, safety and threats, "docs" maps each answered card id to {"pid", "set", '
             '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
             '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
-            '(safety). For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
+            '(safety). For threats, "records" maps each pool card id to {"id", "expected", "kind", "kind_label", '
+            '"pv", "pv_san", "missed"}. For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
             'card that has one. "queue" maps each training day the mode served on to that day\'s workload: the '
-            'starting {"due", "new"} for deck, the "Today x/N" N of the latest serve for scan and safety. Deck '
+            'starting {"due", "new"} for deck, the "Today x/N" N of the latest serve for scan, safety and threats. Deck '
             'also reads the history file and '
             f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),

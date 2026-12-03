@@ -1,5 +1,5 @@
 {
- "comment": "Golden output of `python -m server.insights attempts` for the safety and deck modes. The 03:00 close_day check reads it as its board dump: docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
+ "comment": "Golden output of `python -m server.insights attempts` for safety, deck and threats. The 03:00 close_day check reads it as its board dump: docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
  "state": {
   "deck_queue": {
    "2026-11-26": {
@@ -113,7 +113,81 @@
       }
      ]
     }
+   },
+   "threats": {
+    "thr-g1-6": {
+     "history": [
+      {
+       "id": "thr-g1-6@2026-12-04T21:10:03+09:00",
+       "at": "2026-12-04T21:10:03+09:00",
+       "ok": true,
+       "expected": "threat",
+       "answer": "d4",
+       "kind": "hanging",
+       "missed": true,
+       "pv": [
+        "f3d4",
+        "g8f6",
+        "d4b5"
+       ],
+       "pv_san": [
+        "Nxd4",
+        "Nf6",
+        "Nb5"
+       ],
+       "secs": 4.6
+      },
+      {
+       "id": "thr-g1-6@2026-12-03T21:10:03+09:00",
+       "at": "2026-12-03T21:10:03+09:00",
+       "ok": false,
+       "expected": "threat",
+       "answer": "none",
+       "kind": "hanging",
+       "missed": true,
+       "pv": [
+        "f3d4",
+        "g8f6",
+        "d4b5"
+       ],
+       "pv_san": [
+        "Nxd4",
+        "Nf6",
+        "Nb5"
+       ],
+       "secs": 7.4
+      }
+     ]
+    },
+    "thr-g0-5": {
+     "history": [
+      {
+       "id": "thr-g0-5@2026-12-04T21:11:03+09:00",
+       "at": "2026-12-04T21:11:03+09:00",
+       "ok": true,
+       "expected": "free",
+       "answer": "d4",
+       "kind": "free",
+       "missed": true,
+       "pv": [
+        "f3d4",
+        "g8f6",
+        "b1c3"
+       ],
+       "pv_san": [
+        "Nxd4",
+        "Nf6",
+        "Nc3"
+       ],
+       "secs": 3.2
+      }
+     ]
+    }
    }
+  },
+  "threat_queue": {
+   "2026-12-04": 3,
+   "2026-12-03": 2
   }
  },
  "history": [
@@ -491,6 +565,218 @@
      "due": 1,
      "new": 3
     }
+   }
+  },
+  "threats": {
+   "mode": "threats",
+   "docs": {
+    "thr-g1-6": {
+     "pid": "thr-g1-6",
+     "set": "threats",
+     "kind": "hanging",
+     "first": {
+      "id": "thr-g1-6@2026-12-03T21:10:03+09:00",
+      "at": "2026-12-03T21:10:03+09:00",
+      "ok": false,
+      "expected": "threat",
+      "answer": "none",
+      "kind": "hanging",
+      "missed": true,
+      "pv": [
+       "f3d4",
+       "g8f6",
+       "d4b5"
+      ],
+      "pv_san": [
+       "Nxd4",
+       "Nf6",
+       "Nb5"
+      ],
+      "secs": 7.4
+     },
+     "last": {
+      "id": "thr-g1-6@2026-12-04T21:10:03+09:00",
+      "at": "2026-12-04T21:10:03+09:00",
+      "ok": true,
+      "expected": "threat",
+      "answer": "d4",
+      "kind": "hanging",
+      "missed": true,
+      "pv": [
+       "f3d4",
+       "g8f6",
+       "d4b5"
+      ],
+      "pv_san": [
+       "Nxd4",
+       "Nf6",
+       "Nb5"
+      ],
+      "secs": 4.6
+     },
+     "n": 2,
+     "updatedAt": "2026-12-04T21:10:03+09:00",
+     "history": [
+      {
+       "id": "thr-g1-6@2026-12-03T21:10:03+09:00",
+       "at": "2026-12-03T21:10:03+09:00",
+       "ok": false,
+       "expected": "threat",
+       "answer": "none",
+       "kind": "hanging",
+       "missed": true,
+       "pv": [
+        "f3d4",
+        "g8f6",
+        "d4b5"
+       ],
+       "pv_san": [
+        "Nxd4",
+        "Nf6",
+        "Nb5"
+       ],
+       "secs": 7.4
+      },
+      {
+       "id": "thr-g1-6@2026-12-04T21:10:03+09:00",
+       "at": "2026-12-04T21:10:03+09:00",
+       "ok": true,
+       "expected": "threat",
+       "answer": "d4",
+       "kind": "hanging",
+       "missed": true,
+       "pv": [
+        "f3d4",
+        "g8f6",
+        "d4b5"
+       ],
+       "pv_san": [
+        "Nxd4",
+        "Nf6",
+        "Nb5"
+       ],
+       "secs": 4.6
+      }
+     ]
+    },
+    "thr-g0-5": {
+     "pid": "thr-g0-5",
+     "set": "threats",
+     "kind": "free",
+     "first": {
+      "id": "thr-g0-5@2026-12-04T21:11:03+09:00",
+      "at": "2026-12-04T21:11:03+09:00",
+      "ok": true,
+      "expected": "free",
+      "answer": "d4",
+      "kind": "free",
+      "missed": true,
+      "pv": [
+       "f3d4",
+       "g8f6",
+       "b1c3"
+      ],
+      "pv_san": [
+       "Nxd4",
+       "Nf6",
+       "Nc3"
+      ],
+      "secs": 3.2
+     },
+     "last": {
+      "id": "thr-g0-5@2026-12-04T21:11:03+09:00",
+      "at": "2026-12-04T21:11:03+09:00",
+      "ok": true,
+      "expected": "free",
+      "answer": "d4",
+      "kind": "free",
+      "missed": true,
+      "pv": [
+       "f3d4",
+       "g8f6",
+       "b1c3"
+      ],
+      "pv_san": [
+       "Nxd4",
+       "Nf6",
+       "Nc3"
+      ],
+      "secs": 3.2
+     },
+     "n": 1,
+     "updatedAt": "2026-12-04T21:11:03+09:00",
+     "history": [
+      {
+       "id": "thr-g0-5@2026-12-04T21:11:03+09:00",
+       "at": "2026-12-04T21:11:03+09:00",
+       "ok": true,
+       "expected": "free",
+       "answer": "d4",
+       "kind": "free",
+       "missed": true,
+       "pv": [
+        "f3d4",
+        "g8f6",
+        "b1c3"
+       ],
+       "pv_san": [
+        "Nxd4",
+        "Nf6",
+        "Nc3"
+       ],
+       "secs": 3.2
+      }
+     ]
+    }
+   },
+   "records": {
+    "thr-g1-6": {
+     "id": "thr-g1-6",
+     "expected": "threat",
+     "kind": "hanging",
+     "kind_label": "hanging piece",
+     "pv": [
+      "f3d4",
+      "g8f6",
+      "d4b5"
+     ],
+     "pv_san": [
+      "Nxd4",
+      "Nf6",
+      "Nb5"
+     ],
+     "missed": true
+    },
+    "thr-g0-5": {
+     "id": "thr-g0-5",
+     "expected": "free",
+     "kind": "free",
+     "kind_label": "free piece",
+     "pv": [
+      "f3d4",
+      "g8f6",
+      "b1c3"
+     ],
+     "pv_san": [
+      "Nxd4",
+      "Nf6",
+      "Nc3"
+     ],
+     "missed": true
+    },
+    "thr-g1-2": {
+     "id": "thr-g1-2",
+     "expected": "none",
+     "kind": null,
+     "kind_label": null,
+     "pv": [],
+     "pv_san": [],
+     "missed": false
+    }
+   },
+   "queue": {
+    "2026-12-03": 2,
+    "2026-12-04": 3
    }
   }
  }

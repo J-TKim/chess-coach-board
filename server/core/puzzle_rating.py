@@ -164,6 +164,7 @@ def _default_state() -> dict:
         "deck_queue": {},
         "scan_queue": {},
         "safety_queue": {},
+        "threat_queue": {},
         # Recently-served mistake-puzzle keys (capped), so consecutive picks/skips stay varied.
         "mistake_recent": [],
         # "Puzzle storm" timed-rush bests (P4). Unrated: only the personal highscore + best combo

@@ -5,12 +5,13 @@ import json
 import os
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 
 import chess
 
 from server import config
-from server.core import engine, history, lines, puzzle_safety, puzzle_scan
+from server.core import engine, history, lines, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan
 from server.core.game_analysis import _signed_cp
 from server.core.puzzle_safety import DECIDED_CP
 from server.insights import critical, dataset, explainer, filters, principles, tactic_cards
@@ -22,6 +23,18 @@ from server.insights.tagger import NET_LOSS_MIN, legal_prefix, play
 SOURCE = "threats"
 QUEUE = "threat_queue"
 THREAT, NONE, FREE = "threat", "none", "free"
+DAILY_GOAL = 10
+KIND_LABELS = {
+    "mate": "mate threat", "fork": "fork", "hanging": "hanging piece", "capture": "wins material",
+    "attack": "two-move threat", "promotion": "promotion", "other": "other threat", FREE: "free piece",
+}
+HEADLINES = {
+    "found": "Correct. You found their threat",
+    "wrong_square": "Not that square. See the marked squares",
+    "missed": "There was a threat. See the marked squares",
+    "clear": "Correct. There's no threat here",
+    "false_alarm": "There's no threat here",
+}
 MULTIPV = 3
 QUIET_CP = 100
 MATE_MAX = 3
@@ -414,3 +427,159 @@ def pool() -> dict:
         if _POOL.get("key") != key:
             _POOL.update(key=key, value=_build_pool())
         return _POOL["value"]
+
+
+def daily_goal() -> int:
+    return min(DAILY_GOAL, len(pool()["cards"]))
+
+
+def next_card(state: dict) -> dict | None:
+    card = puzzle_safety.pick_next(pool()["cards"], puzzle_scan.histories(state, SOURCE))
+    if card is None:
+        return None
+    today, goal = config.training_day(_now()), daily_goal()
+    puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
+    return {**card, "source": SOURCE, "phase": puzzle_safety.ASK, "answer": None}
+
+
+def day_status(state: dict, today: datetime.date | None = None) -> dict:
+    return puzzle_safety.goal_status(state, SOURCE, daily_goal(), today or config.training_day(_now()))
+
+
+def question(puzzle: dict) -> str:
+    if puzzle["expected"] == FREE:
+        return "Their move left a piece unguarded. Tap it."
+    return "What are they after? Tap the threatened square, or No threat."
+
+
+def served(puzzle: dict, state: dict) -> dict:
+    setup = puzzle["setup"] if puzzle["prev_fen"] else None
+    return {
+        "id": puzzle["id"], "source": SOURCE, "fen": puzzle["prev_fen"] if setup else puzzle["fen"],
+        "setup_move": setup, "setup_san": puzzle["setup_san"] if setup else None,
+        "solve_fen": puzzle["fen"], "side_to_move": puzzle["color"],
+        "question": question(puzzle), "allow_no_threat": puzzle["expected"] != FREE, "day": day_status(state),
+        "game_id": puzzle["game_id"], "reviewed_side": puzzle["reviewed_side"],
+        "ply": puzzle["ply"], "game_url": puzzle["game_url"],
+        "badge": {key: puzzle[key] for key in ("white", "black", "speed", "date")},
+    }
+
+
+def answer(prog, call: str, square: str | None) -> dict:
+    puzzle = prog.puzzle
+    if puzzle["phase"] != puzzle_safety.ASK:
+        return {"error": "This card is already answered."}
+    if call not in (THREAT, NONE):
+        return {"error": f"call must be threat or none, got {call!r}"}
+    if call == NONE and puzzle["expected"] == FREE:
+        return {"error": question(puzzle)}
+    if call == THREAT and square not in chess.SQUARE_NAMES:
+        return {"error": "Tap a square."}
+    puzzle["answer"] = NONE if call == NONE else square
+    return finish(prog)
+
+
+def _attempt(prog, at: str) -> dict:
+    puzzle = prog.puzzle
+    choice = puzzle["answer"]
+    ok = choice == NONE if puzzle["expected"] == NONE else choice in puzzle["squares"]
+    return {
+        "id": f"{puzzle['id']}@{at}", "at": at, "ok": ok, "answer": choice,
+        **{key: puzzle[key] for key in ("expected", "kind", "missed", "pv", "pv_san")},
+        "secs": round(time.time() - prog.started_at, 1),
+    }
+
+
+def finish(prog) -> dict:
+    puzzle = prog.puzzle
+    puzzle["phase"] = puzzle_safety.DONE
+    prog.finished = True
+    if not prog.scored:
+        attempt = _attempt(prog, _now().isoformat(timespec="seconds"))
+        puzzle_rating.update_state(lambda state: puzzle_scan._file(state, SOURCE, puzzle["id"], attempt))
+        puzzle["attempt"] = attempt
+        prog.scored = True
+    return result(prog)
+
+
+def outcome_of(attempt: dict) -> str:
+    if attempt["expected"] == NONE:
+        return "clear" if attempt["ok"] else "false_alarm"
+    if attempt["answer"] == NONE:
+        return "missed"
+    return "found" if attempt["ok"] else "wrong_square"
+
+
+def result(prog) -> dict:
+    puzzle = prog.puzzle
+    attempt = puzzle["attempt"]
+    outcome = outcome_of(attempt)
+    expected = puzzle["expected"]
+    tags = [KIND_LABELS[puzzle["kind"]]] if puzzle["kind"] else []
+    if puzzle["missed"]:
+        tags.append("Missed in the game")
+    return {
+        "phase": puzzle_safety.DONE, "ok": attempt["ok"], "expected": expected, "answer": attempt["answer"],
+        "outcome": outcome,
+        "headline": "Correct. You found the free piece" if expected == FREE and outcome == "found" else HEADLINES[outcome],
+        "tags": tags,
+        **{key: puzzle[key] for key in ("title", "explain", "steps_lead", "steps", "why", "note")},
+        "line": {
+            "base": puzzle["fen"] if expected == FREE else puzzle["null_fen"],
+            "ucis": puzzle["pv"], "sans": puzzle["pv_san"],
+        },
+        "marks": {
+            "move": puzzle["pv"][0] if expected == FREE else None,
+            "threat": puzzle["pv"][0] if expected == THREAT else None,
+            "squares": puzzle["squares"], "pick": None if attempt["answer"] == NONE else attempt["answer"],
+            "pick_ok": attempt["ok"],
+        },
+        "times": puzzle_scan._times(attempt),
+        "day": day_status(puzzle_rating.load_state()),
+    }
+
+
+def stats(state: dict) -> dict:
+    histories = puzzle_scan.histories(state, SOURCE)
+    firsts = [ordered[0] for ordered in map(puzzle_mistakes._ordered_history, histories.values()) if ordered]
+    lines_out = []
+    for expected, label in ((THREAT, "Threat cards"), (NONE, "No-threat cards"), (FREE, "Free pieces")):
+        group = [a for a in firsts if a.get("expected") == expected]
+        if not group:
+            continue
+        right = sum(1 for a in group if a.get("ok"))
+        line = f"{label}: right first try {puzzle_scan._share(right, len(group))}"
+        if expected == THREAT:
+            quiet = sum(1 for a in group if a.get("answer") == NONE)
+            line += f" · said No threat {quiet}/{len(group)}"
+        lines_out.append(line)
+    threats = [a for a in firsts if a.get("expected") == THREAT and a.get("kind")]
+    kinds = Counter(a["kind"] for a in threats)
+    if kinds:
+        correct = Counter(a["kind"] for a in threats if a.get("ok"))
+        ranked = sorted(kinds, key=lambda kind: (-kinds[kind], KIND_LABELS.get(kind, kind)))
+        lines_out.append("By kind (right/seen): " + " · ".join(
+            f"{KIND_LABELS.get(kind, kind)} {correct[kind]}/{kinds[kind]}" for kind in ranked
+        ))
+    missed = [a for a in firsts if a.get("missed")]
+    if missed:
+        right = sum(1 for a in missed if a.get("ok"))
+        lines_out.append(f"Missed in your games: right first try {right}/{len(missed)}")
+    times = [a["secs"] for history in histories.values() for a in history if a.get("secs") is not None]
+    median = puzzle_scan._median(times)
+    if median is not None:
+        lines_out.append(f"Time per card: median {median:.1f} s (n={len(times)})")
+    return {"n": len(firsts), "lines": lines_out}
+
+
+def attempt_docs(state: dict) -> dict:
+    docs = puzzle_scan.quiz_docs(state, SOURCE, "kind")
+    cards = pool()["cards"] if state else []
+    records = {
+        card["id"]: {
+            **{key: card[key] for key in ("id", "expected", "kind", "pv", "pv_san", "missed")},
+            "kind_label": KIND_LABELS.get(card["kind"]),
+        }
+        for card in cards
+    }
+    return {"mode": SOURCE, "docs": docs, "records": records, "queue": puzzle_mistakes.day_queue(state, QUEUE)}
