@@ -16,7 +16,9 @@ from __future__ import annotations
 import io
 import json
 import os
+from collections import Counter
 from datetime import date, datetime, timedelta
+from itertools import islice, zip_longest
 from typing import Optional
 
 import chess
@@ -378,30 +380,35 @@ def _external_card(raw: object) -> Optional[dict]:
     start = fen if first else raw.get("solve_fen")
     if not isinstance(start, str) or not isinstance(moves, list) or len(moves) <= first:
         return None
-    puzzle = {"id": raw["id"], "fen": start, "moves": [str(m) for m in moves]}
+    ucis = []
     try:
         replay = chess.Board(start)
-        for uci in puzzle["moves"]:
+        for token in moves:
+            uci = puzzles_mod.to_uci(replay.fen(), str(token))
+            if uci is None:
+                return None
             replay.push_uci(uci)
-        if not all(puzzles_mod.validate_step(puzzle, ply, puzzle["moves"][ply])["correct"]
+            ucis.append(uci)
+        puzzle = {"fen": start, "moves": ucis}
+        if not all(puzzles_mod.validate_step(puzzle, ply, ucis[ply])["correct"]
                    for ply in range(first, len(moves), 2)):
             return None
-        solver = puzzles_mod._with_side({"fen": start, "moves": puzzle["moves"][:first]})
-        setup_san = chess.Board(start).san(chess.Move.from_uci(puzzle["moves"][0])) if first else None
+        solver = puzzles_mod._with_side({"fen": start, "moves": ucis[:first]})
+        setup_san = chess.Board(start).san(chess.Move.from_uci(ucis[0])) if first else None
         solve_board = chess.Board(solver["solve_fen"])
-        best_san = solve_board.san(chess.Move.from_uci(puzzle["moves"][first]))
+        best_san = solve_board.san(chess.Move.from_uci(ucis[first]))
     except ValueError:
         return None
-    progress, label = raw.get("progress"), raw.get("label")
+    label = raw.get("label")
     return {
         "key": f"external:{raw['id']}", "external": True, "game_id": None, "reviewed_side": None, "ply": None,
-        "fen": solver["solve_fen"], "side_to_move": solver["side_to_move"], "moves": puzzle["moves"],
+        "fen": solver["solve_fen"], "side_to_move": solver["side_to_move"], "moves": ucis,
         "win_drop": float(raw.get("win_swing", 0.0) or 0.0), "accept_swing": _DEFAULT_ACCEPT_SWING,
-        "played_uci": None, "played_san": None, "best_uci": puzzle["moves"][first], "best_san": best_san,
+        "played_uci": None, "played_san": None, "best_uci": ucis[first], "best_san": best_san,
         "classification": None, "motifs": list(raw.get("themes") or []), "tag": None,
         "white": None, "black": None, "speed": None, "date": raw.get("date"), "game_url": None,
-        "prev_fen": fen if first else None, "setup_uci": puzzle["moves"][0] if first else None, "setup_san": setup_san,
-        "games": 1, "alias_keys": [], "dates": [], "progress": progress if isinstance(progress, (int, float)) else None,
+        "prev_fen": fen if first else None, "setup_uci": ucis[0] if first else None, "setup_san": setup_san,
+        "games": 1, "alias_keys": [], "dates": [],
         "label": label if isinstance(label, str) and label.strip() else None,
     }
 
@@ -420,7 +427,6 @@ def external_cards(data_dir: Optional[str] = None) -> list[dict]:
             continue
         if card:
             cards.append(card)
-    cards.sort(key=lambda c: (c["progress"] is None, c["progress"] or 0, c["key"]))
     return cards
 
 
@@ -499,9 +505,19 @@ def is_solved(card: dict, verdict: dict) -> bool:
 def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
     today = today or config.training_day(_now()).isoformat()
     cards, canonical = _canonical_cards(_deck_candidates(data_dir), state)
-    ordered = external_cards(data_dir) + _serving_order(cards, state, data_dir)
+    external = external_cards(data_dir)
+    games = _serving_order(cards, state, data_dir)
+    ordered = external + games
     histories = _deck_histories(state, canonical)
     plan = deck_plan([c["key"] for c in ordered], histories, today)
+    introduced = set(plan["introduced"])
+
+    def new_today(source):
+        return (c["key"] for c in source if c["key"] in introduced or not histories.get(c["key"]))
+
+    pairs = zip_longest(new_today(external), new_today(games))
+    unseen = (key for pair in pairs for key in pair if key is not None and key not in introduced)
+    plan["fresh"] = list(islice(unseen, len(plan["fresh"])))
     return {
         "cards": {c["key"]: c for c in ordered},
         "plan": plan,
@@ -551,6 +567,27 @@ def attempt_docs(state: dict, data_dir: Optional[str] = None) -> dict:
 def day_queue(state: dict, key: str) -> dict:
     queue = state.get(key) or {}
     return {day: queue[day] for day in sorted(queue)}
+
+
+def stats(state: dict, data_dir: Optional[str] = None) -> dict:
+    if not state.get("practiced"):
+        return {"n": 0, "lines": []}
+    deck = attempt_docs(state, data_dir)
+    totals, right = Counter(), Counter()
+    for key, doc in deck["docs"].items():
+        source = None
+        if key.startswith("external:"):
+            label = deck["records"].get(key, {}).get("label", "")
+            source = label.partition(" · ")[0].strip() or "study list"
+        totals[source] += doc["n"]
+        right[source] += sum(attempt["ok"] for attempt in doc["history"])
+    n = totals.total()
+    line = f"right first try {right.total()}/{n}"
+    if None in totals and len(totals) > 1:
+        sources = [None, *sorted(source for source in totals if source is not None)]
+        split = " · ".join(f"{source or 'games'} {right[source]}/{totals[source]}" for source in sources)
+        line += f" ({split})"
+    return {"n": n, "lines": [line] if n else []}
 
 
 def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Optional[dict]:

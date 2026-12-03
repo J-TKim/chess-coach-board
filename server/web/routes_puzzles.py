@@ -484,6 +484,7 @@ def puzzle_state() -> dict:
         # The "Work on" list: only trainable motifs (metadata tags like master/oneMove filtered out).
         "weak_themes": puzzles_mod.weak_theme_stats(state.get("by_theme", {})),
         "history": state.get("history", [])[-50:],
+        "deck": puzzle_mistakes.stats(state),
         "scan": puzzle_scan.stats(state),
         "safety": puzzle_safety.stats(state),
         "threats": puzzle_threats.stats(state),

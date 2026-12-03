@@ -418,7 +418,7 @@ async function resumeCurrentPuzzle() {
   $("pz-prompt").hidden = false;
   $("pz-ghosts").hidden = false;
   $("pz-prompt-line").textContent = (puzzleSolveColor === "white" ? "White" : "Black") + " to move";
-  $("pz-prompt-sub").textContent = isMine ? "Find a better move than you played" : "Find the best move";
+  $("pz-prompt-sub").textContent = isMine && cur.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine ? puzzleData : null);
   syncSourceUI();
   updatePuzzleStats(cur.your_rating, puzzleStreak);
@@ -837,7 +837,9 @@ function finishScan(result, extra = {}) {
 
 function renderQuizStats(st) {
   const card = $("pz-quiz-stats");
-  const block = st && QUIZ_TITLES[puzzleSource] ? st[puzzleSource] : null;
+  const mine = puzzleSource === "your_games";
+  const title = mine ? "From your games" : QUIZ_TITLES[puzzleSource];
+  const block = st && st[mine ? "deck" : puzzleSource];
   if (!block || !block.n) {
     card.hidden = true;
     card.innerHTML = "";
@@ -850,7 +852,7 @@ function renderQuizStats(st) {
     : "";
   card.innerHTML =
     `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
-      `${escapeHtml(QUIZ_TITLES[puzzleSource])} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
+      `${escapeHtml(title)} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
     `<div class="pz-scan-stats-body"${open ? "" : " hidden"}>` +
       lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
       chips +
@@ -1133,7 +1135,7 @@ export async function onPuzzleMove(orig, dest) {
       updatePuzzleStats(res.rating.rating_after, res.rating.streak);
     }
     pzStatus(
-      res.source === "your_games"
+      res.source === "your_games" && puzzleData.played_uci
         ? "Still drops too much — try another move, or press Show solution."
         : res.rating && res.rating.rated
         ? "Not quite — that cost some rating. Try again, or press Show solution."
@@ -1153,14 +1155,12 @@ export async function onPuzzleMove(orig, dest) {
     puzzleDone = true;
     renderPuzzleBoard(false);
     const outcome = puzzleFailed || puzzleHinted ? "solved_with_hints" : "solved_first_try";
-    // Own-game puzzles: the player's own just-played move is the "line" — the step-through shows
-    // their move from the mistake position (no stored server line exists for them). Label it with
-    // the move they actually played (`mv.san`), NOT `res.better_move_san`: any move under the
-    // accept threshold solves these, so the engine's best is often a different move entirely.
-    const revealedLine =
-      puzzleData.source === "your_games"
-        ? { base: puzzleData.solve_fen, ucis: [uci], sans: [mv.san] }
-        : null;
+    const revealedLine = puzzleData.source === "your_games" ? {
+      base: puzzleData.solve_fen,
+      ucis: res.solution_uci || [uci],
+      sans: res.solution_san || [mv.san],
+      steps: res.solution_steps,
+    } : null;
     finishPuzzle(outcome, res.rating, null, revealedLine);
     puzzleBusy = false;
     return;
@@ -1636,7 +1636,7 @@ function openStormReview(entry) {
 // `line` ({base, ucis, sans}) supplies the line directly, skipping the fetch — used for own-game
 // mistake puzzles, which have no stored line: the giveup/solve response already carries it.
 // Cancels cleanly (via `solutionGen`) if the user leaves or loads another puzzle mid-fetch.
-async function startSolutionPlayback({ id, yourMove = null, solved = true, animate = false, line = null }) {
+async function startSolutionPlayback({ id, yourMove = null, solved = true, animate = false, line = null, startAt = null }) {
   const myGen = ++solutionGen;
   solutionPlay = null;
   updateSolutionNav(); // disabled "No solution yet" while the line fetches; hidden in analyze mode
@@ -1684,8 +1684,7 @@ async function startSolutionPlayback({ id, yourMove = null, solved = true, anima
       solutionGotoStep(i);
     }
   } else {
-    // Rest at the final position (the Solve board is already there); the user scrubs backward.
-    solutionGotoStep(fens.length - 1);
+    solutionGotoStep(startAt ?? fens.length - 1);
   }
 }
 
@@ -1949,16 +1948,11 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   // Three states, so a correct final attempt never wears the same red as a genuine failure:
   //   green  = solved first try, orange = solved after a miss (still a win!), red = solution shown.
   verdict.className = "pz-verdict " + (!solved ? "bad" : clean ? "ok" : "part");
-  let head;
-  if (isMine) {
-    // Coaching tone: these are the player's own past positions, not pass/fail tactics, and unrated.
-    head = solved
-      ? clean
-        ? puzzleData.played_uci ? "✓ Better than your game move!" : "✓ Solved!"
-        : "✓ Better move found (after a try)"
-      : "Solution shown";
-  } else {
-    head = solved ? (clean ? "✓ Solved!" : "✓ Solved (after a miss)") : "Solution shown";
+  let head = solved ? (clean ? "✓ Solved!" : "✓ Solved (after a miss)") : "Solution shown";
+  if (isMine && solved && puzzleData.played_uci) {
+    head = clean ? "✓ Better than your game move!" : "✓ Better move found (after a try)";
+  }
+  if (!isMine) {
     // The rating may have been applied on the FIRST wrong move (Lichess-style), so the completion
     // itself returns no fresh summary. Fall back to that stored miss summary so a solve-after-miss
     // still shows the rating already moved — otherwise it looks like the miss cost nothing.
@@ -1984,7 +1978,9 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   if (!isMine) recordPuzzleResult(clean);
 
   if (isMine) {
-    $("pz-theme").innerHTML = "";
+    $("pz-theme").innerHTML = revealedLine?.steps?.length
+      ? '<h3 class="pz-scan-h">Solution line</h3>' + wordsList(revealedLine.steps)
+      : "";
     const replay = $("pz-replay");
     replay.hidden = !puzzleData.game_id;
     replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
@@ -2007,7 +2003,8 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   if (!isMine) {
     startSolutionPlayback({ id: puzzleData.id, solved, animate: false });
   } else if (revealedLine) {
-    startSolutionPlayback({ solved, animate: false, line: revealedLine });
+    const startAt = solved && !puzzleData.played_uci ? 1 : null;
+    startSolutionPlayback({ solved, line: revealedLine, startAt });
   } else {
     clearSolutionPlayback();
   }
@@ -2096,7 +2093,7 @@ async function puzzleShowSolution() {
   // revealed move — use it so the step-through still works (curated ones fetch their own line).
   const revealedLine =
     puzzleData.source === "your_games" && line.length
-      ? { base: puzzleData.solve_fen, ucis: line, sans: (res && res.solution_san) || [] }
+      ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], steps: res.solution_steps }
       : null;
   finishPuzzle("failed", null, null, revealedLine);
 }

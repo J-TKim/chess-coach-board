@@ -58,7 +58,7 @@ def test_the_deck_docs_merge_a_copy_into_its_canonical_card_and_every_card_has_a
     # g1:white:1 is a copy of g2:white:1 (same position and move), so its miss joins the canonical history.
     assert sorted(deck["docs"]) == ["external:ck-2", "g1:white:3", "g2:white:1"]
     assert [attempt["ok"] for attempt in deck["docs"]["g2:white:1"]["history"]] == [False, True]
-    assert sorted(deck["records"]) == ["external:ck-1", "external:ck-2", "g1:white:3", "g2:white:1"]
+    assert sorted(deck["records"]) == ["external:ck-1", "external:ck-2", "external:ck-3", "g1:white:3", "g2:white:1"]
     assert "played_san" not in deck["records"]["external:ck-2"] and deck["records"]["external:ck-1"]["label"]
     # The queue each day started with, as the deck first showed it ("N due · M new"), in day order.
     assert list(deck["queue"].items()) == [("2026-11-25", {"due": 0, "new": 4}), ("2026-11-26", {"due": 1, "new": 3})]

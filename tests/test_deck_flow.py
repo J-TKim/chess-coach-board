@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime
+from functools import partial
 
 import chess
 import pytest
@@ -209,18 +210,23 @@ def test_mcp_your_games_serves_only_canonicals_and_follows_the_deck(board, monke
 
 
 def _external(**over):
-    card = {"id": "ck-1", "fen": START, "moves": ["e2e4", "e7e5", "g1f3"], "themes": ["fork"], "progress": 3}
+    card = {"id": "ck-1", "fen": START, "moves": ["e2e4", "e7e5", "g1f3"], "themes": ["fork"]}
     card.update(over)
     return json.dumps(card)
 
 
+def _write_external(tmp_path, *rows):
+    puzzles = tmp_path / "puzzles"
+    puzzles.mkdir(exist_ok=True)
+    (puzzles / pm.EXTERNAL_FILE).write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
 def test_the_external_file_is_validated_with_validate_step(board, monkeypatch, tmp_path):
     _history(monkeypatch)
-    (tmp_path / "puzzles").mkdir(exist_ok=True)
     bad_solution = _external(id="bad", moves=["e2e4", "e7e5", "g1f3", "a1a5"])
     lines = [_external(), bad_solution, "not json", _external(id="short", moves=["e2e4"]),
              _external(id="nofen", fen="nonsense"), json.dumps([1])]
-    (tmp_path / "puzzles" / "external.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    _write_external(tmp_path, *lines)
     cards = pm.external_cards()
     assert [c["key"] for c in cards] == ["external:ck-1"]
     assert cards[0]["setup_uci"] == "e2e4" and cards[0]["best_uci"] == "e7e5"
@@ -229,17 +235,20 @@ def test_the_external_file_is_validated_with_validate_step(board, monkeypatch, t
 
 def test_an_external_card_is_served_first_and_checked_by_its_solution(board, monkeypatch, tmp_path):
     client, calls = board
+    monkeypatch.setattr(rp, "_has_engine", lambda: False)
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
-    (tmp_path / "puzzles").mkdir(exist_ok=True)
-    (tmp_path / "puzzles" / "external.jsonl").write_text(
-        _external(moves=["e2e4", "e7e5", "g1f3", "b8c6"]) + "\n", encoding="utf-8")
+    _write_external(tmp_path, _external(moves=["e4", "e5", "Nf3", "Nc6"]))
     card = _next(client).json()
     assert card["id"] == "external:ck-1" and card["setup_move"] == "e2e4" and card["themes"] == ["fork"]
     assert card["solve_fen"].split()[1] == "b" and card["fen"] == START
+    assert card["setup_san"] == "e4" and "solution_uci" not in card
     wrong = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d7d5"}).json()
-    assert wrong["correct"] is False
+    assert wrong["correct"] is False and "solution_steps" not in wrong
     right = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e7e5"}).json()
     assert right["correct"] and right["is_complete"]
+    assert right["solution_uci"] == ["e7e5", "g1f3", "b8c6"]
+    assert right["solution_san"] == ["e5", "Nf3", "Nc6"]
+    assert [step.split(":")[0] for step in right["solution_steps"]] == ["You", "They", "You"]
     assert calls == []
     assert [a["ok"] for a in _practiced("external:ck-1")] == [False]
 
@@ -247,34 +256,122 @@ def test_an_external_card_is_served_first_and_checked_by_its_solution(board, mon
 AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
 
 
-def test_an_external_card_without_a_setup_move_starts_at_its_solve_position(board, monkeypatch, tmp_path):
+@pytest.mark.parametrize("moves", [["e7e5", "g1f3"], ["e5", "Nf3"], ["e5", "g1f3"]])
+def test_an_external_card_without_a_setup_move_starts_at_its_solve_position(board, monkeypatch, tmp_path, moves):
     # A study position that has no move before it: `solve_fen` instead of `fen`, and the solver moves first.
     client, calls = board
     _history(monkeypatch)
-    (tmp_path / "puzzles").mkdir(exist_ok=True)
     lines = [
-        json.dumps({"id": "ck-2", "solve_fen": AFTER_E4, "moves": ["e7e5", "g1f3"], "themes": ["pin"], "label": "Study list"}),
+        json.dumps({"id": "ck-2", "solve_fen": AFTER_E4, "moves": moves, "themes": ["pin"], "label": "Study list"}),
         json.dumps({"id": "illegal", "solve_fen": AFTER_E4, "moves": ["e2e4"]}),
         json.dumps({"id": "empty", "solve_fen": AFTER_E4, "moves": []}),
         json.dumps({"id": "nofen", "moves": ["e7e5"]}),
     ]
-    (tmp_path / "puzzles" / "external.jsonl").write_text("\n".join(lines), encoding="utf-8")
+    _write_external(tmp_path, *lines)
     cards = pm.external_cards()
     assert [c["key"] for c in cards] == ["external:ck-2"]
     found = cards[0]
     assert (found["setup_uci"], found["setup_san"], found["prev_fen"]) == (None, None, None)
     assert (found["fen"], found["side_to_move"], found["best_uci"], found["best_san"]) == (AFTER_E4, "black", "e7e5", "e5")
     assert found["label"] == "Study list"
+    assert found["moves"] == ["e7e5", "g1f3"]
     card = _next(client).json()
     assert card["id"] == "external:ck-2" and card["setup_move"] is None and card["setup_san"] is None
     assert card["label"] == "Study list"
     assert card["fen"] == card["solve_fen"] == AFTER_E4 and card["side_to_move"] == "black"
+    current = client.get("/api/puzzle/current").json()
+    assert current["fen"] == AFTER_E4 and current["played_uci"] is None
     wrong = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d7d5"}).json()
     assert wrong["correct"] is False
     right = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e7e5"}).json()
     assert right["correct"] and right["is_complete"]
+    assert right["solution_uci"] == found["moves"] and right["solution_san"] == ["e5", "Nf3"]
     assert calls == []
     assert [a["ok"] for a in _practiced("external:ck-2")] == [False]
+
+
+@pytest.mark.parametrize(("fen", "moves"), [
+    (START, ["e4", "Bh3"]),
+    ("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1", ["Nd2"]),
+    (START, ["e4", "--"]),
+])
+def test_illegal_or_ambiguous_san_rejects_the_entire_card(fen, moves):
+    assert pm._external_card({"id": "ck-1", "solve_fen": fen, "moves": moves}) is None
+
+
+@pytest.mark.parametrize("with_setup", [True, False])
+def test_show_solution_plays_and_labels_every_ply_from_the_solve_position(board, monkeypatch, tmp_path, with_setup):
+    client, calls = board
+    _history(monkeypatch)
+    sans = ["e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6"]
+    ucis = ["e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6"]
+    raw = {"fen": START, "moves": ["e4", *sans]} if with_setup else {"solve_fen": AFTER_E4, "moves": sans}
+    _write_external(tmp_path, json.dumps({"id": "ck-4", **raw}))
+    card = _next(client).json()
+    shown = client.post("/api/puzzle/giveup", json={"id": card["id"]}).json()
+    assert shown["solution_uci"] == ucis and shown["solution_san"] == sans
+    for i, (step, san) in enumerate(zip(shown["solution_steps"], sans, strict=True)):
+        assert step.startswith("They:" if i % 2 else "You:") and f"({san})" in step
+    assert calls == []
+
+
+def test_mcp_external_card_uses_its_label_and_stored_solution_note(board, monkeypatch, tmp_path):
+    _history(monkeypatch)
+    _write_external(tmp_path, _external(label="Study list · Forks"))
+    card = mcp_server.next_puzzle(source="your_games")
+    assert card["label"] == "Study list · Forks" and "from_game" not in card
+    assert card["note"] == (
+        "Replayed as UNRATED practice. Show the FEN / side to move and ask for their move, "
+        "then call solve_puzzle. Only the stored solution passes."
+    )
+
+
+@pytest.mark.parametrize(("external_ids", "game_count", "expected"), [
+    (["ck-3", "ck-1", "ck-2"], 3, ["external:ck-3", "g3:white:1", "external:ck-1", "g2:white:1"]),
+    (["ck-4"], 5, ["external:ck-4", "g5:white:1", "g4:white:1", "g3:white:1"]),
+    (["ck-3", "ck-2", "ck-1"], 1, ["external:ck-3", "g1:white:1", "external:ck-2", "external:ck-1"]),
+])
+def test_new_cards_alternate_through_the_daily_allowance(board, monkeypatch, tmp_path, external_ids, game_count, expected):
+    client, _ = board
+    monkeypatch.setattr(pm, "deck_plan", partial(pm.deck_plan, cap=4))
+    records = [_record(f"g{i}", [_mistake(1, f"{f}2{f}3")]) for i, f in enumerate("abcde"[:game_count], 1)]
+    _history(monkeypatch, *records)
+    _write_external(tmp_path, *[_external(id=key) for key in external_ids])
+    assert pm.build_deck({})["plan"]["fresh"] == expected
+    for key in expected:
+        assert _next(client).json()["id"] == key
+        assert client.post("/api/puzzle/giveup", json={"id": key}).status_code == 200
+    assert _next(client).status_code == 404
+
+
+def test_old_reviews_do_not_take_a_turn_in_the_new_card_order(board, monkeypatch, tmp_path):
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g2", [_mistake(1, "b2b3")]))
+    _write_external(tmp_path, _external(id="ck-1"), _external(id="ck-2"), _external(id="ck-3"))
+    state = {"practiced": {"external:ck-1": {"history": [{"at": "2026-12-08T10:00:00", "ok": False}]}}}
+    plan = pm.build_deck(state)["plan"]
+    assert plan["due"] == ["external:ck-1"]
+    assert plan["fresh"] == ["external:ck-2", "g2:white:1", "external:ck-3", "g1:white:1"]
+
+
+@pytest.mark.parametrize(("game_attempts", "external_attempts", "label", "line"), [
+    ([True, False, True, True], [False, True, True], "Study list · Forks", "right first try 5/7 (games 3/4 · Study list 2/3)"),
+    ([False], [True], None, "right first try 1/2 (games 0/1 · study list 1/1)"),
+    ([True, False], [], None, "right first try 1/2"),
+    ([], [False, True], "Study list", "right first try 1/2"),
+])
+def test_board_deck_stats_split_only_mixed_histories(board, monkeypatch, tmp_path, game_attempts, external_attempts, label, line):
+    client, _ = board
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
+    _write_external(tmp_path, _external(label=label))
+    state = puzzle_rating.load_state()
+    for key, attempts in (("g1:white:1", game_attempts), ("external:ck-1", external_attempts)):
+        state["practiced"][key] = {"history": [
+            {"at": f"2026-12-{day:02d}T10:00:00", "ok": ok} for day, ok in enumerate(attempts, 1)
+        ]}
+    puzzle_rating.save_state(state)
+    assert client.get("/api/puzzle/state").json()["deck"] == {
+        "n": len(game_attempts) + len(external_attempts), "lines": [line],
+    }
 
 
 def test_the_deck_records_the_queue_it_first_showed_each_day(board, monkeypatch, tmp_path):
