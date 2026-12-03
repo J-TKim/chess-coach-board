@@ -618,7 +618,7 @@ def test_tactic_or_not_is_the_third_puzzle_source():
     assert '$("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));' in wiring
     sync = _body(training_js, "function syncSourceUI(")
     assert '$("pz-src-scan").classList.toggle("active", scan);' in sync
-    assert '$("pz-controls").style.display = mine || scan || safety ? "none" : "";' in sync
+    assert '$("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";' in sync
     assert '$("pz-quiz-stats").hidden = true;' in sync
     assert "loadPuzzleStatCard();" in _body(training_js, "function setPuzzleSource(")
 
@@ -626,7 +626,7 @@ def test_tactic_or_not_is_the_third_puzzle_source():
 def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():
     training_js = _served_js("training.js")
     apply = _body(training_js, "function applyPuzzle(")
-    assert "if (scan) applyScan(p);" in apply and 'renderPuzzleBoard(!safety && (!scan || scanPhase === "line"));' in apply
+    assert "if (scan) applyScan(p);" in apply and '(!scan || scanPhase === "line")' in apply
     assert "scanPicks.size" in _body(training_js, "function scanOddsLine(")
     assert '$("pz-scan-odds").textContent = scanOddsLine();' in _body(training_js, "function toggleScanChip(")
     call = _body(training_js, "async function scanCall(")
@@ -675,20 +675,60 @@ def test_the_scan_result_and_stats_show_only_server_text():
 
 
 def test_the_sources_sit_in_two_rows_and_safety_ends_the_second():
-    # Five segments don't fit a 375 px phone, so the switch has two rows; Threats joins the second row later.
     index = TestClient(app_module.create_app()).get("/").text
     rows = _source_rows(index)
     assert len(rows) == 2
-    assert rows[1].index('id="pz-src-scan"') < rows[1].index('id="pz-src-safety"') and ">Safety</button>" in rows[1]
+    assert rows[1].count('role="tab"') == 3
+    assert rows[1].index('id="pz-src-scan"') < rows[1].index('id="pz-src-threats"') < rows[1].index('id="pz-src-safety"')
+    assert ">Threats</button>" in rows[1] and ">Safety</button>" in rows[1]
     for element in ("pz-safety", "pz-safety-safe", "pz-safety-unsafe"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
+    assert '$("pz-src-threats").addEventListener("click", () => setPuzzleSource("threats"));' in wiring
     assert '$("pz-src-safety").addEventListener("click", () => setPuzzleSource("safety"));' in wiring
     assert '$("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));' in wiring
     assert '$("pz-safety-unsafe").addEventListener("click", safetyUnsafe);' in wiring
     sync = _body(training_js, "function syncSourceUI(")
+    assert '$("pz-src-threats").classList.toggle("active", threats);' in sync
     assert '$("pz-src-safety").classList.toggle("active", safety);' in sync
+
+
+def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_prompt_and_day():
+    training_js = _served_js("training.js")
+    assert 'threats: "Threats stats"' in training_js
+    assert 'p.source === "threats"' in _body(training_js, "function isThreats(")
+    apply = _body(training_js, "function applyPuzzle(")
+    assert "const threats = isThreats(p);" in apply
+    assert "renderPuzzleBadge(isMine || scan || threats || safety ? p : null);" in apply
+    assert '$("pz-threats").hidden = !threats;' in apply and "else if (threats) applyThreats(p);" in apply
+    assert apply.index("chess.move(") < apply.index('renderPuzzleBoard(!threats && !safety && (!scan || scanPhase === "line"));')
+    card = _body(training_js, "function applyThreats(")
+    assert 'answerPhase = "ask";' in card and '$("pz-prompt-sub").textContent = p.question;' in card
+    assert 'setGhosts("call");' in card and "renderQuizDay(p.day);" in card
+    assert "day.text" in _body(training_js, "function renderQuizDay(")
+    finish = _body(training_js, "function finishAnswer(")
+    assert 'result.ok ? "ok" : ["wrong_piece", "wrong_square"].includes(result.outcome) ? "part" : "bad"' in finish
+    assert '$("pz-threats").hidden = true;' in finish
+    assert '$("pz-threats").hidden = true;' in _body(training_js, "function restorePrevPuzzle(")
+
+
+def test_threats_posts_the_tapped_square_or_no_threat_when_allowed():
+    client = TestClient(app_module.create_app())
+    index = client.get("/").text
+    panel = index.split('<div class="pz-scan" id="pz-threats" hidden>', 1)[1].split("</div>", 1)[0]
+    assert panel.count("<button") == 1 and 'id="pz-threats-none" class="pz-scan-btn no">No threat</button>' in panel
+    assert "#pz-threats .pz-scan-btn { grid-column: 1 / -1; }" in client.get("/styles.css").text
+    training_js = _served_js("training.js")
+    assert '$("pz-threats-none").disabled = !p.allow_no_threat;' in _body(training_js, "function applyThreats(")
+    tap = _body(training_js, "export function onPuzzleSquare(")
+    assert 'if (isThreats()) {' in tap and 'if (answerPhase === "ask") sendAnswer("threat", square);' in tap
+    wiring = _body(training_js, "export function initTraining(")
+    assert '$("pz-threats-none").addEventListener("click", () => sendAnswer("none"));' in wiring
+    answer = _body(training_js, "async function sendAnswer(")
+    assert 'if (call === "threat" || call === "none")' in answer and 'if (!isThreats() || answerPhase !== "ask") return;' in answer
+    assert 'fetch("/api/puzzle/answer"' in answer and 'method: "POST"' in answer
+    assert 'JSON.stringify(call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square })' in answer
 
 
 def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
@@ -707,7 +747,7 @@ def test_unsafe_then_a_tapped_square_posts_the_answer():
     assert 'if (answerPhase === "pick") sendAnswer("unsafe", square);' in tap
     assert '$("pz-safety-unsafe").setAttribute("aria-pressed", "true");' in _body(training_js, "function safetyUnsafe(")
     answer = _body(training_js, "async function sendAnswer(")
-    assert 'fetch("/api/puzzle/answer"' in answer and "JSON.stringify({ id: puzzleData.id, call, square })" in answer
+    assert 'fetch("/api/puzzle/answer"' in answer and "{ id: puzzleData.id, call, square }" in answer
     assert "pzStatus(res.error);" in answer and "finishAnswer(res);" in answer
 
 
@@ -727,7 +767,8 @@ def test_quiz_sources_hide_the_tactics_rating_chrome():
     styles = client.get("/styles.css").text
     for element in ("#pz-rating", "#pz-streak", "#pz-progress"):
         assert f"body.puzzle-quiz {element}" in styles, element
-    assert "body.puzzle-mode header { position: static; }" in styles
+    base = styles.split("@media", 1)[0]
+    assert "body.puzzle-mode header { position: static; }" in base and "body.puzzle-mode .board-col { top: 0; }" in base
     training_js = _served_js("training.js")
     assert "return !stormShown && !!QUIZ_TITLES[puzzleSource];" in _body(training_js, "function isQuizSource(")
     assert 'document.body.classList.toggle("puzzle-quiz", isQuizSource());' in _body(training_js, "function syncSourceUI(")

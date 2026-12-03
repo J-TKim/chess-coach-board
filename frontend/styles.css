@@ -51,6 +51,7 @@ header {
   z-index: 90;
   background: var(--bg);
 }
+body.puzzle-mode header { position: static; }
 header h1 { font-size: 23px; font-weight: 700; margin: 0; }
 .muted { color: var(--muted); font-size: 13px; }
 
@@ -190,6 +191,7 @@ main {
   scrollbar-width: thin;
   scrollbar-color: var(--panel2) transparent;
 }
+body.puzzle-mode .board-col { top: 0; }
 .board-col::-webkit-scrollbar { width: 8px; }
 .board-col::-webkit-scrollbar-track { background: transparent; }
 .board-col::-webkit-scrollbar-thumb {
@@ -1627,6 +1629,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-scan-btn:hover { filter: brightness(1.08); }
 .pz-scan-btn[aria-pressed="true"] { background: var(--blunder); color: #fff; }
 .pz-scan-btn:disabled { opacity: 0.45; cursor: default; }
+#pz-threats .pz-scan-btn { grid-column: 1 / -1; }
 body.puzzle-quiz #pz-rating,
 body.puzzle-quiz #pz-streak,
 body.puzzle-quiz #pz-progress { display: none; }
@@ -1837,7 +1840,6 @@ body.puzzle-quiz #pz-progress { display: none; }
     --toolbar-h: 56px;
   }
   body.puzzle-mode { --board-size: calc(100vw - 2 * var(--phone-gutter)); }
-  body.puzzle-mode header { position: static; }
 
   /* iOS Safari zooms the whole page when an input under 16px gets focus. */
   input:not([type="checkbox"]):not([type="range"]):not([type="file"]),
