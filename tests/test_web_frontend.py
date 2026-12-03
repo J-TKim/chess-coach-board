@@ -646,6 +646,12 @@ def test_the_deck_readout_shows_due_and_new_counts():
     assert "same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
 
 
+def test_completing_a_puzzle_clears_the_status_line():
+    move = _body(_served_js("training.js"), "export async function onPuzzleMove(")
+    complete = move.split("if (res.is_complete) {", 1)[1].split("finishPuzzle(", 1)[0]
+    assert 'pzStatus("");' in complete
+
+
 def test_the_phone_popover_names_the_interface_and_says_when_a_vpn_is_on():
     # /api/phone-access reports the interface the QR address belongs to and whether a VPN tunnel is
     # up (tests/test_phone_access.py); the popover turns that into one note.

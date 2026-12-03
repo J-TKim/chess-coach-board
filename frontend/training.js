@@ -1144,6 +1144,7 @@ export async function onPuzzleMove(orig, dest) {
   }
 
   if (res.is_complete) {
+    pzStatus("");
     // Celebratory green for a clean solve, calmer amber when it took a miss — matches the verdict
     // colour so the board and the text tell the same story, and a little confetti off the piece.
     const kind = puzzleFailed ? "part" : "ok";
