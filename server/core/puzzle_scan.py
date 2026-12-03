@@ -190,8 +190,10 @@ def why_text(
         shown = lines.pv_to_san(after, [m.uci() for m in answer_moves[:mated]])
         return f"allows mate in {(mated + 1) // 2} ({' '.join(shown)})"
     line = [move] + answer_moves
+    delta = None if require_quiet else principles.line_gain(board, line)
     why = explainer.material_reason(
-        board, line[:principles.FOUND_PLIES], principles.line_gain(board, line), player, require_quiet=require_quiet
+        board, line[:principles.FOUND_PLIES], delta, player,
+        require_quiet=require_quiet, continuation=line[principles.FOUND_PLIES:],
     )
     return why if require_quiet else why or "wins nothing"
 

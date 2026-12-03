@@ -303,16 +303,30 @@ def test_a_move_that_loses_material_shows_its_refutation_and_one_retry_is_allowe
     assert [step["ok"] for step in _history(FORK["id"])[0]["moves"]] == [False, True]
 
 
-def test_a_wrong_tactic_move_skips_material_when_the_shown_line_ends_in_check(board, monkeypatch):
+@pytest.mark.parametrize(("tail", "why"), [([], None), (["f3f4"], "loses your knight")])
+def test_a_wrong_tactic_move_in_check_needs_a_cached_evasion(board, monkeypatch, tail, why):
     client, _, _ = board
-    reply = REPLIES["b5d6"] + ["e2f3", "a8a3", "f3f4"]
+    reply = REPLIES["b5d6"] + ["e2f3", "a8a3"] + tail
     monkeypatch.setitem(AFTER, _after(FORK["fen"], "b5d6"), reply)
     _serve(board, FORK)
     _call(client, FORK["id"], TACTIC)
     wrong = _move(client, FORK["id"], "b5d6").json()
     assert wrong["verdict"] == "wrong" and wrong["refutation_uci"] == reply
     assert wrong["refutation"]["sans"][-1] == "Ra3+"
-    assert wrong["refutation"]["why"] is None
+    assert wrong["refutation"]["why"] == why
+
+
+def test_a_wrong_tactic_move_settles_the_even_trade_after_losing_a_queen(board, monkeypatch):
+    client, _, searches = board
+    card = _card("scn-queen-loss", "7Q/k6r/8/8/1b6/2N1K3/1P5P/8 b - - 0 31", "a7a6", ["h8h7"])
+    reply = ["h7h8", "d4d3", "h8h7", "d3e3", "b4c3", "b2c3", "h7h2"]
+    monkeypatch.setitem(AFTER, _after(card["fen"], "e3d4"), reply)
+    _serve(board, card)
+    _call(client, card["id"], TACTIC)
+    wrong = _move(client, card["id"], "e3d4").json()
+    assert wrong["verdict"] == "wrong" and len(searches) == 1
+    assert wrong["refutation"]["sans"] == ["Kd4", "Rxh8", "Kd3", "Rh7", "Ke3", "Bxc3"]
+    assert wrong["refutation"]["why"] == "loses your queen"
 
 
 def test_a_second_wrong_move_shows_the_line(board):

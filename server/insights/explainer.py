@@ -418,24 +418,27 @@ def material_amount(points):
     return f"{points} {unit} of material"
 
 
-def material_reason(board, moves, delta, player=None, *, require_quiet=False):
+def material_reason(board, moves, delta, player=None, *, require_quiet=False, continuation=()):
+    if require_quiet:
+        after = play(board, moves[:-1])
+        for move in (*moves[-1:], *continuation):
+            capture = after.is_capture(move)
+            after.push(move)
+            can_recapture = capture and any(after.generate_legal_captures(to_mask=chess.BB_SQUARES[move.to_square]))
+            if not after.is_check() and not can_recapture:
+                break
+        else:
+            return None
+        delta = material_balance(after, board.turn) - material_balance(board, board.turn)
+    else:
+        after = play(board, moves)
     if delta is None or abs(delta) < 1:
-        return None
-    after = board.copy(stack=False)
-    capture_square = None
-    for move in moves:
-        capture_square = move.to_square if after.is_capture(move) else None
-        after.push(move)
-    if require_quiet and (
-        after.is_check()
-        or (capture_square is not None and any(after.generate_legal_captures(to_mask=chess.BB_SQUARES[capture_square])))
-    ):
         return None
     verb = "wins" if delta > 0 else "loses"
     lost, gained = lost_and_gained(board, after, board.turn)
     lost_value = sum(n * history._PIECE_VALUE[piece] for piece, n in lost.items())
     gained_value = sum(n * history._PIECE_VALUE[piece] for piece, n in gained.items())
-    if any(move.promotion for move in moves) or max(len(lost), len(gained)) > 2 or gained_value - lost_value != delta:
+    if any(move.promotion for move in after.move_stack) or max(len(lost), len(gained)) > 2 or gained_value - lost_value != delta:
         return f"{verb} {material_amount(abs(delta))}"
     mine = theirs = None
     if player is not None:
@@ -473,7 +476,7 @@ def move_facts(flagged, classification, material_delta, player=None):
     played_line = [move] + reply[:STEP_PLIES]
     why = (
         mate_reason(board, [move] + reply)
-        or material_reason(board, played_line, material_delta, player, require_quiet=True)
+        or material_reason(board, played_line, material_delta, player, require_quiet=True, continuation=reply[STEP_PLIES:])
         or trade_reason(after, reply)
     )
     if why is None and classification in FLAGGED:

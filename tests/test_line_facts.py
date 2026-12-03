@@ -313,7 +313,7 @@ def test_material_reason_names_the_pieces_in_the_shown_line(fen, ucis, delta, ex
 
 @pytest.mark.parametrize(("reply", "why"), [
     (["b5a3"], "loses your knight"),
-    (SHUFFLE + ["b5a3"], "loses 3 points of material"),
+    (SHUFFLE + ["b5a3"], "missing tactics (a forcing best move): missed capture simple"),
 ])
 def test_move_facts_only_name_a_knight_taken_in_the_displayed_line(reply, why):
     flagged = explainer.FlaggedMove(
@@ -321,6 +321,26 @@ def test_move_facts_only_name_a_knight_taken_in_the_displayed_line(reply, why):
         best_mate=None, win_before=50, win_after=25, mistake_threshold=10, move_number=1, recapture_square=None,
     )
     assert explainer.move_facts(flagged, "mistake", -3, "white")["why"] == why
+
+
+@pytest.mark.parametrize(("tail", "why"), [
+    (("e6f8", "e7f8"), "exposing your king"),
+    (("e6f8", "e7f8", "g8f8"), "loses your queen for their rook"),
+])
+def test_move_facts_settle_a_check_through_the_last_cached_recapture(tail, why):
+    fen = "5rk1/4B3/4n3/8/8/8/8/5QK1 w - - 0 1"
+    board = chess.Board(fen)
+    assert board.is_valid()
+    reply = (*SHUFFLE[:-1], "f1f8", *tail)
+    for uci in ("g1h1", *reply):
+        board.push_uci(uci)
+    flagged = explainer.FlaggedMove(
+        fen_before=fen, move_uci="g1h1", best_line=(), reply_line=reply, reply_mate=None,
+        best_mate=None, win_before=50, win_after=25, mistake_threshold=10, move_number=1, recapture_square=None,
+    )
+    facts = explainer.move_facts(flagged, "mistake", 5, "white")
+    assert len(facts["played_line"]) == 13 and facts["played_line"][-1]["san"] == "Qxf8+"
+    assert facts["why"] == why
 
 
 @pytest.mark.parametrize(("fen", "uci", "reply", "delta", "why"), [
