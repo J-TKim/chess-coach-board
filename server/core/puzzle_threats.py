@@ -517,7 +517,7 @@ def result(prog) -> dict:
     expected = puzzle["expected"]
     tags = [KIND_LABELS[puzzle["kind"]]] if puzzle["kind"] else []
     if puzzle["missed"]:
-        tags.append("Missed in the game")
+        tags.append("missed in the game")
     return {
         "phase": puzzle_safety.DONE, "ok": attempt["ok"], "expected": expected, "answer": attempt["answer"],
         "outcome": outcome,

@@ -215,7 +215,7 @@ def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board
     _next(client)
     res = _answer(client, MATED, "safe").json()
     assert (res["ok"], res["outcome"], res["headline"]) == (False, "missed", "This move was unsafe. See the marked squares")
-    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "their threat was already there", "Was winning"]
+    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "their threat was already there", "was winning"]
     assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8"], "pick": None, "pick_ok": False}
     assert res["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
     assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes the pawn on f7 (Qxf7#) · mate"]

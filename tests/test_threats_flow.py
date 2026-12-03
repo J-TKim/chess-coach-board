@@ -67,7 +67,7 @@ def test_serving_hides_the_solution_until_the_answer_and_reveals_the_correct_lin
             assert res["outcome"] == "found"
             assert res["headline"] == ("Correct. You found the free piece" if free else "Correct. You found their threat")
             assert res["title"] == ("Free piece: Nxd4" if free else "Their threat: Nxd4")
-            assert res["tags"] == ["free piece" if free else "hanging piece", "Missed in the game"]
+            assert res["tags"] == ["free piece" if free else "hanging piece", "missed in the game"]
             assert res["line"] == {"base": card["fen"] if free else card["null_fen"], "ucis": card["pv"], "sans": card["pv_san"]}
         assert res["phase"] == "done" and res["ok"] is True
         assert res["marks"] == {
