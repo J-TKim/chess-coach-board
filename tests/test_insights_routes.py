@@ -20,6 +20,7 @@ from server.core import analysis_cache, game_analysis, history
 from server.insights import dataset, filters, openings, report, sessions, stats, tagger
 from server.web import app as app_module
 from server.web import routes_history, routes_insights
+from test_insights_openings import synthetic_game
 
 PREFIX = ["e2e4", "e7e5", "g1f3", "b8c6"]
 TRANSPOSED = ["g1f3", "b8c6", "e2e4", "e7e5"]
@@ -213,6 +214,9 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
     for row, leak in zip(found["leaks"], leaks["repeated"]):
         assert (row["game_id"], row["side"], row["fen"]) == (leak["mistakes"][-1]["game_id"], "white", leak["fen"])
         assert _opened(row) == leak["fen"]
+        timeline = analysis_cache.read(row["game_id"], row["side"]).timeline
+        assert row["last_uci"] == (timeline[row["node"] - 1]["move_uci"] if row["node"] else None)
+        assert row["line"] == leak["line"]
         assert [game["text"] for game in row["games"]] == [report.leak_game_text("white", m) for m in leak["mistakes"]]
         assert {chess.Board(_opened(game)).epd() for game in row["games"]} == {leak["position"]}
     transposed = [row for row in found["leaks"] if len({_opened(game) for game in row["games"]}) > 1]
@@ -235,9 +239,56 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
         board = chess.Board()
         for entry in analysis_cache.read(found_node["game_id"], "white").timeline[: found_node["node"]]:
             board.push_uci(entry["move_uci"])
-        assert chess.Board().variation_san(board.move_stack) == node["line"]
+        assert chess.Board().variation_san(board.move_stack) == found_node["line"] == node["line"]
         assert (found_node["fen"], found_node["uci"]) == (board.fen(), board.peek().uci())
         assert type(found_node["games"]) is int and found_node["games"] == node["games"]
+
+
+@pytest.mark.parametrize(("comment", "best_reply", "plies"), [
+    ("Played line: Nxe5 d4 Nc6 d5.", None, 3),
+    ("", "c6e5", 2),
+    ("", None, 0),
+])
+def test_weak_branch_leak_explains_the_latest_occurrence_of_its_most_played_mistake(client, monkeypatch, comment, best_reply, plies):
+    games = []
+    for seed, san in enumerate(["Nxe5", "Nxe5", "Nxe5", "Bb5", "Bc4"]):
+        reply = "Nxe5" if san == "Nxe5" else "Nf6"
+        game = synthetic_game(seed, "white", ["e4", "e5", "Nf3", "Nc6", san, reply],
+                              drops={5: ("mistake", 14.0)} if san != "Bb5" else {}, best={5: "Bb5"})
+        game.session.all_moves[-1].comment = f"Played line: {reply}."
+        games.append(game)
+    latest_matching = games[2].session
+    latest_matching.all_moves[-1].comment = comment
+    latest_matching.timeline[5]["best_uci"] = best_reply
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    found = client.get("/api/insights/openings?time_class=rapid").json()
+    node = found["sides"]["white"]["tree"][0]["children"][0]
+    leak, = found["leaks"]
+    assert node["weak"] and node["side"] == leak["side"] == "white"
+    assert node["line"] == "1. e4 e5" and leak["line"] == "1. e4 e5 2. Nf3 Nc6"
+    assert (leak["played_uci"], leak["best_uci"], leak["last_uci"]) == ("f3e5", "f1b5", "b8c6")
+    assert leak["summary"] == "Leak: 3. Nxe5 ×3 (wrong 4/5, 56.0 win% lost) · better 3. Bb5"
+    assert len(leak["why"]) == plies
+    heads = ["You: knight takes the pawn on e5 (Nxe5)", "They: knight takes the knight on e5 (Nxe5)", "You: pawn to d4 (d4)"]
+    for step, head in zip(leak["why"], heads):
+        assert step.startswith(head)
+
+
+def test_openings_returns_leak_without_why_when_its_move_review_is_missing(client, monkeypatch):
+    games = [
+        synthetic_game(seed, "white", ["e4", "e5", "Nf3"], drops={3: ("mistake", 14.0)}, best={3: "d4"})
+        for seed in range(2)
+    ]
+    rows = dataset.build_rows(games)
+    missing = games[-1].session.all_moves.pop()
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    monkeypatch.setattr(dataset, "build_rows", lambda chosen: rows)
+
+    response = client.get("/api/insights/openings?time_class=rapid")
+    assert response.status_code == 200
+    leak, = response.json()["leaks"]
+    assert (leak["game_id"], leak["fen"]) == (games[-1].game_id, missing.fen_before)
+    assert leak["why"] == []
 
 
 def test_the_opening_loss_by_mistake_type_uses_the_shared_formatter(client):

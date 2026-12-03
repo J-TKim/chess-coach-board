@@ -35,6 +35,10 @@ const treeBoardElement = document.createElement("div");
 treeBoardElement.className = "op-board";
 const treeBoardCaption = document.createElement("figcaption");
 treeBoardCaption.className = "op-board-caption";
+const treeLeaks = document.createElement("div");
+treeLeaks.className = "op-leaks";
+const leakWhy = document.createElement("div");
+let activeLeakButton = null;
 let treeBoard = null;
 let selectedNode = null;
 const treeRows = new Map();
@@ -243,11 +247,13 @@ function renderSide(box, side) {
   selectTreeNode(side.tree[0]);
 }
 
-function selectTreeNode(node) {
+function selectTreeNode(node, clickEvent) {
+  const selectionChanged = node !== selectedNode;
   if (selectedNode) treeRows.get(selectedNode).row.classList.remove("op-selected");
   selectedNode = node;
   treeBoardCaption.textContent = `${node.label} · ${node.games} games`;
-  treeRows.get(node).row.classList.add("op-selected");
+  const { row } = treeRows.get(node);
+  row.classList.add("op-selected");
   treeBoard.set({
     fen: node.fen,
     orientation: openingsSide,
@@ -260,12 +266,58 @@ function selectTreeNode(node) {
     brush: child.weak ? "red" : "paleBlue",
     modifiers: { lineWidth: 4 + Math.floor(9 * child.games / node.games) },
   })));
+  activeLeakButton = null;
+  treeLeaks.remove();
+  treeLeaks.replaceChildren();
+  if (!node.weak) return;
+  const matches = openings.leaks.filter((leak) =>
+    leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))
+  );
+  if (!matches.length) return;
+  row.after(treeLeaks);
+  if (selectionChanged && node.children.length) {
+    row.parentElement.open = true;
+    clickEvent?.preventDefault();
+  }
+  for (const leak of matches.slice(0, 3)) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = leak.summary;
+    button.addEventListener("click", () => showLeak(leak, button));
+    treeLeaks.appendChild(button);
+  }
+  treeLeaks.scrollIntoView({ block: "nearest" });
+}
+
+function showLeak(leak, button) {
+  activeLeakButton?.removeAttribute("aria-current");
+  activeLeakButton = button;
+  button.setAttribute("aria-current", "true");
+  treeBoardCaption.textContent = leak.line;
+  treeBoard.set({
+    fen: leak.fen,
+    orientation: leak.side,
+    lastMove: leak.last_uci ? [leak.last_uci.slice(0, 2), leak.last_uci.slice(2, 4)] : undefined,
+  });
+  const arrows = [[leak.played_uci, "red"], [leak.best_uci, "green"]];
+  treeBoard.setAutoShapes(arrows.map(([uci, brush]) => ({
+    orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush,
+  })));
+  leakWhy.textContent = leak.why.join(" → ");
+  button.after(leakWhy);
 }
 
 function navigateTree(e) {
   if (!openingsMode || !openings || !selectedNode || e.defaultPrevented) return;
   if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
   const { parent, row } = treeRows.get(selectedNode);
+  if (activeLeakButton) {
+    if (e.key === "ArrowLeft") {
+      e.preventDefault();
+      selectTreeNode(selectedNode);
+    }
+    return;
+  }
   if (e.key === "ArrowLeft" && parent) {
     e.preventDefault();
     forwardNodes.push(selectedNode);
@@ -304,9 +356,10 @@ function treeNode(node, parent) {
   row.appendChild(openButton(node));
   treeRows.set(node, { parent, row });
   row.addEventListener("click", (e) => {
-    if (node !== selectedNode && item.open && e.detail > 0) e.preventDefault();
-    forwardNodes.length = 0;
-    selectTreeNode(node);
+    const returningFromLeak = activeLeakButton && node === selectedNode;
+    if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();
+    if (!returningFromLeak) forwardNodes.length = 0;
+    selectTreeNode(node, e);
   });
   item.appendChild(row);
   if (!leaf) {

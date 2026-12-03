@@ -3,11 +3,12 @@ from __future__ import annotations
 import datetime
 import threading
 
+import chess
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from server.core import history
-from server.insights import dataset, filters, openings, report, sessions, stats
+from server.insights import dataset, explainer, filters, openings, report, sessions, stats
 from server.insights.openings import ALL, SIDES
 
 router = APIRouter()
@@ -33,6 +34,7 @@ def _target(game_id: str, side: str, node: int) -> dict:
 def _tree_node(side: str, node: dict, weak: set[str]) -> dict:
     return {
         "label": node["label"],
+        "line": node["line"],
         "name": node["name"],
         "fen": node["fen"],
         "uci": node["uci"],
@@ -102,13 +104,46 @@ def _before(plies: dict, game_id: str, side: str, fen: str) -> dict:
     return _target(game_id, side, plies[(game_id, fen)] - 1)
 
 
-def _leak(leak: dict, plies: dict) -> dict:
+def _leak_why(session, fen: str) -> list[str]:
+    review = next((r for r in session.all_moves if r.fen_before == fen), None)
+    if review is None:
+        return []
+    after = session.timeline[review.ply] if review.ply < len(session.timeline) else {}
+    reply = dataset.opponent_line(review.comment, review.fen_after, after.get("best_uci"))
+    if not reply:
+        return []
+    return explainer.described(
+        review.fen_before,
+        [review.move_uci] + reply[: explainer.LINE_PLIES - 1],
+        dataset.recapture_square(session, review),
+        session.player,
+    )
+
+
+def _leak(leak: dict, plies: dict, sessions_by_game: dict) -> dict:
     side = leak["side"]
+    number = leak["move_number"]
+    san, count = max(leak["played"].items(), key=lambda item: item[1])
+    board = chess.Board(leak["fen"])
+    mistake = next(m for m in reversed(leak["mistakes"]) if m["played"] == san)
+    latest = leak["mistakes"][-1]["game_id"]
+    target = _before(plies, latest, side, leak["fen"])
+    node = target["node"]
     return {
         "text": report.repeated_text(leak, with_best=False),
         "best": report.leak_best_text(leak),
         "fen": leak["fen"],
-        **_before(plies, leak["mistakes"][-1]["game_id"], side, leak["fen"]),
+        "line": leak["line"],
+        "last_uci": sessions_by_game[latest].timeline[node - 1].get("move_uci") if node else None,
+        "played_uci": board.parse_san(san).uci(),
+        "best_uci": board.parse_san(leak["best"]).uci(),
+        "summary": (
+            f"Leak: {report.move_text(side, number, san)} ×{count} "
+            f"(wrong {leak['mistake_games']}/{leak['reached_games']}, {report.shown(leak['total_cost'])} win% lost) "
+            f"· better {report.move_text(side, number, leak['best'])}"
+        ),
+        "why": _leak_why(sessions_by_game[mistake["game_id"]], mistake["fen"]),
+        **target,
         "games": [
             {"text": report.leak_game_text(side, mistake), **_before(plies, mistake["game_id"], side, mistake["fen"])}
             for mistake in leak["mistakes"]
@@ -120,6 +155,7 @@ def _openings(head: dict, games: list, rows: list[dict]) -> dict:
     records = openings.game_records(games, rows)
     block = openings.window_block(ALL, None, records)
     plies = {(row["game_id"], row["fen_before"]): row["ply"] for row in rows}
+    sessions_by_game = {game.game_id: game.session for game in games}
     costliest = [
         {"text": report.single_text(entry), "fen": entry["fen"], **_before(plies, entry["game_id"], entry["side"], entry["fen"])}
         for entry in block["leaks"]["costliest"][: report.TOP]
@@ -129,7 +165,7 @@ def _openings(head: dict, games: list, rows: list[dict]) -> dict:
         **head,
         "scope": report.scope_line(block),
         "summary": report.leak_summary(block["leaks"], block["games"]),
-        "leaks": [_leak(leak, plies) for leak in block["leaks"]["repeated"][: report.TOP]],
+        "leaks": [_leak(leak, plies, sessions_by_game) for leak in block["leaks"]["repeated"][: report.TOP]],
         "costliest": costliest,
         "sides": {side: _side(block, side) for side in SIDES},
         "tags": _opening_tags([row for row in rows if row["game_id"] in counted]),
