@@ -880,6 +880,10 @@ function isQuizSource() {
   return !stormShown && !!QUIZ_TITLES[puzzleSource];
 }
 
+function isUnratedSource() {
+  return isQuizSource() || (!stormShown && puzzleSource === "your_games");
+}
+
 function answerShapes(marks) {
   const shapes = [];
   if (marks.move) shapes.push({ orig: marks.move.slice(0, 2), dest: marks.move.slice(2, 4), brush: "blue" });
@@ -1193,7 +1197,7 @@ function setStormMode(on) {
   $("pz-mode-storm").classList.toggle("active", on);
   $("pz-solve").hidden = on;
   $("pz-storm").hidden = !on;
-  document.body.classList.toggle("puzzle-quiz", isQuizSource());
+  document.body.classList.toggle("puzzle-unrated", isUnratedSource());
   if (on) {
     // Leaving the Solve trainer: cancel any in-flight puzzle handler + clear its board state.
     puzzleGen++;
@@ -2168,7 +2172,7 @@ function syncSourceUI() {
   renderDeckStatus(deckStatus);
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
-  document.body.classList.toggle("puzzle-quiz", isQuizSource());
+  document.body.classList.toggle("puzzle-unrated", isUnratedSource());
 }
 
 function renderDeckStatus(deck) {
