@@ -379,6 +379,35 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
         assert formatting not in insights_js, formatting
 
 
+def test_the_openings_tree_renders_its_board_before_the_move_list():
+    insights_js = _served_js("insights.js")
+    side = _body(insights_js, "function renderSide(")
+    assert 'wrapper.className = "op-board-tree";' in side
+    assert 'treeBoardElement.className = "op-board";' in insights_js
+    assert 'list.className = "op-tree";' in _body(insights_js, "function treeList(")
+    assert "wrapper.append(treeBoardElement, treeList(side.tree, null));" in side
+    assert "box.appendChild(wrapper);" in side
+
+
+def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
+    css = TestClient(app_module.create_app()).get("/styles.css").text
+    assert "body.openings-mode header { position: static; }" in css.split("@media", 1)[0]
+    layout = _body(css, ".op-board-tree {")
+    assert "display: grid;" in layout and "grid-template-columns: 336px minmax(0, 1fr);" in layout
+    board = _body(css, ".op-board {")
+    assert "position: sticky;" in board and "top: 0;" in board and "aspect-ratio: 1;" in board
+    assert ".op-row.op-selected { outline: 2px solid var(--accent); }" in css
+
+
+def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
+    css = TestClient(app_module.create_app()).get("/styles.css").text
+    phone = _body(css, "@media (max-width: 640px)")
+    assert ".op-board-tree { display: flex; flex-direction: column;" in phone
+    board = phone.split(".op-board {", 1)[1].split("}", 1)[0]
+    assert "width: min(" in board and "100vw - 2 * var(--phone-gutter)" in board
+    assert "100dvh - 3 * (var(--op-row-min-height)" in board
+
+
 def test_a_leak_card_keeps_the_best_move_behind_show_best():
     # The card said "you played 5. Nf3 ×4; best 5. d4" right above "Practise from here". The server sends
     # the best move apart, and the card shows it only once "Show best ▾" is tapped.

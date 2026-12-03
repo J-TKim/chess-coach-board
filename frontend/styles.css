@@ -52,6 +52,7 @@ header {
   background: var(--bg);
 }
 body.puzzle-mode header { position: static; }
+body.openings-mode header { position: static; }
 header h1 { font-size: 23px; font-weight: 700; margin: 0; }
 .muted { color: var(--muted); font-size: 13px; }
 
@@ -1098,7 +1099,7 @@ body.openings-mode .col-resizer,
 body.openings-mode #game-meta,
 body.openings-mode #history-toggle { display: none !important; }
 body.openings-mode .openings-view { display: block; }
-.openings-view { flex: 1 1 auto; width: 100%; max-width: 760px; margin: 0 auto; }
+.openings-view { flex: 1 1 auto; width: 100%; max-width: 1100px; margin: 0 auto; }
 .op-filters { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
 .op-filters select {
   min-height: 40px; background: var(--panel2); color: var(--text); border: 1px solid #000;
@@ -1110,11 +1111,27 @@ body.openings-mode .openings-view { display: block; }
 .op-status:empty { display: none; }
 .op-body { font-size: 14px; line-height: 1.4; }
 .op-body > h3 { margin-top: 18px; }
+.op-board-tree {
+  --op-row-min-height: 44px;
+  display: grid;
+  grid-template-columns: 336px minmax(0, 1fr);
+  gap: 16px;
+}
+.op-board {
+  position: sticky;
+  top: 0;
+  align-self: start;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 1;
+  background: var(--bg);
+  z-index: 1;
+}
 .op-tree { padding-left: 8px; }
-.op-body > .op-tree { padding-left: 0; }
+.op-board-tree > .op-tree { padding-left: 0; }
 .op-node { margin: 3px 0; }
 .op-row {
-  display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 6px 8px;
+  display: flex; align-items: center; gap: 8px; min-height: var(--op-row-min-height); padding: 6px 8px;
   background: var(--panel); border-left: 3px solid transparent; border-radius: 6px; list-style: none;
 }
 summary.op-row { cursor: pointer; }
@@ -1123,6 +1140,7 @@ summary.op-row { cursor: pointer; }
 details.op-node > .op-row::before { content: "▸"; }
 details.op-node[open] > .op-row::before { content: "▾"; }
 .op-node.weak > .op-row { border-left-color: var(--blunder); }
+.op-row.op-selected { outline: 2px solid var(--accent); }
 .op-line { flex: 1; min-width: 0; }
 .op-name { margin-left: 6px; color: var(--muted); }
 .op-stats { display: block; margin-top: 2px; color: var(--muted); font-size: 12.5px; }
@@ -1186,6 +1204,11 @@ details.op-node[open] > .op-row::before { content: "▾"; }
    board would eat most of the height on a tiny window). */
 @media (max-width: 640px) {
   main { flex-direction: column; }
+  .op-board-tree { display: flex; flex-direction: column; gap: 8px; }
+  .op-board {
+    align-self: center;
+    width: min(calc(100vw - 2 * var(--phone-gutter)), calc(100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px));
+  }
   .board-col {
     position: static;
     max-height: none;
