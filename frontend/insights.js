@@ -33,6 +33,8 @@ let openings = null;
 let openingsQuery = "";
 const treeBoardElement = document.createElement("div");
 treeBoardElement.className = "op-board";
+const treeBoardCaption = document.createElement("figcaption");
+treeBoardCaption.className = "op-board-caption";
 let treeBoard = null;
 let selectedNode = null;
 const treeRows = new Map();
@@ -233,7 +235,9 @@ function renderSide(box, side) {
   }
   const wrapper = document.createElement("div");
   wrapper.className = "op-board-tree";
-  wrapper.append(treeBoardElement, treeList(side.tree, null));
+  const figure = document.createElement("figure");
+  figure.append(treeBoardElement, treeBoardCaption);
+  wrapper.append(figure, treeList(side.tree, null));
   box.appendChild(wrapper);
   if (!treeBoard) treeBoard = Chessground(treeBoardElement, { viewOnly: true });
   selectTreeNode(side.tree[0]);
@@ -242,16 +246,18 @@ function renderSide(box, side) {
 function selectTreeNode(node) {
   if (selectedNode) treeRows.get(selectedNode).row.classList.remove("op-selected");
   selectedNode = node;
+  treeBoardCaption.textContent = `${node.label} · ${node.games} games`;
   treeRows.get(node).row.classList.add("op-selected");
   treeBoard.set({
     fen: node.fen,
     orientation: openingsSide,
     lastMove: [node.uci.slice(0, 2), node.uci.slice(2, 4)],
   });
-  treeBoard.setAutoShapes(node.children.map((child) => ({
+  const children = [...node.children].sort((a, b) => Number(a.weak) - Number(b.weak));
+  treeBoard.setAutoShapes(children.map((child) => ({
     orig: child.uci.slice(0, 2),
     dest: child.uci.slice(2, 4),
-    brush: child.weak ? "red" : "paleGrey",
+    brush: child.weak ? "red" : "paleBlue",
     modifiers: { lineWidth: 4 + Math.floor(9 * child.games / node.games) },
   })));
 }
@@ -297,7 +303,8 @@ function treeNode(node, parent) {
     `<span class="op-stats">${escapeHtml(node.text)}</span></span>`;
   row.appendChild(openButton(node));
   treeRows.set(node, { parent, row });
-  row.addEventListener("click", () => {
+  row.addEventListener("click", (e) => {
+    if (node !== selectedNode && item.open && e.detail > 0) e.preventDefault();
     forwardNodes.length = 0;
     selectTreeNode(node);
   });
