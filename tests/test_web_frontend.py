@@ -389,7 +389,8 @@ def test_the_openings_tree_renders_its_board_before_the_move_list():
     assert 'treeBoardCaption.className = "op-board-caption";' in insights_js
     assert "figure.append(treeBoardElement, treeBoardCaption);" in side
     assert "wrapper.append(figure, treeList(side.tree, null));" in side
-    assert 'treeBoardCaption.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
+    assert "treeBoardCaption.append(treeBoardLabel, treeLeaks);" in insights_js
+    assert 'treeBoardLabel.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
     assert "box.appendChild(wrapper);" in side
 
 
@@ -401,10 +402,35 @@ def test_the_openings_board_draws_weak_arrows_last_and_weights_by_games():
     assert "lineWidth: 4 + Math.floor(9 * child.games / node.games)" in select
 
 
+def test_weak_nodes_show_up_to_three_matching_leaks_and_clicking_one_draws_its_arrows():
+    js = _served_js("insights.js")
+    assert 'treeLeaks.className = "op-leaks";' in js
+    select = _body(js, "function selectTreeNode(")
+    assert select.index("treeLeaks.replaceChildren();") < select.index("if (!node.weak) return;") < select.index("openings.leaks.filter(")
+    assert 'leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))' in select
+    assert "matches.slice(0, 3)" in select and "button.textContent = leak.summary;" in select
+    assert 'button.addEventListener("click", () => showLeak(leak, button));' in select
+    show = _body(js, "function showLeak(")
+    assert "fen: leak.fen" in show and "orientation: leak.side" in show and "lastMove: leak.last_uci ?" in show
+    assert '[[leak.played_uci, "red"], [leak.best_uci, "green"]]' in show and "treeBoard.setAutoShapes(arrows.map(" in show
+    assert 'leakWhy.textContent = leak.why.join(" → ");' in show and "button.after(leakWhy);" in show
+    assert "selectedNode =" not in show
+
+
+def test_left_from_a_leak_restores_its_node_before_normal_tree_navigation():
+    js = _served_js("insights.js")
+    navigate = _body(js, "function navigateTree(")
+    back = navigate[navigate.index("if (activeLeakButton)") : navigate.index("selectTreeNode(parent);")]
+    assert back.index('if (e.key === "ArrowLeft")') < back.index("selectTreeNode(selectedNode);") < back.index("return;")
+    assert "activeLeakButton = null;" in _body(js, "function selectTreeNode(")
+    assert 'e.key === "ArrowRight"' in navigate and "selectTreeNode(child);" in navigate
+
+
 def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles():
     node = _body(_served_js("insights.js"), "function treeNode(")
     click = node.split('row.addEventListener("click", (e) => {', 1)[1].split("});", 1)[0]
-    guard = "if (node !== selectedNode && item.open && e.detail > 0) e.preventDefault();"
+    assert "const returningFromLeak = activeLeakButton && node === selectedNode;" in click
+    guard = "if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();"
     assert click.index(guard) < click.index("selectTreeNode(node);")
     assert click.count("preventDefault(") == 1
 
@@ -417,7 +443,7 @@ def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
     figure = _body(css, ".op-board-tree > figure {")
     assert "position: sticky;" in figure and "top: 0;" in figure
     assert ".op-board { width: 100%; height: auto; aspect-ratio: 1; }" in css
-    assert ".op-board-caption { white-space: nowrap;" in css
+    assert ".op-board-caption { text-align: center; }" in css
     assert ".op-row.op-selected { outline: 2px solid var(--accent); }" in css
 
 

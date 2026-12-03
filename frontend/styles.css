@@ -1126,7 +1126,14 @@ body.openings-mode .openings-view { display: block; }
   z-index: 1;
 }
 .op-board { width: 100%; height: auto; aspect-ratio: 1; }
-.op-board-caption { white-space: nowrap; text-align: center; }
+.op-board-caption { text-align: center; }
+.op-leaks { display: grid; gap: 4px; text-align: left; }
+.op-leaks > button {
+  padding: 6px 8px; text-align: left; font: inherit; color: var(--text); background: var(--panel);
+  border: 1px solid var(--panel2); border-radius: 6px; cursor: pointer;
+}
+.op-leaks > button[aria-current="true"] { border-color: var(--accent); }
+.op-leaks > :empty { display: none; }
 .op-tree { padding-left: 8px; }
 .op-board-tree > .op-tree { padding-left: 0; }
 .op-node { margin: 3px 0; }
@@ -1209,6 +1216,7 @@ details.op-node[open] > .op-row::before { content: "▾"; }
     align-self: center;
     width: min(calc(100vw - 2 * var(--phone-gutter)), calc(100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px - 1lh));
   }
+  .op-board-tree > figure:has(.op-leaks > button) { position: static; }
   .board-col {
     position: static;
     max-height: none;
