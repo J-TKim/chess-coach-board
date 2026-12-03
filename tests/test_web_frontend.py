@@ -410,7 +410,7 @@ def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles
 
 
 def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
-    css = TestClient(app_module.create_app()).get("/styles.css").text
+    css = _served_js("styles.css")
     assert "body.openings-mode header { position: static; }" in css.split("@media", 1)[0]
     layout = _body(css, ".op-board-tree {")
     assert "display: grid;" in layout and "grid-template-columns: clamp(320px, 34vw, 440px) minmax(0, 1fr);" in layout
@@ -422,7 +422,7 @@ def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
 
 
 def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
-    css = TestClient(app_module.create_app()).get("/styles.css").text
+    css = _served_js("styles.css")
     phone = _body(css, "@media (max-width: 640px)")
     assert ".op-board-tree { display: flex; flex-direction: column;" in phone
     board = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
