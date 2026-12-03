@@ -48,25 +48,27 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now().astimezone()
 
 
-def answer_squares(board: chess.Board, null_board: chess.Board, pv: list[str], mate: int | None) -> list[str]:
-    me = board.turn
+def _captured_origins(null_board: chess.Board, moves: list[chess.Move]) -> list[int]:
     play = null_board.copy(stack=False)
-    origin = {sq: sq for sq in chess.SquareSet(board.occupied_co[me])}
-    squares = set()
-    for ply, uci in enumerate(pv[:LINE_PLIES]):
-        move = chess.Move.from_uci(uci)
-        if move not in play.legal_moves:
-            break
-        if ply == 0:
-            squares.add(move.to_square)
-        if ply % 2 == 1:
+    origin = {sq: sq for sq in chess.SquareSet(play.occupied_co[not play.turn])}
+    captured = []
+    for move in moves:
+        if play.turn != null_board.turn:
             puzzle_safety.follow_move(origin, play, move)
         elif play.is_capture(move):
             victim = explainer.captured_square(play, move)
             if victim in origin:
-                squares.add(origin.pop(victim))
+                captured.append(origin.pop(victim))
         play.push(move)
-    if mate and (king := board.king(me)) is not None:
+    return captured
+
+
+def answer_squares(board: chess.Board, null_board: chess.Board, pv: list[str], mate: int | None) -> list[str]:
+    moves = legal_prefix(null_board, pv[:LINE_PLIES])
+    squares = set(_captured_origins(null_board, moves))
+    if moves:
+        squares.add(moves[0].to_square)
+    if mate and (king := board.king(board.turn)) is not None:
         squares.add(king)
     return sorted(chess.square_name(sq) for sq in squares)
 
@@ -182,6 +184,7 @@ def judge_game(game: Game) -> dict:
                     "expected": THREAT,
                     "squares": found["squares"],
                     "others": [line["pv"][0] for line in others],
+                    "other_lines": [line["pv"][:LINE_PLIES] for line in others],
                 }
                 continuation = [node["move_uci"] for node in timeline[ply - 1 : ply + 3] if node.get("move_uci")]
                 pick["missed"] = missed_in_game(chess.Board(cand["fen"]), pick, continuation)
@@ -299,6 +302,33 @@ def candidate(game: Game, review) -> dict | None:
     }
 
 
+def _material_threat(null_board: chess.Board, moves: list[chess.Move], won: int | None) -> str:
+    captured = _captured_origins(null_board, moves)
+    pieces = Counter(explainer.piece_name(null_board.piece_type_at(sq)) for sq in captured)
+    if pieces:
+        names = [f"two {name}s" if count == 2 else name for name, count in pieces.items()]
+        return f"They threaten to take your {explainer.listed(names)}."
+    if won is None or won < 1:
+        mover = null_board.turn
+        won = lines.material_balance(play(null_board, moves), mover) - lines.material_balance(null_board, mover)
+    if won < 1:
+        return "They threaten to win material."
+    unit = "point" if won == 1 else "points"
+    return f"They threaten to win {won} {unit} of material."
+
+
+def _other_threat_phrase(null_board: chess.Board, pv: list[str]) -> str:
+    first, *rest = pv[:LINE_PLIES]
+    board = null_board.copy(stack=False)
+    phrase = board.san_and_push(board.parse_uci(first))
+    for uci in rest:
+        move = board.parse_uci(uci)
+        if board.turn == null_board.turn and board.is_capture(move):
+            phrase += f" then {board.san(move)}"
+        board.push(move)
+    return phrase
+
+
 def threat_card(game: Game, review, pick: dict) -> dict | None:
     if review is None or pick.get("ply") != review.ply or pick.get("fen", review.fen_before) != review.fen_before:
         return None
@@ -330,18 +360,20 @@ def threat_card(game: Game, review, pick: dict) -> dict | None:
     if mate:
         explain = f"They threaten mate in {mate}."
     else:
-        points = won
-        if points is None or points < 1:
-            mover = null_board.turn
-            points = lines.material_balance(play(null_board, moves), mover) - lines.material_balance(null_board, mover)
-        amount = explainer.material_amount(points) if points >= 1 else "material"
-        explain = f"They threaten to win {amount}."
-    if others:
+        explain = _material_threat(null_board, moves, won)
+    other_lines = pick.get("other_lines")
+    if other_lines is None and others:
+        other_lines = [[uci] for uci in others]
+    if other_lines:
         try:
-            sans = [null_board.san(null_board.parse_uci(uci)) for uci in others]
+            phrases = [_other_threat_phrase(null_board, line) for line in other_lines]
         except ValueError:
             return None
-        explain += f" Other threats: {explainer.listed(sans)}."
+        if len(phrases) > 1 and any(" then " in phrase for phrase in phrases):
+            joined = f"{', '.join(phrases[:-1])}, and {phrases[-1]}"
+        else:
+            joined = explainer.listed(phrases)
+        explain += f" Other threats: {joined}."
     pv_san = lines.pv_to_san(null_board, pv)
     return {
         **card, "kind": threat_kind(chess.Board(card["fen"]), pv, mate), "pv": pv, "pv_san": pv_san,

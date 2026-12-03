@@ -46,7 +46,7 @@ def test_three_kinds_from_stored_picks_and_an_unjudged_game(games):
     assert threat["null_fen"] == critical.null_move_fen(review.fen_before)
     assert free["null_fen"] == free["fen"]
     assert threat["title"] == "Their threat: Nxd4"
-    assert threat["explain"] == "They threaten to win a piece."
+    assert threat["explain"] == "They threaten to take your knight."
     assert free["title"] == "Free piece: Nxd4"
     assert free["explain"] == "After Nd4, their knight on d4 is left unguarded."
     assert free["note"] == "In the game you played c3."
@@ -101,19 +101,67 @@ def test_free_piece_requires_a_cached_capture_line():
     assert threats.threats_pool([game(2, LOOSE_KNIGHT_TAKEN)], {}) == []
 
 
-def test_threat_explanation_uses_stored_material_then_the_shown_line(games):
+def test_older_pick_lists_other_first_moves(games):
     _, judged = games
     review = tactic_cards.review_at(judged, 6)
     pick = threats.read_verdicts()["g1", "black"]["picks"][1]
     card = threats.threat_card(judged, review, {**pick, "won": 5, "others": ["c2c3", "f1b5"]})
-    assert card["explain"] == "They threaten to win a rook. Other threats: c3 and Bb5."
+    assert card["explain"] == "They threaten to take your knight. Other threats: c3 and Bb5."
     assert card["others"] == ["c2c3", "f1b5"]
-    assert threats.threat_card(judged, review, {**pick, "won": 4})["explain"] == "They threaten to win 4 points of material."
-    assert threats.threat_card(judged, review, {**pick, "won": None})["explain"] == "They threaten to win a piece."
-    longer_line = threats.threat_card(judged, review, {**pick, "pv": ["f3d4", "e7e6", "d4e6"], "won": 0})
-    assert longer_line["explain"] == "They threaten to win 4 points of material."
-    quiet_line = threats.threat_card(judged, review, {**pick, "pv": ["c2c3"], "won": None})
-    assert quiet_line["explain"] == "They threaten to win material."
+
+
+@pytest.fixture
+def kingside_game():
+    return synthetic_game(1, "black", ["e4", "e5", "Nf3", "Nh6", "Bc4", "f6", "Ng5", "Nf7", "a3", "a6"])
+
+
+@pytest.mark.parametrize(("pv", "pieces"), [
+    (["b1c3", "f8a3", "b2a3"], "bishop"),
+    (["g5f7", "a7a6", "f7h8"], "knight and rook"),
+    (["g5h7", "a7a6", "h7f6"], "two pawns"),
+])
+def test_explain_names_captured_pieces_in_order(kingside_game, pv, pieces):
+    pick = {"ply": 10, "expected": threats.THREAT, "pv": pv, "won": 3}
+    card = threats.threat_card(kingside_game, tactic_cards.review_at(kingside_game, 10), pick)
+    assert card["explain"] == f"They threaten to take your {pieces}."
+
+
+def test_en_passant_names_the_pawn_and_scores_its_original_square():
+    judged = synthetic_game(1, "black", ["e4", "a6", "e5", "h6", "a3", "d5"])
+    review = tactic_cards.review_at(judged, 6)
+    pv = ["b1c3", "d7d5", "e5d6"]
+    board = chess.Board(review.fen_before)
+    null_board = chess.Board(critical.null_move_fen(review.fen_before))
+    squares = threats.answer_squares(board, null_board, pv, None)
+    card = threats.threat_card(judged, review, {"ply": 6, "expected": threats.THREAT, "pv": pv, "squares": squares})
+    assert card["explain"] == "They threaten to take your pawn."
+    assert card["squares"] == ["c3", "d7"]
+
+
+@pytest.mark.parametrize(("pv", "amount", "expected"), [
+    (["b7b8q"], {"won": 6}, "6 points of material"),
+    (["b7b8q"], {"won": 1}, "1 point of material"),
+    (["b7b8q"], {}, "8 points of material"),
+    (["h2h3"], {}, "material"),
+    (["h2h3"], {"won": 0}, "material"),
+])
+def test_no_capture_uses_stored_or_shown_material(pv, amount, expected):
+    judged = synthetic_game(1, "black", ["a4", "Nc6", "a5", "h5", "a6", "h4", "axb7", "h3"])
+    pick = {"ply": 8, "expected": threats.THREAT, "pv": pv, **amount}
+    card = threats.threat_card(judged, tactic_cards.review_at(judged, 8), pick)
+    assert card["explain"] == f"They threaten to win {expected}."
+
+
+@pytest.mark.parametrize(("other_lines", "phrases"), [
+    ([["g5f7", "a7a6", "f7h8"]], "Nxf7 then Nxh8"),
+    ([["c4f7", "e8e7", "f7d5"], ["b1c3", "f8a3", "b2a3"]], "Bxf7+, and Nc3 then bxa3"),
+    ([["g5f7", "a7a6", "f7g5"], ["c4f7"]], "Nxf7 and Bxf7+"),
+])
+def test_other_threats_show_the_first_move_and_third_ply_captures(kingside_game, other_lines, phrases):
+    pick = {"ply": 10, "expected": threats.THREAT, "pv": ["g5h7"],
+            "others": [line[0] for line in other_lines], "other_lines": other_lines}
+    card = threats.threat_card(kingside_game, tactic_cards.review_at(kingside_game, 10), pick)
+    assert card["explain"] == f"They threaten to take your pawn. Other threats: {phrases}."
 
 
 def test_mate_pick_text():

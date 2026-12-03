@@ -217,13 +217,26 @@ def test_judge_game_prefers_a_later_missed_threat_and_keeps_the_first_two_quiet_
     assert line["depth"] == config.PREPARE_DEPTH
     assert line["candidates"] == 7
     threat = {"expected": "threat", "pv": ["c5a3"], "mate": None, "gain": 412, "won": 3,
-              "squares": ["a3", "e4"], "others": ["f6e4"]}
+              "squares": ["a3", "e4"], "others": ["f6e4"], "other_lines": [["f6e4"]]}
     assert line["picks"] == [
         {**threat, "ply": 13, "missed": False},
         {**threat, "ply": 17, "missed": True},
         {**quiet, "ply": 19, "missed": False},
         {**quiet, "ply": 21, "missed": False},
     ]
+
+
+def test_judge_game_stores_other_lines_in_others_order(game, monkeypatch):
+    fen = game.session.timeline[12]["fen"]
+    found = {"expected": threats.THREAT, "squares": ["a3", "e4", "f2"], "lines": [
+        {"pv": ["c5a3"], "mate": None, "gain": 412, "won": 3, "squares": ["a3"]},
+        {"pv": ["f6e4", "d3e4", "c8g4", "h2h3"], "mate": None, "gain": 220, "won": 2, "squares": ["e4"]},
+        {"pv": ["c5f2", "f1f2", "f6e4"], "mate": None, "gain": 200, "won": 2, "squares": ["e4", "f2"]},
+    ]}
+    monkeypatch.setattr(threats, "verdict", lambda position: found if position == fen else {"expected": None})
+    pick, = threats.judge_game(game)["picks"]
+    assert pick["others"] == ["f6e4", "c5f2"]
+    assert pick["other_lines"] == [["f6e4", "d3e4", "c8g4"], ["c5f2", "f1f2", "f6e4"]]
 
 
 @pytest.mark.parametrize(("squares", "others", "missed"), [
