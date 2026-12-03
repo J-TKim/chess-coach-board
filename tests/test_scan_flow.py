@@ -303,6 +303,18 @@ def test_a_move_that_loses_material_shows_its_refutation_and_one_retry_is_allowe
     assert [step["ok"] for step in _history(FORK["id"])[0]["moves"]] == [False, True]
 
 
+def test_a_wrong_tactic_move_skips_material_when_the_shown_line_ends_in_check(board, monkeypatch):
+    client, _, _ = board
+    reply = REPLIES["b5d6"] + ["e2f3", "a8a3", "f3f4"]
+    monkeypatch.setitem(AFTER, _after(FORK["fen"], "b5d6"), reply)
+    _serve(board, FORK)
+    _call(client, FORK["id"], TACTIC)
+    wrong = _move(client, FORK["id"], "b5d6").json()
+    assert wrong["verdict"] == "wrong" and wrong["refutation_uci"] == reply
+    assert wrong["refutation"]["sans"][-1] == "Ra3+"
+    assert wrong["refutation"]["why"] is None
+
+
 def test_a_second_wrong_move_shows_the_line(board):
     client, _, _ = board
     _serve(board, FORK)
@@ -576,6 +588,25 @@ TRIES_BEFORE = "4k3/8/5n2/8/r2Q3p/2N5/6B1/4K3 b - - 0 1"
 def _try(uci, san, check, capture):
     return {"uci": uci, "san": san, "check": check, "capture": capture, "recapture": False, "refutation_uci": [],
             "line_uci": [uci], "line_san": [san], "gain": 0, "wins": False}
+
+
+@pytest.mark.parametrize(("before", "setup", "recapture", "why"), [
+    ("3r2k1/8/8/3p4/8/8/8/3R2K1 b - - 0 1", "d5d4", None, "wins their pawn"),
+    ("3r2k1/8/8/2p5/3P4/8/8/3R2K1 b - - 0 1", "c5d4", "d4", "only wins back the piece"),
+])
+def test_your_move_matches_the_scan_row_even_when_the_rook_can_be_taken_back(board, before, setup, recapture, why):
+    client, _, _ = board
+    tried = {**_try("d1d4", "Rxd4", False, True), "recapture": recapture is not None, "gain": 1}
+    card = _card("scn-rook-takes-pawn", before, setup, ["g1f2"], expected=NO_TACTIC, tries=[tried])
+    card["recapture"] = recapture
+    _serve(board, card)
+    (row,) = _call(client, card["id"], NO_TACTIC).json()["tries"]
+    assert row["text"] == f"Rxd4: {why}"
+
+    puzzle_session.set_current(ps._puzzle(card, ODDS))
+    _call(client, card["id"], TACTIC)
+    yours = _move(client, card["id"], "d1d4").json()["result"]["your_move"]
+    assert f"{yours['san']}: {yours['why']}" == row["text"]
 
 
 def test_a_decoy_try_replays_both_named_losses_through_the_sixth_ply(board):

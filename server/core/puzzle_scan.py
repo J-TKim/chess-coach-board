@@ -181,19 +181,24 @@ def _last_capture(puzzle: dict, ply_index: int) -> Optional[str]:
     return chess.square_name(move.to_square) if board.is_capture(move) else None
 
 
-def why_text(board: chess.Board, move: chess.Move, answer_moves: list[chess.Move], player: str) -> str:
+def why_text(
+    board: chess.Board, move: chess.Move, answer_moves: list[chess.Move], player: str, *, require_quiet: bool = False
+) -> Optional[str]:
     after = play(board, [move])
     mated = tactic_cards.mate_ply(after, answer_moves)
     if mated is not None:
         shown = lines.pv_to_san(after, [m.uci() for m in answer_moves[:mated]])
         return f"allows mate in {(mated + 1) // 2} ({' '.join(shown)})"
     line = [move] + answer_moves
-    return explainer.material_reason(
-        board, line[:principles.FOUND_PLIES], principles.line_gain(board, line), player
-    ) or "wins nothing"
+    why = explainer.material_reason(
+        board, line[:principles.FOUND_PLIES], principles.line_gain(board, line), player, require_quiet=require_quiet
+    )
+    return why if require_quiet else why or "wins nothing"
 
 
-def refutation_words(fen: str, uci: str, reply: list[str], recapture: Optional[str]) -> dict:
+def refutation_words(
+    fen: str, uci: str, reply: list[str], recapture: Optional[str], *, require_quiet: bool = False
+) -> dict:
     board = chess.Board(fen)
     move = chess.Move.from_uci(uci)
     answer_moves = legal_prefix(play(board, [move]), reply)
@@ -202,7 +207,7 @@ def refutation_words(fen: str, uci: str, reply: list[str], recapture: Optional[s
     return {
         "san": board.san(move),
         "words": explainer.described(fen, shown[:explainer.LINE_PLIES], recapture, player),
-        "why": why_text(board, move, answer_moves, player),
+        "why": why_text(board, move, answer_moves, player, require_quiet=require_quiet),
         "ucis": shown,
         "sans": lines.pv_to_san(board, shown),
     }
@@ -308,7 +313,10 @@ def _false_alarm(prog, uci: str, engine_ok: bool) -> dict:
     reply = list(tried["refutation_uci"]) if tried else []
     if not tried and uci != puzzle["best"]:
         reply = line_after(fen, uci, engine_ok) or []
-    puzzle["your_move"] = {**refutation_words(fen, uci, reply, puzzle["recapture"]), "best": uci == puzzle["best"]}
+    words = refutation_words(fen, uci, reply, puzzle["recapture"])
+    if tried:
+        words["why"] = try_reason(tried, words["why"])
+    puzzle["your_move"] = {**words, "best": uci == puzzle["best"]}
     _record(prog, uci, False, FALSE_ALARM)
     puzzle["steps"].append({"uci": uci, "ok": False, "verdict": FALSE_ALARM})
     return {"correct": False, "is_complete": True, "false_alarm": True, "verdict": FALSE_ALARM, "result": finish(prog)}
@@ -339,7 +347,9 @@ def apply_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         return _keep_line(prog, uci, line)
     if kind == SLOWER:
         return _reveal_after(prog, uci, kind)
-    words = refutation_words(fen, uci, reply, _last_capture(puzzle, prog.ply_index)) if kind == WRONG else None
+    words = None
+    if kind == WRONG:
+        words = refutation_words(fen, uci, reply, _last_capture(puzzle, prog.ply_index), require_quiet=True)
     if _wrong_tries(prog) >= RETRIES:
         return _reveal_after(prog, uci, kind, words)
     _record(prog, uci, False, kind)

@@ -734,6 +734,7 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     assert 'showScanNote(res.headline, res.refutation, "One more try.");' in moves
     assert 'pzStatus("One more try.")' not in moves
     note = _body(training_js, "function showScanNote(")
+    assert "refutation && refutation.why ?" in note
     assert '`<p class="pz-scan-retry">${escapeHtml(tail)}</p>`' in note
     assert "await playLine(res.solution_uci || [], myGen);" in moves
     assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation });" in moves
@@ -746,6 +747,7 @@ def test_the_scan_result_and_stats_show_only_server_text():
     finish = _body(training_js, "function finishScan(")
     assert "verdict.textContent = result.headline;" in finish and "renderScanResult(result, extra);" in finish
     render = _body(training_js, "function renderScanResult(")
+    assert 'wrong.why ? `: ${wrong.why}` : ""' in render
     for text in ("result.credit.text", "result.free", "result.odds", "result.times.text", "t.text"):
         assert f"escapeHtml({text})" in render, text
     assert "chipRows(result.chips)" in render and 'data-scan-play="line"' in render

@@ -323,6 +323,22 @@ def test_move_facts_only_name_a_knight_taken_in_the_displayed_line(reply, why):
     assert explainer.move_facts(flagged, "mistake", -3, "white")["why"] == why
 
 
+@pytest.mark.parametrize(("fen", "uci", "reply", "delta", "why"), [
+    ("3r2k1/8/8/8/3p4/8/8/3R2K1 w - - 0 1", "d1d4", (), 1, "endgame technique"),
+    ("3r2k1/8/8/4p3/3P4/8/8/3R2K1 w - - 0 1", "g1h1", ("d8d4", "d1g1"), -1, "…Rxd4 offers a rook trade"),
+    ("2k5/8/8/2p5/3p4/8/4N3/2R1K3 w - - 0 1", "e2d4", (), 1, "wins their pawn"),
+], ids=["immediate-recapture", "ends-in-check", "pinned-recapturer"])
+def test_move_facts_require_a_quiet_position_for_material(fen, uci, reply, delta, why):
+    assert chess.Board(fen).is_valid()
+    flagged = explainer.FlaggedMove(
+        fen_before=fen, move_uci=uci, best_line=(), reply_line=reply, reply_mate=None, best_mate=None,
+        win_before=50, win_after=25, mistake_threshold=10, move_number=1, recapture_square=None,
+    )
+    facts = explainer.move_facts(flagged, "mistake", delta, "white")
+    assert [step["uci"] for step in facts["played_line"]] == [uci, *reply]
+    assert facts["why"] == why
+
+
 def test_a_mate_threat_comes_before_material_and_a_lost_move_falls_back_to_its_tag():
     flagged = explainer.FlaggedMove(
         fen_before=GAME2, move_uci="e1f1", best_line=("b1c3",), reply_line=("a5b6", "d2d4"), reply_mate=None,

@@ -418,11 +418,21 @@ def material_amount(points):
     return f"{points} {unit} of material"
 
 
-def material_reason(board, moves, delta, player=None):
+def material_reason(board, moves, delta, player=None, *, require_quiet=False):
     if delta is None or abs(delta) < 1:
         return None
+    after = board.copy(stack=False)
+    capture_square = None
+    for move in moves:
+        capture_square = move.to_square if after.is_capture(move) else None
+        after.push(move)
+    if require_quiet and (
+        after.is_check()
+        or (capture_square is not None and any(after.generate_legal_captures(to_mask=chess.BB_SQUARES[capture_square])))
+    ):
+        return None
     verb = "wins" if delta > 0 else "loses"
-    lost, gained = lost_and_gained(board, play(board, moves), board.turn)
+    lost, gained = lost_and_gained(board, after, board.turn)
     lost_value = sum(n * history._PIECE_VALUE[piece] for piece, n in lost.items())
     gained_value = sum(n * history._PIECE_VALUE[piece] for piece, n in gained.items())
     if any(move.promotion for move in moves) or max(len(lost), len(gained)) > 2 or gained_value - lost_value != delta:
@@ -463,7 +473,7 @@ def move_facts(flagged, classification, material_delta, player=None):
     played_line = [move] + reply[:STEP_PLIES]
     why = (
         mate_reason(board, [move] + reply)
-        or material_reason(board, played_line, material_delta, player)
+        or material_reason(board, played_line, material_delta, player, require_quiet=True)
         or trade_reason(after, reply)
     )
     if why is None and classification in FLAGGED:
