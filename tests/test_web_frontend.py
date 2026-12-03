@@ -263,7 +263,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert '$("mode-switch").hidden' not in main_js
     for leftover in ('$("mode-analyze")', '$("mode-puzzles")', "pzLastMode", "wasInPuzzleMode"):
         assert leftover not in training_js, leftover
-    css = client.get("/styles.css").text
+    css = _served_js("styles.css")
     assert "body.openings-mode .board-col," in css and "body.openings-mode .openings-view { display: block; }" in css
 
 
@@ -316,7 +316,7 @@ def test_a_practice_landing_hides_the_answer_until_a_move_or_show_answer():
     failed = move.index("} catch (err) {")
     assert "revealAnswer" not in move[failed : move.index("return;", failed)]
     # Phone layout: the button takes the comment's slot right under the status.
-    assert "#show-answer, #comment, #note { order: 6; }" in client.get("/styles.css").text
+    assert "#show-answer, #comment, #note { order: 6; }" in _served_js("styles.css")
 
 
 def test_the_quick_coach_summary_hides_with_the_answer():
@@ -389,8 +389,9 @@ def test_the_openings_tree_renders_its_board_before_the_move_list():
     assert 'treeBoardCaption.className = "op-board-caption";' in insights_js
     assert "figure.append(treeBoardElement, treeBoardCaption);" in side
     assert "wrapper.append(figure, treeList(side.tree, null));" in side
-    assert "treeBoardCaption.append(treeBoardLabel, treeLeaks);" in insights_js
-    assert 'treeBoardLabel.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
+    assert "treeBoardCaption.append" not in insights_js
+    assert 'treeBoardCaption.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
+    assert "treeBoardCaption.textContent = leak.line;" in _body(insights_js, "function showLeak(")
     assert "box.appendChild(wrapper);" in side
 
 
@@ -402,11 +403,15 @@ def test_the_openings_board_draws_weak_arrows_last_and_weights_by_games():
     assert "lineWidth: 4 + Math.floor(9 * child.games / node.games)" in select
 
 
-def test_weak_nodes_show_up_to_three_matching_leaks_and_clicking_one_draws_its_arrows():
+def test_selected_weak_row_shows_up_to_three_leaks_inline_and_clicking_one_draws_its_arrows():
     js = _served_js("insights.js")
     assert 'treeLeaks.className = "op-leaks";' in js
     select = _body(js, "function selectTreeNode(")
-    assert select.index("treeLeaks.replaceChildren();") < select.index("if (!node.weak) return;") < select.index("openings.leaks.filter(")
+    assert "const { row } = treeRows.get(node);" in select
+    assert select.index("treeLeaks.remove();") < select.index("treeLeaks.replaceChildren();") < select.index("if (!node.weak) return;")
+    assert select.index("openings.leaks.filter(") < select.index("if (!matches.length) return;") < select.index("row.after(treeLeaks);")
+    assert "if (selectionChanged && node.children.length)" in select and "row.parentElement.open = true;" in select
+    assert "clickEvent?.preventDefault();" in select
     assert 'leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))' in select
     assert "matches.slice(0, 3)" in select and "button.textContent = leak.summary;" in select
     assert 'button.addEventListener("click", () => showLeak(leak, button));' in select
@@ -431,7 +436,7 @@ def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles
     click = node.split('row.addEventListener("click", (e) => {', 1)[1].split("});", 1)[0]
     assert "const returningFromLeak = activeLeakButton && node === selectedNode;" in click
     guard = "if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();"
-    assert click.index(guard) < click.index("selectTreeNode(node);")
+    assert click.index(guard) < click.index("selectTreeNode(node, e);")
     assert click.count("preventDefault(") == 1
 
 
@@ -442,6 +447,7 @@ def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
     assert "display: grid;" in layout and "grid-template-columns: clamp(320px, 34vw, 440px) minmax(0, 1fr);" in layout
     figure = _body(css, ".op-board-tree > figure {")
     assert "position: sticky;" in figure and "top: 0;" in figure
+    assert ".op-board-tree > figure:has(" not in css
     assert ".op-board { width: 100%; height: auto; aspect-ratio: 1; }" in css
     assert ".op-board-caption { text-align: center; }" in css
     assert ".op-row.op-selected { outline: 2px solid var(--accent); }" in css
@@ -452,6 +458,7 @@ def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
     phone = _body(css, "@media (max-width: 640px)")
     assert ".op-board-tree { display: flex; flex-direction: column;" in phone
     board = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
+    assert "position: static;" not in board
     assert "width: min(" in board and "100vw - 2 * var(--phone-gutter)" in board
     assert "100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px - 1lh" in board
 
@@ -468,7 +475,7 @@ def test_a_leak_card_keeps_the_best_move_behind_show_best():
     box = _body(insights_js, "function disclosure(")
     assert 'document.createElement("details")' in box and 'document.createElement("summary")' in box
     assert ".open" not in box, "the best move starts hidden"
-    css = TestClient(app_module.create_app()).get("/styles.css").text
+    css = _served_js("styles.css")
     assert '.op-games > summary::after, .op-best > summary::after { content: " ▾"; white-space: pre; }' in css
     assert '.op-games[open] > summary::after, .op-best[open] > summary::after { content: " ▴"; }' in css
 
@@ -480,7 +487,7 @@ def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
     assert "viewOnly: true" in thumbnail and "coordinates: false" in thumbnail
     assert "thumbnail(row.fen, row.side)" in _body(insights_js, "function leakCard(")
     assert "if (boards) li.appendChild(thumbnail(row.fen, row.side));" in _body(insights_js, "function openList(")
-    css = TestClient(app_module.create_app()).get("/styles.css").text
+    css = _served_js("styles.css")
     assert ".op-thumb.cg-wrap {" in css
 
 
@@ -795,7 +802,7 @@ def test_threats_posts_the_tapped_square_or_no_threat_when_allowed():
     index = client.get("/").text
     panel = index.split('<div class="pz-scan" id="pz-threats" hidden>', 1)[1].split("</div>", 1)[0]
     assert panel.count("<button") == 1 and 'id="pz-threats-none" class="pz-scan-btn no">No threat</button>' in panel
-    assert "#pz-threats .pz-scan-btn { grid-column: 1 / -1; }" in client.get("/styles.css").text
+    assert "#pz-threats .pz-scan-btn { grid-column: 1 / -1; }" in _served_js("styles.css")
     training_js = _served_js("training.js")
     assert '$("pz-threats-none").disabled = !p.allow_no_threat;' in _body(training_js, "function applyThreats(")
     tap = _body(training_js, "export function onPuzzleSquare(")
@@ -840,8 +847,7 @@ def test_unsafe_locks_the_pick_until_a_piece_is_tapped():
 
 
 def test_quiz_sources_hide_the_tactics_rating_chrome():
-    client = TestClient(app_module.create_app())
-    styles = client.get("/styles.css").text
+    styles = _served_js("styles.css")
     for element in ("#pz-rating", "#pz-streak", "#pz-progress"):
         assert f"body.puzzle-quiz {element}" in styles, element
     base = styles.split("@media", 1)[0]
@@ -860,7 +866,7 @@ def test_a_safe_answer_offers_explain_why_collapsed_and_external_cards_show_thei
     wiring = _body(training_js, "export function initTraining(")
     assert 'e.target.closest("[data-answer-why]")' in wiring and "why.nextElementSibling.hidden = !open;" in wiring
     assert 'p.label || "From your study list"' in _body(training_js, "function renderPuzzleBadge(")
-    styles = TestClient(app_module.create_app()).get("/styles.css").text
+    styles = _served_js("styles.css")
     assert ".pz-scan-result .pz-statcard-toggle { align-self: flex-start; }" in styles
 
 

@@ -246,7 +246,7 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
 
 @pytest.mark.parametrize(("comment", "best_reply", "plies"), [
     ("Played line: Nxe5 d4 Nc6 d5.", None, 3),
-    ("", "c6e5", 1),
+    ("", "c6e5", 2),
     ("", None, 0),
 ])
 def test_weak_branch_leak_explains_the_latest_occurrence_of_its_most_played_mistake(client, monkeypatch, comment, best_reply, plies):
@@ -269,7 +269,7 @@ def test_weak_branch_leak_explains_the_latest_occurrence_of_its_most_played_mist
     assert (leak["played_uci"], leak["best_uci"], leak["last_uci"]) == ("f3e5", "f1b5", "b8c6")
     assert leak["summary"] == "Leak: 3. Nxe5 ×3 (wrong 4/5, 56.0 win% lost) · better 3. Bb5"
     assert len(leak["why"]) == plies
-    heads = ["They: knight takes the knight on e5 (Nxe5)", "You: pawn to d4 (d4)", "They: knight to c6 (Nc6)"]
+    heads = ["You: knight takes the pawn on e5 (Nxe5)", "They: knight takes the knight on e5 (Nxe5)", "You: pawn to d4 (d4)"]
     for step, head in zip(leak["why"], heads):
         assert step.startswith(head)
 

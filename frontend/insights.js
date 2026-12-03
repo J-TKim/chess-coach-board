@@ -35,10 +35,8 @@ const treeBoardElement = document.createElement("div");
 treeBoardElement.className = "op-board";
 const treeBoardCaption = document.createElement("figcaption");
 treeBoardCaption.className = "op-board-caption";
-const treeBoardLabel = document.createTextNode("");
 const treeLeaks = document.createElement("div");
 treeLeaks.className = "op-leaks";
-treeBoardCaption.append(treeBoardLabel, treeLeaks);
 const leakWhy = document.createElement("div");
 let activeLeakButton = null;
 let treeBoard = null;
@@ -249,11 +247,13 @@ function renderSide(box, side) {
   selectTreeNode(side.tree[0]);
 }
 
-function selectTreeNode(node) {
+function selectTreeNode(node, clickEvent) {
+  const selectionChanged = node !== selectedNode;
   if (selectedNode) treeRows.get(selectedNode).row.classList.remove("op-selected");
   selectedNode = node;
-  treeBoardLabel.textContent = `${node.label} · ${node.games} games`;
-  treeRows.get(node).row.classList.add("op-selected");
+  treeBoardCaption.textContent = `${node.label} · ${node.games} games`;
+  const { row } = treeRows.get(node);
+  row.classList.add("op-selected");
   treeBoard.set({
     fen: node.fen,
     orientation: openingsSide,
@@ -267,11 +267,18 @@ function selectTreeNode(node) {
     modifiers: { lineWidth: 4 + Math.floor(9 * child.games / node.games) },
   })));
   activeLeakButton = null;
+  treeLeaks.remove();
   treeLeaks.replaceChildren();
   if (!node.weak) return;
   const matches = openings.leaks.filter((leak) =>
     leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))
   );
+  if (!matches.length) return;
+  row.after(treeLeaks);
+  if (selectionChanged && node.children.length) {
+    row.parentElement.open = true;
+    clickEvent?.preventDefault();
+  }
   for (const leak of matches.slice(0, 3)) {
     const button = document.createElement("button");
     button.type = "button";
@@ -285,7 +292,7 @@ function showLeak(leak, button) {
   activeLeakButton?.removeAttribute("aria-current");
   activeLeakButton = button;
   button.setAttribute("aria-current", "true");
-  treeBoardLabel.textContent = leak.line;
+  treeBoardCaption.textContent = leak.line;
   treeBoard.set({
     fen: leak.fen,
     orientation: leak.side,
@@ -351,7 +358,7 @@ function treeNode(node, parent) {
     const returningFromLeak = activeLeakButton && node === selectedNode;
     if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();
     if (!returningFromLeak) forwardNodes.length = 0;
-    selectTreeNode(node);
+    selectTreeNode(node, e);
   });
   item.appendChild(row);
   if (!leaf) {

@@ -112,9 +112,12 @@ def _leak_why(session, fen: str) -> list[str]:
     reply = dataset.opponent_line(review.comment, review.fen_after, after.get("best_uci"))
     if not reply:
         return []
-    move = chess.Move.from_uci(review.move_uci)
-    recapture = chess.square_name(move.to_square) if chess.Board(fen).is_capture(move) else None
-    return explainer.described(review.fen_after, reply[:explainer.LINE_PLIES], recapture, session.player)
+    return explainer.described(
+        review.fen_before,
+        [review.move_uci] + reply[: explainer.LINE_PLIES - 1],
+        dataset.recapture_square(session, review),
+        session.player,
+    )
 
 
 def _leak(leak: dict, plies: dict, sessions_by_game: dict) -> dict:

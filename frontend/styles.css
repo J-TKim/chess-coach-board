@@ -1216,7 +1216,6 @@ details.op-node[open] > .op-row::before { content: "▾"; }
     align-self: center;
     width: min(calc(100vw - 2 * var(--phone-gutter)), calc(100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px - 1lh));
   }
-  .op-board-tree > figure:has(.op-leaks > button) { position: static; }
   .board-col {
     position: static;
     max-height: none;
