@@ -19,37 +19,11 @@ from typing import Optional
 import chess
 
 from .. import config
+from ..insights import explainer
 from . import lines
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
-
-
-def to_uci(fen: str, token: str) -> Optional[str]:
-    """Normalise a move `token` (UCI like 'g1f3' or SAN like 'Nf3') to UCI, given the board `fen`.
-
-    Returns the UCI string when the move is legal in that position, else None (illegal/unparseable).
-    Lets the MCP tool accept either notation the way `get_engine_line` already does.
-    """
-    token = (token or "").strip()
-    if not token:
-        return None
-    try:
-        board = chess.Board(fen)
-    except ValueError:
-        return None
-    # Try UCI first (the puzzle solution is stored in UCI, so this is the common path).
-    try:
-        mv = chess.Move.from_uci(token)
-        if mv in board.legal_moves:
-            return mv.uci()
-    except ValueError:
-        pass
-    # Fall back to SAN ("Nf3", "exd5", "O-O", "e8=Q").
-    try:
-        return board.parse_san(token).uci()
-    except ValueError:
-        return None
 
 
 def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
@@ -98,7 +72,7 @@ def apply_solver_moves(prog, tokens: list[str]) -> dict:
         if prog.finished:
             break
         fen = puzzles_mod.position_fen(prog.puzzle, prog.ply_index)
-        uci = to_uci(fen, token)
+        uci = puzzles_mod.to_uci(fen, token)
         if uci is None:
             steps.append({"move": token, "correct": False, "error": "Illegal or unparseable move."})
             all_correct = False
@@ -180,6 +154,22 @@ def _external_verdict(puzzle: dict, uci: str) -> dict:
     }
 
 
+def _external_solution(puzzle: dict) -> dict:
+    first = 1 if puzzle.get("setup_uci") else 0
+    ucis = puzzle["moves"][first:]
+    board = chess.Board(puzzle["fen"])
+    sans, steps = [], []
+    recapture = None
+    for index in range(0, len(ucis), explainer.MAX_PLIES):
+        chunk = ucis[index:index + explainer.MAX_PLIES]
+        steps.extend(explainer.described(board.fen(), chunk, recapture, puzzle["side_to_move"]))
+        for uci in chunk:
+            move = chess.Move.from_uci(uci)
+            recapture = chess.square_name(move.to_square) if board.is_capture(move) else None
+            sans.append(board.san_and_push(move))
+    return {"solution_uci": ucis, "solution_san": sans, "solution_steps": steps}
+
+
 def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
     if puzzle.get("external"):
         return _external_verdict(puzzle, uci)
@@ -205,7 +195,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     with no hint is filed as a correct attempt; a retry, a hint or a reveal files a miss.
     """
     puzzle = prog.puzzle
-    uci = to_uci(puzzle["fen"], token)
+    uci = puzzles_mod.to_uci(puzzle["fen"], token)
     if uci is None:
         return {"correct": False, "is_complete": False, "can_retry": True,
                 "source": "your_games", "error": "Illegal or unparseable move."}
@@ -227,6 +217,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
             "correct": True, "is_complete": True, "source": "your_games",
             "win_swing": round(verdict["win_swing"], 1), "better_move_san": verdict["better_move_san"],
             "is_engine_best": verdict["is_engine_best"],
+            **(_external_solution(puzzle) if puzzle.get("external") else {}),
         }
 
     prog.attempts += 1
@@ -244,6 +235,8 @@ def reveal_mistake(prog) -> dict:
     _record_attempt(prog, solved=False, played=None)
     prog.failed = True
     prog.finished = True
+    if prog.puzzle.get("external"):
+        return _external_solution(prog.puzzle)
     best_uci = prog.puzzle.get("best_uci")
     best_san = prog.puzzle.get("best_san")
     return {"solution_uci": [best_uci] if best_uci else [], "solution_san": [best_san] if best_san else []}

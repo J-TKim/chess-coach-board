@@ -646,6 +646,45 @@ def test_the_deck_readout_shows_due_and_new_counts():
     assert "same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
 
 
+def test_external_cards_use_the_best_move_prompt_and_the_retry_and_solve_texts():
+    js = _served_js("training.js")
+    prompt = '? "Find a better move than you played" : "Find the best move"'
+    assert f"isMine && cur.played_uci {prompt}" in _body(js, "async function resumeCurrentPuzzle(")
+    assert f"isMine && p.played_uci {prompt}" in _body(js, "function applyPuzzle(")
+    move = _body(js, "export async function onPuzzleMove(")
+    assert 'res.source === "your_games" && puzzleData.played_uci\n        ? "Still drops too much' in move
+    assert ': "Not quite — try again, or press Show solution."' in move
+    finish = _body(js, "function finishPuzzle(")
+    assert '"✓ Solved (after a miss)"' in finish and "if (isMine && solved && puzzleData.played_uci)" in finish
+
+
+def test_completing_a_puzzle_clears_the_status_line():
+    move = _body(_served_js("training.js"), "export async function onPuzzleMove(")
+    complete = move.split("if (res.is_complete) {", 1)[1].split("finishPuzzle(", 1)[0]
+    assert 'pzStatus("");' in complete
+
+
+def test_external_solves_and_reveals_use_the_stored_line_and_its_labelled_steps():
+    js = _served_js("training.js")
+    move = _body(js, "export async function onPuzzleMove(")
+    shown = _body(js, "async function puzzleShowSolution(")
+    assert "ucis: res.solution_uci || [uci]" in move and "sans: res.solution_san || [mv.san]" in move
+    assert "await playLine(line, myGen)" in shown and "ucis: line" in shown
+    for path in (move, shown):
+        assert "base: puzzleData.solve_fen" in path and "steps: res.solution_steps" in path
+    finish = _body(js, "function finishPuzzle(")
+    assert "Solution line" in finish and "wordsList(revealedLine.steps)" in finish
+    assert "const startAt = solved && !puzzleData.played_uci ? 1 : null;" in finish
+    assert "startSolutionPlayback({ solved, line: revealedLine, startAt });" in finish
+    assert "solutionGotoStep(startAt ?? fens.length - 1)" in _body(js, "async function startSolutionPlayback(")
+
+
+def test_from_your_games_statcard_renders_the_server_lines():
+    stats = _body(_served_js("training.js"), "function renderQuizStats(")
+    assert 'puzzleSource === "your_games"' in stats and 'mine ? "From your games"' in stats
+    assert 'st[mine ? "deck" : puzzleSource]' in stats and "escapeHtml(line)" in stats
+
+
 def test_the_phone_popover_names_the_interface_and_says_when_a_vpn_is_on():
     # /api/phone-access reports the interface the QR address belongs to and whether a VPN tunnel is
     # up (tests/test_phone_access.py); the popover turns that into one note.

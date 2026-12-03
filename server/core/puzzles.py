@@ -28,6 +28,7 @@ import chess
 from .. import config
 from ..insights.report import TOP
 from . import puzzle_shards
+from .lines import parse_move
 
 _BASELINE = Path(__file__).resolve().parent.parent / "data" / "puzzles" / "baseline.jsonl.gz"
 
@@ -309,6 +310,15 @@ def _with_side(puzzle: dict) -> dict:
         out["side_to_move"] = "white"
         out["solve_fen"] = puzzle.get("fen", "")
     return out
+
+
+def to_uci(fen: str, token: str) -> Optional[str]:
+    token = (token or "").strip()
+    try:
+        move = parse_move(chess.Board(fen), token)
+        return move.uci() if move else None
+    except ValueError:
+        return None
 
 
 def validate_step(puzzle: dict, ply_index: int, uci: str) -> dict:

@@ -301,8 +301,7 @@ def next_puzzle(
         puzzle_session.set_current(puzzle)
         puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
         puzzle_rating.save_state(state)
-        opp = puzzle.get("black") if puzzle.get("reviewed_side") == "white" else puzzle.get("white")
-        return {
+        result = {
             "id": puzzle["id"],
             "source": "your_games",
             "fen": puzzle["fen"],
@@ -312,6 +311,19 @@ def next_puzzle(
             "unrated": True,
             "games": puzzle.get("games", 1),
             "deck": puzzle.get("deck"),
+        }
+        if puzzle.get("external"):
+            return {
+                **result,
+                "label": puzzle.get("label"),
+                "note": (
+                    "Replayed as UNRATED practice. Show the FEN / side to move and ask for their move, "
+                    "then call solve_puzzle. Only the stored solution passes."
+                ),
+            }
+        opp = puzzle.get("black") if puzzle.get("reviewed_side") == "white" else puzzle.get("white")
+        return {
+            **result,
             "from_game": {
                 "vs": opp, "speed": puzzle.get("speed"), "date": puzzle.get("date"),
                 "game_url": puzzle.get("game_url"),

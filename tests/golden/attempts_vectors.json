@@ -275,7 +275,6 @@
    "themes": [
     "fork"
    ],
-   "progress": 3,
    "label": "Study list · Forks"
   },
   {
@@ -288,6 +287,16 @@
    "themes": [
     "pin"
    ]
+  },
+  {
+   "id": "ck-3",
+   "solve_fen": "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1",
+   "moves": [
+    "e4",
+    "Kd7",
+    "Ke2"
+   ],
+   "label": "Study list · Pawns"
   }
  ],
  "expect": {
@@ -540,6 +549,12 @@
      "id": "external:ck-2",
      "best": "e7e5",
      "best_san": "e5"
+    },
+    "external:ck-3": {
+     "id": "external:ck-3",
+     "best": "e2e4",
+     "best_san": "e4",
+     "label": "Study list · Pawns"
     },
     "g2:white:1": {
      "id": "g2:white:1",

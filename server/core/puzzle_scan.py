@@ -18,7 +18,6 @@ from server.insights.tagger import CONDITION_LABELS, NET_LOSS_MIN, TACTIC_CONDIT
 
 from . import engine
 from . import lines
-from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
@@ -329,7 +328,7 @@ def apply_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     if puzzle["phase"] != LINE:
         return {"correct": False, "is_complete": False, "error": "Call it first: Tactic or No tactic."}
     fen = puzzles_mod.position_fen(puzzle, prog.ply_index)
-    uci = puzzle_flow.to_uci(fen, token)
+    uci = puzzles_mod.to_uci(fen, token)
     if uci is None:
         return {"correct": False, "is_complete": False, "error": "Illegal or unparseable move."}
     if puzzle["expected"] == NO_TACTIC:
