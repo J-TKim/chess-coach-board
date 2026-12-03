@@ -286,6 +286,20 @@ def test_the_day_line_counts_toward_ten_and_says_done_at_ten(monkeypatch):
     assert ps.day_status(state, datetime(2026, 12, 11).date())["text"] == "Today 0/10"
 
 
+def test_goal_status_counts_first_attempts_for_the_requested_mode():
+    missed = {"id": "x@1", "at": "2026-12-10T10:00:00", "ok": False}
+    right = {"id": "x@2", "at": "2026-12-10T10:01:00", "ok": True}
+    earlier = {"id": "x@3", "at": "2026-12-09T10:00:00", "ok": True}
+    state = {"quizzes": {
+        "scan": {"a": {"history": [missed, right]}, "b": {"history": [right]}, "c": {"history": [earlier]}},
+        "safety": {"d": {"history": [right]}},
+    }}
+    today = datetime(2026, 12, 10).date()
+    assert ps.goal_status(state, "scan", 2, today) == {
+        "done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2",
+    }
+
+
 def test_a_pool_smaller_than_ten_sets_the_goal_and_is_done_once_every_card_is_answered(monkeypatch):
     monkeypatch.setattr(ps, "pool", lambda: {"cards": [{}] * 2, "held": {}})
     history = {"history": [{"id": "x@1", "at": "2026-12-10T10:00:00", "ok": True}]}

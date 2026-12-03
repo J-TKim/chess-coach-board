@@ -55,12 +55,12 @@ def _now() -> datetime.datetime:
     return datetime.datetime.now().astimezone()
 
 
-def _refutations_key() -> Optional[tuple]:
+def _file_key(path: str) -> Optional[tuple]:
     try:
-        found = os.stat(config.TACTIC_REFUTATIONS)
+        found = os.stat(path)
     except OSError:
         return None
-    return (config.TACTIC_REFUTATIONS, found.st_mtime_ns, found.st_size)
+    return (path, found.st_mtime_ns, found.st_size)
 
 
 def _build_pool() -> dict:
@@ -72,7 +72,7 @@ def _build_pool() -> dict:
 
 
 def pool() -> dict:
-    key = (dataset.history_key(), _refutations_key())
+    key = (dataset.history_key(), _file_key(config.TACTIC_REFUTATIONS))
     with _POOL_LOCK:
         if _POOL.get("key") != key:
             _POOL.update(key=key, value=_build_pool())

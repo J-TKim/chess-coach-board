@@ -448,15 +448,21 @@ def daily_goal() -> int:
     return min(DAILY_GOAL, len(pool()["cards"]))
 
 
-def next_card(state: dict) -> Optional[dict]:
-    attempts = puzzle_scan.histories(state, SOURCE)
-    cards = pool()["cards"]
+def pick_next(cards: list[dict], attempts: dict[str, list]) -> Optional[dict]:
     if not cards:
         return None
     _, found = min(
         ((serve_key(attempts.get(card["id"], []), index), card) for index, card in enumerate(cards)),
         key=lambda keyed: keyed[0],
     )
+    return found
+
+
+def next_card(state: dict) -> Optional[dict]:
+    attempts = puzzle_scan.histories(state, SOURCE)
+    found = pick_next(pool()["cards"], attempts)
+    if found is None:
+        return None
     today, goal = config.training_day(_now()), daily_goal()
     puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
     return {**found, "source": SOURCE, "phase": ASK, "answer": None}
@@ -464,8 +470,11 @@ def next_card(state: dict) -> Optional[dict]:
 
 def day_status(state: dict, today: Optional[datetime.date] = None) -> dict:
     today = today or config.training_day(_now())
-    goal = daily_goal()
-    firsts = [puzzle_scan._first_today(attempts, today) for attempts in puzzle_scan.histories(state, SOURCE).values()]
+    return goal_status(state, SOURCE, daily_goal(), today)
+
+
+def goal_status(state: dict, mode: str, goal: int, today: datetime.date) -> dict:
+    firsts = [puzzle_scan._first_today(attempts, today) for attempts in puzzle_scan.histories(state, mode).values()]
     answered = [first for first in firsts if first]
     clean = sum(1 for first in answered if first.get("ok"))
     text = (
