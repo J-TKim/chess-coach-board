@@ -83,7 +83,7 @@ let puzzleChatFen = null; // the position the follow-up chat grounds on (the puz
 let puzzleChatBusy = false;
 let scanPicks = new Set();
 let scanPhase = null;
-let safetyPhase = null;
+let answerPhase = null;
 const QUIZ_TITLES = { scan: "Tactic or not? stats", safety: "Safety stats" };
 
 // --- puzzle storm (timed rush) ---
@@ -525,7 +525,7 @@ function applyPuzzle(p) {
       chess.move({ from: su.slice(0, 2), to: su.slice(2, 4), promotion: su.slice(4) || undefined });
       puzzleLastMove = [su.slice(0, 2), su.slice(2, 4)];
     }
-    if (safety) puzzleShapes = safetyShapes({ move: p.move, squares: [] });
+    if (safety) puzzleShapes = answerShapes({ move: p.move, squares: [] });
     renderPuzzleBoard(!safety && (!scan || scanPhase === "line"));
     puzzleBusy = false;
   }, 430);
@@ -870,8 +870,9 @@ function isQuizSource() {
   return !stormShown && !!QUIZ_TITLES[puzzleSource];
 }
 
-function safetyShapes(marks) {
-  const shapes = [{ orig: marks.move.slice(0, 2), dest: marks.move.slice(2, 4), brush: "blue" }];
+function answerShapes(marks) {
+  const shapes = [];
+  if (marks.move) shapes.push({ orig: marks.move.slice(0, 2), dest: marks.move.slice(2, 4), brush: "blue" });
   if (marks.threat) shapes.push({ orig: marks.threat.slice(0, 2), dest: marks.threat.slice(2, 4), brush: "red" });
   for (const square of marks.squares) shapes.push({ orig: square, brush: "red" });
   if (marks.pick) shapes.push({ orig: marks.pick, brush: marks.pick_ok ? "green" : "yellow" });
@@ -879,7 +880,7 @@ function safetyShapes(marks) {
 }
 
 function applySafety(p) {
-  safetyPhase = "ask";
+  answerPhase = "ask";
   $("pz-safety-safe").disabled = false;
   $("pz-safety-unsafe").setAttribute("aria-pressed", "false");
   $("pz-prompt-sub").textContent = p.question;
@@ -888,8 +889,8 @@ function applySafety(p) {
 }
 
 function safetyUnsafe() {
-  if (!isSafety() || safetyPhase !== "ask" || puzzleBusy || puzzleDone) return;
-  safetyPhase = "pick";
+  if (!isSafety() || answerPhase !== "ask" || puzzleBusy || puzzleDone) return;
+  answerPhase = "pick";
   $("pz-safety-safe").disabled = true;
   $("pz-prev").hidden = true;
   $("pz-safety-unsafe").setAttribute("aria-pressed", "true");
@@ -899,12 +900,12 @@ function safetyUnsafe() {
 
 export function onPuzzleSquare(square) {
   if (!puzzleMode || stormShown || !isSafety() || puzzleBusy || puzzleDone) return;
-  if (safetyPhase === "pick") safetyAnswer("unsafe", square);
-  else if (safetyPhase === "ask") pzStatus("Tap Safe or Unsafe first.");
+  if (answerPhase === "pick") sendAnswer("unsafe", square);
+  else if (answerPhase === "ask") pzStatus("Tap Safe or Unsafe first.");
 }
 
-async function safetyAnswer(call, square = null) {
-  if (!isSafety() || puzzleBusy || puzzleDone || safetyPhase !== (call === "safe" ? "ask" : "pick")) return;
+async function sendAnswer(call, square = null) {
+  if (!isSafety() || puzzleBusy || puzzleDone || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
   puzzleBusy = true;
   let res;
@@ -926,17 +927,17 @@ async function safetyAnswer(call, square = null) {
     return;
   }
   pzStatus("");
-  finishSafety(res);
+  finishAnswer(res);
 }
 
-function renderSafetyResult(result) {
+function renderAnswerResult(result) {
   const parts = [`<p class="pz-scan-reveal">${escapeHtml(result.title)}</p>`, `<p>${escapeHtml(result.explain)}</p>`];
   if (result.steps.length) parts.push(`<div class="pz-scan-h">${escapeHtml(result.steps_lead)}</div>` + wordsList(result.steps));
   if (result.why.length) {
-    parts.push(`<button type="button" class="pz-statcard-toggle" data-safety-why aria-expanded="false">` +
+    parts.push(`<button type="button" class="pz-statcard-toggle" data-answer-why aria-expanded="false">` +
       `Explain why <span class="pz-statcard-caret">▸</span></button><div hidden>${wordsList(result.why)}</div>`);
   }
-  parts.push(`<button type="button" class="pz-ghost" data-safety-play>▶ Play line</button>`);
+  if (result.line.ucis.length) parts.push(`<button type="button" class="pz-ghost" data-answer-play>▶ Play line</button>`);
   parts.push(`<p class="pz-scan-time">${escapeHtml(result.note)}</p>`);
   if (result.times && result.times.text) parts.push(`<p class="pz-scan-time">${escapeHtml(result.times.text)}</p>`);
   const el = $("pz-quiz-result");
@@ -944,10 +945,10 @@ function renderSafetyResult(result) {
   el.hidden = false;
 }
 
-function finishSafety(result) {
+function finishAnswer(result) {
   puzzleDone = true;
-  safetyPhase = "done";
-  puzzleData._safetyResult = result;
+  answerPhase = "done";
+  puzzleData._answerResult = result;
   puzzleData._outcome = result.ok ? "solved_first_try" : "failed";
   puzzleData._yourMove = null;
   $("pz-prompt").hidden = true;
@@ -958,7 +959,7 @@ function finishSafety(result) {
   verdict.className = "pz-verdict " + (result.ok ? "ok" : result.outcome === "wrong_piece" ? "part" : "bad");
   verdict.textContent = result.headline;
   $("pz-theme").innerHTML = result.tags.length ? `<b>${escapeHtml(result.tags.join(" · "))}</b>` : "";
-  renderSafetyResult(result);
+  renderAnswerResult(result);
   const replay = $("pz-replay");
   replay.hidden = !puzzleData.game_id;
   replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
@@ -966,12 +967,12 @@ function finishSafety(result) {
   renderQuizDay(result.day);
   loadPuzzleStatCard();
   clearSolutionPlayback();
-  puzzleShapes = safetyShapes(result.marks);
+  puzzleShapes = answerShapes(result.marks);
   renderPuzzleBoard(false);
 }
 
-function playSafetyLine() {
-  const result = puzzleData && puzzleData._safetyResult;
+function playAnswerLine() {
+  const result = puzzleData && puzzleData._answerResult;
   if (result) startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });
 }
 
@@ -2187,7 +2188,7 @@ export function initTraining() {
   $("pz-src-mine").addEventListener("click", () => setPuzzleSource("your_games"));
   $("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));
   $("pz-src-safety").addEventListener("click", () => setPuzzleSource("safety"));
-  $("pz-safety-safe").addEventListener("click", () => safetyAnswer("safe"));
+  $("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));
   $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
   $("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));
   $("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));
@@ -2200,8 +2201,8 @@ export function initTraining() {
     if (chip) return showScanChip(chip.dataset.scanChip);
     const play = e.target.closest("[data-scan-play]");
     if (play) return playScanLine(play.dataset.scanPlay);
-    if (e.target.closest("[data-safety-play]")) return playSafetyLine();
-    const why = e.target.closest("[data-safety-why]");
+    if (e.target.closest("[data-answer-play]")) return playAnswerLine();
+    const why = e.target.closest("[data-answer-why]");
     if (why) {
       const open = why.getAttribute("aria-expanded") !== "true";
       why.setAttribute("aria-expanded", String(open));

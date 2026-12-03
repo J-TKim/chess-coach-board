@@ -685,7 +685,7 @@ def test_the_sources_sit_in_two_rows_and_safety_ends_the_second():
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
     assert '$("pz-src-safety").addEventListener("click", () => setPuzzleSource("safety"));' in wiring
-    assert '$("pz-safety-safe").addEventListener("click", () => safetyAnswer("safe"));' in wiring
+    assert '$("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));' in wiring
     assert '$("pz-safety-unsafe").addEventListener("click", safetyUnsafe);' in wiring
     sync = _body(training_js, "function syncSourceUI(")
     assert '$("pz-src-safety").classList.toggle("active", safety);' in sync
@@ -695,7 +695,7 @@ def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
     training_js = _served_js("training.js")
     apply = _body(training_js, "function applyPuzzle(")
     assert "else if (safety) applySafety(p);" in apply and '$("pz-safety").hidden = !safety;' in apply
-    assert "if (safety) puzzleShapes = safetyShapes({ move: p.move, squares: [] });" in apply
+    assert "if (safety) puzzleShapes = answerShapes({ move: p.move, squares: [] });" in apply
     card = _body(training_js, "function applySafety(")
     assert '$("pz-prompt-sub").textContent = p.question;' in card and 'setGhosts("call");' in card
 
@@ -704,11 +704,11 @@ def test_unsafe_then_a_tapped_square_posts_the_answer():
     main_js, training_js = _served_main_js(), _served_js("training.js")
     assert "events: { move: onUserMove, select: onPuzzleSquare }," in main_js
     tap = _body(training_js, "export function onPuzzleSquare(")
-    assert 'if (safetyPhase === "pick") safetyAnswer("unsafe", square);' in tap
+    assert 'if (answerPhase === "pick") sendAnswer("unsafe", square);' in tap
     assert '$("pz-safety-unsafe").setAttribute("aria-pressed", "true");' in _body(training_js, "function safetyUnsafe(")
-    answer = _body(training_js, "async function safetyAnswer(")
+    answer = _body(training_js, "async function sendAnswer(")
     assert 'fetch("/api/puzzle/answer"' in answer and "JSON.stringify({ id: puzzleData.id, call, square })" in answer
-    assert "pzStatus(res.error);" in answer and "finishSafety(res);" in answer
+    assert "pzStatus(res.error);" in answer and "finishAnswer(res);" in answer
 
 
 def test_unsafe_locks_the_pick_until_a_piece_is_tapped():
@@ -718,8 +718,8 @@ def test_unsafe_locks_the_pick_until_a_piece_is_tapped():
     pick = _body(training_js, "function safetyUnsafe(")
     assert '$("pz-safety-safe").disabled = true;' in pick and '$("pz-prev").hidden = true;' in pick
     assert '$("pz-safety-safe").disabled = false;' in _body(training_js, "function applySafety(")
-    answer = _body(training_js, "async function safetyAnswer(")
-    assert 'safetyPhase !== (call === "safe" ? "ask" : "pick")' in answer
+    answer = _body(training_js, "async function sendAnswer(")
+    assert 'answerPhase !== (call === "safe" ? "ask" : "pick")' in answer
 
 
 def test_quiz_sources_hide_the_tactics_rating_chrome():
@@ -737,10 +737,10 @@ def test_quiz_sources_hide_the_tactics_rating_chrome():
 
 def test_a_safe_answer_offers_explain_why_collapsed_and_external_cards_show_their_label():
     training_js = _served_js("training.js")
-    render = _body(training_js, "function renderSafetyResult(")
-    assert "if (result.why.length) {" in render and "data-safety-why" in render and "<div hidden>${wordsList(result.why)}</div>" in render
+    render = _body(training_js, "function renderAnswerResult(")
+    assert "if (result.why.length) {" in render and "data-answer-why" in render and "<div hidden>${wordsList(result.why)}</div>" in render
     wiring = _body(training_js, "export function initTraining(")
-    assert 'e.target.closest("[data-safety-why]")' in wiring and "why.nextElementSibling.hidden = !open;" in wiring
+    assert 'e.target.closest("[data-answer-why]")' in wiring and "why.nextElementSibling.hidden = !open;" in wiring
     assert 'p.label || "From your study list"' in _body(training_js, "function renderPuzzleBadge(")
     styles = TestClient(app_module.create_app()).get("/styles.css").text
     assert ".pz-scan-result .pz-statcard-toggle { align-self: flex-start; }" in styles
@@ -748,12 +748,12 @@ def test_a_safe_answer_offers_explain_why_collapsed_and_external_cards_show_thei
 
 def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     training_js = _served_js("training.js")
-    finish = _body(training_js, "function finishSafety(")
-    assert "verdict.textContent = result.headline;" in finish and "renderSafetyResult(result);" in finish
-    assert "puzzleShapes = safetyShapes(result.marks);" in finish and "renderPuzzleBoard(false);" in finish
-    render = _body(training_js, "function renderSafetyResult(")
+    finish = _body(training_js, "function finishAnswer(")
+    assert "verdict.textContent = result.headline;" in finish and "renderAnswerResult(result);" in finish
+    assert "puzzleShapes = answerShapes(result.marks);" in finish and "renderPuzzleBoard(false);" in finish
+    render = _body(training_js, "function renderAnswerResult(")
     for text in ("result.title", "result.explain", "result.steps_lead", "result.note", "result.times.text"):
         assert f"escapeHtml({text})" in render, text
-    assert "wordsList(result.steps)" in render and "data-safety-play" in render
-    assert "startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });" in _body(training_js, "function playSafetyLine(")
+    assert "wordsList(result.steps)" in render and "data-answer-play" in render
+    assert "startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });" in _body(training_js, "function playAnswerLine(")
     assert "renderQuizStats(st);" in _body(training_js, "async function loadPuzzleStatCard(")
