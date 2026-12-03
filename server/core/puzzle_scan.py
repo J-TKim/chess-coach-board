@@ -181,25 +181,28 @@ def _last_capture(puzzle: dict, ply_index: int) -> Optional[str]:
     return chess.square_name(move.to_square) if board.is_capture(move) else None
 
 
-def why_text(board: chess.Board, move: chess.Move, answer_moves: list[chess.Move]) -> str:
+def why_text(board: chess.Board, move: chess.Move, answer_moves: list[chess.Move], player: str) -> str:
     after = play(board, [move])
     mated = tactic_cards.mate_ply(after, answer_moves)
     if mated is not None:
         shown = lines.pv_to_san(after, [m.uci() for m in answer_moves[:mated]])
         return f"allows mate in {(mated + 1) // 2} ({' '.join(shown)})"
-    return explainer.material_reason(principles.line_gain(board, [move] + answer_moves)) or "wins nothing"
+    line = [move] + answer_moves
+    return explainer.material_reason(
+        board, line[:principles.FOUND_PLIES], principles.line_gain(board, line), player
+    ) or "wins nothing"
 
 
 def refutation_words(fen: str, uci: str, reply: list[str], recapture: Optional[str]) -> dict:
     board = chess.Board(fen)
     move = chess.Move.from_uci(uci)
     answer_moves = legal_prefix(play(board, [move]), reply)
-    shown = [uci] + [m.uci() for m in answer_moves[: explainer.LINE_PLIES - 1]]
+    shown = [uci] + [m.uci() for m in answer_moves[: principles.FOUND_PLIES - 1]]
     player = "white" if board.turn == chess.WHITE else "black"
     return {
         "san": board.san(move),
-        "words": explainer.described(fen, shown, recapture, player),
-        "why": why_text(board, move, answer_moves),
+        "words": explainer.described(fen, shown[:explainer.LINE_PLIES], recapture, player),
+        "why": why_text(board, move, answer_moves, player),
         "ucis": shown,
         "sans": lines.pv_to_san(board, shown),
     }

@@ -226,25 +226,6 @@ def threat_origin(before: chess.Board, move: chess.Move, line: list[str], square
     return "created"
 
 
-def lost_and_gained(before: chess.Board, after: chess.Board, color: chess.Color) -> tuple[dict, dict]:
-    lost, gained = {}, {}
-    for piece_type in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT, chess.PAWN):
-        mine = len(before.pieces(piece_type, color)) - len(after.pieces(piece_type, color))
-        theirs = len(before.pieces(piece_type, not color)) - len(after.pieces(piece_type, not color))
-        if mine > 0:
-            lost[piece_type] = mine
-        if theirs > 0:
-            gained[piece_type] = theirs
-    return lost, gained
-
-
-def piece_counts(counts: dict) -> list[str]:
-    return [
-        f"a {explainer.piece_name(piece_type)}" if n == 1 else f"{n} {explainer.piece_name(piece_type)}s"
-        for piece_type, n in counts.items()
-    ]
-
-
 def win_text(win_before: float, win_after: float) -> str:
     return f"{round(win_before)}% to {round(win_after)}%"
 
@@ -255,7 +236,7 @@ def played_text(played_san: str, mated: bool, net: int, short: dict, extra: dict
         return f"{head} you get mated."
     if net <= -1:
         if short and not extra:
-            return f"{head} you lose {explainer.listed(piece_counts(short))}."
+            return f"{head} you lose {explainer.piece_counts(short)}."
         return f"{head} you end up {-net} points down."
     return f"{head} your winning chances drop from {win_text(row['win_before'], row['win_after'])}."
 
@@ -317,9 +298,7 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
     us = before.turn
     mated = row["tag"] == MATE_TAG
     net = lines.material_balance(boards[-1], us) - lines.material_balance(before, us)
-    lost, gained = lost_and_gained(before, boards[-1], us)
-    short = {piece: n - gained.get(piece, 0) for piece, n in lost.items() if n > gained.get(piece, 0)}
-    extra = {piece: n - lost.get(piece, 0) for piece, n in gained.items() if n > lost.get(piece, 0)}
+    short, extra = explainer.lost_and_gained(before, boards[-1], us)
     explain = played_text(cand["played_san"], mated, net, short, extra, row)
     if mated:
         explain += f" They mate in {len(moves) // 2 + 1}."

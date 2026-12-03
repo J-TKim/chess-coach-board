@@ -20,6 +20,7 @@ from server.core import puzzle_rating
 from server.core import puzzle_safety as ps
 from server.core import puzzle_session
 from server.insights import __main__ as insights_cli
+from server.insights import explainer
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
 from test_insights_openings import synthetic_game
@@ -107,6 +108,16 @@ def test_a_hung_piece_card_names_the_lost_piece_and_its_line(board):
     assert card["explain"] == "After your move in the game (Ng5) you lose a knight. Your winning chances drop from 55% to 25%."
     assert (card["prev_fen"] is not None, card["setup"], card["setup_san"]) == (True, "a7a6", "a6")
     assert card["note"] == "In the game you played Ng5 in 12s."
+
+
+def test_losing_two_knights_for_a_bishop_leaves_one_knight_short():
+    before = chess.Board("4k3/3b4/8/2N2N2/8/8/8/4K3 w - - 0 1")
+    after = before.copy()
+    for uci in ("c5d7", "e8d7", "f5e7", "d7e7"):
+        after.push_uci(uci)
+    short, extra = explainer.lost_and_gained(before, after, chess.WHITE)
+    assert (short, extra) == ({chess.KNIGHT: 1}, {})
+    assert ps.played_text("Nxd7", False, -3, short, extra, {}) == "After your move in the game (Nxd7) you lose a knight."
 
 
 def test_an_allowed_mate_card_marks_the_king(board):

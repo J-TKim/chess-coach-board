@@ -294,7 +294,7 @@ def test_a_move_that_loses_material_shows_its_refutation_and_one_retry_is_allowe
     wrong = _move(client, FORK["id"], "b5d6").json()
     assert (wrong["correct"], wrong["can_retry"], wrong["verdict"], wrong["headline"]) == (False, True, "wrong", "Not the tactic.")
     assert wrong["refutation_uci"] == REPLIES["b5d6"]
-    assert wrong["refutation"]["san"] == "Nd6+" and wrong["refutation"]["why"] == "loses a piece"
+    assert wrong["refutation"]["san"] == "Nd6+" and wrong["refutation"]["why"] == "loses your knight"
     assert wrong["refutation"]["words"][0].startswith("You: knight to d6 (Nd6+)")
     assert len(wrong["refutation"]["words"]) == 3
     assert _move(client, FORK["id"], "b5c7").json()["opponent_reply_uci"] == "e8d7"
@@ -348,7 +348,7 @@ def test_a_decoy_called_no_tactic_is_right_and_shows_why_nothing_works(board):
         "correct_no", True, "Right: no tactic here", None, None)
     (tried,) = res["tries"]
     assert tried["san"] == "Nxe5" and tried["ucis"] == NXE5["line_uci"] and tried["sans"] == NXE5["line_san"]
-    assert tried["text"] == "Nxe5: loses 2 points of material"
+    assert tried["text"] == "Nxe5: loses your knight for their pawn"
     assert tried["words"][0].startswith("You: knight takes the pawn on e5 (Nxe5)")
 
 
@@ -576,6 +576,27 @@ TRIES_BEFORE = "4k3/8/5n2/8/r2Q3p/2N5/6B1/4K3 b - - 0 1"
 def _try(uci, san, check, capture):
     return {"uci": uci, "san": san, "check": check, "capture": capture, "recapture": False, "refutation_uci": [],
             "line_uci": [uci], "line_san": [san], "gain": 0, "wins": False}
+
+
+def test_a_decoy_try_replays_both_named_losses_through_the_sixth_ply(board):
+    client, _, _ = board
+    ucis = ["a7e7", "e8e7", "e1d2", "h8h5", "d2c2", "h5d1"]
+    sans = ["Re7+", "Kxe7", "Kd2", "Qh5", "Kc2", "Qxd1+"]
+    tried = {**_try(ucis[0], sans[0], True, False), "refutation_uci": ucis[1:] + ["c2b2"],
+             "line_uci": ucis, "line_san": sans, "gain": -8}
+    card = _card("scn-two-losses", "4k3/R7/7q/8/8/8/8/3NK3 b - - 0 1", "h6h8", ["d1f2"],
+                 expected=NO_TACTIC, tries=[tried])
+    _serve(board, card)
+    (row,) = _call(client, card["id"], NO_TACTIC).json()["tries"]
+    assert row["text"] == "Re7+: loses your rook and knight"
+    assert row["ucis"] == ucis and row["sans"] == sans
+
+    puzzle_session.set_current(ps._puzzle(card, ODDS))
+    _call(client, card["id"], TACTIC)
+    your_move = _move(client, card["id"], ucis[0]).json()["result"]["your_move"]
+    assert your_move["why"] == "loses your rook and knight"
+    assert your_move["ucis"] == ucis and your_move["sans"] == sans
+    assert your_move["words"] == row["words"] and len(your_move["words"]) == 3
 
 
 SCATTERED = [
