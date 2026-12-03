@@ -236,6 +236,8 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
         for entry in analysis_cache.read(found_node["game_id"], "white").timeline[: found_node["node"]]:
             board.push_uci(entry["move_uci"])
         assert chess.Board().variation_san(board.move_stack) == node["line"]
+        assert (found_node["fen"], found_node["uci"]) == (board.fen(), board.peek().uci())
+        assert type(found_node["games"]) is int and found_node["games"] == node["games"]
 
 
 def test_the_opening_loss_by_mistake_type_uses_the_shared_formatter(client):
