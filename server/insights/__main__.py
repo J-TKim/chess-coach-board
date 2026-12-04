@@ -502,9 +502,21 @@ def import_review_cache(args):
 
 
 def fill_record(record, matches):
-    key = jobs.normalized_url(record.get("game_url")) or (record.get("game_id"), record.get("reviewed_side"))
-    metadata = matches.get(key, {})
+    review_key = (record.get("game_id"), record.get("reviewed_side"))
+    key = jobs.normalized_url(record.get("game_url")) or review_key
+    metadata = matches.get(key)
+    if metadata is None:
+        return "unchanged", record
     missing = {k: v for k, v in metadata.items() if record.get(k) is None and v is not None}
+    if record.get("coach_summary") is None:
+        session = analysis_cache.read(*review_key)
+        try:
+            text = history.coach_summary(session) if session is not None else None
+        except Exception as exc:
+            game = record.get("game_url") or record.get("game_id")
+            raise RuntimeError(f"coach summary failed for {game}: {exc}") from exc
+        if text is not None:
+            missing["coach_summary"] = text
     if not missing:
         return "unchanged", record
     return "changed", dict(record, **missing)

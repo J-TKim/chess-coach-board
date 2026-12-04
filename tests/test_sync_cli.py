@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import analysis_cache, chesscom, engine, game_analysis, history, power
+from server.core.session import ReviewSession
 from server.insights import __main__ as cli
 from server.web import jobs
 from server.web.app import create_app
@@ -306,6 +307,67 @@ def test_fetch_error_writes_nothing(archive, tmp_path, capsys):
     assert _files(tmp_path) == before
 
 
+@pytest.mark.parametrize("old_fields", [{}, {"coach_summary": None, "accuracies": None}])
+def test_fill_coach_summary_from_cached_review(archive, tmp_path, capsys, old_fields):
+    newest = archive[4]
+    session = game_analysis.analyze_game(newest.pgn, player="white")
+    analysis_cache.store(session)
+    metadata = history.chesscom_metadata(vars(newest))
+    record = {"game_id": history._game_id(session), "reviewed_side": session.player, **metadata, **old_fields}
+    history.append_record(record)
+    expected = history.coach_summary(session)
+    assert isinstance(expected, str)
+
+    before = _files(tmp_path)
+    assert run("--max", "1", "--dry-run") == 0
+    assert json.loads(capsys.readouterr().out) == {
+        "time_class": "rapid", "fetched": 1, "already": 1, "would_fill": 1, "would_analyse": [],
+    }
+    assert _files(tmp_path) == before
+
+    assert run("--max", "1") == 0
+    assert summary(capsys)["filled"] == 1
+    assert history.load_records() == [{**record, **metadata, "coach_summary": expected}]
+    once = _files(tmp_path)
+    assert run("--max", "1") == 0
+    assert summary(capsys)["filled"] == 0
+    assert _files(tmp_path) == once
+    jobs.analyze.assert_not_called()
+
+
+def test_coach_summary_failure_reports_fill_error_and_preserves_history(archive, monkeypatch, capsys):
+    newest = archive[4]
+    session = game_analysis.analyze_game(newest.pgn, player="white")
+    analysis_cache.store(session)
+    history.append_record({"game_id": history._game_id(session), "reviewed_side": session.player, "game_url": newest.url})
+    path = Path(history._history_path())
+    before = path.read_bytes()
+    monkeypatch.setattr(history, "coach_summary", Mock(side_effect=IndexError("missing tag")))
+
+    assert run("--max", "1") == 1
+    assert summary(capsys) == {
+        "time_class": "rapid", "fetched": 1, "already": 1, "analysed": 0, "from_cache": 0, "failed": [],
+        "stopped": None, "filled": 0, "fill_error": f"coach summary failed for {newest.url}: missing tag",
+    }
+    assert path.read_bytes() == before
+
+
+def test_fill_skips_missing_session_and_none_coach_summary(archive, tmp_path, capsys, monkeypatch):
+    for game in (archive[3], archive[5]):
+        game_id, side = analysis_cache.key_from_pgn(game.pgn, self_handle="clockrook")
+        history.append_record({"game_id": game_id, "reviewed_side": side, **history.chesscom_metadata(vars(game))})
+    clean = ReviewSession(pgn=archive[5].pgn, player="white", timeline=[{"move_uci": "a2a3"}, {"move_uci": "a7a6"}])
+    analysis_cache.store(clean)
+    coach = Mock(return_value=None)
+    monkeypatch.setattr(history, "coach_summary", coach)
+
+    before = _files(tmp_path)
+    assert run("--time-class", "blitz") == 0
+    assert summary(capsys)["filled"] == 0
+    coach.assert_called_once_with(clean)
+    assert _files(tmp_path) == before
+
+
 @pytest.mark.parametrize("accuracy_field", [b"", b',  "accuracies" : null'])
 def test_fill_reserializes_only_the_updated_record(archive, tmp_path, capsys, monkeypatch, accuracy_field):
     newest = archive[4]
@@ -322,6 +384,7 @@ def test_fill_reserializes_only_the_updated_record(archive, tmp_path, capsys, mo
     path.write_bytes(before)
     write = Mock(wraps=cli.write_lines)
     monkeypatch.setattr(cli, "write_lines", write)
+    monkeypatch.setattr(analysis_cache, "read", Mock(side_effect=AssertionError))
     original = _files(tmp_path)
     accuracies = newest.accuracies
     newest.accuracies = None
@@ -359,6 +422,7 @@ def test_fill_skips_a_different_url_with_the_same_moves_and_side(archive, capsys
     key = analysis_cache.key_from_pgn(outside.pgn, self_handle="clockrook")
     assert key == analysis_cache.key_from_pgn(fetched.pgn, self_handle="clockrook")
     assert outside.url != fetched.url
+    analysis_cache.store(game_analysis.analyze_game(outside.pgn, player="white"))
     history.append_record({"game_id": key[0], "reviewed_side": key[1], "game_url": outside.url})
     path = Path(history._history_path())
     original = path.read_bytes()

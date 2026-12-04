@@ -506,6 +506,7 @@ If the clock moves back, the new copy is kept along with the six other copies wi
   `--max N`, another time class with `--time-class` (`all` includes every class), or another player
   with `--user NAME`. For games already in history by URL or by moves and reviewed side, sync fills
   missing Chess.com metadata, including accuracies that became available after the original review.
+  It also fills a missing coach summary from the board's cached review when that review yields text.
   After analysing the new games, sync rereads history, backs it up before a fill, and reports the number of updated records in `filled`
   (`would_fill` on a dry run).
   A real run checks the cache limit, analyses the new games oldest first, and prints a JSON summary.
