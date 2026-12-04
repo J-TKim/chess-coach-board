@@ -148,17 +148,75 @@ def test_an_unflagged_quiet_move_is_a_safe_candidate_without_a_reply():
         "Safe. After this move nothing hangs and there is no mate in one. Your winning chances stay at 55%.")
 
 
-def test_a_cached_reply_that_does_not_show_the_loss_is_held_for_the_engine():
+@pytest.mark.parametrize("kind", ["hung_piece", "allowed_mate"])
+def test_a_cached_reply_without_mate_is_judged_by_when_the_piece_is_lost(kind):
     before = chess.Board()
     for san in ("Nf3", "d6"):
         before.push_san(san)
     after = before.copy()
     after.push_uci("f3e5")
-    assert ps.refutation(before, after, ["a7a6"], "hung_piece") == {"held": "engine"}
-    assert ps.refutation(before, after, ["a7a6", "h2h3", "b7b6", "h3h4", "d6e5"], "hung_piece") == {"held": "long"}
-    shown = ps.refutation(before, after, ["d6e5"], "hung_piece")
+    assert ps.refutation(before, after, ["a7a6"], kind) == {"held": "engine"}
+    assert ps.refutation(before, after, ["a7a6", "h2h3", "b7b6", "h3h4", "d6e5"], kind) == {"held": "long"}
+    shown = ps.refutation(before, after, ["d6e5"], kind)
+    assert shown["kind"] == "hung_piece"
     assert [move.uci() for move in shown["moves"]] == ["d6e5"] and shown["final"] == -3
-    assert ps.refutation(before, after, ["a7a6"], "allowed_mate") == {"held": "engine"}
+
+
+def test_a_rook_loss_on_ply_three_counts_after_winning_back_a_knight():
+    game = synthetic_game(3, "white", ["Nc3", "e5", "d3", "Nf6", "Bd2", "Nc6", "a4", "h6", "Ra3", "Be7", "b3"],
+                          drops={11: ("blunder", 30.0)})
+    review = game.session.all_moves[-1]
+    review.comment = "Played line: Nh5 g4 Bxa3 gxh5."
+    row = ps.dataset.move_rows(game)[-1]
+    cand = ps.candidate(game, review, row)
+    before, after = chess.Board(review.fen_before), chess.Board(review.fen_after)
+    found = ps.refutation(before, after, cand["reply"], row["tag"])
+    assert found["final"] == -2
+    card, held = ps.unsafe_card(cand)
+    assert held is None and card["line_san"] == ["Nh5", "g4", "Bxa3"]
+    assert "you lose a rook." in card["explain"]
+    assert card["explain"].endswith("Played out, you end up 2 points down.")
+
+    # Winning back one more pawn leaves only a one-point loss.
+    reply = [*cand["reply"], "b7b5", "a4b5"]
+    assert ps.refutation(before, after, reply, row["tag"]) == {"held": "engine"}
+
+
+def test_cached_knight_loss_makes_a_hung_piece_card_on_the_first_pass(board):
+    game = synthetic_game(3, "black", ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nh6"],
+                          drops={6: ("blunder", 30.0)}, best={6: "g6"})
+    review = game.session.all_moves[-1]
+    game.session.timeline[review.ply].update(best_uci="h5f3", mate_white=4)
+    # Qxf7# would be the seventh ply, just beyond the cached line.
+    review.comment = "Played line: Qf3 Ng4 Qxg4 a6 Qf3 a5."
+    assert ps.dataset.move_rows(game)[-1]["tag"] == "allowed_mate"
+
+    unsafe, _, held = ps.game_cards(game)
+    card, = unsafe
+    assert not held and card["line_san"] == ["Qf3", "Ng4", "Qxg4"]
+    assert card["kind"] == "hung_piece" and card["tags"][0] == "hung a piece"
+    assert card["squares"] == ["g8", "h6"]
+
+
+def test_a_stored_reply_that_wins_a_knight_for_a_mate_candidate_makes_a_material_card():
+    game = scholar_game()
+    game.session.timeline[6].update(best_uci="h5f3", mate_white=1)
+    assert ps.game_cards(game)[2] == {"engine": 1}
+    reply = ["h5f3", "f6g4", "f3g4"]
+    unsafe, _, held = ps.game_cards(game, {(game.game_id, "black", 6): reply})
+    card, = unsafe
+    assert not held and card["line"] == reply
+    assert card["kind"] == "hung_piece" and card["tags"] == ["hung a piece", "your move created it"]
+    assert card["squares"] == ["f6", "g8"]
+    assert card["explain"] == "After your move in the game (Nf6) you lose a knight. Your winning chances drop from 80% to 0%."
+
+
+def test_mate_on_ply_five_stays_long_even_when_a_rook_falls_on_ply_one():
+    before = chess.Board("r7/8/1k6/8/8/8/R4PPP/7K w - - 0 1")
+    after = ps.play(before, [before.parse_uci("f2f3")])
+    reply = ["a8a2", "f3f4", "a2a3", "f4f5", "a3a1"]
+    assert ps.refutation(before, after, reply, "allowed_mate") == {"held": "long"}
+    assert ps.refutation(before, after, reply, "hung_piece")["final"] == -5
 
 
 @pytest.mark.parametrize(("fen", "played", "kind", "line", "origin"), [
