@@ -28,6 +28,7 @@ from server.core import anthropic_api
 from server.core import local_llm
 from server.core import session as session_mod
 from server.core.evaluation import time_control_clock
+from server.core.session import format_seconds as _fmt_secs
 from server.insights import dataset
 from server.insights import explainer
 from server.insights.tagger import legal_prefix
@@ -777,14 +778,6 @@ def _time_control_phrase(headers) -> str:
     if base >= 60 and base % 60 == 0:
         return f"{base / 60:g}+{inc:g} ({base / 60:g} min/side)"
     return f"{base:g}s+{inc:g} ({base:g}s/side)"
-
-
-def _fmt_secs(seconds: float) -> str:
-    """Human-friendly think time: '4s', '38s', '2m05s'."""
-    seconds = max(0.0, seconds)
-    if seconds < 60:
-        return f"{seconds:.0f}s"
-    return f"{int(seconds // 60)}m{int(seconds % 60):02d}s"
 
 
 def _time_note(m, avg_spent: float | None) -> str:

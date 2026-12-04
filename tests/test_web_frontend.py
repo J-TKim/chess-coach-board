@@ -128,6 +128,43 @@ def _body(module: str, signature: str) -> str:
     return module[start : module.index("\n}\n", start)]
 
 
+def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
+    index = _served_js("index.html")
+    aside = index.split('<aside class="side-col">', 1)[1].split("</aside>", 1)[0]
+    assert aside.index('id="time-usage"') < aside.index("<h2>Mistakes</h2>") < aside.index('id="mistakes"')
+
+    css = _served_js("styles.css")
+    media = "@media (max-width: 640px)"
+    start = css.rindex(media, 0, css.index(".board-wrap { order: 1;"))
+    phone = _body(css[start:], media)
+    assert ".coach-ai-wrap { order: 10; }" in phone
+    assert "#time-usage { order: 11; }" in phone
+    assert "#mistakes { order: 12; }" in phone
+
+
+def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
+    js = _served_js()
+    assert "renderTimeUsage(session.time_usage)" in _body(js, "function applySession(")
+    render = _body(js, "function renderTimeUsage(")
+    assert 'block.textContent = "This game has no clock data.";' in render
+    assert "checkpoint.text" in render and "status.textContent = checkpoint.status" in render
+    assert "summary.textContent = usage.summary_text" in render
+    assert "for (const move of usage.moves)" in render and "bar.title = move.label" in render
+    assert 'bar.addEventListener("click", () => gotoNode(move.ply))' in render
+    assert 'bar.classList.toggle("rushed", move.rushed)' in render and "classes.get(move.ply)" in render
+    assert "usage.rushed_seconds" in render and "Math.min(move.seconds_spent ?? 0, cap)" in render
+    assert "border-top: 1px dashed" in _body(_served_js("styles.css"), ".time-strip::after")
+
+
+def test_rushed_mistakes_show_the_badge_and_the_matching_move_label():
+    js = _served_js()
+    assert "renderMistakeList(session.time_usage?.moves)" in _body(js, "function applySession(")
+    render = _body(js, "function renderMistakeList(")
+    assert "[move.ply, move.label]" in render
+    rushed = render.split("if (m.rushed)", 1)[1].split("li.addEventListener", 1)[0]
+    assert ">RUSHED</b>" in rushed and "labels.get(m.ply)" in rushed
+
+
 def test_the_verdict_status_and_comment_block_live_in_notes_js():
     # P1 extends the comment block with the explainer lines, so the verdict / status section and the
     # comment line moved out of main.js into notes.js in the same change (no deferred refactor).

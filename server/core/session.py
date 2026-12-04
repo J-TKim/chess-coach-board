@@ -6,7 +6,7 @@ explicit design choice from the plan (one process, one session)."""
 from __future__ import annotations
 
 import statistics
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -14,8 +14,10 @@ from server import config
 from server.core import openings
 from server.core.evaluation import (
     CLOCK_CHECKPOINT_MOVES,
+    CLOCK_PLANS,
     FAST_MOVE_SECONDS,
     MIDDLEGAME_MOVES,
+    RUSHED_SECONDS,
     Classification,
     is_rushed,
     time_control_clock,
@@ -117,6 +119,47 @@ def resolve_opening(sess: ReviewSession) -> str:
     return classified or (sess.headers.get("ECO") or "").strip()
 
 
+def format_seconds(seconds: float, style: Literal["compact", "clock", "tenths"] = "compact") -> str:
+    seconds = max(0.0, seconds)
+    if style == "tenths":
+        return f"{seconds:.1f}s"
+    minutes, remainder = divmod(int(seconds), 60)
+    if style == "clock":
+        return f"{minutes}:{remainder:02d}"
+    if seconds < 60:
+        return f"{seconds:.0f}s"
+    return f"{minutes}m{remainder:02d}s"
+
+
+def _clock_checkpoints(sess: ReviewSession, plan: dict[int, int] | None) -> list[dict]:
+    clocks = {m.move_number: m.clock_after for m in sess.all_moves}
+    final_move = sess.all_moves[-1].move_number
+    checkpoints = []
+    for number in CLOCK_CHECKPOINT_MOVES:
+        left = clocks.get(number)
+        if left is None and (plan is None or number <= final_move):
+            continue
+        checkpoint: dict = {"move_number": number, "clock_after": left}
+        parts = [f"Move {number}"]
+        if left is not None:
+            parts.append(f"{format_seconds(left, 'clock')} left")
+        if plan is not None:
+            target = plan[number]
+            if left is None:
+                status = "game ended"
+            elif left > target + 60:
+                status = "fast"
+            elif left < target - 60:
+                status = "slow"
+            else:
+                status = "on plan"
+            checkpoint.update(plan=target, status=status)
+            parts.extend([f"plan {format_seconds(target, 'clock')}", status])
+        checkpoint["text"] = " · ".join(parts)
+        checkpoints.append(checkpoint)
+    return checkpoints
+
+
 def time_usage(sess: ReviewSession) -> Optional[dict]:
     clock = time_control_clock(sess.headers.get("TimeControl"))
     timed = [m for m in sess.all_moves if m.clock_after is not None]
@@ -132,16 +175,39 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
     ]
     last_clock_after = timed[-1].clock_after
     assert last_clock_after is not None
+    base_used = round(max(0.0, base - last_clock_after) / base * 100.0, 1)
+    median = round(statistics.median(spents), 1) if spents else None
+    fast_count = sum(1 for s in middlegame if s < FAST_MOVE_SECONDS)
+    median_text = (
+        f"median {format_seconds(median, 'tenths')} per move" if median is not None else "median unavailable"
+    )
+    moves = []
+    for m in timed:
+        assert m.clock_after is not None
+        parts = [f"Move {m.move_number}"]
+        if m.seconds_spent is not None:
+            parts.append(format_seconds(m.seconds_spent, "tenths"))
+        parts.append(f"{format_seconds(m.clock_after, 'clock')} left")
+        moves.append({
+            "ply": m.ply,
+            "move_number": m.move_number,
+            "seconds_spent": m.seconds_spent,
+            "clock_after": m.clock_after,
+            "rushed": is_rushed(m.seconds_spent, m.clock_after, base),
+            "label": " · ".join(parts),
+        })
     return {
-        "checkpoints": [
-            {"move_number": m.move_number, "clock_after": m.clock_after}
-            for m in timed
-            if m.move_number in CLOCK_CHECKPOINT_MOVES
-        ],
-        "base_used_percent": round(max(0.0, base - last_clock_after) / base * 100.0, 1),
-        "median_seconds_spent": round(statistics.median(spents), 1) if spents else None,
+        "checkpoints": _clock_checkpoints(sess, CLOCK_PLANS.get(clock)),
+        "moves": moves,
+        "rushed_seconds": RUSHED_SECONDS,
+        "summary_text": (
+            f"Base time used {base_used:.0f}% · {median_text} · "
+            f"moves {first}–{last} under {FAST_MOVE_SECONDS:g}s: {fast_count} of {len(middlegame)}"
+        ),
+        "base_used_percent": base_used,
+        "median_seconds_spent": median,
         "avg_seconds_spent": round(sum(spents) / len(spents), 1) if spents else None,
-        "fast_middlegame_moves": sum(1 for s in middlegame if s < FAST_MOVE_SECONDS),
+        "fast_middlegame_moves": fast_count,
         "middlegame_moves": len(middlegame),
     }
 

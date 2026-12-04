@@ -4,12 +4,14 @@ blunders, and every PGN is synthetic (knight shuffles with hand-picked clocks)."
 from __future__ import annotations
 
 import pytest
+from fastapi.testclient import TestClient
 
 from server import config
-from server.core import game_analysis, history
+from server.core import analysis_cache, game_analysis, history
 from server.core import session as session_mod
 from server.core.evaluation import is_rushed
 from server.core.session import ReviewSession
+from server.web.app import create_app
 
 _SHUFFLE = (("Nf3", "Nf6"), ("Ng1", "Ng8"))
 
@@ -165,31 +167,107 @@ def test_time_usage_summary_values(monkeypatch):
     sess = _analyze(monkeypatch, _pgn(white, black, tc="600+5"), "white")
     assert [m.seconds_spent for m in sess.all_moves] == spents
     usage = session_mod.summarize_session(sess)["time_usage"]
+    assert len(usage.pop("moves")) == len(spents)
     assert usage == {
         "checkpoints": [
-            {"move_number": 10, "clock_after": 595.0},
-            {"move_number": 20, "clock_after": 585.0},
-            {"move_number": 30, "clock_after": 575.0},
+            {"move_number": 10, "clock_after": 595.0, "text": "Move 10 · 9:55 left"},
+            {"move_number": 20, "clock_after": 585.0, "text": "Move 20 · 9:45 left"},
+            {"move_number": 30, "clock_after": 575.0, "text": "Move 30 · 9:35 left"},
+            {"move_number": 40, "clock_after": 565.0, "text": "Move 40 · 9:25 left"},
         ],
         "base_used_percent": 25.8,
         "median_seconds_spent": 5.0,
         "avg_seconds_spent": 8.7,
         "fast_middlegame_moves": 15,
         "middlegame_moves": 31,
+        "rushed_seconds": 10.0,
+        "summary_text": "Base time used 26% · median 5.0s per move · moves 10–40 under 5s: 15 of 31",
     }
 
 
-def test_time_usage_short_game_only_reached_checkpoints_and_never_negative_usage(monkeypatch):
+def test_time_usage_short_planned_game_and_never_negative_usage(monkeypatch):
     # 900+10 with 4 s moves: the clock grows, so none of the base is used up.
     spents = [4.0] * 11
     white = [900.0] * 11
     black = _clocks(spents, 900.0, 10.0)
     sess = _analyze(monkeypatch, _pgn(white, black, tc="900+10"), "black")
     usage = session_mod.time_usage(sess)
-    assert usage["checkpoints"] == [{"move_number": 10, "clock_after": 960.0}]
+    assert [(c["move_number"], c["clock_after"]) for c in usage["checkpoints"]] == [
+        (10, 960.0), (20, None), (30, None), (40, None),
+    ]
     assert usage["base_used_percent"] == 0.0
     assert usage["median_seconds_spent"] == 4.0 and usage["avg_seconds_spent"] == 4.0
     assert (usage["fast_middlegame_moves"], usage["middlegame_moves"]) == (2, 2)
+
+
+def test_15_plus_10_plan_moves_and_display_text(monkeypatch):
+    spents = [9.0] * 9 + [4.2] + [40.0] * 10 + [42.0] * 10
+    black = _clocks(spents, 900, 10)
+    sess = _analyze(monkeypatch, _pgn([900] * 30, black), "black")
+    usage = session_mod.time_usage(sess)
+    assert usage["checkpoints"] == [
+        {"move_number": 10, "clock_after": 914.8, "plan": 840, "status": "fast",
+         "text": "Move 10 · 15:14 left · plan 14:00 · fast"},
+        {"move_number": 20, "clock_after": 614.8, "plan": 600, "status": "on plan",
+         "text": "Move 20 · 10:14 left · plan 10:00 · on plan"},
+        {"move_number": 30, "clock_after": 294.8, "plan": 360, "status": "slow",
+         "text": "Move 30 · 4:54 left · plan 6:00 · slow"},
+        {"move_number": 40, "clock_after": None, "plan": 180, "status": "game ended",
+         "text": "Move 40 · plan 3:00 · game ended"},
+    ]
+    assert usage["summary_text"] == "Base time used 67% · median 40.0s per move · moves 10–40 under 5s: 1 of 21"
+    moves = usage["moves"]
+    assert [m["ply"] for m in moves] == list(range(2, 61, 2))
+    assert [m["move_number"] for m in moves] == list(range(1, 31))
+    assert [m["seconds_spent"] for m in moves] == spents
+    assert [m["clock_after"] for m in moves] == pytest.approx(black)
+    assert [m["rushed"] for m in moves] == [True] * 10 + [False] * 20
+    assert moves[9]["label"] == "Move 10 · 4.2s · 15:14 left"
+
+
+@pytest.mark.parametrize("left, status", [(900.1, "fast"), (900, "on plan"), (780, "on plan"), (779.9, "slow")])
+def test_plan_tolerance_at_move_ten(monkeypatch, left, status):
+    sess = _analyze(monkeypatch, _pgn([900] * 9 + [left], [900] * 10), "white")
+    assert session_mod.time_usage(sess)["checkpoints"][0]["status"] == status
+
+
+def test_ten_plus_zero_only_lists_observed_checkpoints_without_a_plan(monkeypatch):
+    sess = _analyze(monkeypatch, _pgn([570] * 12, [595] * 12, tc="600+0"), "white")
+    assert session_mod.time_usage(sess)["checkpoints"] == [
+        {"move_number": 10, "clock_after": 570, "text": "Move 10 · 9:30 left"},
+    ]
+
+
+def test_partial_clocks_distinguish_missing_readings_from_game_end(monkeypatch):
+    sess = _analyze(monkeypatch, _pgn([None] * 10 + [822], [890] * 11), "white")
+    usage = session_mod.time_usage(sess)
+    assert [c["move_number"] for c in usage["checkpoints"]] == [20, 30, 40]
+    assert all(c["status"] == "game ended" for c in usage["checkpoints"])
+    assert usage["moves"] == [
+        {"ply": 21, "move_number": 11, "clock_after": 822.0, "seconds_spent": None,
+         "rushed": False, "label": "Move 11 · 13:42 left"},
+    ]
+    assert usage["summary_text"] == "Base time used 9% · median unavailable · moves 10–40 under 5s: 0 of 0"
+
+
+def test_session_route_serves_move_times_and_clock_plan(monkeypatch):
+    sess = _analyze(monkeypatch, _pgn([900] * 9 + [902], [895] * 10), "white", {19})
+    monkeypatch.setattr(session_mod, "_SESSION", sess)
+    response = TestClient(create_app()).get("/api/session")
+    assert response.status_code == 200
+    summary = response.json()
+    usage = summary["time_usage"]
+    assert usage["rushed_seconds"] == 10
+    assert usage["checkpoints"][0] == {
+        "move_number": 10, "clock_after": 902, "plan": 840, "status": "fast",
+        "text": "Move 10 · 15:02 left · plan 14:00 · fast",
+    }
+    assert usage["moves"][-1] == {
+        "ply": 19, "move_number": 10, "seconds_spent": 8, "clock_after": 902,
+        "rushed": True, "label": "Move 10 · 8.0s · 15:02 left",
+    }
+    assert usage["summary_text"] == "Base time used 0% · median 10.0s per move · moves 10–40 under 5s: 0 of 1"
+    assert summary["mistakes"][0]["ply"] == 19 and summary["mistakes"][0]["rushed"]
 
 
 # --- coach summary ---------------------------------------------------------------------------------
@@ -225,7 +303,7 @@ def test_older_stored_session_without_clock_fields_still_summarises(monkeypatch)
     for move in stored["all_moves"] + stored["mistakes"]:
         for key in ("clock_after", "opp_clock", "seconds_spent"):
             move.pop(key)
-    summary = session_mod.summarize_session(ReviewSession.model_validate(stored))
+    summary = session_mod.summarize_session(analysis_cache.restore(stored))
     (mistake,) = summary["mistakes"]
     assert (mistake["seconds_spent"], mistake["clock_after"], mistake["rushed"]) == (None, None, False)
     assert summary["time_usage"] is None

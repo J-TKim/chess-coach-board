@@ -202,7 +202,10 @@ def classify_speed(time_control: str | None, event: str | None = None) -> Speed:
 RUSHED_SECONDS = 10.0
 RUSHED_CLOCK_SHARE = 0.5
 FAST_MOVE_SECONDS = 5.0
-CLOCK_CHECKPOINT_MOVES = (10, 20, 30)
+CLOCK_CHECKPOINT_MOVES = (10, 20, 30, 40)
+CLOCK_PLANS: dict[tuple[float, float], dict[int, int]] = {
+    (900, 10): {10: 14 * 60, 20: 10 * 60, 30: 6 * 60, 40: 3 * 60},
+}
 MIDDLEGAME_MOVES = (10, 40)
 
 
