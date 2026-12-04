@@ -280,12 +280,52 @@ def threat_kind(board: chess.Board, pv: list[str], mate: int | None) -> str:
     return "other"
 
 
+def opens_line(before: chess.Board, after: chess.Board, move: chess.Move, targets: int) -> bool:
+    sliders = after.bishops | after.rooks | after.queens
+    origin = move.from_square
+    for slider in chess.scan_forward(after.attackers_mask(before.turn, origin) & sliders):
+        previous = slider
+        if slider == move.to_square:
+            previous = origin
+        elif before.is_castling(move) and not before.piece_at(slider):
+            previous = chess.msb(before.rooks & before.occupied_co[before.turn] & ~after.rooks)
+        gained = after.attacks_mask(slider) & ~before.attacks_mask(previous) & targets
+        if any(chess.between(slider, target) & chess.BB_SQUARES[origin] for target in chess.scan_forward(gained)):
+            return True
+    return False
+
+
+def setup_tempt(before: chess.Board, move: chess.Move, previous_capture: str | None) -> int:
+    after = play(before, [move])
+    targets = after.occupied_co[after.turn] & ~after.pawns & ~after.kings
+    attacks_piece = cheaper = False
+    for target in chess.scan_forward(targets):
+        attackers = after.attackers_mask(before.turn, target)
+        if attackers & ~before.attackers_mask(before.turn, target):
+            attacks_piece = True
+            value = history._val(after.piece_at(target))
+            if any(history._val(after.piece_at(sq)) < value for sq in chess.scan_forward(attackers)):
+                cheaper = True
+                break
+    fresh_capture = before.is_capture(move) and chess.square_name(move.to_square) != previous_capture
+    king = after.king(after.turn)
+    if king is not None:
+        targets |= chess.BB_SQUARES[king] | chess.BB_KING_ATTACKS[king]
+    return 2 * attacks_piece + cheaper + fresh_capture + opens_line(before, after, move, targets)
+
+
 def candidate(game: Game, review) -> dict | None:
     ply = review.ply
     timeline = game.session.timeline
     if not 1 <= ply <= len(timeline) or timeline[ply - 1].get("fen") != review.fen_before:
         return None
     fields = tactic_cards.game_fields(game)
+    setup = tactic_cards.setup_of(game, ply)
+    recapture = dataset.recapture_square(game.session, review)
+    tempt = 0
+    if setup["setup"]:
+        previous_capture = dataset.capture_square_before(game.session, ply - 1) if recapture else None
+        tempt = setup_tempt(chess.Board(setup["prev_fen"]), chess.Move.from_uci(setup["setup"]), previous_capture)
     return {
         "id": card_id(game, ply),
         "ply": ply,
@@ -295,9 +335,10 @@ def candidate(game: Game, review) -> dict | None:
         "color": review.color,
         "secs": review.seconds_spent,
         "played_san": review.move_san,
-        "recapture": dataset.recapture_square(game.session, review),
+        "recapture": recapture,
+        "tempt": tempt,
         "note": puzzle_safety.played_note(review.seconds_spent, review.move_san),
-        **tactic_cards.setup_of(game, ply),
+        **setup,
         **{key: fields[key] for key in ("game_id", "reviewed_side", "game_url", "white", "black", "speed")},
     }
 
@@ -459,11 +500,38 @@ def daily_goal() -> int:
     return min(DAILY_GOAL, len(pool()["cards"]))
 
 
+def pick_daily(cards: list[dict], attempts: dict[str, list], today: datetime.date) -> dict | None:
+    answered = sorted(
+        ((cid, a) for cid, tries in attempts.items() for a in tries if tactic_cards.attempt_day(a, None) == today),
+        key=lambda item: puzzle_mistakes._moment(item[1]["at"]).timestamp(),
+    )
+    firsts = {}
+    threat_kinds = []
+    for cid, attempt in answered:
+        kind = attempt["expected"]
+        firsts.setdefault(cid, kind)
+        if kind != NONE:
+            threat_kinds.append(kind)
+    allow_free = threat_kinds[-4:].count(FREE) < 2
+    eligible = [card for card in cards if allow_free or card["expected"] != FREE]
+    waiting = [card for card in eligible if card["id"] not in firsts]
+    choices = waiting or eligible
+    threats = [card for card in choices if card["expected"] != NONE]
+    quiet = [card for card in choices if card["expected"] == NONE]
+    none_today = sum(kind == NONE for kind in firsts.values())
+    if threats and (not quiet or len(firsts) - none_today <= none_today):
+        return puzzle_safety.pick_next(threats, attempts)
+    return min(quiet, key=lambda c: (
+        bool(attempts.get(c["id"])), -c["tempt"], abs(QUIET_CP - c["gain"]) if c.get("gain") is not None else float("inf"),
+    ), default=None)
+
+
 def next_card(state: dict) -> dict | None:
-    card = puzzle_safety.pick_next(pool()["cards"], puzzle_scan.histories(state, SOURCE))
+    today = config.training_day(_now())
+    card = pick_daily(pool()["cards"], puzzle_scan.histories(state, SOURCE), today)
     if card is None:
         return None
-    today, goal = config.training_day(_now()), daily_goal()
+    goal = daily_goal()
     puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
     return {**card, "source": SOURCE, "phase": puzzle_safety.ASK, "answer": None}
 
@@ -511,7 +579,7 @@ def _attempt(prog, at: str) -> dict:
     ok = choice == NONE if puzzle["expected"] == NONE else choice in puzzle["squares"]
     return {
         "id": f"{puzzle['id']}@{at}", "at": at, "ok": ok, "answer": choice,
-        **{key: puzzle[key] for key in ("expected", "kind", "missed", "pv", "pv_san")},
+        **{key: puzzle[key] for key in ("expected", "kind", "missed", "pv", "pv_san", "tempt")},
         "secs": round(time.time() - prog.started_at, 1),
     }
 
@@ -567,7 +635,7 @@ def result(prog) -> dict:
 
 def stats(state: dict) -> dict:
     histories = puzzle_scan.histories(state, SOURCE)
-    firsts = [ordered[0] for ordered in map(puzzle_mistakes._ordered_history, histories.values()) if ordered]
+    firsts = puzzle_scan.first_attempts(histories)
     lines_out = []
     for expected, label in ((THREAT, "Threat cards"), (NONE, "No-threat cards"), (FREE, "Free pieces")):
         group = [a for a in firsts if a.get("expected") == expected]
@@ -595,6 +663,7 @@ def stats(state: dict) -> dict:
     median = puzzle_scan._median(times)
     if median is not None:
         lines_out.append(f"Time per card: median {median:.1f} s (n={len(times)})")
+    lines_out.extend(puzzle_scan.band_stats(firsts, NONE, "No-threat cards U", 3))
     return {"n": len(firsts), "lines": lines_out}
 
 
@@ -603,7 +672,7 @@ def attempt_docs(state: dict) -> dict:
     cards = pool()["cards"] if state else []
     records = {
         card["id"]: {
-            **{key: card[key] for key in ("id", "expected", "kind", "pv", "pv_san", "missed")},
+            **{key: card[key] for key in ("id", "expected", "kind", "pv", "pv_san", "missed", "tempt")},
             "kind_label": KIND_LABELS.get(card["kind"]),
         }
         for card in cards

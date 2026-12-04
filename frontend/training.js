@@ -567,11 +567,6 @@ function wordsList(words) {
   return `<ol class="pz-scan-words">${words.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ol>`;
 }
 
-function scanOddsLine() {
-  const odds = (puzzleData && puzzleData.odds) || [];
-  return odds[Math.min(scanPicks.size, odds.length - 1)] || "";
-}
-
 function renderScanChips(locked) {
   $("pz-scan-chips").innerHTML = ((puzzleData && puzzleData.chips) || [])
     .map((c) => {
@@ -609,7 +604,6 @@ function applyScan(p) {
   $("pz-scan-call").hidden = false;
   setQuizPrompt("Tick what you see in their position, then call it.", "Tick the clues, then call it");
   renderScanChips(false);
-  $("pz-scan-odds").textContent = scanOddsLine();
   setGhosts("call");
   renderQuizDay(p.day);
 }
@@ -619,7 +613,6 @@ function toggleScanChip(name) {
   if (scanPicks.has(name)) scanPicks.delete(name);
   else scanPicks.add(name);
   renderScanChips(false);
-  $("pz-scan-odds").textContent = scanOddsLine();
 }
 
 async function scanCall(call) {
@@ -648,7 +641,10 @@ async function scanCall(call) {
     scanPhase = "line";
     renderScanChips(true);
     $("pz-scan-call").hidden = true;
-    $("pz-scan-odds").textContent = res.odds;
+    const result = $("pz-quiz-result");
+    result.innerHTML = `<p class="pz-scan-odds" id="pz-scan-odds">${escapeHtml(res.odds)}</p>`;
+    result.hidden = false;
+    $("pz-result").hidden = false;
     $("pz-prompt-sub").textContent = "Play it: every move until it wins.";
     setGhosts("line");
     pzStatus("");

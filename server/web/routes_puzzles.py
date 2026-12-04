@@ -173,10 +173,10 @@ def _safety_puzzle_response(state: dict) -> JSONResponse:
 def _threats_puzzle_response(state: dict) -> JSONResponse:
     puzzle = puzzle_threats.next_card(state)
     if puzzle is None:
-        return JSONResponse(
-            {"error": "No Threats cards yet - analyse some of your rapid games first.", "day": puzzle_threats.day_status(state)},
-            status_code=404,
-        )
+        day = puzzle_threats.day_status(state)
+        error = ("Today's free-piece limit is reached. New cards come tomorrow." if day["goal"] else
+                 "No Threats cards yet - analyse some of your rapid games first.")
+        return JSONResponse({"error": error, "day": day}, status_code=404)
     puzzle_session.set_current(puzzle)
     return JSONResponse(puzzle_threats.served(puzzle, state))
 

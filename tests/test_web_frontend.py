@@ -815,7 +815,8 @@ def test_tactic_or_not_is_the_third_puzzle_source():
     assert 'id="pz-src-scan"' in rows[1] and ">Tactic or not?</button>" in rows[1]
     result = index[index.index('id="pz-result"') : index.index('id="pz-next"')]
     assert 'id="pz-quiz-result"' in result
-    for element in ("pz-quiz-day", "pz-scan-chips", "pz-scan-odds", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
+    assert "pz-scan-odds" not in index
+    for element in ("pz-quiz-day", "pz-scan-chips", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
@@ -833,11 +834,12 @@ def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():
     training_js = _served_js("training.js")
     apply = _body(training_js, "function applyPuzzle(")
     assert "if (scan) applyScan(p);" in apply and '(!scan || scanPhase === "line")' in apply
-    assert "scanPicks.size" in _body(training_js, "function scanOddsLine(")
-    assert '$("pz-scan-odds").textContent = scanOddsLine();' in _body(training_js, "function toggleScanChip(")
+    assert "odds" not in _body(training_js, "function applyScan(")
+    assert "odds" not in _body(training_js, "function toggleScanChip(")
     call = _body(training_js, "async function scanCall(")
     assert 'fetch("/api/puzzle/answer"' in call and "chips: [...scanPicks]" in call
-    assert '$("pz-scan-odds").textContent = res.odds;' in call and "renderPuzzleBoard(true);" in call
+    assert call.index('fetch("/api/puzzle/answer"') < call.index('const result = $("pz-quiz-result")') < call.index("escapeHtml(res.odds)")
+    assert '$("pz-result").hidden = false;' in call and "renderPuzzleBoard(true);" in call
     assert "finishScan(res);" in call
 
 

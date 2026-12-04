@@ -748,6 +748,7 @@
     "thr-g1-6": {
      "id": "thr-g1-6",
      "expected": "threat",
+     "tempt": 0,
      "kind": "hanging",
      "kind_label": "hanging piece",
      "pv": [
@@ -765,6 +766,7 @@
     "thr-g0-5": {
      "id": "thr-g0-5",
      "expected": "free",
+     "tempt": 2,
      "kind": "free",
      "kind_label": "free piece",
      "pv": [
@@ -782,6 +784,7 @@
     "thr-g1-2": {
      "id": "thr-g1-2",
      "expected": "none",
+     "tempt": 0,
      "kind": null,
      "kind_label": null,
      "pv": [],

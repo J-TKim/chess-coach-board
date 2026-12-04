@@ -21,6 +21,7 @@ from server.core import engine
 from server.core import puzzle_rating
 from server.core import puzzle_scan as ps
 from server.core import puzzle_session
+from server.core import puzzle_threats
 from server.insights import __main__ as insights_cli
 from server.insights import tactic_cards
 from server.insights.tactic_cards import NO_TACTIC, TACTIC
@@ -66,7 +67,7 @@ def _card(card_id, before, setup, line, expected=TACTIC, motif="fork", fresh=Tru
         "best": line[0], "best_san": board.san(moves[0]), "line": line, "mate": None,
         "motif": motif if expected == TACTIC else None, "conditions": tactic_cards.square_names(chips),
         "count": condition_count(chips), "free": [], "fresh": fresh, "balanced": True, "missed": False, "loss": 20.0,
-        "tries": list(tries), "recapture": None,
+        "tries": list(tries), "recapture": None, "tempt": tactic_cards.scan_tempt(board, condition_count(chips), tries),
         "plies": tactic_cards.tactic_plies(board, moves) if expected == TACTIC else 0,
         "game_id": "g-" + card_id, "reviewed_side": "white", "game_url": None, "white": "me", "black": "opp",
         "speed": "rapid", "accept_swing": 7.0,
@@ -151,13 +152,11 @@ def _serve(board, card):
 def test_next_serves_the_card_without_its_answer(board):
     client, _, _ = board
     served = _serve(board, FORK)
-    for hidden in ("expected", "line", "conditions", "count", "best", "best_san", "tries", "motif", "moves", "free"):
+    for hidden in ("expected", "line", "conditions", "count", "best", "best_san", "tries", "motif", "moves", "free", "odds", "tempt"):
         assert hidden not in served, hidden
     assert (served["source"], served["fen"], served["setup_move"], served["setup_san"]) == ("scan", FORK_BEFORE, "d8e8", "Ke8")
     assert served["solve_fen"] == FORK["fen"] and served["side_to_move"] == "white"
     assert [chip["label"] for chip in served["chips"]] == ["Open king", "Loose and attacked", "Overloaded", "On one line"]
-    assert served["odds"][2] == "With 2 conditions, 32% of your positions had a forcing win (347/1070)."
-    assert served["odds"][3] == "With 3+ conditions, 57% of your positions had a forcing win (65/114)."
     assert served["day"] == {"done": 0, "total": 1, "clean": 0, "text": "Today 0/1"}
 
 
@@ -366,6 +365,20 @@ def test_show_line_reveals_the_rest_and_counts_the_unplayed_move_as_missed(board
 
 # --- decoys ----------------------------------------------------------------------------------------
 
+def test_decoy_tempt_stays_in_the_session_and_attempt(board):
+    client, cards, _ = board
+    card = dict(DECOY, tempt=2)
+    cards[:] = [card]
+    response = _next(client)
+    assert response.json()["id"] == card["id"]
+    assert '"tempt"' not in response.text
+    assert client.get("/api/puzzle/current").json() == {"active": False}
+    prog = puzzle_session.get_current()
+    assert prog is not None and prog.puzzle["tempt"] == card["tempt"]
+    assert _call(client, card["id"], NO_TACTIC).status_code == 200
+    assert _history(card["id"])[0]["tempt"] == card["tempt"]
+
+
 def test_a_decoy_called_no_tactic_is_right_and_shows_why_nothing_works(board):
     client, _, _ = board
     _serve(board, DECOY)
@@ -496,6 +509,33 @@ def test_no_attempts_means_no_stats(board):
     assert client.get("/api/puzzle/state").json()["scan"] == {"n": 0, "lines": [], "chips": [], "motifs": None}
 
 
+@pytest.mark.parametrize(("module", "expected", "label", "bands"), [
+    (ps, NO_TACTIC, "Scan decoys T", [
+        ("0–1", "1/2 (50%)", "9.5%–90.5%"), ("2", "0/1 (0%)", "0.0%–79.3%"),
+        ("3", "1/1 (100%)", "20.7%–100.0%"), ("4+", "1/2 (50%)", "9.5%–90.5%"),
+    ]),
+    (puzzle_threats, "none", "No-threat cards U", [
+        ("0–1", "1/2 (50%)", "9.5%–90.5%"), ("2", "0/1 (0%)", "0.0%–79.3%"),
+        ("3+", "2/3 (67%)", "20.8%–93.9%"),
+    ]),
+])
+def test_tempt_band_stats_use_each_cards_first_attempt_with_a_wilson_interval(module, expected, label, bands):
+    first = {"expected": expected, "at": "2026-12-02T12:00:00Z"}
+    docs = {}
+    for score, ok in enumerate([False, True, False, True, False, True]):
+        attempt = dict(first, tempt=score, ok=ok)
+        retry = dict(attempt, at="2026-12-03T12:00:00Z", ok=not ok)
+        docs[str(score)] = {"history": [retry, attempt]}
+    docs["legacy"] = {"history": [dict(first, ok=False), dict(first, at="2026-12-04T12:00:00Z", tempt=2, ok=True)]}
+    docs["positive"] = {"history": [dict(first, expected="tactic" if module == ps else "threat", tempt=2, ok=True)]}
+    state = {"quizzes": {module.SOURCE: docs}}
+    assert [s for s in module.stats(state)["lines"] if s.startswith(label)] == [
+        f"{label} {band}: right first try {share} · 95% Wilson {interval}" for band, share, interval in bands
+    ]
+    del docs["2"]
+    assert not any(s.startswith(f"{label} 2:") for s in module.stats(state)["lines"])
+
+
 def _attempts_output(data_dir):
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
@@ -524,8 +564,11 @@ def test_the_attempts_command_prints_the_history_for_the_daily_check_without_wri
     assert (doc["pid"], doc["set"], doc["n"], doc["first"], doc["last"]) == (MATE["id"], "scan", 1, doc["history"][0], doc["history"][0])
     assert {key: doc["last"][key] for key in ("ok", "expected", "call")} == {"ok": True, "expected": TACTIC, "call": TACTIC}
     assert doc["last"]["at"].startswith("2026-12-10T10:00:00")
+    assert {key: item["first"]["tempt"] for key, item in dump["docs"].items()} == {
+        FORK["id"]: 1, MATE["id"]: 5, DECOY["id"]: 0,
+    }
     assert dump["records"][FORK["id"]] == {
-        "id": FORK["id"], "expected": TACTIC, "best": "b5c7", "best_san": "Nc7+", "motif": "fork", "motif_label": "fork"}
+        "id": FORK["id"], "expected": TACTIC, "tempt": 1, "best": "b5c7", "best_san": "Nc7+", "motif": "fork", "motif_label": "fork"}
     assert {card_id: (record["motif"], record["motif_label"]) for card_id, record in dump["records"].items()} == {
         FORK["id"]: ("fork", "fork"), MATE["id"]: ("missed_capture_simple", "free piece"), DECOY["id"]: (None, None)}
 

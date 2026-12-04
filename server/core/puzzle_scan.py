@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime
+import math
 import random
 import statistics
 import threading
@@ -12,7 +13,7 @@ import chess
 
 from server import config
 from server.insights import dataset, explainer, filters, principles, tactic_cards
-from server.insights.tactic_cards import NO_TACTIC, ODDS_TOP, TACTIC
+from server.insights.tactic_cards import NO_TACTIC, TACTIC
 from server.insights.tagger import CONDITION_LABELS, NET_LOSS_MIN, TACTIC_CONDITIONS, captured_value, legal_prefix, play
 
 from . import engine
@@ -164,7 +165,6 @@ def served(puzzle: dict, state: dict) -> dict:
         "solve_fen": puzzle["solve_fen"],
         "side_to_move": puzzle["side_to_move"],
         "chips": [{"name": name, "label": label.capitalize()} for name, label in CONDITION_LABELS.items()],
-        "odds": [tactic_cards.odds_line(puzzle["odds"], count) for count in range(ODDS_TOP + 1)],
         "day": day_status(state),
         "game_id": puzzle["game_id"],
         "reviewed_side": puzzle["reviewed_side"],
@@ -405,6 +405,7 @@ def _attempt(prog, at: str) -> dict:
         "at": at,
         "ok": ok,
         "expected": puzzle["expected"],
+        "tempt": puzzle["tempt"],
         "call": puzzle["call"],
         "chips": puzzle["chips"],
         "detected": [name for name in TACTIC_CONDITIONS if puzzle["conditions"].get(name)],
@@ -597,8 +598,34 @@ def _median(values: list) -> Optional[float]:
     return round(statistics.median(found), 1) if found else None
 
 
+def first_attempts(histories: dict[str, list]) -> list[dict]:
+    return [ordered[0] for ordered in map(puzzle_mistakes._ordered_history, histories.values()) if ordered]
+
+
+def band_stats(firsts: list[dict], expected: str, label: str, top: int) -> list[str]:
+    totals, right = Counter(), Counter()
+    for attempt in firsts:
+        score = attempt.get("tempt")
+        if attempt.get("expected") == expected and isinstance(score, int):
+            band = min(top, max(1, score))
+            totals[band] += 1
+            right[band] += bool(attempt.get("ok"))
+    lines_out = []
+    z = 1.96
+    for band, n in sorted(totals.items()):
+        hits = right[band]
+        center = hits + z**2 / 2
+        radius = z * math.sqrt(hits * (n - hits) / n + z**2 / 4)
+        low = max(0, (center - radius) / (n + z**2))
+        high = min(1, (center + radius) / (n + z**2))
+        name = "0–1" if band == 1 else f"{top}+" if band == top else str(band)
+        lines_out.append(f"{label} {name}: right first try {_share(hits, n)} · 95% Wilson {low:.1%}–{high:.1%}")
+    return lines_out
+
+
 def stats(state: dict) -> dict:
-    attempts = [a for history in histories(state, SOURCE).values() for a in history]
+    by_card = histories(state, SOURCE)
+    attempts = [a for history in by_card.values() for a in history]
     if not attempts:
         return {"n": 0, "lines": [], "chips": [], "motifs": None}
     tactic = [a for a in attempts if a.get("expected") == TACTIC]
@@ -615,6 +642,7 @@ def stats(state: dict) -> dict:
     secs, calls = _median([a.get("secs") for a in attempts]), _median([a.get("call_secs") for a in attempts])
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s" + (f", call {calls:.1f} s" if calls is not None else "") + f" (n={len(attempts)})")
+    lines_out.extend(band_stats(first_attempts(by_card), NO_TACTIC, "Scan decoys T", 4))
     chips = []
     rows = [a for a in attempts if isinstance(a.get("detected"), list)]
     for name in TACTIC_CONDITIONS:
@@ -657,7 +685,7 @@ def attempt_docs(state: dict) -> dict:
     for card_id, doc in docs.items():
         last = doc["last"]
         records[card_id] = {
-            "id": card_id, "expected": last.get("expected"), "best": last.get("best"),
+            "id": card_id, "expected": last.get("expected"), "tempt": last.get("tempt"), "best": last.get("best"),
             "best_san": last.get("best_san"), "motif": last.get("motif"),
             "motif_label": MOTIF_LABELS.get(last["motif"], last["motif"]) if last.get("motif") else None,
         }
