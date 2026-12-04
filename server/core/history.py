@@ -881,10 +881,16 @@ def load_records(
     return records
 
 
+def has_record_key(game_id: str | None, side: str, data_dir: Optional[str] = None) -> bool:
+    if game_id is None:
+        return False
+    key = (game_id, side)
+    return any((r.get("game_id"), r.get("reviewed_side")) == key for r in load_records(data_dir=data_dir))
+
+
 def has_record(sess: ReviewSession, data_dir: Optional[str] = None) -> bool:
     """Is this game+side already in history? (A cached analysis can outlive its history line.)"""
-    key = (_game_id(sess), sess.player)
-    return any((r.get("game_id"), r.get("reviewed_side")) == key for r in load_records(data_dir=data_dir))
+    return has_record_key(_game_id(sess), sess.player, data_dir)
 
 
 def list_players(data_dir: Optional[str] = None) -> list[str]:

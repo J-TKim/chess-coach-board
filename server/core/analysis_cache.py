@@ -98,6 +98,14 @@ def restore(data: dict) -> ReviewSession:
     return sess
 
 
+def key_from_pgn(pgn: str, player: str = "auto", *, self_handle: str | None = None) -> tuple[str | None, str]:
+    game = chess.pgn.read_game(io.StringIO(pgn or ""))
+    headers = dict(game.headers) if game is not None else {}
+    side = resolve_player(headers, player, self_handle=self_handle)
+    ucis = [move.uci() for move in game.mainline_moves()] if game is not None else []
+    return (_game_id(ucis) if ucis else None), side
+
+
 def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
     """Return a cached session for this PGN+side, or None if not cached / unreadable.
 
@@ -107,14 +115,10 @@ def load(pgn: str, player: str = "auto") -> Optional[ReviewSession]:
     if not config.ANALYSIS_CACHE_ENABLED:
         return None
     try:
-        game = chess.pgn.read_game(io.StringIO(pgn or ""))
-        if game is None:
+        game_id, side = key_from_pgn(pgn, player)
+        if game_id is None:
             return None
-        side = resolve_player(dict(game.headers), player)
-        ucis = [m.uci() for m in game.mainline_moves()]
-        if not ucis:
-            return None
-        path = _path(_game_id(ucis), side)
+        path = _path(game_id, side)
         if not os.path.exists(path):
             return None
         sess = _read(path)

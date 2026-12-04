@@ -16,10 +16,12 @@ from __future__ import annotations
 import sys
 import threading
 import time
-from typing import Optional
+from dataclasses import dataclass
+from typing import Callable, Optional
 
 from server import config
 from server.core import analysis_cache
+from server.core import chesscom
 from server.core import history
 from server.core import power
 from server.core import puzzle_mistakes
@@ -111,6 +113,47 @@ def analyze(pgn: str, player: str = "auto", **kwargs) -> tuple[session_mod.Revie
     return sess, save(sess)
 
 
+@dataclass
+class PendingGame:
+    game: chesscom.GameSummary
+    game_id: str | None
+    side: str
+
+
+def select_new_games(username: str, limit: int, *, perf: str | None = None) -> tuple[int, int, list[PendingGame]]:
+    name = chesscom._resolve_username(username)
+    games = chesscom.fetch_user_games(name, max=limit, perf=perf)
+    records = history.load_records()
+    urls = {(r.get("game_url") or "").strip().rstrip("/") for r in records}
+    urls.discard("")
+    keys = {(r.get("game_id"), r.get("reviewed_side")) for r in records}
+    already = 0
+    pending = []
+    for game in games:
+        if (game.url or "").strip().rstrip("/") in urls:
+            already += 1
+        elif game.pgn:
+            game_id, side = analysis_cache.key_from_pgn(game.pgn, self_handle=name)
+            if game_id is not None and (game_id, side) in keys:
+                already += 1
+            else:
+                pending.append(PendingGame(game, game_id, side))
+    return len(games), already, pending
+
+
+def review_game(
+    pgn: str, side: str, *, accept_session: Callable[[session_mod.ReviewSession], bool] | None = None, **kwargs
+) -> bool:
+    sess = analysis_cache.load(pgn, side)
+    from_cache = sess is not None
+    if sess is None:
+        sess, _ = analyze(pgn, player=side, **kwargs)
+    accepted = accept_session is None or accept_session(sess)
+    if from_cache and accepted:
+        record(sess, if_missing=True)
+    return from_cache
+
+
 def start(pgn: str, player: str = "auto") -> dict:
     """Kick off a background analysis, superseding any in-flight one. Returns the new status.
 
@@ -160,6 +203,17 @@ def _run_batch(
             pass
 
     first_set = False
+
+    def show_first(sess: session_mod.ReviewSession) -> bool:
+        nonlocal first_set
+        with _lock:
+            if token != _state["token"]:
+                return False
+            if not first_set:
+                session_mod.set_session(sess)
+                first_set = True
+        return True
+
     for i, (pgn, side) in enumerate(zip(games, sides)):
         with _lock:
             if token != _state["token"]:
@@ -172,30 +226,17 @@ def _run_batch(
                 if token == _state["token"]:
                     _state.update(done=done, total=total, eta_seconds=_eta(_started, done, total))
 
-        sess = analysis_cache.load(pgn, side)  # re-uploaded games skip the sweep entirely
-        was_cached = sess is not None
-        if sess is None:
-            try:
-                sess, _ = analyze(pgn, player=side, on_progress=_progress)
-            except Exception as exc:  # skip a bad game, keep going, remember the last error
-                with _lock:
-                    if token == _state["token"]:
-                        _state.update(error=str(exc))
-                continue
+        try:
+            review_game(pgn, side, accept_session=show_first, on_progress=_progress)
+        except Exception as exc:
+            with _lock:
+                if token == _state["token"]:
+                    _state.update(error=str(exc))
+            continue
         with _lock:
             if token != _state["token"]:
                 return
-            if not first_set:
-                session_mod.set_session(sess)  # show the first analysed game on the board
-                first_set = True
-        # A cache hit is normally already in history (recorded on its first analysis); re-recording
-        # it would append a duplicate line to games.jsonl on every re-sync/re-upload, so only record
-        # it if history lacks it. Matches the single-game `start()` path.
-        if was_cached:
-            record(sess, if_missing=True)
-        with _lock:
-            if token == _state["token"]:
-                _state.update(done_games=i + 1)
+            _state.update(done_games=i + 1)
 
     with _lock:
         if token == _state["token"]:

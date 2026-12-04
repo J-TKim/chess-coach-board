@@ -86,8 +86,13 @@ def _pv_to_san(board: chess.Board, pv_uci: list[str], *, max_plies: int = 12) ->
     return sans
 
 
-def resolve_player(headers: dict[str, str], player: str) -> str:
+def resolve_player(headers: dict[str, str], player: str, *, self_handle: str | None = None) -> str:
     """Resolve player='white'|'black'|'auto' to a concrete color."""
+    if self_handle:
+        handle = self_handle.strip().lower()
+        for side in ("White", "Black"):
+            if (headers.get(side) or "").strip().lower() == handle:
+                return side.lower()
     p = (player or "auto").lower()
     if p in ("white", "black"):
         return p

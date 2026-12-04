@@ -47,20 +47,6 @@ class SupabaseOpenBody(BaseModel):
     game_id: str
 
 
-def _side_for(headers: dict, self_handle: str | None, player: str) -> str:
-    """Which side to review for one game: the uploader's handle if present, else the chosen
-    player, else auto-detect from configured handles."""
-    if self_handle:
-        sh = self_handle.strip().lower()
-        if (headers.get("White") or "").strip().lower() == sh:
-            return "white"
-        if (headers.get("Black") or "").strip().lower() == sh:
-            return "black"
-    if (player or "").lower() in ("white", "black"):
-        return player.lower()
-    return game_analysis.resolve_player(headers, "auto")
-
-
 @router.get("/history")
 def get_history() -> dict:
     """Newest-first list of EVERY previously-analysed game (for the "My games" panel).
@@ -166,21 +152,11 @@ def post_supabase_open(body: SupabaseOpenBody) -> JSONResponse:
     return JSONResponse({"analysed": True, "pgn": sess.pgn, "side": sess.player})
 
 
-def _known_game_urls() -> set[str]:
-    """Normalised URLs of every game already in history, for sync dedup."""
-    urls = set()
-    for r in history.load_records():
-        url = (r.get("game_url") or "").strip().rstrip("/")
-        if url:
-            urls.add(url)
-    return urls
-
-
 @router.post("/sync/chesscom")
 def post_sync_chesscom(body: SyncBody | None = None) -> JSONResponse:
     """Auto-sync: fetch the configured user's recent Chess.com games and analyse the new ones.
 
-    Checks the newest `max` games against history (by game URL) and kicks off a background batch
+    Checks the newest `max` games against history by URL and moves plus side, and kicks off a background batch
     analysis of any not seen before — so they land in "My games" with no paste/upload. Returns the
     batch bootstrap (first game's PGN + side) when something new was found, else {"new_games": 0}.
     """
@@ -189,23 +165,21 @@ def post_sync_chesscom(body: SyncBody | None = None) -> JSONResponse:
         return JSONResponse({"error": "No chess.com username configured."}, status_code=400)
     n = (body.max if body and body.max > 0 else 0) or config.CHESSCOM_SYNC_MAX
     try:
-        games = chesscom.fetch_user_games(username, max=n)
+        fetched, _, new = jobs.select_new_games(username, n)
     except chesscom.ChesscomError as exc:
         return JSONResponse({"error": str(exc)}, status_code=502)
 
-    known = _known_game_urls()
-    new = [g for g in games if g.pgn and (g.url or "").strip().rstrip("/") not in known]
     if not new:
-        return JSONResponse({"new_games": 0, "total_checked": len(games)})
+        return JSONResponse({"new_games": 0, "total_checked": fetched})
 
-    pgns = [g.pgn for g in new]
-    sides = [_side_for(multipgn.headers_of(p), username, "auto") for p in pgns]
+    pgns = [item.game.pgn for item in new]
+    sides = [item.side for item in new]
     jobs.start_batch(pgns, sides, self_handle=username, platform="chesscom")
     return JSONResponse(
         {
             "status": "pending",
             "new_games": len(new),
-            "total_checked": len(games),
+            "total_checked": fetched,
             "first_pgn": pgns[0],
             "first_side": sides[0],
             "self_handle": username,
@@ -234,7 +208,7 @@ def post_analyze_batch(body: AnalyzeBatchBody) -> JSONResponse:
     self_handle = (body.username or "").strip() or multipgn.detect_self_handle(games, prefer=prefer)
     first_headers = multipgn.headers_of(games[0])
     platform = history._platform_from_headers(first_headers)
-    sides = [_side_for(multipgn.headers_of(g), self_handle, body.player) for g in games]
+    sides = [game_analysis.resolve_player(multipgn.headers_of(g), body.player, self_handle=self_handle) for g in games]
 
     jobs.start_batch(games, sides, self_handle=self_handle, platform=platform)
     return JSONResponse(
