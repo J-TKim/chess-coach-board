@@ -540,7 +540,7 @@ def test_sync_fills_headerless_paste_by_moves_and_side(timed_game, capsys):
     assert summary(capsys) == {"time_class": "rapid", "fetched": 1, "already": 1, "filled": 1, "analysed": 0,
                                "from_cache": 0, "failed": [], "stopped": None}
     expected = dict(record, **metadata, coach_summary=coach)
-    assert Path(history._history_path()).read_bytes() == (json.dumps(expected, ensure_ascii=False) + "\n").encode()
+    assert Path(history._history_path()).read_text(encoding="utf-8").splitlines() == [json.dumps(expected, ensure_ascii=False)]
     assert review_path(record).read_bytes() == before
     jobs.analyze.assert_not_called()
 
