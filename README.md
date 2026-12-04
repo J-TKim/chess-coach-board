@@ -508,10 +508,14 @@ If the clock moves back, the new copy is kept along with the six other copies wi
   missing Chess.com metadata, including accuracies that became available after the original review.
   It also fills a missing coach summary from the board's cached review when that review yields text.
   After analysing the new games, sync rereads history and checks both the stored PGN and the cached
-  review against the archive. It ignores formatting differences. If either copy differs in mainline
-  moves, time control, player names or ratings, result, variant, or starting position (`SetUp` or
-  `FEN`), sync lists the game in `pgn_mismatch` and skips it. For changes to other headers or per-ply
-  clock values, sync repairs each affected copy, refreshes its clock fields and history mistake
+  review against the archive. It ignores formatting differences. If the archive PGN fails to parse,
+  sync lists the game in `archive_unparsable` and still fills missing metadata and coach text.
+  If either stored copy fails to parse, has different mainline moves, or conflicts with a known
+  archive value for time control, player names or ratings, result, variant, or starting position
+  (`SetUp` or `FEN`), sync lists the game in `pgn_mismatch` and skips it. If the archive supplies
+  one of those values and a stored copy has a missing tag or a placeholder, sync leaves that PGN
+  untouched. Metadata and coach fills still run when there is no mismatch. For changes to other
+  headers or per-ply clock values, sync repairs each affected copy, refreshes its clock fields and history mistake
   time motifs where applicable, and preserves evaluations. The JSON summary lists repaired Chess.com
   game IDs in `pgn_repaired` after any cache update passes a read-back check. Sync omits empty lists.
   Sync backs up history when a record changes and counts that record once in `filled`. A cache-only

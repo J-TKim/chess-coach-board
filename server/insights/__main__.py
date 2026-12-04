@@ -11,6 +11,7 @@ import sys
 import time
 from collections import Counter
 from pathlib import Path
+from typing import Literal
 
 import chess.pgn
 from pydantic import ValidationError
@@ -46,6 +47,7 @@ ATTEMPT_MODES = {
 INSIGHTS_DIR = "insights"
 LAST_DAYS = 14
 DERIVED_FIELD_HEADERS = ("TimeControl", "WhiteElo", "BlackElo", "Result", "Variant", "White", "Black", "SetUp", "FEN")
+UNKNOWN_HEADER_VALUES = (None, "", "?", "*", "????.??.??")
 
 
 def log(message):
@@ -517,25 +519,45 @@ def repair_mistake_clocks(mistakes, by_ply, base):
         mistake.update(clock_after=clock_after, opp_clock=opp_clock)
 
 
-def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | None:
+def parse_repair_pgn(pgn: str) -> chess.pgn.Game | None:
+    try:
+        game = chess.pgn.read_game(io.StringIO(pgn, newline=None))
+    except Exception:
+        return None
+    return game if game is not None and not game.errors else None
+
+
+def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | Literal["archive_unparsable", "pgn_mismatch"]:
+    if not archive_pgn:
+        return False, False
+    archive = parse_repair_pgn(archive_pgn)
+    if archive is None:
+        return "archive_unparsable"
     record_pgn = record.get("pgn")
     session_pgn = session.pgn if session is not None else None
     candidates = {record_pgn, session_pgn} - {None, archive_pgn}
-    if not archive_pgn or not candidates:
+    if not candidates:
         return False, False
-    archive = chess.pgn.read_game(io.StringIO(archive_pgn, newline=None))
-    if archive is None or archive.errors:
-        return None
     moves = list(archive.mainline_moves())
     clocks = [node.clock() for node in archive.mainline()]
     headers = dict(archive.headers)
     changed = set()
     for pgn in candidates:
-        stored = chess.pgn.read_game(io.StringIO(pgn, newline=None))
-        if stored is None or stored.errors or list(stored.mainline_moves()) != moves:
-            return None
-        if any(stored.headers.get(key) != headers.get(key) for key in DERIVED_FIELD_HEADERS):
-            return None
+        stored = parse_repair_pgn(pgn)
+        if stored is None or list(stored.mainline_moves()) != moves:
+            return "pgn_mismatch"
+        missing_header = False
+        for key in DERIVED_FIELD_HEADERS:
+            archive_value = headers.get(key)
+            if archive_value in UNKNOWN_HEADER_VALUES:
+                continue
+            stored_value = stored.headers.get(key)
+            if stored_value in UNKNOWN_HEADER_VALUES:
+                missing_header = True
+            elif stored_value != archive_value:
+                return "pgn_mismatch"
+        if missing_header:
+            continue
         if dict(stored.headers) != headers or [node.clock() for node in stored.mainline()] != clocks:
             changed.add(pgn)
 
@@ -556,7 +578,7 @@ def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | None:
     return record_changed, session_changed
 
 
-def fill_record(record, matches, repairs, mismatches):
+def fill_record(record, matches, repairs, issues):
     review_key = (record.get("game_id"), record.get("reviewed_side"))
     key = jobs.normalized_url(record.get("game_url")) or review_key
     game = matches.get(key)
@@ -567,9 +589,11 @@ def fill_record(record, matches, repairs, mismatches):
         changes = repair_pgn(record, session, game.pgn)
     except (KeyError, TypeError, ValueError) as exc:
         raise RuntimeError(f"PGN repair failed for {game.game_id}: {exc}") from exc
-    if changes is None:
-        mismatches.add(game.game_id)
-        return "unchanged", record
+    if isinstance(changes, str):
+        issues[changes].add(game.game_id)
+        if changes == "pgn_mismatch":
+            return "unchanged", record
+        changes = False, False
     record_changed, session_changed = changes
     if record_changed or session_changed:
         repairs.append((game.game_id, review_key, session if session_changed else None))
@@ -594,16 +618,17 @@ def fill_matches(matched, dry_run, result):
     if not matched:
         return
     repairs = []
-    mismatches = set()
+    issues = {"pgn_mismatch": set(), "archive_unparsable": set()}
     matches = dict(matched)
     try:
         counts, _ = rewrite_history(
-            history._history_path(), lambda record: fill_record(record, matches, repairs, mismatches), dry_run,
+            history._history_path(), lambda record: fill_record(record, matches, repairs, issues), dry_run,
         )
     finally:
-        if mismatches:
-            result["pgn_mismatch"] = sorted(mismatches)
-            result["already"] -= sum(game.game_id in mismatches for _, game in matched)
+        for key, ids in issues.items():
+            if ids:
+                result[key] = sorted(ids)
+        result["already"] -= sum(game.game_id in issues["pgn_mismatch"] for _, game in matched)
     result[filled] = counts["changed"]
     failed_checks = []
     for game_id, review_key, session in repairs:
