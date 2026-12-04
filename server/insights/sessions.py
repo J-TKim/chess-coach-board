@@ -1,7 +1,7 @@
 import datetime
 from collections import Counter, defaultdict
 
-from server.core import chesscom, history
+from server.core import history, multipgn
 
 from server.insights.openings import SCORES, rating_diff
 from server.insights.stats import MIN_GAMES, MIN_MOVES, interval, resample, weighted
@@ -36,7 +36,7 @@ DEFINITIONS = {
 
 def started(game):
     headers = game.session.headers
-    epoch = chesscom._epoch_from_pgn_headers({key: headers[key] for key in ("UTCDate", "UTCTime") if headers.get(key)})
+    epoch = multipgn.epoch_from_pgn_headers({key: headers[key] for key in ("UTCDate", "UTCTime") if headers.get(key)})
     return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).astimezone() if epoch else game.played
 
 

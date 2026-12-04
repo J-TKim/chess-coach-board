@@ -175,7 +175,7 @@ def post_sync_chesscom(body: SyncBody | None = None) -> JSONResponse:
     pgns = [item.game.pgn for item in new]
     sides = [item.side for item in new]
     jobs.start_batch(pgns, sides, self_handle=username, platform="chesscom",
-                     metadata=[item.game.history_metadata() for item in new])
+                     metadata=[history.chesscom_metadata(vars(item.game)) for item in new])
     return JSONResponse(
         {
             "status": "pending",

@@ -241,7 +241,7 @@ def time_view(sess: ReviewSession, usage: Optional[dict]) -> Optional[dict]:
     }
 
 
-def summarize_session(sess: ReviewSession, *, coach: str | None = None) -> dict:
+def summarize_session(sess: ReviewSession, *, coach_summary: str | None = None) -> dict:
     """Compact, JSON-friendly summary of a session.
 
     Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
@@ -271,13 +271,13 @@ def summarize_session(sess: ReviewSession, *, coach: str | None = None) -> dict:
         }
         for i, m in enumerate(sess.mistakes)
     ]
-    if coach is None:
+    if coach_summary is None:
         try:
             from server.core import history
 
-            coach = history.coach_summary(sess)
+            coach_summary = history.coach_summary(sess)
         except Exception:
-            coach = None
+            coach_summary = None
     return {
         "result": sess.result,
         "player": sess.player,
@@ -292,7 +292,7 @@ def summarize_session(sess: ReviewSession, *, coach: str | None = None) -> dict:
         "num_mistakes": len(sess.mistakes),
         "mistakes": mistakes,
         "time_usage": time_usage(sess),
-        "coach_summary": coach,
+        "coach_summary": coach_summary,
         "current_index": sess.current_index,
         "review_elo": sess.review_elo,
         "elo_source": sess.elo_source,

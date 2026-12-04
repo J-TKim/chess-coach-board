@@ -7,8 +7,8 @@ import chess
 
 from server.core import analysis_cache
 from server.core import history
+from server.core import multipgn
 from server.core import session as session_mod
-from server.core.chesscom import _epoch_from_pgn_headers
 from server.core.evaluation import (
     FAST_MOVE_SECONDS,
     RUSHED_SECONDS,
@@ -117,7 +117,7 @@ def thresholds_of(sess):
 
 
 def played_at(headers, analyzed_at):
-    epoch = _epoch_from_pgn_headers(headers)
+    epoch = multipgn.epoch_from_pgn_headers(headers)
     if epoch:
         return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).astimezone()
     try:

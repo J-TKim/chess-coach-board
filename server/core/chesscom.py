@@ -28,17 +28,6 @@ class ChesscomError(RuntimeError):
     """A user-facing problem talking to Chess.com (network, bad username, rate limit, ...)."""
 
 
-def history_metadata(game: dict) -> dict:
-    rated = game.get("rated")
-    speed = game.get("speed") or game.get("time_class")
-    return {
-        "rated": rated,
-        "accuracies": game.get("accuracies"),
-        "time_class": speed if rated is not None and speed != "unknown" else None,
-        "end_time": game.get("end_time") or None,
-    }
-
-
 @dataclass
 class GameSummary:
     """One game's metadata plus its full PGN (same shape as lichess.GameSummary)."""
@@ -57,9 +46,6 @@ class GameSummary:
     end_time: int = 0  # epoch seconds; used to sort newest-first across archives
     rated: bool | None = None
     accuracies: dict | None = None
-
-    def history_metadata(self) -> dict:
-        return history_metadata(vars(self))
 
     def to_dict(self) -> dict:
         d = asdict(self)
@@ -157,21 +143,6 @@ def _int_or_none(value) -> int | None:
         return None
 
 
-def _epoch_from_pgn_headers(h: dict) -> int:
-    """UTC epoch seconds from a Chess.com PGN's End/UTC/Start date+time headers (0 if unreadable)."""
-    date = (h.get("EndDate") or h.get("UTCDate") or h.get("Date") or "").strip()
-    if not date:
-        return 0
-    time = (h.get("EndTime") or h.get("UTCTime") or h.get("StartTime") or "00:00:00").strip()
-    for fmt in ("%Y.%m.%d %H:%M:%S", "%Y.%m.%d %H:%M"):
-        try:
-            dt = datetime.datetime.strptime(f"{date} {time}", fmt)
-            return int(dt.replace(tzinfo=datetime.timezone.utc).timestamp())
-        except ValueError:
-            continue
-    return 0
-
-
 def _summary_from_pgn_game(game_pgn: str) -> GameSummary | None:
     """Build a GameSummary from one game's PGN (the /pgn archive-export fallback path).
 
@@ -184,7 +155,7 @@ def _summary_from_pgn_game(game_pgn: str) -> GameSummary | None:
     if (h.get("Variant") or "").strip():  # chess960 etc. — only standard chess is reviewable
         return None
     url = (h.get("Link") or h.get("Site") or "").strip()
-    end_time = _epoch_from_pgn_headers(h)
+    end_time = multipgn.epoch_from_pgn_headers(h)
     return GameSummary(
         game_id=url.rstrip("/").rsplit("/", 1)[-1] or url,
         url=url,

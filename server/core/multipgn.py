@@ -11,6 +11,7 @@ python-chess only used to validate that a chunk actually contains a game.
 """
 from __future__ import annotations
 
+import datetime
 import io
 import re
 
@@ -74,6 +75,24 @@ def headers_of(game_pgn: str) -> dict:
     except Exception:
         headers = None
     return dict(headers) if headers else {}
+
+
+def epoch_from_pgn_headers(headers: dict, *, end_only: bool = False) -> int:
+    date = headers.get("EndDate")
+    time = headers.get("EndTime")
+    if not end_only:
+        date = date or headers.get("UTCDate") or headers.get("Date")
+        time = time or headers.get("UTCTime") or headers.get("StartTime") or "00:00:00"
+    if not date or not time:
+        return 0
+    stamp = f"{date.strip()} {time.strip()}"
+    for fmt in ("%Y.%m.%d %H:%M:%S", "%Y.%m.%d %H:%M"):
+        try:
+            dt = datetime.datetime.strptime(stamp, fmt)
+            return int(dt.replace(tzinfo=datetime.timezone.utc).timestamp())
+        except ValueError:
+            continue
+    return 0
 
 
 def detect_self_handle(games: list[str], prefer: list[str] | None = None) -> str | None:

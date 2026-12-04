@@ -61,6 +61,19 @@ def test_analyze_caches_the_session_and_records_the_game_with_engine_tags():
     assert _history_lines() == 1
 
 
+@pytest.mark.parametrize("headers", [
+    '[UTCDate "2026.11.30"]\n[UTCTime "12:00:00"]',
+    '[Date "2026.11.30"]',
+    '[EndDate "2026.11.30"]\n[StartTime "12:00:00"]',
+    '[Date "2026.11.30"]\n[EndTime "12:15:00"]',
+])
+def test_end_time_requires_both_end_headers(headers):
+    pgn = PGN.replace('[UTCDate "2026.11.30"]\n[UTCTime "12:00:00"]', headers)
+    jobs.analyze(pgn, player="white")
+    record, = history.load_records()
+    assert record.get("end_time") is None
+
+
 def test_save_if_missing_never_appends_a_second_line():
     sess, _ = jobs.analyze(PGN, player="white")
     assert jobs.save(sess, if_missing=True) is None

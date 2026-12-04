@@ -18,6 +18,7 @@ from server.core import analysis_cache
 from server.core import chesscom
 from server.core import engine
 from server.core import history
+from server.core import multipgn
 from server.core import power
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
@@ -236,7 +237,7 @@ def retag_record(record, players):
     sess = analysis_cache.read(record.get("game_id"), record.get("reviewed_side"))
     if sess is None:
         return "no_cached_review", record
-    fresh = history.build_game_record(sess, stored_summary=record.get("coach_summary") or "")
+    fresh = history.build_game_record(sess, coach_summary=record.get("coach_summary") or "")
     plies = [m.get("ply") for m in record.get("mistakes", [])]
     if fresh["schema_version"] < history.SCHEMA_VERSION or plies != [m["ply"] for m in fresh["mistakes"]]:
         return "mismatched", record
@@ -311,18 +312,17 @@ def backup(path):
             break
         n += 1
     shutil.copy2(path, target)
-    copies.append((stamp, n, Path(target)))
-    for _, _, expired in sorted(copies)[:-7]:
+    for _, _, expired in sorted(copies)[:-6]:
         expired.unlink()
     return target
 
 
-def write_lines(path, lines, size):
+def write_lines(path, lines, size, changed_error="history changed"):
     tmp = f"{path}.tmp"
 
     def check_size():
         if os.path.getsize(path) != size:
-            raise RuntimeError("history changed")
+            raise RuntimeError(changed_error)
 
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as fh:
@@ -338,7 +338,7 @@ def write_lines(path, lines, size):
         Path(tmp).unlink(missing_ok=True)
 
 
-def rewrite_history(path, update_record, dry_run):
+def rewrite_history(path, update_record, dry_run, changed_error="history changed"):
     counts = Counter()
     lines = []
     with open(path, encoding="utf-8", newline="") as fh:
@@ -356,7 +356,7 @@ def rewrite_history(path, update_record, dry_run):
                         line = json.dumps(updated, ensure_ascii=False) + ending
                 counts[status] += 1
             lines.append(line)
-    saved = write_lines(path, lines, size) if counts["changed"] and not dry_run else None
+    saved = write_lines(path, lines, size, changed_error) if counts["changed"] and not dry_run else None
     return counts, saved
 
 
@@ -373,7 +373,10 @@ def retag(args):
         return 2
     players = set()
     try:
-        counts, saved = rewrite_history(path, lambda record: retag_record(record, players), args.dry_run)
+        counts, saved = rewrite_history(
+            path, lambda record: retag_record(record, players), args.dry_run,
+            changed_error=f"{path} changed while retagging; run retag again",
+        )
     except RuntimeError as exc:
         log(f"error: {exc}")
         return 1
@@ -466,11 +469,12 @@ def import_review_cache(args):
     if todo and not args.dry_run and os.path.exists(path):
         saved = backup(path)
     for entry, sess, store in todo:
+        game = entry.get("game") or {}
         record = history.build_game_record(
-            sess, metadata=chesscom.history_metadata(entry.get("game") or {}),
-            stored_summary=(entry.get("summary") or {}).get("coach_summary"),
+            sess, metadata=history.chesscom_metadata(game),
+            coach_summary=(entry.get("summary") or {}).get("coach_summary"),
         )
-        record["analyzed_at"] = end_time_iso(record["end_time"])
+        record["analyzed_at"] = end_time_iso(game.get("end_time") or multipgn.epoch_from_pgn_headers(sess.headers))
         counts["imported"] += 1
         counts["cache_added" if store else "cache_kept"] += 1
         counts[f"schema_{record['schema_version']}"] += 1
@@ -498,13 +502,34 @@ def import_review_cache(args):
 
 
 def fill_record(record, matches):
-    metadata = matches.get(jobs.normalized_url(record.get("game_url")))
-    if metadata is None:
-        metadata = matches.get((record.get("game_id"), record.get("reviewed_side")), {})
+    key = jobs.normalized_url(record.get("game_url")) or (record.get("game_id"), record.get("reviewed_side"))
+    metadata = matches.get(key, {})
     missing = {k: v for k, v in metadata.items() if record.get(k) is None and v is not None}
     if not missing:
         return "unchanged", record
     return "changed", dict(record, **missing)
+
+
+def analyse_pending(pending):
+    analysed = 0
+    from_cache = 0
+    failed = []
+    stopped = None
+    for item in pending:
+        if power.on_battery() is not False:
+            stopped = "power"
+            break
+        try:
+            cached = jobs.review_game(item.game.pgn, item.side, metadata=history.chesscom_metadata(vars(item.game)))
+            if not history.has_record_key(item.game_id, item.side):
+                failed.append({"url": item.game.url, "error": "not recorded"})
+            elif cached:
+                from_cache += 1
+            else:
+                analysed += 1
+        except Exception as exc:
+            failed.append({"url": item.game.url, "error": str(exc)})
+    return {"analysed": analysed, "from_cache": from_cache, "failed": failed, "stopped": stopped}
 
 
 def sync(args):
@@ -514,53 +539,35 @@ def sync(args):
         fetched, matched, pending = jobs.select_new_games(args.user, args.max, perf=perf)
         pending.reverse()
         result = {"time_class": args.time_class, "fetched": fetched, "already": len(matched)}
-        if not args.dry_run and config.ANALYSIS_CACHE_ENABLED and pending:
-            keys = {(item.game_id, item.side) for item in pending if item.game_id is not None}
-            refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
-            if refusal:
-                return refuse(args, "cache_cap", refusal)
-        filled = 0
-        if matched:
-            matches = {key: game.history_metadata() for key, game in matched}
-            try:
-                counts, _ = rewrite_history(
-                    history._history_path(), lambda record: fill_record(record, matches), args.dry_run,
-                )
-            except RuntimeError as exc:
-                print(json.dumps({**result, "filled": 0, "fill_error": str(exc)}))
-                return 1
-            filled = counts["changed"]
-        result["would_fill" if args.dry_run else "filled"] = filled
+        exit_code = 0
         if args.dry_run:
             result["would_analyse"] = [
                 {"date": item.game.date, "url": item.game.url, "side": item.side} for item in pending
             ]
-            print(json.dumps(result))
-            return 0
-        analysed = 0
-        from_cache = 0
-        failed = []
-        stopped = None
-        for item in pending:
-            if power.on_battery() is not False:
-                stopped = "power"
-                break
+        else:
+            if config.ANALYSIS_CACHE_ENABLED and pending:
+                keys = {(item.game_id, item.side) for item in pending if item.game_id is not None}
+                refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
+                if refusal:
+                    return refuse(args, "cache_cap", refusal)
+            result.update(analyse_pending(pending))
+            exit_code = 2 if result["stopped"] else int(bool(result["failed"]))
+        filled = 0
+        if matched:
+            matches = {key: history.chesscom_metadata(vars(game)) for key, game in matched}
             try:
-                cached = jobs.review_game(item.game.pgn, item.side, metadata=item.game.history_metadata())
-                if not history.has_record_key(item.game_id, item.side):
-                    failed.append({"url": item.game.url, "error": "not recorded"})
-                elif cached:
-                    from_cache += 1
-                else:
-                    analysed += 1
-            except Exception as exc:
-                failed.append({"url": item.game.url, "error": str(exc)})
-        result.update(
-            analysed=analysed, from_cache=from_cache, failed=failed,
-            seconds=round(time.monotonic() - started, 1), stopped=stopped,
-        )
+                counts, _ = rewrite_history(
+                    history._history_path(), lambda record: fill_record(record, matches), args.dry_run,
+                )
+                filled = counts["changed"]
+            except (RuntimeError, OSError) as exc:
+                result["fill_error"] = str(exc)
+                exit_code = 1
+        result["would_fill" if args.dry_run else "filled"] = filled
+        if not args.dry_run:
+            result["seconds"] = round(time.monotonic() - started, 1)
         print(json.dumps(result))
-        return 2 if stopped else int(bool(failed))
+        return exit_code
     except chesscom.ChesscomError as exc:
         return refuse(args, "fetch_error", str(exc))
     finally:

@@ -43,7 +43,7 @@ def test_settings_stores_normalized_web_host(isolated):
     r = _client().post("/api/settings", json={"web_host": " [::] "})
     assert r.status_code == 200
     assert r.json()["settings"]["web_host"] == "::"
-    assert json.loads((isolated / "settings.json").read_text())["web_host"] == "::"
+    assert json.loads((isolated / "settings.json").read_text(encoding="utf-8"))["web_host"] == "::"
 
 
 def test_saving_other_settings_leaves_web_host_alone(isolated):
@@ -53,7 +53,7 @@ def test_saving_other_settings_leaves_web_host_alone(isolated):
     r = _client().post("/api/settings", json={"profile_recent": "50"})
     assert r.status_code == 200
     assert config.WEB_HOST == "192.168.1.20"
-    assert "web_host" not in json.loads((isolated / "settings.json").read_text())
+    assert "web_host" not in json.loads((isolated / "settings.json").read_text(encoding="utf-8"))
 
 
 def test_token_hidden_from_other_devices_but_not_this_computer(isolated):

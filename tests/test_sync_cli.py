@@ -126,9 +126,10 @@ def test_sync_records_only_new_games_oldest_first_and_skips_them_on_rerun(archiv
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "filled": 2,
                                "analysed": 2, "from_cache": 0, "failed": [], "stopped": None}
     assert jobs.analyze.call_args_list == [
-        call(archive[i].pgn, player=side, metadata=archive[i].history_metadata()) for i, side in ((2, "black"), (4, "white"))
+        call(archive[i].pgn, player=side, metadata=history.chesscom_metadata(vars(archive[i])))
+        for i, side in ((2, "black"), (4, "white"))
     ]
-    lines = [json.loads(line) for line in Path(history._history_path()).read_text().splitlines()]
+    lines = [json.loads(line) for line in Path(history._history_path()).read_text(encoding="utf-8").splitlines()]
     assert len(lines) == 5
     for record, game in zip(lines[:2], archive[:2]):
         assert record["accuracies"] == game.accuracies
@@ -152,9 +153,13 @@ def test_sync_records_only_new_games_oldest_first_and_skips_them_on_rerun(archiv
     assert _files(tmp_path) == before
 
 
-def test_sync_leaves_export_time_class_empty_until_the_archive_returns(monkeypatch, capsys):
+@pytest.mark.parametrize("has_end_date", [True, False])
+def test_sync_leaves_export_time_class_empty_until_the_archive_returns(monkeypatch, capsys, has_end_date):
     source = game(5, "1. c4 c5")
     pgn = '[EndTime "12:00:00"]\n' + source.pgn
+    if has_end_date:
+        pgn = '[EndDate "2026.11.05"]\n' + pgn
+    assert chesscom._summary_from_pgn_game(pgn).end_time == source.end_time
     index = f"{config.CHESSCOM_API_BASE}/pub/player/clockrook/games/archives"
     month = "https://archive.example/clockrook/2026/11"
     responses = {
@@ -169,7 +174,7 @@ def test_sync_leaves_export_time_class_empty_until_the_archive_returns(monkeypat
     recorded, = history.load_records()
     assert recorded["speed"] == "blitz"
     assert "time_class" not in recorded
-    assert recorded["end_time"] == source.end_time
+    assert recorded.get("end_time") == (source.end_time if has_end_date else None)
 
     assert run("--time-class", "blitz") == 0
     assert summary(capsys)["filled"] == 0
@@ -182,7 +187,7 @@ def test_sync_leaves_export_time_class_empty_until_the_archive_returns(monkeypat
     assert run("--time-class", "rapid") == 0
     result = summary(capsys)
     assert (result["already"], result["filled"], result["analysed"]) == (1, 1, 0)
-    assert history.load_records() == [dict(recorded, rated=False, time_class="rapid")]
+    assert history.load_records() == [dict(recorded, rated=False, time_class="rapid", end_time=source.end_time)]
     jobs.analyze.assert_called_once()
 
 
@@ -193,7 +198,7 @@ def test_options_limit_the_fetch_window(archive, time_class, perf, indices, caps
     assert summary(capsys)["analysed"] == 2
     chesscom.fetch_user_games.assert_called_once_with("FileKnight", max=2, perf=perf)
     assert jobs.analyze.call_args_list == [
-        call(archive[i].pgn, player="black", metadata=archive[i].history_metadata()) for i in indices
+        call(archive[i].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[i]))) for i in indices
     ]
 
 
@@ -240,7 +245,7 @@ def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, t
     assert run() == 0
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "filled": 2,
                                "analysed": 1, "from_cache": 1, "failed": [], "stopped": None}
-    jobs.analyze.assert_called_once_with(archive[4].pgn, player="white", metadata=archive[4].history_metadata())
+    jobs.analyze.assert_called_once_with(archive[4].pgn, player="white", metadata=history.chesscom_metadata(vars(archive[4])))
 
 
 def test_power_loss_stops_before_second_game(archive, known, capsys):
@@ -248,7 +253,7 @@ def test_power_loss_stops_before_second_game(archive, known, capsys):
     assert run() == 2
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "filled": 2,
                                "analysed": 1, "from_cache": 0, "failed": [], "stopped": "power"}
-    jobs.analyze.assert_called_once_with(archive[2].pgn, player="black", metadata=archive[2].history_metadata())
+    jobs.analyze.assert_called_once_with(archive[2].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[2])))
     engine.shutdown.assert_called_once_with()
 
 
@@ -269,7 +274,7 @@ def test_unrecorded_game_fails_and_is_retried_from_cache(archive, monkeypatch, c
         patch.setattr(history, "record_game", Mock(side_effect=OSError("disk full")))
         assert run("--max", "1") == 1
         assert summary(capsys) == failed
-        jobs.analyze.assert_called_once_with(newest.pgn, player="white", metadata=newest.history_metadata())
+        jobs.analyze.assert_called_once_with(newest.pgn, player="white", metadata=history.chesscom_metadata(vars(newest)))
         jobs.analyze.reset_mock()
         assert run("--max", "1") == 1
         assert summary(capsys) == failed
@@ -339,7 +344,22 @@ def test_fill_reserializes_only_the_updated_record(archive, tmp_path, capsys, mo
     jobs.analyze.assert_not_called()
 
 
-def test_fill_then_append_after_an_unterminated_record(archive, capsys):
+def test_fill_skips_a_different_url_with_the_same_moves_and_side(archive, capsys):
+    outside = game(1, "1. c4 c5")
+    fetched = archive[4]
+    key = analysis_cache.key_from_pgn(outside.pgn, self_handle="clockrook")
+    assert key == analysis_cache.key_from_pgn(fetched.pgn, self_handle="clockrook")
+    assert outside.url != fetched.url
+    history.append_record({"game_id": key[0], "reviewed_side": key[1], "game_url": outside.url})
+    path = Path(history._history_path())
+    original = path.read_bytes()
+    assert run("--max", "1") == 0
+    assert summary(capsys)["filled"] == 0
+    assert path.read_bytes() == original
+    assert list(path.parent.glob("*.bak")) == []
+
+
+def test_append_after_an_unterminated_record_then_fill(archive, capsys):
     history.append_record({"game_id": "early", "game_url": archive[2].url, "reviewed_side": "black"})
     path = Path(history._history_path())
     original = path.read_bytes().rstrip(b"\r\n")
@@ -351,31 +371,36 @@ def test_fill_then_append_after_an_unterminated_record(archive, capsys):
     assert updated["game_id"] == "early" and updated["accuracies"] == archive[2].accuracies
     assert new["game_url"] == archive[4].url
     backup, = path.parent.glob("*.bak")
-    assert backup.read_bytes() == original
+    assert backup.read_bytes().splitlines() == [original, path.read_bytes().splitlines()[1]]
 
 
 def test_concurrent_append_refuses_fill_and_retries(archive, capsys, monkeypatch):
     history.append_record({"game_url": archive[4].url, "game_id": "previous", "reviewed_side": "white"})
     path = Path(history._history_path())
-    before = path.read_bytes()
+    original = path.read_bytes()
     appended = b'{"game_id":"concurrent","reviewed_side":"black"}\n'
     write = cli.write_lines
 
-    def append_then_write(target, lines, size):
+    def append_then_write(target, lines, size, changed_error):
         with path.open("ab") as fh:
             fh.write(appended)
-        return write(target, lines, size)
+        return write(target, lines, size, changed_error)
 
     with monkeypatch.context() as patch:
         patch.setattr(cli, "write_lines", append_then_write)
-        assert run("--max", "1") == 1
-    assert json.loads(capsys.readouterr().out) == {
-        "time_class": "rapid", "fetched": 1, "already": 1, "filled": 0, "fill_error": "history changed",
+        assert run("--max", "3") == 1
+    assert summary(capsys) == {
+        "time_class": "rapid", "fetched": 3, "already": 1, "analysed": 2, "from_cache": 0, "failed": [],
+        "stopped": None, "filled": 0, "fill_error": "history changed",
     }
-    assert path.read_bytes() == before + appended
+    persisted = path.read_bytes()
+    assert persisted.startswith(original) and persisted.endswith(appended)
+    first, second = [json.loads(line) for line in persisted[len(original):-len(appended)].splitlines()]
+    assert [first["game_url"], second["game_url"]] == [archive[1].url, archive[2].url]
     assert list(path.parent.iterdir()) == [path]
-    assert run("--max", "1") == 0
-    assert summary(capsys)["filled"] == 1
+    assert run("--max", "3") == 0
+    result = summary(capsys)
+    assert (result["filled"], result["analysed"]) == (1, 0)
     assert path.read_bytes().endswith(appended)
 
 
@@ -395,9 +420,9 @@ def test_route_submits_new_games_newest_first(archive, known, monkeypatch):
                                "first_pgn": archive[5].pgn, "first_side": "white", "self_handle": "clockrook"}
     start.assert_called_once_with([archive[i].pgn for i in (5, 4, 3, 2)], ["white", "white", "white", "black"],
                                   self_handle="clockrook", platform="chesscom",
-                                  metadata=[archive[i].history_metadata() for i in (5, 4, 3, 2)])
+                                  metadata=[history.chesscom_metadata(vars(archive[i])) for i in (5, 4, 3, 2)])
     chesscom.fetch_user_games.assert_called_once_with("clockrook", max=6, perf=None)
-    records = [json.loads(line) for line in Path(history._history_path()).read_text().splitlines()]
+    records = [json.loads(line) for line in Path(history._history_path()).read_text(encoding="utf-8").splitlines()]
     assert len(records) == 7
     for record, index in zip(records[3:], (5, 4, 3, 2)):
         assert record["game_url"] == archive[index].url
