@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from server import config
 from server.core import analysis_cache
+from server.core import chesscom
 from server.core import engine
 from server.core import history
 from server.core import power
@@ -28,6 +29,7 @@ from server.core.session import ReviewSession
 from server.insights import critical, dataset, explainer, filters, openings, report, sessions, stats, tagger
 from server.insights.openings import ALL
 from server.insights.tagger import PRIMARY_TAGS
+from server.web import jobs
 
 FORK = "allowed_fork"
 ATTEMPT_MODES = {
@@ -115,6 +117,12 @@ def build_parser():
     review_cache.add_argument(
         "--time-class", default=dataset.RAPID, metavar="CLASS", help="rapid (default), blitz, bullet, classical, or all"
     )
+    sync = commands.add_parser("sync", help="fetch new Chess.com games and analyse them oldest first")
+    sync.add_argument("--time-class", default=dataset.RAPID, choices=filters.TIME_CLASSES, help="default: %(default)s")
+    sync.add_argument("--max", type=int, default=15, metavar="N", help="newest games to check (default: %(default)s)")
+    sync.add_argument("--user", default="me", metavar="NAME", help="Chess.com username (default: configured user)")
+    sync.add_argument("--dry-run", action="store_true", help="list the games that would be analysed")
+    add_data_dir(sync)
     explain = commands.add_parser(
         "explain",
         help=f"explain up to {explainer.MAX_PLIES} plies from a position",
@@ -386,6 +394,17 @@ def review_entries(games_dir):
         yield path, entry, sess, None
 
 
+def cache_cap_refusal(new_entries):
+    cached = len(glob.glob(os.path.join(analysis_cache._cache_dir(), "*.json")))
+    cap = config.ANALYSIS_CACHE_MAX
+    if cap > 0 and cached + new_entries > cap:
+        return (
+            f"{cached} cached reviews + {new_entries} new would pass CHESS_ANALYSIS_CACHE_MAX={cap}, and the "
+            "least recently used would be dropped; raise it (0 = no limit) and run again"
+        )
+    return None
+
+
 def import_review_cache(args):
     if not os.path.isdir(args.games_dir):
         log(f"error: {args.games_dir} is not a folder")
@@ -413,15 +432,9 @@ def import_review_cache(args):
             continue
         known.add(key)
         todo.append((entry, sess, analysis_cache.read(*key) is None))
-    cache_dir = analysis_cache._cache_dir()
-    cached = len(glob.glob(os.path.join(cache_dir, "*.json")))
-    new_entries = sum(1 for _, _, store in todo if store)
-    cap = config.ANALYSIS_CACHE_MAX
-    if cap > 0 and cached + new_entries > cap:
-        log(
-            f"error: {cached} cached reviews + {new_entries} new would pass CHESS_ANALYSIS_CACHE_MAX={cap}, and the "
-            "least recently used would be dropped; raise it (0 = no limit) and run again"
-        )
+    refusal = cache_cap_refusal(sum(1 for _, _, store in todo if store))
+    if refusal:
+        log(f"error: {refusal}")
         return 2
     players = set()
     saved = None
@@ -442,7 +455,7 @@ def import_review_cache(args):
         players.add(record["player_id"])
     for player_id in sorted(players):
         history.write_profile(player_id)
-    held = len(glob.glob(os.path.join(cache_dir, "*.json")))
+    held = len(glob.glob(os.path.join(analysis_cache._cache_dir(), "*.json")))
     done = "dry run, wrote nothing" if args.dry_run else f"cache now holds {held} reviews"
     if saved:
         done += f"; history backed up to {saved}"
@@ -455,6 +468,48 @@ def import_review_cache(args):
         f"{counts['unreadable']} unreadable; {done}."
     )
     return 0
+
+
+def sync(args):
+    started = time.monotonic()
+    perf = None if args.time_class == ALL else args.time_class
+    try:
+        fetched, already, pending = chesscom.select_new_games(args.user, args.max, perf=perf)
+        pending.reverse()
+        result = {"time_class": args.time_class, "fetched": fetched, "already": already}
+        if args.dry_run:
+            result["would_analyse"] = [
+                {"date": item.game.date, "url": item.game.url, "side": item.side} for item in pending
+            ]
+            print(json.dumps(result))
+            return 0
+        if config.ANALYSIS_CACHE_ENABLED and pending:
+            keys = {(item.moves_id, item.side) for item in pending if item.moves_id is not None}
+            refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
+            if refusal:
+                log(f"error: {refusal}")
+                return 2
+        analysed = 0
+        failed = []
+        stopped = None
+        for item in pending:
+            if power.on_battery() is not False:
+                stopped = "power"
+                break
+            try:
+                jobs.analyze(item.game.pgn, player=item.side)
+                analysed += 1
+            except Exception as exc:
+                failed.append({"url": item.game.url, "error": str(exc)})
+        result.update(analysed=analysed, failed=failed, seconds=round(time.monotonic() - started, 1), stopped=stopped)
+        print(json.dumps(result))
+        return 2 if stopped else int(bool(failed))
+    except chesscom.ChesscomError as exc:
+        log(f"error: {exc}")
+        return 2
+    finally:
+        if not args.dry_run:
+            engine.shutdown()
 
 
 def batch_item(item):
@@ -791,6 +846,7 @@ def prepare(args):
 COMMANDS = {
     "retag": retag,
     "import-review-cache": import_review_cache,
+    "sync": sync,
     "explain": explain,
     "build": build,
     "attempts": attempts,
@@ -805,14 +861,14 @@ def write_refusal(args):
             return f"pass --data-dir with the folder to write (without it this run would write {config.DATA_DIR})"
         if os.path.realpath(config.DATA_DIR) == os.path.realpath(config._default_data_dir()) and not args.yes:
             return f"{config.DATA_DIR} is the board's own data folder; add --yes to write it"
-    if args.command == "prepare":
+    if args.command in ("prepare", "sync"):
         if args.max is not None and args.max < 0:
             return "--max must be zero or greater"
         if not args.dry_run:
             if power.on_battery() is not False:
-                return "prepare requires AC power"
+                return f"{args.command} requires AC power"
             if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
-                return "prepare requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
+                return f"{args.command} requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
     return None
 
 
@@ -826,7 +882,7 @@ def main(argv=None):
     if refusal:
         log(f"error: {refusal}")
         return 2
-    if args.command != "prepare":
+    if args.command not in ("prepare", "sync"):
         config.move_legacy_data_dir()
     log(f"data folder: {config.DATA_DIR}")
     settings.apply_saved()

@@ -474,7 +474,7 @@ opt in).
 
 ### Command-line tools (`python -m server.insights`)
 
-Tools over the same history and analysis cache; only `build --engine` starts the engine. A run that
+These tools use the board's history and analysis cache. A run that
 changes your history must name its data folder with `--data-dir`, and writing the board's own data
 folder also needs `--yes`, so a forgotten setting can never touch your real history:
 
@@ -484,6 +484,8 @@ uv run python -m server.insights retag --dry-run --data-dir "$DATA"    # count w
 uv run python -m server.insights retag --data-dir "$DATA" --yes        # store engine tags on older records
 uv run python -m server.insights retag --dry-run --data-dir "$DATA" --last-games 60   # tag counts, last 60 rapid games
 uv run python -m server.insights import-review-cache <folder> --data-dir "$DATA" --yes   # import {game, session} JSON files
+uv run python -m server.insights sync --dry-run --data-dir "$DATA"   # preview new Chess.com games
+CHESS_ENGINE_THREADS=1 uv run python -m server.insights sync --data-dir "$DATA" --yes   # analyse them on AC power
 uv run python -m server.insights explain --fen "<FEN>" e4 e5    # what each move does (piece, purpose)
 uv run python -m server.insights build                          # the importance table of your rapid games
 uv run python -m server.insights build --time-class blitz --last-games 60   # any filter, its own folder
@@ -497,6 +499,11 @@ uv run python -m server.insights build --time-class blitz --last-games 60   # an
   unless you pass `--time-class` (`blitz`, …, or `all`), skips games already in your history (run
   `retag` for those), never replaces a cache entry, and stops if the import would push older reviews
   out of the cache (`CHESS_ANALYSIS_CACHE_MAX`).
+- `sync` checks the configured Chess.com user's newest 15 rapid games. Choose another window with
+  `--max N`, another time class with `--time-class` (`all` includes every class), or another player
+  with `--user NAME`. It skips games already in history by URL or by moves and reviewed side.
+  A real run checks the cache limit, analyses the new games oldest first, and prints a JSON summary.
+  It requires AC power and at most two engines with one thread each. A dry run works on battery.
 - `explain --batch` reads a JSON list of `{fen, moves, recapture_square?, id?}` from stdin.
 - `build` writes `insights.json`, `insights.md` and `moves.json` to `insights/` in the data folder (a
   filtered run to `insights/<filter>/`, such as `insights/time-class-blitz/`): the cost of every factor

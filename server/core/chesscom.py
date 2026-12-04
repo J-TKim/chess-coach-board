@@ -20,7 +20,7 @@ from dataclasses import asdict, dataclass
 import httpx
 
 from server import config
-from server.core import multipgn
+from server.core import analysis_cache, history, multipgn
 from server.core.evaluation import classify_speed
 
 
@@ -295,6 +295,34 @@ def fetch_user_games(
             if len(games) >= n:
                 return games
     return games
+
+
+@dataclass
+class PendingGame:
+    game: GameSummary
+    moves_id: str | None
+    side: str
+
+
+def select_new_games(username: str, limit: int, *, perf: str | None = None) -> tuple[int, int, list[PendingGame]]:
+    name = _resolve_username(username)
+    games = fetch_user_games(name, max=limit, perf=perf)
+    records = history.load_records()
+    urls = {(r.get("game_url") or "").strip().rstrip("/") for r in records}
+    urls.discard("")
+    keys = {(r.get("game_id"), r.get("reviewed_side")) for r in records}
+    already = 0
+    pending = []
+    for game in games:
+        if (game.url or "").strip().rstrip("/") in urls:
+            already += 1
+        elif game.pgn:
+            moves_id, side = analysis_cache.key_from_pgn(game.pgn, self_handle=name)
+            if moves_id is not None and (moves_id, side) in keys:
+                already += 1
+            else:
+                pending.append(PendingGame(game, moves_id, side))
+    return len(games), already, pending
 
 
 _GAME_LOOKUP_MONTHS = 12
