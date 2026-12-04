@@ -45,6 +45,7 @@ ATTEMPT_MODES = {
 }
 INSIGHTS_DIR = "insights"
 LAST_DAYS = 14
+DERIVED_FIELD_HEADERS = ("TimeControl", "WhiteElo", "BlackElo", "Result", "Variant", "White", "Black", "SetUp", "FEN")
 
 
 def log(message):
@@ -505,36 +506,54 @@ def import_review_cache(args):
     return 0
 
 
-def repair_pgn(record, session, archive_pgn, differing_pgns):
-    archive = chess.pgn.read_game(io.StringIO(archive_pgn))
-    if archive is None or archive.errors:
-        return False
-    moves = list(archive.mainline_moves())
-    for pgn in differing_pgns:
-        stored = chess.pgn.read_game(io.StringIO(pgn))
-        if stored is None or stored.errors or list(stored.mainline_moves()) != moves:
-            return False
-
-    clocks = [node.clock() for node in archive.mainline()]
-    time_control = archive.headers.get("TimeControl")
-    base, increment = time_control_clock(time_control) or (None, 0.0)
-    old_base, _ = time_control_clock(record.get("time_control", time_control)) or (None, 0.0)
-    by_ply = {i + 1: move_clocks(i, clocks, base, increment) for i in range(len(clocks))}
-    record["pgn"] = archive_pgn
-    for mistake in record.get("mistakes", []):
+def repair_mistake_clocks(mistakes, by_ply, base):
+    for mistake in mistakes:
         clock_after, opp_clock, _ = by_ply[mistake["ply"]]
-        old_time = history.time_motifs(mistake.get("clock_after"), mistake.get("opp_clock"), old_base)
+        old_time = history.time_motifs(mistake.get("clock_after"), mistake.get("opp_clock"), base)
         new_time = history.time_motifs(clock_after, opp_clock, base)
         if old_time != new_time:
             time_tags = set(old_time + new_time)
             mistake["motifs"] = [motif for motif in mistake.get("motifs", []) if motif not in time_tags] + new_time
         mistake.update(clock_after=clock_after, opp_clock=opp_clock)
-    if session is not None:
+
+
+def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | None:
+    record_pgn = record.get("pgn")
+    session_pgn = session.pgn if session is not None else None
+    candidates = {record_pgn, session_pgn} - {None, archive_pgn}
+    if not archive_pgn or not candidates:
+        return False, False
+    archive = chess.pgn.read_game(io.StringIO(archive_pgn, newline=None))
+    if archive is None or archive.errors:
+        return None
+    moves = list(archive.mainline_moves())
+    clocks = [node.clock() for node in archive.mainline()]
+    headers = dict(archive.headers)
+    changed = set()
+    for pgn in candidates:
+        stored = chess.pgn.read_game(io.StringIO(pgn, newline=None))
+        if stored is None or stored.errors or list(stored.mainline_moves()) != moves:
+            return None
+        if any(stored.headers.get(key) != headers.get(key) for key in DERIVED_FIELD_HEADERS):
+            return None
+        if dict(stored.headers) != headers or [node.clock() for node in stored.mainline()] != clocks:
+            changed.add(pgn)
+
+    if not changed:
+        return False, False
+    base, increment = time_control_clock(headers.get("TimeControl")) or (None, 0.0)
+    by_ply = {i + 1: move_clocks(i, clocks, base, increment) for i in range(len(clocks))}
+    record_changed = record_pgn in changed
+    session_changed = session_pgn in changed
+    if record_changed:
+        record["pgn"] = archive_pgn
+        repair_mistake_clocks(record.get("mistakes", []), by_ply, base)
+    if session_changed and session is not None:
         session.pgn = archive_pgn
-        session.headers = dict(archive.headers)
+        session.headers = headers
         for review in (*session.all_moves, *session.mistakes):
             review.clock_after, review.opp_clock, review.seconds_spent = by_ply[review.ply]
-    return True
+    return record_changed, session_changed
 
 
 def fill_record(record, matches, repairs, mismatches):
@@ -544,17 +563,16 @@ def fill_record(record, matches, repairs, mismatches):
     if game is None:
         return "unchanged", record
     session = analysis_cache.read(*review_key)
-    stored_pgns = (record.get("pgn"), session.pgn if session is not None else None)
-    differing = {pgn for pgn in stored_pgns if pgn is not None and pgn != game.pgn} if game.pgn else set()
-    if differing:
-        try:
-            repaired = repair_pgn(record, session, game.pgn, differing)
-        except (KeyError, TypeError, ValueError) as exc:
-            raise RuntimeError(f"PGN repair failed for {game.game_id}: {exc}") from exc
-        if not repaired:
-            mismatches.add(game.game_id)
-            return "unchanged", record
-        repairs.append((game.game_id, review_key, session))
+    try:
+        changes = repair_pgn(record, session, game.pgn)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise RuntimeError(f"PGN repair failed for {game.game_id}: {exc}") from exc
+    if changes is None:
+        mismatches.add(game.game_id)
+        return "unchanged", record
+    record_changed, session_changed = changes
+    if record_changed or session_changed:
+        repairs.append((game.game_id, review_key, session if session_changed else None))
     metadata = history.chesscom_metadata(vars(game))
     missing = {k: v for k, v in metadata.items() if record.get(k) is None and v is not None}
     if record.get("coach_summary") is None:
@@ -565,7 +583,7 @@ def fill_record(record, matches, repairs, mismatches):
             raise RuntimeError(f"coach summary failed for {identifier}: {exc}") from exc
         if text is not None:
             missing["coach_summary"] = text
-    if not missing and not differing:
+    if not missing and not record_changed:
         return "unchanged", record
     return "changed", dict(record, **missing)
 
@@ -586,18 +604,18 @@ def fill_matches(matched, dry_run, result):
         if mismatches:
             result["pgn_mismatch"] = sorted(mismatches)
             result["already"] -= sum(game.game_id in mismatches for _, game in matched)
-    result[filled] = counts["changed"] - len(repairs)
+    result[filled] = counts["changed"]
     failed_checks = []
     for game_id, review_key, session in repairs:
         if session is not None and not dry_run:
-            analysis_cache.store(session, repair_key=review_key)
+            record_game_id, side = review_key
+            analysis_cache.update(record_game_id, side, session)
             if analysis_cache.read(*review_key) != session:
                 failed_checks.append(game_id)
                 continue
         ids = result.setdefault("pgn_repaired", [])
         if game_id not in ids:
             ids.append(game_id)
-        result[filled] += 1
     if failed_checks:
         result["fill_error"] = f"could not verify repaired session for {', '.join(failed_checks)}"
 

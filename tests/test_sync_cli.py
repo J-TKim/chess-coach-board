@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import DEFAULT, Mock, call
 
+import chess
 import httpx
 import pytest
 from fastapi.testclient import TestClient
@@ -467,6 +468,36 @@ def review_path(record):
     return Path(analysis_cache._path(record["game_id"], record["reviewed_side"]))
 
 
+def test_cache_update_changes_only_pgn_headers_and_clocks_by_ply(timed_game, monkeypatch):
+    record = cache_review(timed_game, timed_game.pgn)
+    path = review_path(record)
+    expected = json.loads(path.read_bytes())
+    expected["extra"] = {"version": 3}
+    expected["session"]["extra"] = "preserve this"
+    expected["session"]["all_moves"][0]["extra"] = [1, 2]
+    path.write_text(json.dumps(expected), encoding="utf-8")
+
+    session = analysis_cache.read(record["game_id"], record["reviewed_side"])
+    session.pgn = '[Timezone "UTC"]\n' + session.pgn
+    session.headers["Timezone"] = "UTC"
+    session.timeline.clear()
+    expected["session"].update(pgn=session.pgn, headers=session.headers)
+    clocks = {1: (295.0, None, 7.0), 3: (278.0, 297.0, 19.0), 5: (275.0, 284.0, 5.0)}
+    for field in ("all_moves", "mistakes"):
+        reviews = getattr(session, field)
+        reviews.reverse()
+        for review in reviews:
+            review.clock_after, review.opp_clock, review.seconds_spent = clocks[review.ply]
+            review.eval_after = -1234.0
+        for move in expected["session"][field]:
+            move["clock_after"], move["opp_clock"], move["seconds_spent"] = clocks[move["ply"]]
+    monkeypatch.setattr(analysis_cache, "_prune", Mock())
+
+    analysis_cache.update(record["game_id"], record["reviewed_side"], session)
+    assert json.loads(path.read_bytes()) == expected
+    analysis_cache._prune.assert_not_called()
+
+
 @pytest.mark.parametrize("archive_pgn", ["", None])
 def test_sync_fills_metadata_and_coach_text_without_archive_pgn(timed_game, archive_pgn, capsys):
     record = cache_review(timed_game, timed_game.pgn)
@@ -516,8 +547,12 @@ def test_sync_repairs_clock_token_once(timed_game, old, correct, tmp_path, monke
     jobs.analyze.assert_not_called()
 
 
-def test_sync_restores_archive_headers_by_moves_and_side(timed_game, capsys):
-    headers = {"UTCDate": "2026.11.05", "UTCTime": "11:54:12", "EndDate": "2026.11.05", "EndTime": "12:00:00"}
+@pytest.mark.parametrize("headers", [
+    {"UTCDate": "2026.11.05", "UTCTime": "11:54:12", "EndDate": "2026.11.05", "EndTime": "12:00:00"},
+    {"Timezone": "UTC"},
+    {"ECOUrl": "https://example.org/openings/english"},
+])
+def test_sync_restores_archive_headers_by_moves_and_side(timed_game, headers, capsys):
     stored = timed_game.pgn.replace('[UTCDate "2026.11.05"]\n', "")
     timed_game.pgn = "".join(f'[{name} "{value}"]\n' for name, value in headers.items()) + stored
     record = cache_review(timed_game, stored)
@@ -530,6 +565,64 @@ def test_sync_restores_archive_headers_by_moves_and_side(timed_game, capsys):
     session = analysis_cache.read(record["game_id"], record["reviewed_side"])
     assert session.pgn == timed_game.pgn
     assert {name: session.headers[name] for name in headers} == headers
+
+
+@pytest.mark.parametrize(("original", "formatted"), [
+    ("1. c4", "1.   c4"), ("\n", "\r\n"), ("\n", "\r"), ("0:04:59", "0:04:59.000"),
+    ('[White "ClockRook"]\n[Black "FileKnight"]', '[Black "FileKnight"]\n[White "ClockRook"]'),
+])
+def test_sync_preserves_equivalent_pgn(timed_game, original, formatted, tmp_path, monkeypatch, capsys):
+    history.append_record(cache_review(timed_game, timed_game.pgn))
+    timed_game.pgn = timed_game.pgn.replace(original, formatted)
+    before = _files(tmp_path)
+    monkeypatch.setattr(cli, "write_lines", Mock())
+    monkeypatch.setattr(analysis_cache, "update", Mock())
+
+    assert run("--max", "1") == 0
+    assert summary(capsys) == {"time_class": "rapid", "fetched": 1, "already": 1, "filled": 0, "analysed": 0,
+                               "from_cache": 0, "failed": [], "stopped": None}
+    cli.write_lines.assert_not_called()
+    analysis_cache.update.assert_not_called()
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize(("different", "missing"), [
+    ("record", None), ("session", None), ("session", "accuracies"), ("session", "coach_summary"),
+])
+def test_sync_repairs_only_the_affected_copy(timed_game, different, missing, tmp_path, capsys):
+    formatted = timed_game.pgn.rstrip()
+    stale = '[Timezone "UTC"]\n' + formatted
+    record = cache_review(timed_game, stale if different == "session" else formatted)
+    record["pgn"] = stale if different == "record" else formatted
+    if missing:
+        del record[missing]
+    history.append_record(record)
+    before = _files(tmp_path)
+    history_dir = Path(history._history_path()).parent
+    history_before = _files(history_dir)
+    cache_before = review_path(record).read_bytes()
+    fills = int(different == "record" or missing is not None)
+
+    assert run("--max", "1", "--dry-run") == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert (preview["would_fill"], preview["pgn_repaired"]) == (fills, [timed_game.game_id])
+    assert _files(tmp_path) == before
+
+    assert run("--max", "1") == 0
+    result = summary(capsys)
+    assert (result["filled"], result["pgn_repaired"]) == (fills, [timed_game.game_id])
+    updated, = history.load_records()
+    assert updated["pgn"] == (timed_game.pgn if different == "record" else formatted)
+    if missing:
+        assert updated[missing] is not None
+    if not fills:
+        assert _files(history_dir) == history_before
+    if different == "record":
+        assert review_path(record).read_bytes() == cache_before
+    else:
+        session = analysis_cache.read(record["game_id"], record["reviewed_side"])
+        assert session.pgn == timed_game.pgn
+        assert "Timezone" not in session.headers
 
 
 @pytest.mark.parametrize(("old", "correct", "before", "after"), [
@@ -550,6 +643,20 @@ def test_clock_repair_preserves_motif_order(timed_game, old, correct, before, af
     updated, = history.load_records()
     assert updated["mistakes"][-1]["motifs"] == after
     assert not review_path(record).exists()
+
+
+def test_clock_repair_uses_pgn_time_control_for_both_motifs(timed_game, capsys):
+    record = cache_review(timed_game, timed_game.pgn.replace("0:04:35", "0:01:30"))
+    record["time_control"] = "1800"
+    record["mistakes"][-1]["motifs"] = ["hung_piece"]
+    history.append_record(record)
+    timed_game.pgn = timed_game.pgn.replace("0:04:35", "0:00:25")
+
+    assert run("--max", "1") == 0
+    assert summary(capsys)["pgn_repaired"] == [timed_game.game_id]
+    updated, = history.load_records()
+    assert updated["time_control"] == "1800"
+    assert updated["mistakes"][-1]["motifs"] == ["hung_piece", "time_trouble"]
 
 
 @pytest.mark.parametrize("different", ["record", "session", "both"])
@@ -575,8 +682,31 @@ def test_sync_skips_different_moves_under_same_url(timed_game, different, tmp_pa
     jobs.analyze.assert_not_called()
 
 
+@pytest.mark.parametrize(("header", "value"), [
+    ("TimeControl", "600+2"), ("WhiteElo", "1510"), ("BlackElo", "1475"), ("Result", "1/2-1/2"),
+    ("Variant", "Standard"), ("White", "OtherRook"), ("Black", "OtherKnight"), ("SetUp", "0"),
+    ("FEN", chess.STARTING_FEN),
+])
+@pytest.mark.parametrize("different", ["record", "session"])
+def test_sync_flags_derived_field_headers(timed_game, header, value, different, tmp_path, capsys):
+    lines = timed_game.pgn.splitlines(keepends=True)
+    other = f'[{header} "{value}"]\n' + "".join(line for line in lines if not line.startswith(f"[{header} "))
+    clock_error = timed_game.pgn.replace("0:04:59", "0:04:53")
+    record = cache_review(timed_game, other if different == "session" else clock_error)
+    record["pgn"] = other if different == "record" else clock_error
+    record.pop("accuracies")
+    history.append_record(record)
+    before = _files(tmp_path)
+
+    assert run("--max", "1") == 0
+    assert summary(capsys) == {"time_class": "rapid", "fetched": 1, "already": 0, "filled": 0, "analysed": 0,
+                               "from_cache": 0, "failed": [], "stopped": None, "pgn_mismatch": [timed_game.game_id]}
+    assert _files(tmp_path) == before
+    jobs.analyze.assert_not_called()
+
+
 def test_sync_previews_repair_and_mismatch(timed_game, archive, tmp_path, capsys):
-    history.append_record(cache_review(timed_game, timed_game.pgn.rstrip()))
+    history.append_record(cache_review(timed_game, timed_game.pgn.replace("0:04:59", "0:04:53")))
     other = archive[2]
     history.append_record(cache_review(other, other.pgn.replace("Nf6", "d5"), side="black"))
     before = _files(tmp_path)
@@ -601,14 +731,14 @@ def test_history_race_prevents_cache_repair(timed_game, monkeypatch, capsys):
         return write(*args)
 
     monkeypatch.setattr(cli, "write_lines", racing_write)
-    monkeypatch.setattr(analysis_cache, "store", Mock())
+    monkeypatch.setattr(analysis_cache, "update", Mock())
     assert run("--max", "1") == 1
     result = summary(capsys)
     assert (result["fill_error"], result["filled"]) == ("history changed", 0)
     assert "pgn_repaired" not in result
     assert history.load_records()[0] == record
     assert review_path(record).read_bytes() == before
-    analysis_cache.store.assert_not_called()
+    analysis_cache.update.assert_not_called()
 
 
 @pytest.mark.parametrize("power_stop", [False, True])
@@ -617,21 +747,25 @@ def test_sync_retries_half_done_repair_after_failed_cache_check(timed_game, monk
     history.append_record(record)
     before = review_path(record).read_bytes()
     with monkeypatch.context() as patch:
-        patch.setattr(analysis_cache, "store", Mock())
+        patch.setattr(analysis_cache, "update", Mock())
         if power_stop:
             patch.setattr(power, "on_battery", Mock(side_effect=[False, True]))
         assert run("--max", "2" if power_stop else "1") == (2 if power_stop else 1)
     result = summary(capsys)
     assert result["stopped"] == ("power" if power_stop else None)
     assert timed_game.game_id in result["fill_error"]
+    assert result["filled"] == 1
     assert "pgn_repaired" not in result
     updated, = history.load_records()
     assert updated["pgn"] == timed_game.pgn
     assert review_path(record).read_bytes() == before
+    history_dir = Path(history._history_path()).parent
+    history_before = _files(history_dir)
 
     assert run("--max", "1") == 0
     result = summary(capsys)
-    assert (result["filled"], result["pgn_repaired"]) == (1, [timed_game.game_id])
+    assert (result["filled"], result["pgn_repaired"]) == (0, [timed_game.game_id])
+    assert _files(history_dir) == history_before
     assert history.load_records() == [updated]
     repaired = analysis_cache.read(record["game_id"], record["reviewed_side"])
     assert repaired.pgn == timed_game.pgn
