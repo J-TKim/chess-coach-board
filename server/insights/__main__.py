@@ -562,7 +562,7 @@ def sync(args):
                 filled = counts["changed"]
             except (RuntimeError, OSError) as exc:
                 result["fill_error"] = str(exc)
-                exit_code = 1
+                exit_code = max(exit_code, 1)
         result["would_fill" if args.dry_run else "filled"] = filled
         if not args.dry_run:
             result["seconds"] = round(time.monotonic() - started, 1)

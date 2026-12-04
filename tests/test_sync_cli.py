@@ -257,6 +257,15 @@ def test_power_loss_stops_before_second_game(archive, known, capsys):
     engine.shutdown.assert_called_once_with()
 
 
+def test_fill_error_preserves_power_stop_exit_code(known, monkeypatch, capsys):
+    power.on_battery.side_effect = [False, False, True]
+    monkeypatch.setattr(cli, "write_lines", Mock(side_effect=RuntimeError("history changed")))
+    assert run() == 2
+    result = summary(capsys)
+    assert result["stopped"] == "power"
+    assert result["fill_error"] == "history changed"
+
+
 def test_failed_game_does_not_stop_the_next_analysis(archive, known, capsys):
     jobs.analyze.side_effect = [RuntimeError("engine failed"), DEFAULT]
     assert run() == 1
