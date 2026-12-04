@@ -474,7 +474,7 @@ def sync(args):
     started = time.monotonic()
     perf = None if args.time_class == ALL else args.time_class
     try:
-        fetched, already, pending = chesscom.select_new_games(args.user, args.max, perf=perf)
+        fetched, already, pending = jobs.select_new_games(args.user, args.max, perf=perf)
         pending.reverse()
         result = {"time_class": args.time_class, "fetched": fetched, "already": already}
         if args.dry_run:
@@ -484,12 +484,12 @@ def sync(args):
             print(json.dumps(result))
             return 0
         if config.ANALYSIS_CACHE_ENABLED and pending:
-            keys = {(item.moves_id, item.side) for item in pending if item.moves_id is not None}
+            keys = {(item.game_id, item.side) for item in pending if item.game_id is not None}
             refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
             if refusal:
-                log(f"error: {refusal}")
-                return 2
+                return refuse(args, "cache_cap", refusal)
         analysed = 0
+        from_cache = 0
         failed = []
         stopped = None
         for item in pending:
@@ -497,16 +497,23 @@ def sync(args):
                 stopped = "power"
                 break
             try:
-                jobs.analyze(item.game.pgn, player=item.side)
-                analysed += 1
+                cached = jobs.review_game(item.game.pgn, item.side)
+                if not history.has_record_key(item.game_id, item.side):
+                    failed.append({"url": item.game.url, "error": "not recorded"})
+                elif cached:
+                    from_cache += 1
+                else:
+                    analysed += 1
             except Exception as exc:
                 failed.append({"url": item.game.url, "error": str(exc)})
-        result.update(analysed=analysed, failed=failed, seconds=round(time.monotonic() - started, 1), stopped=stopped)
+        result.update(
+            analysed=analysed, from_cache=from_cache, failed=failed,
+            seconds=round(time.monotonic() - started, 1), stopped=stopped,
+        )
         print(json.dumps(result))
         return 2 if stopped else int(bool(failed))
     except chesscom.ChesscomError as exc:
-        log(f"error: {exc}")
-        return 2
+        return refuse(args, "fetch_error", str(exc))
     finally:
         if not args.dry_run:
             engine.shutdown()
@@ -858,18 +865,32 @@ READ_ONLY = ("build", "attempts")
 def write_refusal(args):
     if not args.dry_run:
         if not args.data_dir:
-            return f"pass --data-dir with the folder to write (without it this run would write {config.DATA_DIR})"
+            message = f"pass --data-dir with the folder to write (without it this run would write {config.DATA_DIR})"
+            return "missing_data_dir", message
         if os.path.realpath(config.DATA_DIR) == os.path.realpath(config._default_data_dir()) and not args.yes:
-            return f"{config.DATA_DIR} is the board's own data folder; add --yes to write it"
+            return "board_requires_yes", f"{config.DATA_DIR} is the board's own data folder; add --yes to write it"
     if args.command in ("prepare", "sync"):
         if args.max is not None and args.max < 0:
-            return "--max must be zero or greater"
+            return "invalid_max", "--max must be zero or greater"
+        if args.command == "sync" and args.max == 0:
+            return "invalid_max", "--max must be at least 1"
         if not args.dry_run:
-            if power.on_battery() is not False:
-                return f"{args.command} requires AC power"
+            battery = power.on_battery()
+            if battery is not False:
+                reason = "unknown_power" if battery is None else "battery"
+                return reason, f"{args.command} requires AC power"
             if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
-                return f"{args.command} requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
+                message = f"{args.command} requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
+                return "engine_budget", message
     return None
+
+
+def refuse(args, reason, message):
+    error = f"error: {message}"
+    log(error)
+    if args.command == "sync":
+        print(json.dumps({"time_class": args.time_class, "refused": reason, "message": error}))
+    return 2
 
 
 def main(argv=None):
@@ -880,8 +901,7 @@ def main(argv=None):
         config.DATA_DIR = os.path.abspath(os.path.expanduser(args.data_dir))
     refusal = None if args.command in READ_ONLY else write_refusal(args)
     if refusal:
-        log(f"error: {refusal}")
-        return 2
+        return refuse(args, *refusal)
     if args.command not in ("prepare", "sync"):
         config.move_legacy_data_dir()
     log(f"data folder: {config.DATA_DIR}")

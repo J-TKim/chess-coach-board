@@ -1,3 +1,4 @@
+import ast
 import json
 from pathlib import Path
 from unittest.mock import DEFAULT, Mock, call
@@ -74,6 +75,25 @@ def summary(capsys):
     return result
 
 
+def assert_refusal(capsys, code, message, time_class="rapid"):
+    captured = capsys.readouterr()
+    error = captured.err.splitlines()[-1]
+    assert error.startswith("error: ") and message in error
+    line, = captured.out.splitlines()
+    assert json.loads(line) == {"time_class": time_class, "refused": code, "message": error}
+
+
+def test_chesscom_client_does_not_import_history_or_cache():
+    source = ast.parse(Path(chesscom.__file__).read_text(encoding="utf-8"))
+    for node in ast.walk(source):
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            names = [alias.name for alias in node.names]
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names.append(node.module)
+            for name in names:
+                assert {"history", "analysis_cache"}.isdisjoint(name.split("."))
+
+
 def test_dry_run_previews_new_games_on_battery(archive, known, tmp_path, capsys, monkeypatch):
     power.on_battery.return_value = True
     monkeypatch.setattr(config, "ENGINE_THREADS", 2)
@@ -97,7 +117,7 @@ def test_dry_run_previews_new_games_on_battery(archive, known, tmp_path, capsys,
 def test_sync_records_only_new_games_oldest_first_and_skips_them_on_rerun(archive, known, tmp_path, capsys):
     assert run() == 0
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2,
-                               "analysed": 2, "failed": [], "stopped": None}
+                               "analysed": 2, "from_cache": 0, "failed": [], "stopped": None}
     assert jobs.analyze.call_args_list == [call(archive[2].pgn, player="black"), call(archive[4].pgn, player="white")]
     lines = [json.loads(line) for line in Path(history._history_path()).read_text().splitlines()]
     assert len(lines) == 5
@@ -111,7 +131,7 @@ def test_sync_records_only_new_games_oldest_first_and_skips_them_on_rerun(archiv
     jobs.analyze.reset_mock()
     assert run() == 0
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 4,
-                               "analysed": 0, "failed": [], "stopped": None}
+                               "analysed": 0, "from_cache": 0, "failed": [], "stopped": None}
     jobs.analyze.assert_not_called()
     assert _files(tmp_path) == before
 
@@ -125,22 +145,33 @@ def test_options_limit_the_fetch_window(archive, time_class, perf, indices, caps
     assert jobs.analyze.call_args_list == [call(archive[i].pgn, player="black") for i in indices]
 
 
-@pytest.mark.parametrize(("battery", "threads", "pool", "folder", "message"), [
-    (True, 1, 2, "copy", "sync requires AC power"), (None, 1, 2, "copy", "sync requires AC power"),
-    (False, 2, 2, "copy", "CHESS_ENGINE_THREADS"), (False, 1, 3, "copy", "CHESS_ENGINE_POOL_SIZE"),
-    (False, 1, 2, None, "--data-dir"), (False, 1, 2, "board", "--yes"),
+@pytest.mark.parametrize(("battery", "threads", "pool", "folder", "code", "message"), [
+    (True, 1, 2, "copy", "battery", "sync requires AC power"),
+    (None, 1, 2, "copy", "unknown_power", "sync requires AC power"),
+    (False, 2, 2, "copy", "engine_budget", "CHESS_ENGINE_THREADS"),
+    (False, 1, 3, "copy", "engine_budget", "CHESS_ENGINE_POOL_SIZE"),
+    (False, 1, 2, None, "missing_data_dir", "--data-dir"),
+    (False, 1, 2, "board", "board_requires_yes", "--yes"),
 ])
-def test_refusal_precedes_fetch_and_engine(archive, tmp_path, battery, threads, pool, folder, message, monkeypatch, capsys):
+def test_refusal_precedes_fetch_and_engine(archive, tmp_path, battery, threads, pool, folder, code, message, monkeypatch, capsys):
     power.on_battery.return_value = battery
     monkeypatch.setattr(config, "ENGINE_THREADS", threads)
     monkeypatch.setattr(config, "ENGINE_POOL_SIZE", pool)
     flags = ["--data-dir", str(tmp_path / folder)] if folder else []
     before = _files(tmp_path)
     assert cli.main(["sync", *flags]) == 2
-    assert message in capsys.readouterr().err
+    assert_refusal(capsys, code, message)
     chesscom.fetch_user_games.assert_not_called()
     jobs.analyze.assert_not_called()
     assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize(("maximum", "message"), [("0", "--max must be at least 1"), ("-1", "--max must be zero or greater")])
+def test_invalid_window_is_refused_before_fetch(archive, maximum, message, capsys):
+    assert run("--max", maximum, "--time-class", "blitz") == 2
+    assert_refusal(capsys, "invalid_max", message, "blitz")
+    chesscom.fetch_user_games.assert_not_called()
+    jobs.analyze.assert_not_called()
 
 
 def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, tmp_path, monkeypatch, capsys):
@@ -148,21 +179,23 @@ def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, t
     monkeypatch.setattr(config, "ANALYSIS_CACHE_MAX", 1)
     before = _files(tmp_path)
     assert run() == 2
-    assert "1 cached reviews + 1 new would pass CHESS_ANALYSIS_CACHE_MAX=1" in capsys.readouterr().err
+    assert_refusal(capsys, "cache_cap", "1 cached reviews + 1 new would pass CHESS_ANALYSIS_CACHE_MAX=1")
     jobs.analyze.assert_not_called()
     engine.shutdown.assert_called_once_with()
     assert _files(tmp_path) == before
 
     monkeypatch.setattr(config, "ANALYSIS_CACHE_MAX", 2)
     assert run() == 0
-    assert summary(capsys)["analysed"] == 2
+    assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2,
+                               "analysed": 1, "from_cache": 1, "failed": [], "stopped": None}
+    jobs.analyze.assert_called_once_with(archive[4].pgn, player="white")
 
 
 def test_power_loss_stops_before_second_game(archive, known, capsys):
     power.on_battery.side_effect = [False, False, True]
     assert run() == 2
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2,
-                               "analysed": 1, "failed": [], "stopped": "power"}
+                               "analysed": 1, "from_cache": 0, "failed": [], "stopped": "power"}
     jobs.analyze.assert_called_once_with(archive[2].pgn, player="black")
     engine.shutdown.assert_called_once_with()
 
@@ -170,18 +203,37 @@ def test_power_loss_stops_before_second_game(archive, known, capsys):
 def test_failed_game_does_not_stop_the_next_analysis(archive, known, capsys):
     jobs.analyze.side_effect = [RuntimeError("engine failed"), DEFAULT]
     assert run() == 1
-    assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "analysed": 1,
+    assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "analysed": 1, "from_cache": 0,
                                "failed": [{"url": archive[2].url, "error": "engine failed"}], "stopped": None}
     assert history.load_records()[-1]["game_url"] == archive[4].url
     engine.shutdown.assert_called_once_with()
+
+
+def test_unrecorded_game_fails_and_is_retried_from_cache(archive, monkeypatch, capsys):
+    newest = archive[4]
+    failed = {"time_class": "rapid", "fetched": 1, "already": 0, "analysed": 0, "from_cache": 0,
+              "failed": [{"url": newest.url, "error": "not recorded"}], "stopped": None}
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "record_game", Mock(side_effect=OSError("disk full")))
+        assert run("--max", "1") == 1
+        assert summary(capsys) == failed
+        jobs.analyze.assert_called_once_with(newest.pgn, player="white")
+        jobs.analyze.reset_mock()
+        assert run("--max", "1") == 1
+        assert summary(capsys) == failed
+        assert history.load_records() == []
+    assert run("--max", "1") == 0
+    assert summary(capsys) == {**failed, "from_cache": 1, "failed": []}
+    record, = history.load_records()
+    assert (record["game_id"], record["reviewed_side"]) == analysis_cache.key_from_pgn(newest.pgn, "white")
+    jobs.analyze.assert_not_called()
 
 
 def test_fetch_error_writes_nothing(archive, tmp_path, capsys):
     chesscom.fetch_user_games.side_effect = chesscom.ChesscomError("archive unavailable")
     before = _files(tmp_path)
     assert run() == 2
-    captured = capsys.readouterr()
-    assert "archive unavailable" in captured.err and captured.out == ""
+    assert_refusal(capsys, "fetch_error", "archive unavailable")
     jobs.analyze.assert_not_called()
     engine.shutdown.assert_called_once_with()
     assert _files(tmp_path) == before

@@ -105,6 +105,34 @@ def test_the_board_job_records_through_the_shared_save(monkeypatch):
     assert session_mod.get_session() is saved[0][0]
 
 
+@pytest.mark.parametrize("superseded", [False, True])
+def test_batch_shows_a_cache_hit_before_recording_it_only_if_still_current(superseded, monkeypatch):
+    cached = game_analysis.analyze_game(PGN, player="white")
+    other = cached.model_copy(update={"player": "black"})
+    token = jobs.status()["token"]
+    monkeypatch.setattr(jobs, "_state", dict(jobs.status(), status="pending", done_games=0))
+
+    def load(pgn, side):
+        if superseded:
+            jobs.show(other)
+        return cached
+
+    recorded = []
+
+    def record(sess, *, if_missing):
+        recorded.append((sess, session_mod.get_session(), if_missing))
+
+    monkeypatch.setattr(analysis_cache, "load", load)
+    monkeypatch.setattr(jobs, "record", record)
+    jobs._run_batch([PGN], ["white"], None, None, token)
+    assert jobs.status()["status"] == "ready"
+    if superseded:
+        assert recorded == [] and session_mod.get_session() is other
+    else:
+        assert recorded == [(cached, cached, True)]
+        assert jobs.status()["done_games"] == 1
+
+
 def _tagged_game(game_id: str, moves: int) -> dict:
     # An earlier game of the user's, recorded with engine tags: `moves` allowed_mate blunders.
     return {

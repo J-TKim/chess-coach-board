@@ -165,7 +165,7 @@ def post_sync_chesscom(body: SyncBody | None = None) -> JSONResponse:
         return JSONResponse({"error": "No chess.com username configured."}, status_code=400)
     n = (body.max if body and body.max > 0 else 0) or config.CHESSCOM_SYNC_MAX
     try:
-        fetched, _, new = chesscom.select_new_games(username, n)
+        fetched, _, new = jobs.select_new_games(username, n)
     except chesscom.ChesscomError as exc:
         return JSONResponse({"error": str(exc)}, status_code=502)
 
