@@ -142,6 +142,24 @@ def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
     assert "#mistakes { order: 12; }" in phone
 
 
+def test_phone_puzzle_answers_precede_review_and_settings():
+    css = _served_js("styles.css")
+    phone = _body(css[css.rindex("@media (max-width: 640px)") :], "@media (max-width: 640px)")
+    phone = " ".join(phone.split())
+    solve = "body.puzzle-mode main:has(#pz-solve:not([hidden]))"
+    for selectors, declaration in (
+        ((".puzzle-rail", "#pz-solve"), "display: contents"),
+        (("#pz-prompt", "#pz-result"), "order: 2"),
+        (("#pz-quiz-day",), "order: 3"),
+        (("#pz-scan", "#pz-threats", "#pz-safety", "#pz-ghosts"), "order: 4"),
+        ((".pz-review-nav",), "order: 6"),
+        ((".pz-stats",), "order: 7"),
+    ):
+        group = ", ".join(f"{solve} {selector}" for selector in selectors)
+        assert f"{group} {{ {declaration}; }}" in phone
+    assert ".pz-prompt-full { display: none; }" in phone and ".pz-prompt-short { display: inline; }" in phone
+
+
 def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
     js = _served_js()
     assert "renderTimeUsage(session.time_view)" in _body(js, "function applySession(")
@@ -894,7 +912,7 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = !threats;' in apply and "else if (threats) applyThreats(p);" in apply
     assert apply.index("chess.move(") < apply.index('renderPuzzleBoard(!threats && !safety && (!scan || scanPhase === "line"));')
     card = _body(training_js, "function applyThreats(")
-    assert 'answerPhase = "ask";' in card and '$("pz-prompt-sub").textContent = p.question;' in card
+    assert 'answerPhase = "ask";' in card and "setQuizPrompt(p.question, p.allow_no_threat ?" in card
     assert 'setGhosts("call");' in card and "renderQuizDay(p.day);" in card
     assert "day.text" in _body(training_js, "function renderQuizDay(")
     finish = _body(training_js, "function finishAnswer(")
@@ -927,7 +945,7 @@ def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
     assert "else if (safety) applySafety(p);" in apply and '$("pz-safety").hidden = !safety;' in apply
     assert "if (safety) puzzleShapes = answerShapes({ move: p.move, squares: [] });" in apply
     card = _body(training_js, "function applySafety(")
-    assert '$("pz-prompt-sub").textContent = p.question;' in card and 'setGhosts("call");' in card
+    assert "setQuizPrompt(p.question, `Is ${p.move_san} safe?`)" in card and 'setGhosts("call");' in card
 
 
 def test_unsafe_then_a_tapped_square_posts_the_answer():
@@ -950,6 +968,28 @@ def test_unsafe_locks_the_pick_until_a_piece_is_tapped():
     assert '$("pz-safety-safe").disabled = false;' in _body(training_js, "function applySafety(")
     answer = _body(training_js, "async function sendAnswer(")
     assert 'answerPhase !== (call === "safe" ? "ask" : "pick")' in answer
+
+
+def test_phone_safety_pick_shows_the_board_instruction_only_while_waiting():
+    js = _served_js("training.js")
+    pick = _body(js, "function safetyUnsafe(")
+    assert "↑ Tap the piece you lose on the board (your king if it's mate)" in pick
+    assert pick.index('answerPhase = "pick"') < pick.index("syncSafetyPick()")
+    cue = _body(js, "function syncSafetyPick(")
+    assert 'isSafety() && answerPhase === "pick" && !puzzleBusy && !puzzleDone' in cue
+    assert '$("board").classList.toggle("safety-pick", waiting)' in cue
+    send = _body(js, "async function sendAnswer(")
+    assert send.index("puzzleBusy = true") < send.index("syncSafetyPick()") < send.index("await fetch(")
+    assert send.index("if (myGen !== puzzleGen) return") < send.index("if (res.error)") < send.rindex("syncSafetyPick()")
+    for change in ("async function loadNextPuzzle(", "function setStormMode(", "async function setPuzzleMode("):
+        assert "syncSafetyPick()" in _body(js, change)
+
+    css = _served_js("styles.css")
+    phone = css[css.rindex("@media (max-width: 640px)") :]
+    assert "#board.safety-pick { outline:" in phone
+    waiting = "main:has(#board.safety-pick)"
+    assert f"{waiting} .pz-prompt-line {{ display: none; }}" in phone
+    assert f"{waiting} .pz-safety-instruction {{" in phone
 
 
 def test_unrated_sources_hide_the_tactics_rating_chrome():
