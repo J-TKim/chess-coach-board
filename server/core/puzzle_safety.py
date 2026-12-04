@@ -12,7 +12,7 @@ from typing import Optional
 import chess
 
 from server import config
-from server.claude_bridge import _fmt_secs
+from server.core.session import format_seconds
 from server.insights import dataset, explainer, filters, tactic_cards
 from server.insights.tagger import MINOR_PIECE, NET_LOSS_MIN, legal_prefix, play
 
@@ -242,7 +242,7 @@ def played_text(played_san: str, mated: bool, net: int, short: dict, extra: dict
 
 
 def played_note(secs: Optional[float], san: str) -> str:
-    return f"In the game you played {san} in {_fmt_secs(secs)}." if secs is not None else f"In the game you played {san}."
+    return f"In the game you played {san} in {format_seconds(secs)}." if secs is not None else f"In the game you played {san}."
 
 
 def candidate(game, review, row: dict) -> dict:

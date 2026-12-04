@@ -706,8 +706,65 @@ function onGraphClick(ev) {
   gotoNode(Math.round(frac * (n - 1))); // gotoNode clamps to a valid node
 }
 
+function renderTimeUsage(usage) {
+  const block = $("time-usage");
+  block.hidden = false;
+  if (!usage) {
+    block.textContent = "This game has no clock data.";
+    return;
+  }
+  block.innerHTML = "<h2>Time</h2>";
+  for (const checkpoint of usage.checkpoints) {
+    const line = document.createElement("div");
+    if (checkpoint.status) {
+      line.textContent = checkpoint.text.slice(0, -checkpoint.status.length);
+      const status = document.createElement("strong");
+      status.dataset.status = checkpoint.status;
+      status.textContent = checkpoint.status;
+      line.append(status);
+    } else {
+      line.textContent = checkpoint.text;
+    }
+    block.append(line);
+  }
+  const summary = document.createElement("p");
+  summary.textContent = usage.summary_text;
+  const strip = document.createElement("div");
+  strip.className = "time-strip";
+  const cap = usage.bar_cap_seconds;
+  strip.style.setProperty("--rush-line", `${100 * usage.rushed_seconds / cap}%`);
+  const classes = new Map(mistakes.map((m) => [m.ply, m.classification]));
+  for (const move of usage.moves) {
+    const bar = document.createElement("button");
+    bar.type = "button";
+    bar.className = "time-bar";
+    bar.classList.toggle("rushed", move.rushed);
+    bar.title = move.label;
+    const seconds = Math.min(move.seconds_spent ?? 0, cap);
+    bar.style.setProperty("--bar-height", `${100 * seconds / cap}%`);
+    const fill = document.createElement("span");
+    fill.className = "dot";
+    if (classes.has(move.ply)) fill.classList.add(classes.get(move.ply));
+    bar.append(fill);
+    bar.addEventListener("click", () => onMoveClick(move.ply - 1));
+    strip.append(bar);
+  }
+  const legend = document.createElement("p");
+  legend.className = "time-legend";
+  legend.textContent = usage.legend.scale;
+  for (const classification of usage.legend.classes) {
+    const label = document.createElement("span");
+    const swatch = document.createElement("span");
+    swatch.classList.add("dot", classification);
+    label.append(swatch, ` ${classification}`);
+    legend.append(" · ", label);
+  }
+  legend.append(" · ", usage.legend.rushed);
+  block.append(summary, strip, legend);
+}
+
 // --- mistakes list -------------------------------------------------------
-function renderMistakeList() {
+function renderMistakeList(timeMoves = []) {
   const ol = $("mistakes");
   ol.innerHTML = "";
   if (analyzing && !mistakes.length) {
@@ -717,6 +774,7 @@ function renderMistakeList() {
     ol.appendChild(li);
     return;
   }
+  const labels = new Map(timeMoves.map((move) => [move.ply, move.label]));
   mistakes.forEach((m, i) => {
     const li = document.createElement("li");
     li.dataset.index = i;
@@ -725,6 +783,14 @@ function renderMistakeList() {
       `<span class="move"><span class="dot ${m.classification}"></span>` +
       `<span class="piece-glyph">${pieceGlyph(m.move_san)}</span>${num} ${m.move_san}</span>` +
       `<span class="muted">${m.classification} −${m.win_swing}</span>`;
+    if (m.rushed) {
+      li.classList.add("rushed");
+      const time = document.createElement("div");
+      time.className = "mistake-time";
+      time.innerHTML = '<b class="rushed-badge">RUSHED</b> ';
+      time.append(labels.get(m.ply) || "");
+      li.append(time);
+    }
     li.addEventListener("click", () => selectMistake(i));
     ol.appendChild(li);
   });
@@ -1011,8 +1077,9 @@ function applySession(session) {
   gameWhite = session.white || gameWhite;
   gameBlack = session.black || gameBlack;
   updateFlipReviewButton();
-  renderMistakeList();
+  renderMistakeList(session.time_view?.moves);
   renderScoreboard(session);
+  renderTimeUsage(session.time_view);
   renderCoach(session);
   loadNotes();
   // NB: prepareCoachAI() is intentionally NOT called here — it's run by the caller AFTER
@@ -1209,9 +1276,9 @@ async function loadAll() {
       "Waiting to open a game — pick one from the Games panel, or run analyze_game.";
     return;
   }
-  applySession(session);
   const tl = await fetch("/api/timeline").then((r) => r.json());
   if (myGen !== chatGen) return;
+  applySession(session);
   applyTimeline(tl);
   // Skip the analysis board navigation when we're about to resume puzzle mode (it would clobber the
   // puzzle position); the game data is still loaded for when the user switches back to Analyze.
@@ -1834,6 +1901,7 @@ function beginProvisional(pgn, side, metaText) {
   $("verdict").innerHTML = "";
   setAnalyzingUI(true);
   renderMistakeList();
+  $("time-usage").hidden = true;
   $("scoreboard").hidden = true; // stale until the new game's stats land in phase-2
   quickSummaryHasText = false;
   quickSummaryUserExpanded = false;
