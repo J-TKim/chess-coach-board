@@ -68,6 +68,34 @@ def split_pgn(text: str) -> list[str]:
     return games
 
 
+class HeaderGameBuilder(chess.pgn.GameBuilder[chess.pgn.Game]):
+    def __init__(self, stream: io.StringIO):
+        super().__init__()
+        self.stream = stream
+        self.tags: dict[str, str] = {}
+        self.header_end = 0
+
+    def visit_header(self, tagname: str, tagvalue: str) -> None:
+        value = re.sub(r'\\(["\\])', r'\1', tagvalue)
+        super().visit_header(tagname, value)
+        self.tags[tagname] = value
+        self.header_end = self.stream.tell()
+
+    def text_with_headers(self, headers: dict[str, str]) -> str:
+        pgn = self.stream.getvalue()
+        if headers == self.tags:
+            return pgn
+        line_break = re.search(r"\r\n?|\n", pgn)
+        newline = line_break[0] if line_break else "\n"
+        lines = []
+        for tag, value in headers.items():
+            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+            lines.append(f'[{tag} "{escaped}"]{newline}')
+        if not self.header_end:
+            lines.append(newline)
+        return "".join(lines) + pgn[self.header_end:]
+
+
 def headers_of(game_pgn: str) -> dict:
     """The tag-pair headers of a single game PGN (empty dict if unreadable)."""
     try:

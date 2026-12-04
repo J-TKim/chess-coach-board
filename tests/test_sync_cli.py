@@ -558,7 +558,10 @@ def test_sync_skips_only_the_copy_with_an_unknown_rating(timed_game, placeholder
     assert summary(capsys) == {"time_class": "rapid", "fetched": 1, "already": 1, "filled": 0, "analysed": 0,
                                "from_cache": 0, "failed": [], "stopped": None, "pgn_repaired": [timed_game.game_id]}
     assert history.load_records() == [record]
-    assert analysis_cache.read(record["game_id"], record["reviewed_side"]).pgn == timed_game.pgn
+    session = analysis_cache.read(record["game_id"], record["reviewed_side"])
+    assert session.pgn == timed_game.pgn.replace("\n\n", '\n[BlackElo "1475"]\n\n')
+    assert session.headers["BlackElo"] == "1475"
+    assert session.all_moves[0].clock_after == 299.0
 
 
 @pytest.mark.parametrize(("old", "correct"), [("0:04:55", "0:04:59"), ("0:01:14", "0:04:44")])
@@ -600,7 +603,7 @@ def test_sync_repairs_clock_token_once(timed_game, old, correct, tmp_path, monke
 ])
 def test_sync_restores_archive_headers_by_moves_and_side(timed_game, headers, capsys):
     stored = timed_game.pgn.replace('[UTCDate "2026.11.05"]\n', "")
-    timed_game.pgn = "".join(f'[{name} "{value}"]\n' for name, value in headers.items()) + stored
+    timed_game.pgn = "".join(f'[{name}   "{value}"]\r\n' for name, value in headers.items()) + stored
     record = cache_review(timed_game, stored)
     record.pop("game_url")
     history.append_record(record)
@@ -611,6 +614,69 @@ def test_sync_restores_archive_headers_by_moves_and_side(timed_game, headers, ca
     session = analysis_cache.read(record["game_id"], record["reviewed_side"])
     assert session.pgn == timed_game.pgn
     assert {name: session.headers[name] for name in headers} == headers
+
+
+@pytest.mark.parametrize(("archive_tag", "stored_tag"), [
+    ("", '[Timezone "UTC"]\n'),
+    ('[Timezone "?"]\n', '[Timezone "UTC"]\n'),
+    ('[Timezone "*"]\n', '[Timezone "?"]\n'),
+    ('[Timezone "?"]\n', ""),
+])
+def test_sync_leaves_stored_headers_alone(timed_game, archive_tag, stored_tag, tmp_path, monkeypatch, capsys):
+    history.append_record(cache_review(timed_game, stored_tag + timed_game.pgn))
+    timed_game.pgn = archive_tag + timed_game.pgn
+    before = _files(tmp_path)
+    monkeypatch.setattr(cli, "write_lines", Mock())
+    monkeypatch.setattr(analysis_cache, "update", Mock())
+
+    assert run("--max", "1") == 0
+    assert summary(capsys) == {"time_class": "rapid", "fetched": 1, "already": 1, "filled": 0, "analysed": 0,
+                               "from_cache": 0, "failed": [], "stopped": None}
+    cli.write_lines.assert_not_called()
+    analysis_cache.update.assert_not_called()
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n", "\r"])
+def test_clock_repair_keeps_each_copys_tags_and_archive_movetext(timed_game, newline, capsys):
+    stale = timed_game.pgn.replace("0:04:59", "0:04:53")
+    record = cache_review(timed_game, '[Timezone "Session zone"]\n[Event "Club match"]\n' + stale)
+    record["pgn"] = '[Timezone "Record zone"]\n[Event "Practice"]\n' + stale
+    history.append_record(record)
+    headers, moves = timed_game.pgn.split("\n\n", 1)
+    headers = headers.replace("\n", newline)
+    moves = moves.replace("1. c4", "1.  c4").replace("2. Nc3", "\r\n2. Nc3").rstrip() + "  \r\n"
+    timed_game.pgn = headers + newline * 2 + moves
+
+    assert run("--max", "1") == 0
+    assert summary(capsys)["pgn_repaired"] == [timed_game.game_id]
+    updated, = history.load_records()
+    session = analysis_cache.read(record["game_id"], record["reviewed_side"])
+    for pgn, zone, event in ((updated["pgn"], "Record zone", "Practice"), (session.pgn, "Session zone", "Club match")):
+        block, movetext = pgn.split(newline * 2, 1)
+        assert block == newline.join([headers, f'[Timezone "{zone}"]', f'[Event "{event}"]'])
+        assert movetext.encode() == moves.encode()
+    assert session.headers["Timezone"] == "Session zone"
+    assert session.headers["Event"] == "Club match"
+    assert session.all_moves[0].clock_after == 299.0
+
+
+def test_clock_repair_round_trips_escaped_header_values(timed_game, capsys):
+    tag = r'[Annotator "The \"Rook\" at A\\B"]'
+    stored = tag + '\n[Stage "?"]\n' + timed_game.pgn.replace("0:04:59", "0:04:53")
+    record = cache_review(timed_game, stored)
+    history.append_record(record)
+    timed_game.pgn = '[Stage "*"]\n[Annotator "?"]\n' + timed_game.pgn
+
+    assert run("--max", "1") == 0
+    assert summary(capsys)["pgn_repaired"] == [timed_game.game_id]
+    updated, = history.load_records()
+    assert updated["pgn"].startswith('[Stage "?"]\n' + tag + "\n")
+    session = analysis_cache.read(record["game_id"], record["reviewed_side"])
+    assert session.pgn == updated["pgn"]
+    value = r'The "Rook" at A\B'
+    assert session.headers["Annotator"] == value
+    assert cli.parse_repair_pgn(updated["pgn"]).game.headers["Annotator"] == value
 
 
 @pytest.mark.parametrize(("original", "formatted"), [
@@ -636,8 +702,9 @@ def test_sync_preserves_equivalent_pgn(timed_game, original, formatted, tmp_path
     ("record", None), ("session", None), ("session", "accuracies"), ("session", "coach_summary"),
 ])
 def test_sync_repairs_only_the_affected_copy(timed_game, different, missing, tmp_path, capsys):
+    timed_game.pgn = '[Timezone "UTC"]\n' + timed_game.pgn
     formatted = timed_game.pgn.rstrip()
-    stale = '[Timezone "UTC"]\n' + formatted
+    stale = formatted.replace('[Timezone "UTC"]', '[Timezone "GMT"]')
     record = cache_review(timed_game, stale if different == "session" else formatted)
     record["pgn"] = stale if different == "record" else formatted
     if missing:
@@ -668,7 +735,7 @@ def test_sync_repairs_only_the_affected_copy(timed_game, different, missing, tmp
     else:
         session = analysis_cache.read(record["game_id"], record["reviewed_side"])
         assert session.pgn == timed_game.pgn
-        assert "Timezone" not in session.headers
+        assert session.headers["Timezone"] == "UTC"
 
 
 @pytest.mark.parametrize(("old", "correct", "before", "after"), [

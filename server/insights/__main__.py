@@ -519,12 +519,26 @@ def repair_mistake_clocks(mistakes, by_ply, base):
         mistake.update(clock_after=clock_after, opp_clock=opp_clock)
 
 
-def parse_repair_pgn(pgn: str) -> chess.pgn.Game | None:
+def parse_repair_pgn(pgn: str) -> multipgn.HeaderGameBuilder | None:
     try:
-        game = chess.pgn.read_game(io.StringIO(pgn, newline=None))
+        stream = io.StringIO(pgn, newline="")
+        builder = multipgn.HeaderGameBuilder(stream)
+        game = chess.pgn.read_game(stream, Visitor=lambda: builder)
     except Exception:
         return None
-    return game if game is not None and not game.errors else None
+    return builder if game is not None and not game.errors else None
+
+
+def merge_repair_headers(archive: dict[str, str], stored: dict[str, str]) -> dict[str, str]:
+    merged = {}
+    for tag, value in archive.items():
+        if value not in UNKNOWN_HEADER_VALUES:
+            merged[tag] = value
+        elif tag in stored:
+            merged[tag] = stored[tag]
+    for tag, value in stored.items():
+        merged.setdefault(tag, value)
+    return merged
 
 
 def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | Literal["archive_unparsable", "pgn_mismatch"]:
@@ -538,28 +552,29 @@ def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | Literal["arc
     candidates = {record_pgn, session_pgn} - {None, archive_pgn}
     if not candidates:
         return False, False
-    moves = list(archive.mainline_moves())
-    clocks = [node.clock() for node in archive.mainline()]
-    headers = dict(archive.headers)
-    changed = set()
+    moves = list(archive.game.mainline_moves())
+    clocks = [node.clock() for node in archive.game.mainline()]
+    headers = archive.game.headers
+    changed = {}
     for pgn in candidates:
         stored = parse_repair_pgn(pgn)
-        if stored is None or list(stored.mainline_moves()) != moves:
+        if stored is None or list(stored.game.mainline_moves()) != moves:
             return "pgn_mismatch"
         missing_header = False
         for key in DERIVED_FIELD_HEADERS:
             archive_value = headers.get(key)
             if archive_value in UNKNOWN_HEADER_VALUES:
                 continue
-            stored_value = stored.headers.get(key)
+            stored_value = stored.game.headers.get(key)
             if stored_value in UNKNOWN_HEADER_VALUES:
                 missing_header = True
             elif stored_value != archive_value:
                 return "pgn_mismatch"
         if missing_header:
             continue
-        if dict(stored.headers) != headers or [node.clock() for node in stored.mainline()] != clocks:
-            changed.add(pgn)
+        merged = merge_repair_headers(archive.tags, stored.tags)
+        if merged != stored.tags or [node.clock() for node in stored.game.mainline()] != clocks:
+            changed[pgn] = archive.text_with_headers(merged), dict(stored.game.headers) | merged
 
     if not changed:
         return False, False
@@ -568,11 +583,10 @@ def repair_pgn(record, session, archive_pgn) -> tuple[bool, bool] | Literal["arc
     record_changed = record_pgn in changed
     session_changed = session_pgn in changed
     if record_changed:
-        record["pgn"] = archive_pgn
+        record["pgn"] = changed[record_pgn][0]
         repair_mistake_clocks(record.get("mistakes", []), by_ply, base)
     if session_changed and session is not None:
-        session.pgn = archive_pgn
-        session.headers = headers
+        session.pgn, session.headers = changed[session_pgn]
         for review in (*session.all_moves, *session.mistakes):
             review.clock_after, review.opp_clock, review.seconds_spent = by_ply[review.ply]
     return record_changed, session_changed
