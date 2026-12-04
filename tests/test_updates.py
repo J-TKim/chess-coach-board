@@ -158,11 +158,11 @@ def test_a_cached_release_of_another_repo_is_ignored(tmp_path, monkeypatch, repo
     entry = {"tag": "v9.0.0", "url": "https://example/other", "title": "9.0.0", "checked_at": time.time()}
     if repo:
         entry["repo"] = repo
-    (tmp_path / "update-check.json").write_text(json.dumps(entry))
+    (tmp_path / "update-check.json").write_text(json.dumps(entry), encoding="utf-8")
     monkeypatch.setattr(updates, "_fetch_latest_release", lambda: None)
     out = updates.check_for_update()
     assert out["update_available"] is False and out["latest"] == ""
-    assert json.loads((tmp_path / "update-check.json").read_text())["repo"] == "J-TKim/chess-coach-board"
+    assert json.loads((tmp_path / "update-check.json").read_text(encoding="utf-8"))["repo"] == "J-TKim/chess-coach-board"
 
 
 def test_a_cached_release_of_this_repo_is_reused_after_a_restart(tmp_path, monkeypatch):
@@ -176,7 +176,7 @@ def test_a_cached_release_of_this_repo_is_reused_after_a_restart(tmp_path, monke
 
     monkeypatch.setattr(updates, "_fetch_latest_release", fetch)
     assert updates.check_for_update()["latest"] == "3.0.0"
-    assert json.loads((tmp_path / "update-check.json").read_text())["repo"] == "J-TKim/chess-coach-board"
+    assert json.loads((tmp_path / "update-check.json").read_text(encoding="utf-8"))["repo"] == "J-TKim/chess-coach-board"
     monkeypatch.setattr(updates, "_CACHE", None)  # a restart: only the disk cache is left
     assert updates.check_for_update()["latest"] == "3.0.0"
     assert len(lookups) == 1

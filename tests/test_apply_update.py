@@ -14,7 +14,7 @@ def _make_install(tmp_path):
     root = tmp_path / "install"
     (root / "server").mkdir(parents=True)
     (root / "server" / "old.py").write_text("v1")
-    (root / ".mcp.json").write_text("USER")
+    (root / ".mcp.json").write_text("USER", encoding="utf-8")
     (root / ".venv").mkdir()
     (root / ".venv" / "x").write_text("env")
     (root / "Chess Coach Board.command").write_text("OLD LAUNCHER")
@@ -31,7 +31,7 @@ def _make_release(tmp_path):
     (src / "server").mkdir(parents=True)
     (src / "server" / "old.py").write_text("v2")        # updated
     (src / "server" / "new.py").write_text("NEW")        # added
-    (src / ".mcp.json").write_text("SHOULD-NOT-WIN")     # must be skipped (preserved)
+    (src / ".mcp.json").write_text("SHOULD-NOT-WIN", encoding="utf-8")     # must be skipped (preserved)
     (src / "Chess Coach Board.command").write_text("NEW LAUNCHER")  # must be skipped
     (src / "Chess Coach Board.bat").write_text("NEW LAUNCHER")      # must be skipped
     (src / "Tintin's AI Chess Analysis.command").write_text("NEW STUB")  # must be skipped
@@ -44,7 +44,7 @@ def test_copy_over_success_preserves_and_updates(tmp_path):
     assert au._copy_over(src, install) is True
     assert (install / "server" / "old.py").read_text() == "v2"      # updated
     assert (install / "server" / "new.py").read_text() == "NEW"     # added
-    assert (install / ".mcp.json").read_text() == "USER"            # preserved
+    assert (install / ".mcp.json").read_text(encoding="utf-8") == "USER"            # preserved
     assert (install / ".venv" / "x").read_text() == "env"           # preserved
     for launcher in ("Chess Coach Board.command", "Chess Coach Board.bat"):
         assert (install / launcher).read_text() == "OLD LAUNCHER"  # launcher untouched
@@ -89,7 +89,7 @@ def test_plan_files_skips_preserved(tmp_path):
     (src / "server" / "keep.py").write_text("x")
     (src / ".git").mkdir()
     (src / ".git" / "HEAD").write_text("ref")
-    (src / ".mcp.json").write_text("x")
+    (src / ".mcp.json").write_text("x", encoding="utf-8")
     (src / "run.command").write_text("x")
     rels = {str(rel) for _, rel in au._plan_files(src)}
     assert "server/keep.py".replace("/", __import__("os").sep) in rels

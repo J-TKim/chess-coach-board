@@ -37,7 +37,7 @@ def test_update_persists_and_apply_saved_reloads(tmp_path, restore_config):
     d = str(tmp_path)
     eff = settings.update({"username": "Mary", "profile_lifetime": "all"}, data_dir=d)
     assert eff["username"] == "Mary"
-    assert json.loads((tmp_path / "settings.json").read_text())["username"] == "Mary"
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["username"] == "Mary"
 
     # A fresh process: env defaults, then settings.json overrides them.
     config.USERNAME = "from_env"
@@ -56,7 +56,7 @@ def test_coach_ai_auto_toggle_persists(tmp_path, restore_config):
     d = str(tmp_path)
     settings.update({"coach_ai_auto": True}, data_dir=d)  # opt-in (default is off)
     assert config.COACH_AI_AUTO is True
-    assert json.loads((tmp_path / "settings.json").read_text())["coach_ai_auto"] is True
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["coach_ai_auto"] is True
     # A fresh process picks the saved value back up over the env/default.
     config.COACH_AI_AUTO = False
     settings.apply_saved(data_dir=d)
@@ -79,7 +79,7 @@ def test_update_strips_quotes_from_stockfish_path(tmp_path, restore_config):
     d = str(tmp_path)
     settings.update({"stockfish_path": '"/some/where/stockfish"'}, data_dir=d)
     # Persisted clean, not with the literal quote characters.
-    saved = json.loads((tmp_path / "settings.json").read_text())["stockfish_path"]
+    saved = json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["stockfish_path"]
     assert saved == "/some/where/stockfish"
     assert config.STOCKFISH_PATH == "/some/where/stockfish"
 
@@ -88,7 +88,7 @@ def test_web_host_toggle_persists(tmp_path, restore_config):
     d = str(tmp_path)
     settings.update({"web_host": "0.0.0.0"}, data_dir=d)  # opt-in to LAN access (default is loopback)
     assert config.WEB_HOST == "0.0.0.0"
-    assert json.loads((tmp_path / "settings.json").read_text())["web_host"] == "0.0.0.0"
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["web_host"] == "0.0.0.0"
     # A fresh process picks the saved value back up over the env/default.
     config.WEB_HOST = "127.0.0.1"
     settings.apply_saved(data_dir=d)
@@ -156,7 +156,7 @@ def test_personalize_history_toggle_persists(tmp_path, restore_config):
     d = str(tmp_path)
     settings.update({"personalize_history": False}, data_dir=d)  # opt-out (default is on)
     assert config.PERSONALIZE_HISTORY is False
-    assert json.loads((tmp_path / "settings.json").read_text())["personalize_history"] is False
+    assert json.loads((tmp_path / "settings.json").read_text(encoding="utf-8"))["personalize_history"] is False
     # A fresh process picks the saved value back up over the env/default.
     config.PERSONALIZE_HISTORY = True
     settings.apply_saved(data_dir=d)

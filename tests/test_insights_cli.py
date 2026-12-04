@@ -13,6 +13,7 @@ import io
 import json
 import os
 import sys
+from pathlib import Path
 
 import chess
 import chess.pgn
@@ -142,6 +143,44 @@ def test_import_fills_the_cache_and_history_with_end_times_as_analyzed_at(tmp_pa
     assert os.path.exists(os.path.join(config.DATA_DIR, "profiles", "alice.json"))
 
 
+@pytest.mark.parametrize("text", ["  The coach wrote this then.\nKeep this line.  ", ""])
+def test_import_preserves_archive_metadata_and_verbatim_coach(tmp_path, monkeypatch, text):
+    folder = Path(_review_folder(tmp_path, [0]))
+    source, = folder.glob("*.json")
+    entry = json.loads(source.read_text(encoding="utf-8"))
+    entry["game"].update(rated=False, speed="daily", accuracies={"white": 71.25, "black": 92.5})
+    entry["summary"]["coach_summary"] = text
+    source.write_text(json.dumps(entry), encoding="utf-8")
+    monkeypatch.setattr(history, "coach_summary", lambda *args: pytest.fail("recomputed stored coach text"))
+    assert cli.main(["import-review-cache", str(folder), *_here()]) == 0
+    record, = _lines()
+    assert record["speed"] == "rapid"
+    assert record["time_class"] == entry["game"]["speed"]
+    for field in ("rated", "accuracies", "end_time"):
+        assert record[field] == entry["game"][field]
+    assert record["coach_summary"] == text
+
+
+def test_import_omits_time_class_when_game_has_no_rated(tmp_path):
+    folder = _review_folder(tmp_path, [0])
+    assert cli.main(["import-review-cache", folder, *_here()]) == 0
+    record, = _lines()
+    assert record["speed"] == "rapid"
+    assert "time_class" not in record
+
+
+def test_import_uses_start_headers_only_for_analyzed_at(tmp_path):
+    folder = Path(_review_folder(tmp_path, [0]))
+    source, = folder.glob("*.json")
+    entry = json.loads(source.read_text(encoding="utf-8"))
+    del entry["game"]["end_time"]
+    source.write_text(json.dumps(entry), encoding="utf-8")
+    assert cli.main(["import-review-cache", str(folder), *_here()]) == 0
+    record, = _lines()
+    assert record.get("end_time") is None
+    assert record["analyzed_at"] == "2026-11-01T12:00:00Z"
+
+
 def test_import_skips_games_already_in_history_and_never_replaces_a_cache_entry(tmp_path, capsys):
     folder = _review_folder(tmp_path, [0, 1])
     sess = _session(1)
@@ -208,11 +247,17 @@ def _old_history(seeds, cached) -> list[dict]:
     return records
 
 
-def test_retag_backfills_tags_from_cached_reviews_and_keeps_a_backup(capsys):
+def test_retag_backfills_tags_from_cached_reviews_and_keeps_a_backup(capsys, monkeypatch):
     old = _old_history([0, 1, 2], cached={0, 1})
+    old[0].update(coach_summary="  Original coaching text.\n", rated=False, time_class="daily")
+    old[0]["mistakes"][0].update(best_san="Nf3", note="Saved with the original review")
+    del old[1]["coach_summary"]
+    _write(old)
     with open(_history_path(), encoding="utf-8") as fh:
         before = fh.read()
-    assert cli.main(["retag", "--time-class", "all", *_here()]) == 0
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "coach_summary", lambda *args: pytest.fail("recomputed coach during retag"))
+        assert cli.main(["retag", "--time-class", "all", *_here()]) == 0
     out = capsys.readouterr().out
     assert out.startswith("Records: 3 lines; 2 retagged, 0 already up to date, 1 without a cached review")
     (backup,) = _backups()
@@ -224,13 +269,41 @@ def test_retag_backfills_tags_from_cached_reviews_and_keeps_a_backup(capsys):
         assert new[seed]["schema_version"] == history.SCHEMA_VERSION
         assert new[seed]["phase_loss_all"] == expected["phase_loss_all"]
         assert new[seed]["phase_moves"] == expected["phase_moves"]
-        assert [(m["tag"], m["loss"]) for m in new[seed]["mistakes"]] == [
-            (m["tag"], m["loss"]) for m in expected["mistakes"]
+        tags = ("tag", "sub", "thrown_win", "loss")
+        assert [tuple(m[k] for k in tags) for m in new[seed]["mistakes"]] == [
+            tuple(m[k] for k in tags) for m in expected["mistakes"]
         ]
-        # Only the new fields are added: the old mistakes-only phase_loss and analyzed_at stay.
-        assert new[seed]["phase_loss"] == old[seed]["phase_loss"]
-        assert new[seed]["analyzed_at"] == old[seed]["analyzed_at"]
+        assert _static(new[seed]) == old[seed]
     assert new[2] == old[2]  # no cached review: left as it was
+
+
+@pytest.mark.parametrize(("version", "different_ply", "status"), [
+    (history.SCHEMA_VERSION - 1, False, "mismatched"),
+    (history.SCHEMA_VERSION, True, "mismatched"),
+    (history.SCHEMA_VERSION + 1, False, "changed"),
+])
+def test_retag_uses_the_fresh_schema_and_compares_mistake_plies(version, different_ply, status, monkeypatch, capsys):
+    old, = _old_history([0], cached={0})
+    fresh = history.build_game_record(_session(0))
+    fresh["schema_version"] = version
+    fresh["mistakes"][0]["extra"] = "Only in the fresh review"
+    if different_ply:
+        fresh["mistakes"][0]["ply"] += 1
+
+    def build_fresh(sess, *, coach_summary):
+        assert coach_summary == old["coach_summary"]
+        return fresh
+
+    monkeypatch.setattr(history, "build_game_record", build_fresh)
+    assert cli.main(["retag", "--json", *_here()]) == 0
+    assert json.loads(capsys.readouterr().out)["counts"] == {status: 1}
+    record, = _lines()
+    if status == "mismatched":
+        assert record == old
+        assert _backups() == []
+    else:
+        assert record["schema_version"] == version
+        assert _static(record) == old
 
 
 def test_retag_dry_run_counts_without_writing(capsys):
@@ -273,15 +346,21 @@ def test_retag_prints_the_engine_and_static_fork_counts_for_the_selection(capsys
     assert lines[2].startswith("Engine tags: ") and lines[3].startswith("Static allowed_fork: ")
 
 
-def test_retag_refuses_a_history_that_grew_while_it_ran(tmp_path):
-    path = str(tmp_path / "games.jsonl")
-    with open(path, "w", encoding="utf-8") as fh:
-        fh.write('{"game_id": "g1"}\n')
-    with pytest.raises(RuntimeError, match="changed while retagging"):
-        cli.write_lines(path, ['{"game_id": "g1", "schema_version": 2}'], size=1)
-    with open(path, encoding="utf-8") as fh:
-        assert fh.read() == '{"game_id": "g1"}\n'
-    assert not os.path.exists(f"{path}.tmp") and glob.glob(f"{path}.*.bak") == []
+def test_retag_refuses_a_history_that_grew_while_it_ran(monkeypatch, capsys):
+    old = _old_history([0], cached={0})
+    path = _history_path()
+    appended = {"game_id": "g1"}
+    write = cli.write_lines
+
+    def append_then_write(*args):
+        history.append_record(appended)
+        return write(*args)
+
+    monkeypatch.setattr(cli, "write_lines", append_then_write)
+    assert cli.main(["retag", *_here()]) == 1
+    assert capsys.readouterr().err.splitlines()[-1] == f"error: {path} changed while retagging; run retag again"
+    assert _lines() == [*old, appended]
+    assert not os.path.exists(f"{path}.tmp") and _backups() == []
 
 
 def test_a_backup_never_overwrites_an_earlier_one(tmp_path):
@@ -295,6 +374,36 @@ def test_a_backup_never_overwrites_an_earlier_one(tmp_path):
     backups = sorted(glob.glob(f"{path}.*.bak"))
     assert len(backups) == 2
     assert sorted(open(b, encoding="utf-8").read() for b in backups) == ["first\n", "second\n"]
+
+
+def test_backup_keeps_the_newest_seven_by_stamp_and_number(tmp_path):
+    path = tmp_path / "games.jsonl"
+    protected = [path, tmp_path / "games.jsonl.tmp", tmp_path / "unrelated.txt",
+                 tmp_path / "games.jsonl.manual.bak", tmp_path / "other.20010101-120000.bak",
+                 tmp_path / "games.jsonl.20019999-120000.bak", tmp_path / "games.jsonl.20010101-120000-x.bak"]
+    for file in protected:
+        file.write_text(file.name, encoding="utf-8")
+    stamps = ["20010101-120000", "20010101-120000-2", "20010101-120000-9", "20010101-120000-10",
+              "20010102-120000", "20010103-120000", "20010104-120000", "20010105-120000", "20010106-120000"]
+    copies = [tmp_path / f"{path.name}.{stamp}.bak" for stamp in stamps]
+    for i, copy in enumerate(copies):
+        copy.write_text(copy.name, encoding="utf-8")
+        os.utime(copy, (100 - i, 100 - i))
+    newest = Path(cli.backup(path))
+    assert set(tmp_path.iterdir()) == {*protected, *copies[3:], newest}
+    assert newest.read_bytes() == path.read_bytes()
+    assert all(file.read_text(encoding="utf-8") == file.name for file in protected + copies[3:])
+
+
+def test_backup_keeps_the_new_copy_after_the_clock_moves_back(tmp_path):
+    path = tmp_path / "games.jsonl"
+    path.write_text('{"game_id":"new"}\n', encoding="utf-8")
+    later = [tmp_path / f"games.jsonl.9999010{day}-120000.bak" for day in range(1, 8)]
+    for copy in later:
+        copy.write_text(copy.name, encoding="utf-8")
+    newest = Path(cli.backup(path))
+    assert newest.read_bytes() == path.read_bytes()
+    assert set(tmp_path.glob("*.bak")) == {newest, *later[1:]}
 
 
 # --- which data folder a run may write -----------------------------------------------------------
