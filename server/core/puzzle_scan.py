@@ -1,13 +1,12 @@
 from __future__ import annotations
 
 import datetime
-import os
 import random
 import statistics
 import threading
 import time
 from collections import Counter
-from typing import Optional
+from typing import Callable, Optional
 
 import chess
 
@@ -47,19 +46,12 @@ MOTIF_LABELS = {
 }
 
 _POOL: dict = {}
-_POOL_LOCK = threading.Lock()
+_POOL_LOCK = threading.Condition()
+pool_refresher: Callable[[str], None] | None = None
 
 
 def _now() -> datetime.datetime:
     return datetime.datetime.now().astimezone()
-
-
-def _file_key(path: str) -> Optional[tuple]:
-    try:
-        found = os.stat(path)
-    except OSError:
-        return None
-    return (path, found.st_mtime_ns, found.st_size)
 
 
 def _build_pool() -> dict:
@@ -70,12 +62,35 @@ def _build_pool() -> dict:
     return {"cards": cards + decoys, "odds": odds}
 
 
-def pool() -> dict:
-    key = (dataset.history_key(), _file_key(config.TACTIC_REFUTATIONS))
-    with _POOL_LOCK:
-        if _POOL.get("key") != key:
-            _POOL.update(key=key, value=_build_pool())
-        return _POOL["value"]
+def cached_pool(
+    source: str, cache: dict, lock: threading.Condition, path: str, build: Callable[[], dict], refresh: bool,
+) -> dict:
+    while True:
+        stat = dataset._file_key(path)
+        key = (dataset.history_key(), (path, *stat) if stat else None)
+        with lock:
+            if cache.get("key") == key:
+                return cache["value"]
+            if "value" in cache and not refresh and pool_refresher is not None:
+                pool_refresher(source)
+                return cache["value"]
+            if not cache.get("building"):
+                cache["building"] = True
+                break
+            lock.wait()
+    try:
+        value = build()
+        with lock:
+            cache.update(key=key, value=value)
+        return value
+    finally:
+        with lock:
+            del cache["building"]
+            lock.notify_all()
+
+
+def pool(*, refresh: bool = False) -> dict:
+    return cached_pool(SOURCE, _POOL, _POOL_LOCK, config.TACTIC_REFUTATIONS, _build_pool, refresh)
 
 
 def histories(state: dict, mode: str) -> dict[str, list]:

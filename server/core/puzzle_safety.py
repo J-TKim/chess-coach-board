@@ -56,7 +56,7 @@ HEADLINES = {
 }
 
 _POOL: dict = {}
-_POOL_LOCK = threading.Lock()
+_POOL_LOCK = threading.Condition()
 
 
 def _now() -> datetime.datetime:
@@ -502,12 +502,8 @@ def _build_pool() -> dict:
     return {"cards": serving_order(cards), "held": dict(held)}
 
 
-def pool() -> dict:
-    key = (dataset.history_key(), puzzle_scan._file_key(replies_path()))
-    with _POOL_LOCK:
-        if _POOL.get("key") != key:
-            _POOL.update(key=key, value=_build_pool())
-        return _POOL["value"]
+def pool(*, refresh: bool = False) -> dict:
+    return puzzle_scan.cached_pool(SOURCE, _POOL, _POOL_LOCK, replies_path(), _build_pool, refresh)
 
 
 def serve_key(attempts: list[dict], index: int) -> tuple:
