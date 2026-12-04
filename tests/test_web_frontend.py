@@ -914,7 +914,7 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = !threats;' in apply and "else if (threats) applyThreats(p);" in apply
     assert apply.index("chess.move(") < apply.index('renderPuzzleBoard(!threats && !safety && (!scan || scanPhase === "line"));')
     card = _body(training_js, "function applyThreats(")
-    assert 'answerPhase = "ask";' in card and "setQuizPrompt(p.question, p.allow_no_threat ?" in card
+    assert 'answerPhase = "ask";' in card and 'setQuizPrompt(p.question, "Tap their target or No threat");' in card
     assert 'setGhosts("call");' in card and "renderQuizDay(p.day);" in card
     assert "day.text" in _body(training_js, "function renderQuizDay(")
     finish = _body(training_js, "function finishAnswer(")
@@ -923,14 +923,15 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = true;' in _body(training_js, "function restorePrevPuzzle(")
 
 
-def test_threats_posts_the_tapped_square_or_no_threat_when_allowed():
+def test_threats_posts_the_tapped_square_or_no_threat_on_every_card():
     client = TestClient(app_module.create_app())
     index = client.get("/").text
     panel = index.split('<div class="pz-scan" id="pz-threats" hidden>', 1)[1].split("</div>", 1)[0]
     assert panel.count("<button") == 1 and 'id="pz-threats-none" class="pz-scan-btn no">No threat</button>' in panel
     assert "#pz-threats .pz-scan-btn { grid-column: 1 / -1; }" in _served_js("styles.css")
     training_js = _served_js("training.js")
-    assert '$("pz-threats-none").disabled = !p.allow_no_threat;' in _body(training_js, "function applyThreats(")
+    assert "allow_no_threat" not in training_js
+    assert '$("pz-threats-none").disabled' not in _body(training_js, "function applyThreats(")
     tap = _body(training_js, "export function onPuzzleSquare(")
     assert 'if (isThreats()) {' in tap and 'if (answerPhase === "ask") sendAnswer("threat", square);' in tap
     wiring = _body(training_js, "export function initTraining(")

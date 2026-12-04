@@ -897,8 +897,7 @@ function answerShapes(marks) {
 
 function applyThreats(p) {
   answerPhase = "ask";
-  $("pz-threats-none").disabled = !p.allow_no_threat;
-  setQuizPrompt(p.question, p.allow_no_threat ? "Tap their target or No threat" : "Tap their unguarded piece");
+  setQuizPrompt(p.question, "Tap their target or No threat");
   setGhosts("call");
   renderQuizDay(p.day);
 }

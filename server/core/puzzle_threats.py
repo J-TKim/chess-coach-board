@@ -24,6 +24,7 @@ SOURCE = "threats"
 QUEUE = "threat_queue"
 THREAT, NONE, FREE = "threat", "none", "free"
 DAILY_GOAL = 10
+DAILY_FREE_LIMIT = 2
 KIND_LABELS = {
     "mate": "mate threat", "fork": "fork", "hanging": "hanging piece", "capture": "wins material",
     "attack": "two-move threat", "promotion": "promotion", "other": "other threat", FREE: "free piece",
@@ -35,6 +36,7 @@ HEADLINES = {
     "clear": "Correct. There's no threat here",
     "false_alarm": "There's no threat here",
 }
+FREE_HEADLINES = {**HEADLINES, "found": "Correct. You found the free piece", "missed": "You missed the free piece"}
 MULTIPV = 3
 QUIET_CP = 100
 MATE_MAX = 3
@@ -501,29 +503,28 @@ def daily_goal() -> int:
 
 
 def pick_daily(cards: list[dict], attempts: dict[str, list], today: datetime.date) -> dict | None:
-    answered = sorted(
-        ((cid, a) for cid, tries in attempts.items() for a in tries if tactic_cards.attempt_day(a, None) == today),
-        key=lambda item: puzzle_mistakes._moment(item[1]["at"]).timestamp(),
-    )
-    firsts = {}
-    threat_kinds = []
-    for cid, attempt in answered:
-        kind = attempt["expected"]
-        firsts.setdefault(cid, kind)
-        if kind != NONE:
-            threat_kinds.append(kind)
-    allow_free = threat_kinds[-4:].count(FREE) < 2
+    firsts = {
+        cid: first["expected"] for cid, tries in attempts.items()
+        if (first := puzzle_scan._first_today(tries, today))
+    }
+    counts = Counter(firsts.values())
+    allow_free = counts[FREE] < DAILY_FREE_LIMIT
     eligible = [card for card in cards if allow_free or card["expected"] != FREE]
     waiting = [card for card in eligible if card["id"] not in firsts]
     choices = waiting or eligible
     threats = [card for card in choices if card["expected"] != NONE]
     quiet = [card for card in choices if card["expected"] == NONE]
-    none_today = sum(kind == NONE for kind in firsts.values())
-    if threats and (not quiet or len(firsts) - none_today <= none_today):
+    if not quiet or (threats and counts[THREAT] + counts[FREE] <= counts[NONE]):
         return puzzle_safety.pick_next(threats, attempts)
-    return min(quiet, key=lambda c: (
-        bool(attempts.get(c["id"])), -c["tempt"], abs(QUIET_CP - c["gain"]) if c.get("gain") is not None else float("inf"),
-    ), default=None)
+
+    def none_key(indexed: tuple[int, dict]) -> tuple:
+        index, card = indexed
+        priority = puzzle_safety.serve_key(attempts.get(card["id"], []), index)
+        gain = card.get("gain")
+        distance = abs(QUIET_CP - gain) if gain is not None else float("inf")
+        return (*priority[:-1], -card["tempt"], distance, index)
+
+    return min(enumerate(quiet), key=none_key)[1]
 
 
 def next_card(state: dict) -> dict | None:
@@ -541,8 +542,6 @@ def day_status(state: dict, today: datetime.date | None = None) -> dict:
 
 
 def question(puzzle: dict) -> str:
-    if puzzle["expected"] == FREE:
-        return "Their move left a piece unguarded. Tap it."
     return "What are they after? Tap the threatened square, or No threat."
 
 
@@ -552,7 +551,7 @@ def served(puzzle: dict, state: dict) -> dict:
         "id": puzzle["id"], "source": SOURCE, "fen": puzzle["prev_fen"] if setup else puzzle["fen"],
         "setup_move": setup, "setup_san": puzzle["setup_san"] if setup else None,
         "solve_fen": puzzle["fen"], "side_to_move": puzzle["color"],
-        "question": question(puzzle), "allow_no_threat": puzzle["expected"] != FREE, "day": day_status(state),
+        "question": question(puzzle), "day": day_status(state),
         "game_id": puzzle["game_id"], "reviewed_side": puzzle["reviewed_side"],
         "ply": puzzle["ply"], "game_url": puzzle["game_url"],
         "badge": {key: puzzle[key] for key in ("white", "black", "speed", "date")},
@@ -565,8 +564,6 @@ def answer(prog, call: str, square: str | None) -> dict:
         return {"error": "This card is already answered."}
     if call not in (THREAT, NONE):
         return {"error": f"call must be threat or none, got {call!r}"}
-    if call == NONE and puzzle["expected"] == FREE:
-        return {"error": question(puzzle)}
     if call == THREAT and square not in chess.SQUARE_NAMES:
         return {"error": "Tap a square."}
     puzzle["answer"] = NONE if call == NONE else square
@@ -615,7 +612,7 @@ def result(prog) -> dict:
     return {
         "phase": puzzle_safety.DONE, "ok": attempt["ok"], "expected": expected, "answer": attempt["answer"],
         "outcome": outcome,
-        "headline": "Correct. You found the free piece" if expected == FREE and outcome == "found" else HEADLINES[outcome],
+        "headline": (FREE_HEADLINES if expected == FREE else HEADLINES)[outcome],
         "tags": tags,
         **{key: puzzle[key] for key in ("title", "explain", "steps_lead", "steps", "why", "note")},
         "line": {

@@ -48,9 +48,8 @@ def test_serving_hides_the_solution_until_the_answer_and_reveals_the_correct_lin
         assert response.json() == {
             "id": card_id, "source": "threats", "fen": card["prev_fen"], "setup_move": card["setup"],
             "setup_san": card["setup_san"], "solve_fen": card["fen"], "side_to_move": card["color"],
-            "question": ("Their move left a piece unguarded. Tap it." if card_id == FREE else
-                         "What are they after? Tap the threatened square, or No threat."),
-            "allow_no_threat": card_id != FREE, "day": {"done": i, "goal": 3, "clean": i, "text": day_text},
+            "question": "What are they after? Tap the threatened square, or No threat.",
+            "day": {"done": i, "goal": 3, "clean": i, "text": day_text},
             "game_id": card["game_id"], "reviewed_side": card["reviewed_side"], "ply": card["ply"], "game_url": None,
             "badge": {"white": None, "black": None, "speed": "rapid", "date": card["date"]},
         }
@@ -103,7 +102,7 @@ def test_incorrect_answers_show_the_pick_and_marked_squares(board, call, square,
 
 def test_invalid_calls_and_squares_keep_the_card_open_and_only_one_answer_is_filed(board):
     _next(board)
-    for call, square in (("none", None), ("safe", None), ("threat", None), ("threat", "a9")):
+    for call, square in (("safe", None), ("threat", None), ("threat", "a9")):
         assert _answer(board, FREE, call, square).status_code == 400
     assert puzzle_rating.load_state()["quizzes"] == {}
     assert _answer(board, FREE, "threat", "d4").status_code == 200
@@ -112,17 +111,29 @@ def test_invalid_calls_and_squares_keep_the_card_open_and_only_one_answer_is_fil
     assert len(puzzle_rating.load_state()["quizzes"]["threats"][FREE]["history"]) == 1
 
 
+def test_no_threat_on_a_free_card_records_a_miss_and_names_the_piece(board):
+    assert _next(board).json()["id"] == FREE
+    response = _answer(board, FREE, "none")
+    assert response.status_code == 200
+    result = response.json()
+    assert (result["ok"], result["outcome"], result["headline"]) == (False, "missed", "You missed the free piece")
+    assert result["title"] == "Free piece: Nxd4"
+    assert result["explain"] == "After Nd4, their knight on d4 is left unguarded."
+    assert result["marks"] == {"move": "f3d4", "threat": None, "squares": ["d4"], "pick": None, "pick_ok": False}
+    (attempt,) = puzzle_rating.load_state()["quizzes"]["threats"][FREE]["history"]
+    assert (attempt["expected"], attempt["answer"], attempt["ok"]) == ("free", "none", False)
+
+
 def test_move_hint_giveup_and_resume_are_off_and_a_stale_answer_is_refused(board):
     _next(board)
     for route, extra, error in (
         ("move", {"uci": "f3d4"}, "Answer by tapping a square or No threat; this card takes no moves."),
         ("hint", {}, "Threats has no hints."),
-        ("giveup", {}, None),
+        ("giveup", {}, "What are they after? Tap the threatened square, or No threat."),
     ):
         res = board.post(f"/api/puzzle/{route}", json={"id": FREE, **extra})
         assert res.status_code == 400
-        if error:
-            assert res.json()["error"] == error
+        assert res.json()["error"] == error
     assert board.get("/api/puzzle/current").json() == {"active": False}
     stale = _answer(board, THREAT, "none")
     assert stale.status_code == 409 and "Threats" in stale.json()["error"]
@@ -336,29 +347,52 @@ def test_none_side_orders_unseen_then_tempt_then_gain_then_pool_order(board, mon
         assert _answer(board, cid, "none").status_code == 200
 
 
-def test_free_cap_over_five_threat_side_cards_and_fallback(board, monkeypatch):
+def test_previously_tried_none_cards_use_history_before_tempt_and_gain(board, monkeypatch):
+    base = next(c for c in threats.pool()["cards"] if c["expected"] == threats.NONE)
+    specs = [
+        ("twice", 5, 99, 2, False), ("right-high", 5, 99, 1, True), ("miss-new", 5, 99, 3, False),
+        ("miss-low", 1, 99, 2, False), ("miss-high-far", 4, 30, 2, False),
+        ("miss-high-near", 4, 95, 2, False), ("miss-first", 0, 0, 1, False),
+    ]
+    cards, docs = [], {}
+    for cid, u, gain, day, ok in specs:
+        cards.append(dict(base, id=cid, tempt=u, gain=gain))
+        docs[cid] = {"history": [{"at": f"2026-12-{day:02}T12:00:00Z", "expected": "none", "ok": ok}]}
+    docs["twice"]["history"].append({"at": "2026-12-03T13:00:00Z", "expected": "none", "ok": True})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    puzzle_rating.update_state(lambda state: state["quizzes"].update(threats=docs))
+    for cid in ("miss-first", "miss-high-near", "miss-high-far", "miss-low", "miss-new", "right-high", "twice"):
+        assert _next(board).json()["id"] == cid
+        assert _answer(board, cid, "none").status_code == 200
+
+
+def test_free_cap_holds_for_a_long_day_and_resets_at_the_training_day_boundary(board, monkeypatch):
     base = {c["expected"]: c for c in threats.pool()["cards"]}
     cards = [dict(base[kind], id=f"{kind}-{i}") for kind in (threats.FREE, threats.THREAT) for i in range(10)]
     monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
-    kinds = []
-    for _ in range(10):
-        served = _next(board).json()
-        kinds.append(_answer(board, served["id"], "threat", "d4").json()["expected"])
-        assert kinds[-5:].count(threats.FREE) <= 2
-    assert kinds.count(threats.FREE) == 4
+    for day in (4, 5):
+        start = datetime(2026, 12, day, 3).astimezone()
+        for turn in range(10):
+            instant = start + timedelta(minutes=turn if turn < 9 else 24 * 60 - 1)
+            monkeypatch.setattr(threats, "_now", lambda: instant)
+            served = _next(board).json()
+            assert served["day"]["done"] == turn
+            kind = _answer(board, served["id"], "threat", "d4").json()["expected"]
+            assert kind == (threats.FREE if turn < 2 else threats.THREAT)
 
 
-def test_free_cap_counts_repeats_after_the_pool_is_used_up(board, monkeypatch):
-    cards = [c for c in threats.pool()["cards"] if c["expected"] != threats.NONE]
+def test_retries_of_a_free_card_use_one_daily_slot(board, monkeypatch):
+    free = next(c for c in threats.pool()["cards"] if c["expected"] == threats.FREE)
+    cards = [free]
     monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
-    kinds = []
-    for minute in range(12):
+    for minute in range(3):
         monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 4, 12, minute).astimezone())
-        cid = _next(board).json()["id"]
-        result = _answer(board, cid, "threat", "d4").json()
-        kinds.append(result["expected"])
-        assert kinds[-5:].count(threats.FREE) <= 2
-    assert result["day"]["done"] == 2
+        assert _next(board).json()["id"] == FREE
+        assert _answer(board, FREE, "none").json()["day"]["done"] == 1
+    cards.extend([dict(free, id="second"), dict(free, id="third")])
+    assert _next(board).json()["id"] == "second"
+    assert _answer(board, "second", "none").json()["day"]["done"] == 2
+    assert "free-piece limit" in _next(board).json()["error"]
 
 
 def test_capped_free_cards_yield_to_none_then_wait_for_tomorrow(board, monkeypatch):
