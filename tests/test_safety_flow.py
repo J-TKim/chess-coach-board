@@ -182,6 +182,22 @@ def test_a_rook_loss_on_ply_three_counts_after_winning_back_a_knight():
     assert ps.refutation(before, after, reply, row["tag"]) == {"held": "engine"}
 
 
+def test_cached_knight_loss_makes_a_hung_piece_card_on_the_first_pass(board):
+    game = synthetic_game(3, "black", ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nh6"],
+                          drops={6: ("blunder", 30.0)}, best={6: "g6"})
+    review = game.session.all_moves[-1]
+    game.session.timeline[review.ply].update(best_uci="h5f3", mate_white=4)
+    # Qxf7# would be the seventh ply, just beyond the cached line.
+    review.comment = "Played line: Qf3 Ng4 Qxg4 a6 Qf3 a5."
+    assert ps.dataset.move_rows(game)[-1]["tag"] == "allowed_mate"
+
+    unsafe, _, held = ps.game_cards(game)
+    card, = unsafe
+    assert not held and card["line_san"] == ["Qf3", "Ng4", "Qxg4"]
+    assert card["kind"] == "hung_piece" and card["tags"][0] == "hung a piece"
+    assert card["squares"] == ["g8", "h6"]
+
+
 def test_a_stored_reply_that_wins_a_knight_for_a_mate_candidate_makes_a_material_card():
     game = scholar_game()
     game.session.timeline[6].update(best_uci="h5f3", mate_white=1)
