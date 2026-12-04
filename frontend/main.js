@@ -731,7 +731,7 @@ function renderTimeUsage(usage) {
   summary.textContent = usage.summary_text;
   const strip = document.createElement("div");
   strip.className = "time-strip";
-  const cap = 60;
+  const cap = usage.bar_cap_seconds;
   strip.style.setProperty("--rush-line", `${100 * usage.rushed_seconds / cap}%`);
   const classes = new Map(mistakes.map((m) => [m.ply, m.classification]));
   for (const move of usage.moves) {
@@ -749,7 +749,18 @@ function renderTimeUsage(usage) {
     bar.addEventListener("click", () => gotoNode(move.ply));
     strip.append(bar);
   }
-  block.append(summary, strip);
+  const legend = document.createElement("p");
+  legend.className = "time-legend";
+  legend.textContent = usage.legend.scale;
+  for (const classification of usage.legend.classes) {
+    const label = document.createElement("span");
+    const swatch = document.createElement("span");
+    swatch.classList.add("dot", classification);
+    label.append(swatch, ` ${classification}`);
+    legend.append(" · ", label);
+  }
+  legend.append(" · ", usage.legend.rushed);
+  block.append(summary, strip, legend);
 }
 
 // --- mistakes list -------------------------------------------------------

@@ -745,6 +745,8 @@ body.puzzle-mode .board-col { top: 0; }
 }
 .time-bar > span { width: 85%; height: max(4px, var(--bar-height)); background: var(--muted); }
 .time-bar.rushed .dot { box-shadow: inset 0 2px var(--text); }
+.time-legend { font-size: 12px; }
+.time-legend > span { white-space: nowrap; }
 
 .mistakes { list-style: none; margin: 0 0 24px; padding: 0; }
 .mistakes li {
@@ -766,7 +768,7 @@ body.puzzle-mode .board-col { top: 0; }
   padding: 1px 4px; border-radius: 3px; color: var(--bg); background: var(--inaccuracy); font-size: 10px;
 }
 .mistakes li .move { font-weight: 600; display: flex; align-items: center; gap: 6px; }
-.mistakes li .dot {
+.time-legend .dot, .mistakes li .dot {
   width: 9px; height: 9px; border-radius: 50%; display: inline-block;
 }
 .dot.inaccuracy { background: var(--inaccuracy); }

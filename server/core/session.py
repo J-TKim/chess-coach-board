@@ -17,7 +17,9 @@ from server.core.evaluation import (
     CLOCK_PLANS,
     FAST_MOVE_SECONDS,
     MIDDLEGAME_MOVES,
+    RUSHED_CLOCK_SHARE,
     RUSHED_SECONDS,
+    TIME_BAR_CAP_SECONDS,
     Classification,
     is_rushed,
     time_control_clock,
@@ -168,16 +170,10 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
     base = clock[0]
     spents = [m.seconds_spent for m in timed if m.seconds_spent is not None]
     first, last = MIDDLEGAME_MOVES
-    middlegame = [
-        m.seconds_spent
-        for m in timed
-        if m.seconds_spent is not None and first <= m.move_number <= last
-    ]
     last_clock_after = timed[-1].clock_after
     assert last_clock_after is not None
     base_used = round(max(0.0, base - last_clock_after) / base * 100.0, 1)
     median = round(statistics.median(spents), 1) if spents else None
-    fast_count = sum(1 for s in middlegame if s < FAST_MOVE_SECONDS)
     median_text = (
         f"median {format_seconds(median, 'tenths')} per move" if median is not None else "median unavailable"
     )
@@ -196,18 +192,35 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
             "rushed": is_rushed(m.seconds_spent, m.clock_after, base),
             "label": " · ".join(parts),
         })
+    middlegame = [
+        move for move in moves
+        if first <= move["move_number"] <= last and move["seconds_spent"] is not None
+    ]
+    rushed_count = sum(move["rushed"] for move in middlegame)
     return {
         "checkpoints": _clock_checkpoints(sess, CLOCK_PLANS.get(clock)),
         "moves": moves,
         "rushed_seconds": RUSHED_SECONDS,
+        "bar_cap_seconds": TIME_BAR_CAP_SECONDS,
+        "legend": {
+            "scale": (
+                f"Bar height = seconds per move ({TIME_BAR_CAP_SECONDS:g}s cap) · "
+                f"dashed line = {RUSHED_SECONDS:g}s"
+            ),
+            "classes": ["blunder", "mistake", "inaccuracy"],
+            "rushed": (
+                f"Top mark = rushed ({RUSHED_SECONDS:g}s or less with over "
+                f"{RUSHED_CLOCK_SHARE:.0%} of the base time left)"
+            ),
+        },
         "summary_text": (
             f"Base time used {base_used:.0f}% · {median_text} · "
-            f"moves {first}–{last} under {FAST_MOVE_SECONDS:g}s: {fast_count} of {len(middlegame)}"
+            f"rushed in moves {first}–{last}: {rushed_count} of {len(middlegame)}"
         ),
         "base_used_percent": base_used,
         "median_seconds_spent": median,
         "avg_seconds_spent": round(sum(spents) / len(spents), 1) if spents else None,
-        "fast_middlegame_moves": fast_count,
+        "fast_middlegame_moves": sum(move["seconds_spent"] < FAST_MOVE_SECONDS for move in middlegame),
         "middlegame_moves": len(middlegame),
     }
 

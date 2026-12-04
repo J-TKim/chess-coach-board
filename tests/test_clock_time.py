@@ -181,7 +181,13 @@ def test_time_usage_summary_values(monkeypatch):
         "fast_middlegame_moves": 15,
         "middlegame_moves": 31,
         "rushed_seconds": 10.0,
-        "summary_text": "Base time used 26% · median 5.0s per move · moves 10–40 under 5s: 15 of 31",
+        "bar_cap_seconds": 60.0,
+        "legend": {
+            "scale": "Bar height = seconds per move (60s cap) · dashed line = 10s",
+            "classes": ["blunder", "mistake", "inaccuracy"],
+            "rushed": "Top mark = rushed (10s or less with over 50% of the base time left)",
+        },
+        "summary_text": "Base time used 26% · median 5.0s per move · rushed in moves 10–40: 31 of 31",
     }
 
 
@@ -215,7 +221,7 @@ def test_15_plus_10_plan_moves_and_display_text(monkeypatch):
         {"move_number": 40, "clock_after": None, "plan": 180, "status": "game ended",
          "text": "Move 40 · plan 3:00 · game ended"},
     ]
-    assert usage["summary_text"] == "Base time used 67% · median 40.0s per move · moves 10–40 under 5s: 1 of 21"
+    assert usage["summary_text"] == "Base time used 67% · median 40.0s per move · rushed in moves 10–40: 1 of 21"
     moves = usage["moves"]
     assert [m["ply"] for m in moves] == list(range(2, 61, 2))
     assert [m["move_number"] for m in moves] == list(range(1, 31))
@@ -238,6 +244,15 @@ def test_ten_plus_zero_only_lists_observed_checkpoints_without_a_plan(monkeypatc
     ]
 
 
+def test_middlegame_summary_requires_over_half_the_base_left(monkeypatch):
+    white = [600] * 9 + [590, 302, 300, 299]
+    sess = _analyze(monkeypatch, _pgn(white, [600] * len(white), tc="600+0"), "white")
+    usage = session_mod.time_usage(sess)
+    assert [move["rushed"] for move in usage["moves"][9:]] == [True, False, False, False]
+    assert usage["summary_text"].endswith("rushed in moves 10–40: 1 of 4")
+    assert (usage["fast_middlegame_moves"], usage["middlegame_moves"]) == (2, 4)
+
+
 def test_partial_clocks_distinguish_missing_readings_from_game_end(monkeypatch):
     sess = _analyze(monkeypatch, _pgn([None] * 10 + [822], [890] * 11), "white")
     usage = session_mod.time_usage(sess)
@@ -247,7 +262,7 @@ def test_partial_clocks_distinguish_missing_readings_from_game_end(monkeypatch):
         {"ply": 21, "move_number": 11, "clock_after": 822.0, "seconds_spent": None,
          "rushed": False, "label": "Move 11 · 13:42 left"},
     ]
-    assert usage["summary_text"] == "Base time used 9% · median unavailable · moves 10–40 under 5s: 0 of 0"
+    assert usage["summary_text"] == "Base time used 9% · median unavailable · rushed in moves 10–40: 0 of 0"
 
 
 def test_session_route_serves_move_times_and_clock_plan(monkeypatch):
@@ -258,6 +273,7 @@ def test_session_route_serves_move_times_and_clock_plan(monkeypatch):
     summary = response.json()
     usage = summary["time_usage"]
     assert usage["rushed_seconds"] == 10
+    assert usage["bar_cap_seconds"] == 60
     assert usage["checkpoints"][0] == {
         "move_number": 10, "clock_after": 902, "plan": 840, "status": "fast",
         "text": "Move 10 · 15:02 left · plan 14:00 · fast",
@@ -266,7 +282,7 @@ def test_session_route_serves_move_times_and_clock_plan(monkeypatch):
         "ply": 19, "move_number": 10, "seconds_spent": 8, "clock_after": 902,
         "rushed": True, "label": "Move 10 · 8.0s · 15:02 left",
     }
-    assert usage["summary_text"] == "Base time used 0% · median 10.0s per move · moves 10–40 under 5s: 0 of 1"
+    assert usage["summary_text"] == "Base time used 0% · median 10.0s per move · rushed in moves 10–40: 1 of 1"
     assert summary["mistakes"][0]["ply"] == 19 and summary["mistakes"][0]["rushed"]
 
 

@@ -153,7 +153,19 @@ def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
     assert 'bar.addEventListener("click", () => gotoNode(move.ply))' in render
     assert 'bar.classList.toggle("rushed", move.rushed)' in render and "classes.get(move.ply)" in render
     assert "usage.rushed_seconds" in render and "Math.min(move.seconds_spent ?? 0, cap)" in render
+    assert "const cap = usage.bar_cap_seconds;" in render and "60" not in render
     assert "border-top: 1px dashed" in _body(_served_js("styles.css"), ".time-strip::after")
+
+
+def test_time_legend_below_the_strip_uses_server_text_and_classification_dots():
+    render = _body(_served_js(), "function renderTimeUsage(")
+    assert 'legend.className = "time-legend"' in render
+    assert "legend.textContent = usage.legend.scale" in render and "usage.legend.rushed" in render
+    assert "for (const classification of usage.legend.classes)" in render
+    assert 'swatch.classList.add("dot", classification)' in render
+    assert 'label.append(swatch, ` ${classification}`)' in render and 'legend.append(" · ", label)' in render
+    assert "block.append(summary, strip, legend)" in render
+    assert ".time-legend .dot, .mistakes li .dot" in _served_js("styles.css")
 
 
 def test_rushed_mistakes_show_the_badge_and_the_matching_move_label():
