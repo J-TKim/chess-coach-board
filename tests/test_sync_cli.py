@@ -335,6 +335,23 @@ def test_fill_coach_summary_from_cached_review(archive, tmp_path, capsys, old_fi
     jobs.analyze.assert_not_called()
 
 
+def test_coach_summary_failure_reports_fill_error_and_preserves_history(archive, monkeypatch, capsys):
+    newest = archive[4]
+    session = game_analysis.analyze_game(newest.pgn, player="white")
+    analysis_cache.store(session)
+    history.append_record({"game_id": history._game_id(session), "reviewed_side": session.player, "game_url": newest.url})
+    path = Path(history._history_path())
+    before = path.read_bytes()
+    monkeypatch.setattr(history, "coach_summary", Mock(side_effect=IndexError("missing tag")))
+
+    assert run("--max", "1") == 1
+    assert summary(capsys) == {
+        "time_class": "rapid", "fetched": 1, "already": 1, "analysed": 0, "from_cache": 0, "failed": [],
+        "stopped": None, "filled": 0, "fill_error": f"coach summary failed for {newest.url}: missing tag",
+    }
+    assert path.read_bytes() == before
+
+
 def test_fill_skips_missing_session_and_none_coach_summary(archive, tmp_path, capsys, monkeypatch):
     for game in (archive[3], archive[5]):
         game_id, side = analysis_cache.key_from_pgn(game.pgn, self_handle="clockrook")
