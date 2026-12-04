@@ -113,11 +113,10 @@ def refutation(before: chess.Board, after: chess.Board, reply: list[str], kind: 
         mated = next(
             (n for n in range(1, len(moves) + 1) if boards[n].is_checkmate() and boards[n].turn == before.turn), None
         )
-        if mated is None:
-            return {"held": ENGINE}
-        if mated > explainer.LINE_PLIES:
-            return {"held": LONG}
-        return {"moves": moves[:mated], "boards": boards[: mated + 1], "final": None}
+        if mated is not None:
+            if mated > explainer.LINE_PLIES:
+                return {"held": LONG}
+            return {"kind": MATE_TAG, "moves": moves[:mated], "boards": boards[: mated + 1], "final": None}
     us = before.turn
     base = lines.material_balance(before, us)
     points = [n for n in range(1, len(moves) + 1) if settled_at(boards, moves, n)]
@@ -128,13 +127,12 @@ def refutation(before: chess.Board, after: chess.Board, reply: list[str], kind: 
     if not losing:
         return {"held": ENGINE}
     shown = losing[0]
-    net = lines.material_balance(boards[shown], us) - base
     final = lines.material_balance(boards[points[-1]], us) - base
-    if final > -NET_LOSS_MIN or final - net >= MINOR_PIECE:
+    if final > -NET_LOSS_MIN:
         return {"held": ENGINE}
     if shown > explainer.LINE_PLIES:
         return {"held": LONG}
-    return {"moves": moves[:shown], "boards": boards[: shown + 1], "final": final}
+    return {"kind": "hung_piece", "moves": moves[:shown], "boards": boards[: shown + 1], "final": final}
 
 
 def castling_rook_squares(board: chess.Board, move: chess.Move) -> tuple[int, int]:
@@ -276,8 +274,7 @@ def safety_card(cand: dict, move_uci: str, expected: str, outcome: dict) -> dict
         "move": move_uci,
         "move_san": chess.Board(cand["fen"]).san(chess.Move.from_uci(move_uci)),
         "expected": expected,
-        "kind": row["tag"] if unsafe else None,
-        "tags": [KIND_LABELS[row["tag"]], ORIGIN_LABELS[outcome["origin"]]] if unsafe else [],
+        "tags": [KIND_LABELS[outcome["kind"]], ORIGIN_LABELS[outcome["origin"]]] if unsafe else [],
         "thrown_win": bool(row["thrown_win"]) if unsafe else False,
         "win_before": row["win_before"],
         **outcome,
@@ -296,7 +293,7 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
         return None, found["held"]
     moves, boards = found["moves"], found["boards"]
     us = before.turn
-    mated = row["tag"] == MATE_TAG
+    mated = found["kind"] == MATE_TAG
     net = lines.material_balance(boards[-1], us) - lines.material_balance(before, us)
     short, extra = explainer.lost_and_gained(before, boards[-1], us)
     explain = played_text(cand["played_san"], mated, net, short, extra, row)
@@ -309,6 +306,7 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
     ucis = [m.uci() for m in moves]
     squares = lost_squares(before, move, moves, boards, mated)
     outcome = {
+        "kind": found["kind"],
         "loss": row["loss"],
         "win_after": row["win_after"],
         "squares": squares,
@@ -361,6 +359,7 @@ def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
         explain = f"Safe. After this move {SAFE_REASON} Your winning chances barely move: {win_text(row['win_before'], win_after)}."
     ucis = [m.uci() for m in moves]
     outcome = {
+        "kind": None,
         "loss": loss,
         "win_after": win_after,
         "squares": [],
