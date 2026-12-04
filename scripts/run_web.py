@@ -32,8 +32,7 @@ from server.core import engine
 from server.core import session as session_mod
 from server.core import settings
 from server.web import jobs
-from server.web.app import create_app
-from server.web.runner import board_port_in_use
+from server.web.runner import app_for_serving, board_port_in_use
 
 
 def main() -> int:
@@ -74,9 +73,8 @@ def main() -> int:
     if config.WEB_OPEN:  # CHESS_WEB_OPEN=0 keeps the browser from opening (e.g. tests/headless)
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
-    config.WEB_BOUND_HOST = config.WEB_HOST  # what this process actually serves on (see phone_access)
     try:
-        uvicorn.run(create_app(), host=config.WEB_HOST, port=config.WEB_PORT, log_level="info")
+        uvicorn.run(app_for_serving(), host=config.WEB_HOST, port=config.WEB_PORT, log_level="info")
     finally:
         engine.shutdown()
     return 0

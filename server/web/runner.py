@@ -12,8 +12,10 @@ import threading
 import webbrowser
 
 import uvicorn
+from fastapi import FastAPI
 
 from server import config
+from server.web import jobs
 from server.web.app import create_app
 
 _thread: threading.Thread | None = None
@@ -68,6 +70,13 @@ def board_port_in_use(host: str, port: int) -> bool:
         return False
 
 
+def app_for_serving() -> FastAPI:
+    config.WEB_BOUND_HOST = config.WEB_HOST
+    app = create_app()
+    jobs.warm_pools()
+    return app
+
+
 def _serve() -> None:
     if board_port_in_use(config.WEB_HOST, config.WEB_PORT):
         print(
@@ -77,16 +86,15 @@ def _serve() -> None:
             flush=True,
         )
         return
-    config.WEB_BOUND_HOST = config.WEB_HOST  # what this process actually serves on (see phone_access)
     try:
         cfg = uvicorn.Config(
-            create_app(),
+            app_for_serving(),
             host=config.WEB_HOST,
             port=config.WEB_PORT,
             log_level="warning",
             access_log=False,
         )
-        uvicorn.Server(cfg).run()  # blocks (runs its own event loop)
+        uvicorn.Server(cfg).run()
     except OSError as exc:
         print(
             f"[chess-web] could not bind {config.WEB_HOST}:{config.WEB_PORT} ({exc}); "

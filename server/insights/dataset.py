@@ -1,4 +1,5 @@
 import datetime
+import os
 import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -146,8 +147,26 @@ def game_from(record, sess):
     )
 
 
+def _file_key(path: str) -> tuple[int, int] | None:
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    return stat.st_mtime_ns, stat.st_size
+
+
 def history_key():
-    return tuple((r.get("game_id"), r.get("reviewed_side"), r.get("analyzed_at")) for r in history.my_records())
+    keys = []
+    for record in history.my_records():
+        game_id, side = record.get("game_id"), record.get("reviewed_side")
+        path = analysis_cache._path(game_id or "", side or "")
+        try:
+            stat = os.stat(path)
+            cache_key = (stat.st_ino, stat.st_size)
+        except OSError:
+            cache_key = None
+        keys.append((game_id, side, record.get("analyzed_at"), cache_key))
+    return tuple(keys)
 
 
 def load_games():

@@ -26,6 +26,7 @@ from server.core import history
 from server.core import power
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
+from server.core import puzzle_safety, puzzle_scan, puzzle_threats
 from server.core import session as session_mod
 from server.core.game_analysis import analyze_game as _analyze_game
 
@@ -361,3 +362,49 @@ def cancel_prepare() -> dict:
         _prepare_state["token"] += 1
         _prepare_state.update(status="idle", error=None, eta_seconds=None, paused=False)
     return prepare_status()
+
+
+_pool_modes = {mode.SOURCE: mode for mode in (puzzle_scan, puzzle_threats, puzzle_safety)}
+_pool_lock = threading.Lock()
+_refreshing: set[str] = set()
+
+
+def _run_pool(source: str) -> None:
+    mode = _pool_modes[source]
+    try:
+        try:
+            mode.pool(refresh=True)
+        finally:
+            with _pool_lock:
+                _refreshing.remove(source)
+        mode.pool()
+    except Exception as exc:
+        print(f"[chess-pool] could not refresh {source}: {exc}", file=sys.stderr, flush=True)
+
+
+def _start_pool_thread(sources: tuple[str, ...], name: str) -> None:
+    pending = tuple(source for source in sources if source not in _refreshing)
+    if not pending:
+        return
+    _refreshing.update(pending)
+
+    def run() -> None:
+        for source in pending:
+            _run_pool(source)
+
+    try:
+        threading.Thread(target=run, name=f"chess-pool-{name}", daemon=True).start()
+    except RuntimeError as exc:
+        _refreshing.difference_update(pending)
+        print(f"[chess-pool] could not start {name}: {exc}", file=sys.stderr, flush=True)
+
+
+def _start_pool(source: str) -> None:
+    with _pool_lock:
+        _start_pool_thread((source,), source)
+
+
+def warm_pools() -> None:
+    with _pool_lock:
+        puzzle_scan.pool_refresher = _start_pool
+        _start_pool_thread(tuple(_pool_modes), "warmup")

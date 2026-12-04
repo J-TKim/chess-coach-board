@@ -4,14 +4,17 @@ and the per-game sums the profile's themes are computed from. Engine-free; names
 from __future__ import annotations
 
 import datetime
+import os
+from pathlib import Path
 
 import chess
 import chess.pgn
 import pytest
 
 from server import config
-from server.core import analysis_cache, game_analysis, history
+from server.core import analysis_cache, game_analysis, history, puzzle_scan
 from server.insights import dataset
+from server.web import routes_insights
 
 
 def _fake_eval(board, *, depth):
@@ -63,6 +66,46 @@ def test_games_are_history_records_joined_to_the_analysis_cache():
     assert by_id[first["game_id"]].played == datetime.datetime(2026, 11, 30, 23, 30, tzinfo=utc).astimezone()
     assert by_id[second["game_id"]].played == datetime.datetime(2026, 11, 29, 8, 0, tzinfo=utc).astimezone()
     assert by_id[first["game_id"]].speed == "rapid" and by_id[first["game_id"]].base == 600.0
+
+
+def test_cache_repair_invalidates_pool_and_insights_with_unchanged_history(monkeypatch):
+    record = _record(0, cached=True, headers={"EndDate": "2026.11.30", "EndTime": "23:30:00", "Event": "Round A"})
+    game_id, side = record["game_id"], record["reviewed_side"]
+    path = Path(analysis_cache._path(game_id, side))
+    monkeypatch.setattr(puzzle_scan, "_POOL", {})
+    monkeypatch.setattr(routes_insights, "_REPORTS", {})
+    monkeypatch.setattr(routes_insights, "_build", lambda wanted, as_of: {})
+    os.utime(path, (1_600_000_000, 1_600_000_000))
+    stat = path.stat()
+    initial_key = dataset.history_key()
+    initial_pool = puzzle_scan.pool()
+    initial_report = routes_insights._report("rapid", 0)
+    session = analysis_cache.load(record["pgn"], side)
+    assert session is not None and path.stat().st_mtime_ns != stat.st_mtime_ns
+    assert dataset.history_key() == initial_key
+    assert puzzle_scan.pool() is initial_pool
+    assert routes_insights._report("rapid", 0) is initial_report
+
+    session.headers["Event"] = "Round B"
+    analysis_cache.update(game_id, side, session)
+    os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    replacement = path.stat()
+    assert replacement.st_size == stat.st_size and replacement.st_ino != stat.st_ino
+    repaired_key = dataset.history_key()
+    assert repaired_key != initial_key
+    assert history.my_records() == [record]
+    repaired_pool = puzzle_scan.pool()
+    assert repaired_pool is not initial_pool and puzzle_scan.pool() is repaired_pool
+    assert routes_insights._report("rapid", 0) is not initial_report
+
+    with path.open("ab") as cache:
+        cache.write(b"\n")
+    os.utime(path, ns=(replacement.st_atime_ns, replacement.st_mtime_ns))
+    assert path.stat().st_ino == replacement.st_ino
+    assert dataset.history_key() != repaired_key
+    assert puzzle_scan.pool() is not repaired_pool
+    path.unlink()
+    assert dataset.history_key() == ((game_id, side, record["analyzed_at"], None),)
 
 
 def test_a_game_reviewed_from_both_sides_counts_once_from_its_latest_review():
