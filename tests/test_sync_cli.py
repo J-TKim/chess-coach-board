@@ -293,6 +293,18 @@ def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, t
     jobs.analyze.assert_called_once_with(archive[4].pgn, player="white", metadata=history.chesscom_metadata(vars(archive[4])))
 
 
+def test_allow_battery_enforces_cache_cap(archive, tmp_path, monkeypatch, capsys):
+    power.on_battery.return_value = True
+    analysis_cache.store(game_analysis.analyze_game(archive[2].pgn, player="black"))
+    monkeypatch.setattr(config, "ANALYSIS_CACHE_MAX", 1)
+    before = _files(tmp_path)
+    assert run("--allow-battery", "--max", "1") == 2
+    assert_refusal(capsys, "cache_cap", "1 cached reviews + 1 new would pass CHESS_ANALYSIS_CACHE_MAX=1",
+                   allow_battery=True)
+    jobs.analyze.assert_not_called()
+    assert _files(tmp_path) == before
+
+
 def test_power_loss_stops_before_second_game(archive, known, capsys):
     power.on_battery.side_effect = [False, False, True]
     assert run() == 2
@@ -361,6 +373,13 @@ def test_fetch_error_writes_nothing(archive, tmp_path, capsys):
     jobs.analyze.assert_not_called()
     engine.shutdown.assert_called_once_with()
     assert _files(tmp_path) == before
+
+
+def test_allow_battery_reports_fetch_error(archive, capsys):
+    power.on_battery.return_value = True
+    chesscom.fetch_user_games.side_effect = chesscom.ChesscomError("archive unavailable")
+    assert run("--allow-battery", "--max", "1") == 2
+    assert_refusal(capsys, "fetch_error", "archive unavailable", allow_battery=True)
 
 
 @pytest.mark.parametrize("old_fields", [{}, {"coach_summary": None, "accuracies": None}])
