@@ -94,12 +94,12 @@ def summary(capsys):
     return result
 
 
-def assert_refusal(capsys, code, message, time_class="rapid"):
+def assert_refusal(capsys, code, message, time_class="rapid", **fields):
     captured = capsys.readouterr()
     error = captured.err.splitlines()[-1]
     assert error.startswith("error: ") and message in error
     line, = captured.out.splitlines()
-    assert json.loads(line) == {"time_class": time_class, "refused": code, "message": error}
+    assert json.loads(line) == {"time_class": time_class, "refused": code, "message": error, **fields}
 
 
 def test_dry_run_previews_new_games_on_battery(archive, known, tmp_path, capsys, monkeypatch):
@@ -120,6 +120,33 @@ def test_dry_run_previews_new_games_on_battery(archive, known, tmp_path, capsys,
     engine.shutdown.assert_not_called()
     power.on_battery.assert_not_called()
     assert _files(tmp_path) == before
+
+
+def test_allow_battery_dry_run(archive, tmp_path, capsys):
+    power.on_battery.return_value = True
+    flags = ["sync", "--dry-run", "--max", "1"]
+    before = _files(tmp_path)
+    assert cli.main(flags) == 0
+    preview = json.loads(capsys.readouterr().out)
+    assert cli.main([*flags, "--allow-battery"]) == 0
+    assert json.loads(capsys.readouterr().out) == {**preview, "allow_battery": True}
+    jobs.analyze.assert_not_called()
+    assert _files(tmp_path) == before
+
+
+@pytest.mark.parametrize(("battery", "reason"), [(True, "battery"), (None, "unknown_power")])
+def test_allow_battery_records_one_game(archive, capsys, battery, reason):
+    power.on_battery.return_value = battery
+    assert run("--max", "1") == 2
+    assert_refusal(capsys, reason, "sync requires AC power")
+
+    assert run("--allow-battery", "--max", "1") == 0
+    result = summary(capsys)
+    assert result["allow_battery"] is True
+    assert result["analysed"] == 1
+    recorded, = history.load_records()
+    assert recorded["game_url"] == archive[4].url
+    assert_recorded_metadata(recorded, archive[4])
 
 
 def test_sync_records_only_new_games_oldest_first_and_skips_them_on_rerun(archive, known, tmp_path, capsys):
@@ -232,6 +259,23 @@ def test_invalid_window_is_refused_before_fetch(archive, maximum, capsys):
     jobs.analyze.assert_not_called()
 
 
+@pytest.mark.parametrize("flags", [[], ["--max", "2"], ["--max", "0"], ["--dry-run", "--max", "2"]])
+def test_allow_battery_requires_max_one(archive, flags, capsys):
+    power.on_battery.return_value = True
+    assert run("--allow-battery", *flags) == 2
+    assert_refusal(capsys, "invalid_max", "--allow-battery needs --max 1", allow_battery=True)
+    chesscom.fetch_user_games.assert_not_called()
+
+
+@pytest.mark.parametrize(("setting", "value"), [("ENGINE_THREADS", 2), ("ENGINE_POOL_SIZE", 3)])
+def test_allow_battery_enforces_engine_budget(archive, setting, value, monkeypatch, capsys):
+    power.on_battery.return_value = True
+    monkeypatch.setattr(config, setting, value)
+    assert run("--allow-battery", "--max", "1") == 2
+    assert_refusal(capsys, "engine_budget", f"CHESS_{setting}", allow_battery=True)
+    chesscom.fetch_user_games.assert_not_called()
+
+
 def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, tmp_path, monkeypatch, capsys):
     analysis_cache.store(game_analysis.analyze_game(archive[2].pgn, player="black"))
     monkeypatch.setattr(config, "ANALYSIS_CACHE_MAX", 1)
@@ -249,6 +293,18 @@ def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, t
     jobs.analyze.assert_called_once_with(archive[4].pgn, player="white", metadata=history.chesscom_metadata(vars(archive[4])))
 
 
+def test_allow_battery_enforces_cache_cap(archive, tmp_path, monkeypatch, capsys):
+    power.on_battery.return_value = True
+    analysis_cache.store(game_analysis.analyze_game(archive[2].pgn, player="black"))
+    monkeypatch.setattr(config, "ANALYSIS_CACHE_MAX", 1)
+    before = _files(tmp_path)
+    assert run("--allow-battery", "--max", "1") == 2
+    assert_refusal(capsys, "cache_cap", "1 cached reviews + 1 new would pass CHESS_ANALYSIS_CACHE_MAX=1",
+                   allow_battery=True)
+    jobs.analyze.assert_not_called()
+    assert _files(tmp_path) == before
+
+
 def test_power_loss_stops_before_second_game(archive, known, capsys):
     power.on_battery.side_effect = [False, False, True]
     assert run() == 2
@@ -256,6 +312,18 @@ def test_power_loss_stops_before_second_game(archive, known, capsys):
                                "analysed": 1, "from_cache": 0, "failed": [], "stopped": "power"}
     jobs.analyze.assert_called_once_with(archive[2].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[2])))
     engine.shutdown.assert_called_once_with()
+
+
+def test_allow_battery_finishes_after_power_loss_during_fetch(archive, capsys):
+    def fetch(username, max, *, perf):
+        power.on_battery.return_value = True
+        return [archive[4]]
+
+    chesscom.fetch_user_games.side_effect = fetch
+    assert run("--allow-battery", "--max", "1") == 0
+    result = summary(capsys)
+    assert result["stopped"] is None
+    assert result["analysed"] == 1
 
 
 def test_fill_error_preserves_power_stop_exit_code(known, monkeypatch, capsys):
@@ -305,6 +373,13 @@ def test_fetch_error_writes_nothing(archive, tmp_path, capsys):
     jobs.analyze.assert_not_called()
     engine.shutdown.assert_called_once_with()
     assert _files(tmp_path) == before
+
+
+def test_allow_battery_reports_fetch_error(archive, capsys):
+    power.on_battery.return_value = True
+    chesscom.fetch_user_games.side_effect = chesscom.ChesscomError("archive unavailable")
+    assert run("--allow-battery", "--max", "1") == 2
+    assert_refusal(capsys, "fetch_error", "archive unavailable", allow_battery=True)
 
 
 @pytest.mark.parametrize("old_fields", [{}, {"coach_summary": None, "accuracies": None}])

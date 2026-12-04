@@ -510,7 +510,9 @@ If the clock moves back, the new copy is kept along with the six other copies wi
   After analysing the new games, sync rereads history, backs it up before a fill, and reports the number of updated records in `filled`
   (`would_fill` on a dry run).
   A real run checks the cache limit, analyses the new games oldest first, and prints a JSON summary.
-  It requires AC power and at most two engines with one thread each. A dry run works on battery.
+  It uses at most two engines with one thread each and requires AC power by default.
+  To analyse a single game on battery, pass `--allow-battery` with the required `--max 1`.
+  Scheduled nightly runs omit `--allow-battery`. A dry run works on battery.
 - `explain --batch` reads a JSON list of `{fen, moves, recapture_square?, id?}` from stdin.
 - `build` writes `insights.json`, `insights.md` and `moves.json` to `insights/` in the data folder (a
   filtered run to `insights/<filter>/`, such as `insights/time-class-blitz/`): the cost of every factor
