@@ -1,6 +1,10 @@
 """Splitting a multi-game PGN and detecting the uploader's handle (no engine — pure parsing)."""
 from __future__ import annotations
 
+import io
+
+import chess.pgn
+
 from server.core import multipgn
 
 # Two tiny games concatenated, the way Chess.com exports them (shared player "me", both colors).
@@ -37,6 +41,19 @@ def test_split_pgn_single_game_and_empty():
     assert multipgn.split_pgn("   \n  ") == []
     # A header block with no moves is not a game.
     assert multipgn.split_pgn('[Event "x"]\n[White "a"]\n') == []
+
+
+def test_header_game_builder_round_trips_escaped_tags_and_movetext():
+    header = r'[Event "The \"Lantern\" at A\\B"]' + "\r\n"
+    movetext = "\r\n1.  e4 {quiet move}  e5 *  \r\n"
+    stream = io.StringIO(header + movetext, newline="")
+    builder = multipgn.HeaderGameBuilder(stream)
+    chess.pgn.read_game(stream, Visitor=lambda: builder)
+
+    assert builder.tags == {"Event": r'The "Lantern" at A\B'}
+    assert builder.header_end == len(header)
+    assert builder.text_with_headers(builder.tags) == header + movetext
+    assert builder.text_with_headers(builder.tags | {"Round": "2"}) == header + '[Round "2"]\r\n' + movetext
 
 
 def test_detect_self_handle_common_player():

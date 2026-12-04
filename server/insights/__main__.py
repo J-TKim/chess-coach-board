@@ -519,38 +519,10 @@ def repair_mistake_clocks(mistakes, by_ply, base):
         mistake.update(clock_after=clock_after, opp_clock=opp_clock)
 
 
-class RepairGameBuilder(chess.pgn.GameBuilder[chess.pgn.Game]):
-    def __init__(self, stream: io.StringIO):
-        super().__init__()
-        self.stream = stream
-        self.tags: dict[str, str] = {}
-        self.header_end = 0
-
-    def visit_header(self, tagname: str, tagvalue: str) -> None:
-        value = re.sub(r'\\(["\\])', r'\1', tagvalue)
-        super().visit_header(tagname, value)
-        self.tags[tagname] = value
-        self.header_end = self.stream.tell()
-
-    def text_with_headers(self, headers: dict[str, str]) -> str:
-        pgn = self.stream.getvalue()
-        if headers == self.tags:
-            return pgn
-        line_break = re.search(r"\r\n?|\n", pgn)
-        newline = line_break[0] if line_break else "\n"
-        lines = []
-        for tag, value in headers.items():
-            escaped = value.replace("\\", "\\\\").replace('"', '\\"')
-            lines.append(f'[{tag} "{escaped}"]{newline}')
-        if not self.header_end:
-            lines.append(newline)
-        return "".join(lines) + pgn[self.header_end:]
-
-
-def parse_repair_pgn(pgn: str) -> RepairGameBuilder | None:
+def parse_repair_pgn(pgn: str) -> multipgn.HeaderGameBuilder | None:
     try:
         stream = io.StringIO(pgn, newline="")
-        builder = RepairGameBuilder(stream)
+        builder = multipgn.HeaderGameBuilder(stream)
         game = chess.pgn.read_game(stream, Visitor=lambda: builder)
     except Exception:
         return None
