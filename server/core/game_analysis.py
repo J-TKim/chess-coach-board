@@ -164,6 +164,20 @@ def _depth_for_elo(elo: float | None) -> int:
     return base
 
 
+def move_clocks(
+    index: int, clocks: list[float | None], base: float | None, increment: float,
+) -> tuple[float | None, float | None, float | None]:
+    clock_after = clocks[index]
+    opp_clock = clocks[index - 1] if index >= 1 else None
+    previous = clocks[index - 2] if index >= 2 else base
+    seconds_spent = None
+    if previous is not None and clock_after is not None:
+        spent = previous - clock_after + increment
+        if spent >= 0:
+            seconds_spent = round(spent, 1)
+    return clock_after, opp_clock, seconds_spent
+
+
 def analyze_game(
     pgn: str,
     player: str = "auto",
@@ -284,16 +298,7 @@ def analyze_game(
                 followup_san,
             )
 
-        # Time spent on this move = clock_before - clock_after + increment. clock_before is my
-        # remaining time after my *previous* move (two plies back), or the base for my first move.
-        # Needs [%clk] data; left None otherwise. Clamp to >= 0 to absorb clock-reading noise.
-        seconds_spent: float | None = None
-        clock_after = clocks[i]
-        if clock_after is not None:
-            prev_clock = clocks[i - 2] if i >= 2 else tc_base
-            if prev_clock is not None:
-                spent = prev_clock - clock_after + tc_increment
-                seconds_spent = round(spent, 1) if spent >= 0 else None
+        clock_after, opp_clock, seconds_spent = move_clocks(i, clocks, tc_base, tc_increment)
 
         review = MoveReview(
             ply=i + 1,
@@ -314,8 +319,8 @@ def analyze_game(
             best_line_san=best_line_san,
             accuracy=round(acc, 1),
             comment=comment,
-            clock_after=clocks[i],
-            opp_clock=clocks[i - 1] if i >= 1 else None,
+            clock_after=clock_after,
+            opp_clock=opp_clock,
             seconds_spent=seconds_spent,
         )
         all_my_moves.append(review)
