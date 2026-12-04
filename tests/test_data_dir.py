@@ -65,6 +65,11 @@ def _tree(root):
 # --- where the folder is ---------------------------------------------------------------------------
 
 
+def test_data_paths_use_the_tests_temp_folder(tmp_path):
+    assert config.DATA_DIR == str(tmp_path)
+    assert config.TACTIC_REFUTATIONS == str(tmp_path / "puzzles" / "tactic-refutations.jsonl")
+
+
 @pytest.mark.parametrize(
     "platform, os_name, base_env, folder, legacy_folder",
     [
