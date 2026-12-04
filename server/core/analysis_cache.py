@@ -64,27 +64,43 @@ def _sess_ucis(sess: ReviewSession) -> list[str]:
 # --------------------------------------------------------------------------------------
 # Public API
 # --------------------------------------------------------------------------------------
-def store(sess: ReviewSession) -> None:
+def store(sess: ReviewSession, *, repair_key: tuple[str, str] | None = None) -> None:
     """Persist a fully-analysed session to disk. Best-effort: never raises."""
     if not config.ANALYSIS_CACHE_ENABLED:
         return
     try:
-        ucis = _sess_ucis(sess)
-        if not ucis:  # nothing to key on (empty/illegal game)
-            return
-        path = _path(_game_id(ucis), sess.player)
-        os.makedirs(_cache_dir(), exist_ok=True)
-        payload = {
-            "version": CACHE_VERSION,
-            "side": sess.player,
-            "sweep_depth": sess.sweep_depth,
-            "session": json.loads(sess.model_dump_json()),
-        }
+        if repair_key is not None:
+            path = _path(*repair_key)
+            with open(path, encoding="utf-8") as fh:
+                payload = json.load(fh)
+            if payload.get("version") != CACHE_VERSION:
+                return
+            stored = payload["session"]
+            stored.update(pgn=sess.pgn, headers=sess.headers)
+            for field, reviews in (("all_moves", sess.all_moves), ("mistakes", sess.mistakes)):
+                for move, review in zip(stored.get(field, []), reviews, strict=True):
+                    if move["ply"] != review.ply:
+                        return
+                    move.update(clock_after=review.clock_after, opp_clock=review.opp_clock,
+                                seconds_spent=review.seconds_spent)
+        else:
+            ucis = _sess_ucis(sess)
+            if not ucis:
+                return
+            path = _path(_game_id(ucis), sess.player)
+            os.makedirs(_cache_dir(), exist_ok=True)
+            payload = {
+                "version": CACHE_VERSION,
+                "side": sess.player,
+                "sweep_depth": sess.sweep_depth,
+                "session": json.loads(sess.model_dump_json()),
+            }
         tmp = f"{path}.tmp"
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(payload, fh)
         os.replace(tmp, path)  # atomic
-        _prune()
+        if repair_key is None:
+            _prune()
     except Exception:  # pragma: no cover - caching must never break a review
         pass
 

@@ -507,8 +507,13 @@ If the clock moves back, the new copy is kept along with the six other copies wi
   with `--user NAME`. For games already in history by URL or by moves and reviewed side, sync fills
   missing Chess.com metadata, including accuracies that became available after the original review.
   It also fills a missing coach summary from the board's cached review when that review yields text.
-  After analysing the new games, sync rereads history, backs it up before a fill, and reports the number of updated records in `filled`
-  (`would_fill` on a dry run).
+  After analysing the new games, sync rereads history and checks both the stored PGN and the cached
+  review against the archive. If the PGN differs but the mainline moves match, it restores the archive
+  PGN, updates the review headers, move clocks and mistake time motifs, and preserves the evaluations.
+  The JSON summary lists those Chess.com game IDs in `pgn_repaired`. Games with different mainline
+  moves are left untouched and listed in `pgn_mismatch`. Both lists are omitted when empty.
+  Sync backs up history before a fill and counts each updated record once in `filled`. A dry run
+  previews the same lists and reports the count in `would_fill`.
   A real run checks the cache limit, analyses the new games oldest first, and prints a JSON summary.
   It uses at most two engines with one thread each and requires AC power by default.
   To analyse a single game on battery, pass `--allow-battery` with the required `--max 1`.

@@ -1,6 +1,7 @@
 import argparse
 import datetime
 import glob
+import io
 import json
 import os
 import re
@@ -11,6 +12,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+import chess.pgn
 from pydantic import ValidationError
 
 from server import config
@@ -26,7 +28,8 @@ from server.core import puzzle_safety
 from server.core import puzzle_scan
 from server.core import puzzle_threats
 from server.core import settings
-from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS
+from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS, time_control_clock
+from server.core.game_analysis import move_clocks
 from server.core.session import ReviewSession
 from server.insights import critical, dataset, explainer, filters, openings, report, sessions, stats, tagger
 from server.insights.openings import ALL
@@ -502,25 +505,101 @@ def import_review_cache(args):
     return 0
 
 
-def fill_record(record, matches):
+def repair_pgn(record, session, archive_pgn, differing_pgns):
+    archive = chess.pgn.read_game(io.StringIO(archive_pgn))
+    if archive is None or archive.errors:
+        return False
+    moves = list(archive.mainline_moves())
+    for pgn in differing_pgns:
+        stored = chess.pgn.read_game(io.StringIO(pgn))
+        if stored is None or stored.errors or list(stored.mainline_moves()) != moves:
+            return False
+
+    clocks = [node.clock() for node in archive.mainline()]
+    time_control = archive.headers.get("TimeControl")
+    base, increment = time_control_clock(time_control) or (None, 0.0)
+    old_base, _ = time_control_clock(record.get("time_control", time_control)) or (None, 0.0)
+    by_ply = {i + 1: move_clocks(i, clocks, base, increment) for i in range(len(clocks))}
+    record["pgn"] = archive_pgn
+    for mistake in record.get("mistakes", []):
+        clock_after, opp_clock, _ = by_ply[mistake["ply"]]
+        old_time = history.time_motifs(mistake.get("clock_after"), mistake.get("opp_clock"), old_base)
+        new_time = history.time_motifs(clock_after, opp_clock, base)
+        if old_time != new_time:
+            time_tags = set(old_time + new_time)
+            mistake["motifs"] = [motif for motif in mistake.get("motifs", []) if motif not in time_tags] + new_time
+        mistake.update(clock_after=clock_after, opp_clock=opp_clock)
+    if session is not None:
+        session.pgn = archive_pgn
+        session.headers = dict(archive.headers)
+        for review in (*session.all_moves, *session.mistakes):
+            review.clock_after, review.opp_clock, review.seconds_spent = by_ply[review.ply]
+    return True
+
+
+def fill_record(record, matches, repairs, mismatches):
     review_key = (record.get("game_id"), record.get("reviewed_side"))
     key = jobs.normalized_url(record.get("game_url")) or review_key
-    metadata = matches.get(key)
-    if metadata is None:
+    game = matches.get(key)
+    if game is None:
         return "unchanged", record
+    session = analysis_cache.read(*review_key)
+    stored_pgns = (record.get("pgn"), session.pgn if session is not None else None)
+    differing = {pgn for pgn in stored_pgns if pgn is not None and pgn != game.pgn} if game.pgn else set()
+    if differing:
+        try:
+            repaired = repair_pgn(record, session, game.pgn, differing)
+        except (KeyError, TypeError, ValueError) as exc:
+            raise RuntimeError(f"PGN repair failed for {game.game_id}: {exc}") from exc
+        if not repaired:
+            mismatches.add(game.game_id)
+            return "unchanged", record
+        repairs.append((game.game_id, review_key, session))
+    metadata = history.chesscom_metadata(vars(game))
     missing = {k: v for k, v in metadata.items() if record.get(k) is None and v is not None}
     if record.get("coach_summary") is None:
-        session = analysis_cache.read(*review_key)
         try:
             text = history.coach_summary(session) if session is not None else None
         except Exception as exc:
-            game = record.get("game_url") or record.get("game_id")
-            raise RuntimeError(f"coach summary failed for {game}: {exc}") from exc
+            identifier = record.get("game_url") or record.get("game_id")
+            raise RuntimeError(f"coach summary failed for {identifier}: {exc}") from exc
         if text is not None:
             missing["coach_summary"] = text
-    if not missing:
+    if not missing and not differing:
         return "unchanged", record
     return "changed", dict(record, **missing)
+
+
+def fill_matches(matched, dry_run, result):
+    filled = "would_fill" if dry_run else "filled"
+    result[filled] = 0
+    if not matched:
+        return
+    repairs = []
+    mismatches = set()
+    matches = dict(matched)
+    try:
+        counts, _ = rewrite_history(
+            history._history_path(), lambda record: fill_record(record, matches, repairs, mismatches), dry_run,
+        )
+    finally:
+        if mismatches:
+            result["pgn_mismatch"] = sorted(mismatches)
+            result["already"] -= sum(game.game_id in mismatches for _, game in matched)
+    result[filled] = counts["changed"] - len(repairs)
+    failed_checks = []
+    for game_id, review_key, session in repairs:
+        if session is not None and not dry_run:
+            analysis_cache.store(session, repair_key=review_key)
+            if analysis_cache.read(*review_key) != session:
+                failed_checks.append(game_id)
+                continue
+        ids = result.setdefault("pgn_repaired", [])
+        if game_id not in ids:
+            ids.append(game_id)
+        result[filled] += 1
+    if failed_checks:
+        result["fill_error"] = f"could not verify repaired session for {', '.join(failed_checks)}"
 
 
 def analyse_pending(pending, *, allow_battery=False):
@@ -567,18 +646,13 @@ def sync(args):
                     return refuse(args, "cache_cap", refusal)
             result.update(analyse_pending(pending, allow_battery=args.allow_battery))
             exit_code = 2 if result["stopped"] else int(bool(result["failed"]))
-        filled = 0
-        if matched:
-            matches = {key: history.chesscom_metadata(vars(game)) for key, game in matched}
-            try:
-                counts, _ = rewrite_history(
-                    history._history_path(), lambda record: fill_record(record, matches), args.dry_run,
-                )
-                filled = counts["changed"]
-            except (RuntimeError, OSError) as exc:
-                result["fill_error"] = str(exc)
+        try:
+            fill_matches(matched, args.dry_run, result)
+            if "fill_error" in result:
                 exit_code = max(exit_code, 1)
-        result["would_fill" if args.dry_run else "filled"] = filled
+        except (RuntimeError, OSError) as exc:
+            result["fill_error"] = str(exc)
+            exit_code = max(exit_code, 1)
         if not args.dry_run:
             result["seconds"] = round(time.monotonic() - started, 1)
         print(json.dumps(result))
