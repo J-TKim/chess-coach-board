@@ -150,6 +150,7 @@ def get_session() -> dict:
     if sess is None:
         return {"empty": True}
     summary = session_mod.summarize_session(sess)
+    summary["time_view"] = session_mod.time_view(sess, summary["time_usage"])
     summary["explore_fen"] = sess.explore_fen
     # The raw PGN, so the board can re-analyse this same game from the other side without a refetch.
     # Web-only (kept off summarize_session so the MCP tool output stays compact).

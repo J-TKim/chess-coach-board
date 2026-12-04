@@ -144,17 +144,28 @@ def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
 
 def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
     js = _served_js()
-    assert "renderTimeUsage(session.time_usage)" in _body(js, "function applySession(")
+    assert "renderTimeUsage(session.time_view)" in _body(js, "function applySession(")
     render = _body(js, "function renderTimeUsage(")
     assert 'block.textContent = "This game has no clock data.";' in render
     assert "checkpoint.text" in render and "status.textContent = checkpoint.status" in render
     assert "summary.textContent = usage.summary_text" in render
     assert "for (const move of usage.moves)" in render and "bar.title = move.label" in render
-    assert 'bar.addEventListener("click", () => gotoNode(move.ply))' in render
     assert 'bar.classList.toggle("rushed", move.rushed)' in render and "classes.get(move.ply)" in render
     assert "usage.rushed_seconds" in render and "Math.min(move.seconds_spent ?? 0, cap)" in render
     assert "const cap = usage.bar_cap_seconds;" in render and "60" not in render
     assert "border-top: 1px dashed" in _body(_served_js("styles.css"), ".time-strip::after")
+
+
+def test_time_bar_click_selects_a_mistake_or_navigates_to_the_played_ply():
+    js = _served_js()
+    load = _body(js, "async function loadAll(")
+    assert load.index('await fetch("/api/timeline")') < load.index("applySession(session);\n  applyTimeline(tl);")
+    render = _body(js, "function renderTimeUsage(")
+    assert 'bar.addEventListener("click", () => onMoveClick(move.ply - 1))' in render
+    click = _body(js, "function onMoveClick(")
+    assert "const nd = timeline[i]" in click
+    assert "if (nd && nd.mistake_index != null) selectMistake(nd.mistake_index)" in click
+    assert "else gotoNode(i + 1)" in click
 
 
 def test_time_legend_below_the_strip_uses_server_text_and_classification_dots():
@@ -170,7 +181,7 @@ def test_time_legend_below_the_strip_uses_server_text_and_classification_dots():
 
 def test_rushed_mistakes_show_the_badge_and_the_matching_move_label():
     js = _served_js()
-    assert "renderMistakeList(session.time_usage?.moves)" in _body(js, "function applySession(")
+    assert "renderMistakeList(session.time_view?.moves)" in _body(js, "function applySession(")
     render = _body(js, "function renderMistakeList(")
     assert "[move.ply, move.label]" in render
     rushed = render.split("if (m.rushed)", 1)[1].split("li.addEventListener", 1)[0]

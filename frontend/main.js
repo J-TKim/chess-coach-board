@@ -746,7 +746,7 @@ function renderTimeUsage(usage) {
     fill.className = "dot";
     if (classes.has(move.ply)) fill.classList.add(classes.get(move.ply));
     bar.append(fill);
-    bar.addEventListener("click", () => gotoNode(move.ply));
+    bar.addEventListener("click", () => onMoveClick(move.ply - 1));
     strip.append(bar);
   }
   const legend = document.createElement("p");
@@ -1077,9 +1077,9 @@ function applySession(session) {
   gameWhite = session.white || gameWhite;
   gameBlack = session.black || gameBlack;
   updateFlipReviewButton();
-  renderMistakeList(session.time_usage?.moves);
+  renderMistakeList(session.time_view?.moves);
   renderScoreboard(session);
-  renderTimeUsage(session.time_usage);
+  renderTimeUsage(session.time_view);
   renderCoach(session);
   loadNotes();
   // NB: prepareCoachAI() is intentionally NOT called here — it's run by the caller AFTER
@@ -1276,9 +1276,9 @@ async function loadAll() {
       "Waiting to open a game — pick one from the Games panel, or run analyze_game.";
     return;
   }
-  applySession(session);
   const tl = await fetch("/api/timeline").then((r) => r.json());
   if (myGen !== chatGen) return;
+  applySession(session);
   applyTimeline(tl);
   // Skip the analysis board navigation when we're about to resume puzzle mode (it would clobber the
   // puzzle position); the game data is still loaded for when the user switches back to Analyze.

@@ -14,8 +14,8 @@ from server import config
 from server.core import openings
 from server.core.evaluation import (
     CLOCK_CHECKPOINT_MOVES,
+    CLOCK_PLAN_TOLERANCE_SECONDS,
     CLOCK_PLANS,
-    FAST_MOVE_SECONDS,
     MIDDLEGAME_MOVES,
     RUSHED_CLOCK_SHARE,
     RUSHED_SECONDS,
@@ -142,22 +142,17 @@ def _clock_checkpoints(sess: ReviewSession, plan: dict[int, int] | None) -> list
         if left is None and (plan is None or number <= final_move):
             continue
         checkpoint: dict = {"move_number": number, "clock_after": left}
-        parts = [f"Move {number}"]
-        if left is not None:
-            parts.append(f"{format_seconds(left, 'clock')} left")
         if plan is not None:
             target = plan[number]
             if left is None:
                 status = "game ended"
-            elif left > target + 60:
+            elif left > target + CLOCK_PLAN_TOLERANCE_SECONDS:
                 status = "fast"
-            elif left < target - 60:
+            elif left < target - CLOCK_PLAN_TOLERANCE_SECONDS:
                 status = "slow"
             else:
                 status = "on plan"
             checkpoint.update(plan=target, status=status)
-            parts.extend([f"plan {format_seconds(target, 'clock')}", status])
-        checkpoint["text"] = " · ".join(parts)
         checkpoints.append(checkpoint)
     return checkpoints
 
@@ -172,14 +167,43 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
     first, last = MIDDLEGAME_MOVES
     last_clock_after = timed[-1].clock_after
     assert last_clock_after is not None
-    base_used = round(max(0.0, base - last_clock_after) / base * 100.0, 1)
-    median = round(statistics.median(spents), 1) if spents else None
+    middlegame = [
+        m for m in timed
+        if first <= m.move_number <= last and m.seconds_spent is not None
+    ]
+    return {
+        "checkpoints": _clock_checkpoints(sess, CLOCK_PLANS.get(clock)),
+        "base_used_percent": round(max(0.0, base - last_clock_after) / base * 100.0, 1),
+        "median_seconds_spent": round(statistics.median(spents), 1) if spents else None,
+        "avg_seconds_spent": round(sum(spents) / len(spents), 1) if spents else None,
+        "rushed_middlegame_moves": sum(is_rushed(m.seconds_spent, m.clock_after, base) for m in middlegame),
+        "middlegame_moves": len(middlegame),
+    }
+
+
+def time_view(sess: ReviewSession, usage: Optional[dict]) -> Optional[dict]:
+    clock = time_control_clock(sess.headers.get("TimeControl"))
+    if usage is None or clock is None:
+        return None
+    checkpoints = []
+    for checkpoint in usage["checkpoints"]:
+        parts = [f"Move {checkpoint['move_number']}"]
+        if checkpoint["clock_after"] is not None:
+            parts.append(f"{format_seconds(checkpoint['clock_after'], 'clock')} left")
+        line = {}
+        if "plan" in checkpoint:
+            line["status"] = checkpoint["status"]
+            parts.extend([f"plan {format_seconds(checkpoint['plan'], 'clock')}", checkpoint["status"]])
+        line["text"] = " · ".join(parts)
+        checkpoints.append(line)
+    median = usage["median_seconds_spent"]
     median_text = (
         f"median {format_seconds(median, 'tenths')} per move" if median is not None else "median unavailable"
     )
     moves = []
-    for m in timed:
-        assert m.clock_after is not None
+    for m in sess.all_moves:
+        if m.clock_after is None:
+            continue
         parts = [f"Move {m.move_number}"]
         if m.seconds_spent is not None:
             parts.append(format_seconds(m.seconds_spent, "tenths"))
@@ -189,16 +213,13 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
             "move_number": m.move_number,
             "seconds_spent": m.seconds_spent,
             "clock_after": m.clock_after,
-            "rushed": is_rushed(m.seconds_spent, m.clock_after, base),
+            "rushed": is_rushed(m.seconds_spent, m.clock_after, clock[0]),
             "label": " · ".join(parts),
         })
-    middlegame = [
-        move for move in moves
-        if first <= move["move_number"] <= last and move["seconds_spent"] is not None
-    ]
-    rushed_count = sum(move["rushed"] for move in middlegame)
+    first, last = MIDDLEGAME_MOVES
+    rushed_count = usage["rushed_middlegame_moves"]
     return {
-        "checkpoints": _clock_checkpoints(sess, CLOCK_PLANS.get(clock)),
+        "checkpoints": checkpoints,
         "moves": moves,
         "rushed_seconds": RUSHED_SECONDS,
         "bar_cap_seconds": TIME_BAR_CAP_SECONDS,
@@ -214,14 +235,9 @@ def time_usage(sess: ReviewSession) -> Optional[dict]:
             ),
         },
         "summary_text": (
-            f"Base time used {base_used:.0f}% · {median_text} · "
-            f"rushed in moves {first}–{last}: {rushed_count} of {len(middlegame)}"
+            f"Base time used {usage['base_used_percent']:.0f}% · {median_text} · "
+            f"rushed in moves {first}–{last}: {rushed_count} of {usage['middlegame_moves']}"
         ),
-        "base_used_percent": base_used,
-        "median_seconds_spent": median,
-        "avg_seconds_spent": round(sum(spents) / len(spents), 1) if spents else None,
-        "fast_middlegame_moves": sum(move["seconds_spent"] < FAST_MOVE_SECONDS for move in middlegame),
-        "middlegame_moves": len(middlegame),
     }
 
 

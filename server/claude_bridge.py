@@ -28,7 +28,7 @@ from server.core import anthropic_api
 from server.core import local_llm
 from server.core import session as session_mod
 from server.core.evaluation import time_control_clock
-from server.core.session import format_seconds as _fmt_secs
+from server.core.session import format_seconds
 from server.insights import dataset
 from server.insights import explainer
 from server.insights.tagger import legal_prefix
@@ -787,7 +787,7 @@ def _time_note(m, avg_spent: float | None) -> str:
     spent = m.seconds_spent
     if spent is None:
         return ""
-    note = f" (took {_fmt_secs(spent)}"
+    note = f" (took {format_seconds(spent)}"
     if spent <= 10 and (m.clock_after is None or m.clock_after > 30):
         note += ", played quickly"
     elif avg_spent and avg_spent > 0:
@@ -796,7 +796,7 @@ def _time_note(m, avg_spent: float | None) -> str:
         elif spent <= 0.3 * avg_spent:
             note += ", played quickly"
     if m.clock_after is not None and m.clock_after <= 30:
-        note += f"; only {_fmt_secs(m.clock_after)} left on the clock"
+        note += f"; only {format_seconds(m.clock_after)} left on the clock"
     return note + ")"
 
 
@@ -978,7 +978,7 @@ def _game_facts(sess) -> str:
     spents = [m.seconds_spent for m in sess.all_moves if m.seconds_spent is not None]
     avg_spent = sum(spents) / len(spents) if spents else None
     if avg_spent is not None:
-        out.append(f"You averaged {_fmt_secs(avg_spent)} per move this game.")
+        out.append(f"You averaged {format_seconds(avg_spent)} per move this game.")
     strengths = _strengths(sess)
     if strengths:
         out.append("Strengths in this game (engine-confirmed; acknowledge at most one, briefly):")
