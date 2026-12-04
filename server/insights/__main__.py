@@ -122,6 +122,7 @@ def build_parser():
     sync = commands.add_parser("sync", help="fetch new Chess.com games and analyse them oldest first")
     sync.add_argument("--time-class", default=dataset.RAPID, choices=filters.TIME_CLASSES, help="default: %(default)s")
     sync.add_argument("--max", type=int, default=15, metavar="N", help="newest games to check (default: %(default)s)")
+    sync.add_argument("--allow-battery", action="store_true", help="allow analysis on battery or unknown power with --max 1")
     sync.add_argument("--user", default="me", metavar="NAME", help="Chess.com username (default: configured user)")
     sync.add_argument("--dry-run", action="store_true", help="list the games that would be analysed")
     add_data_dir(sync)
@@ -522,13 +523,13 @@ def fill_record(record, matches):
     return "changed", dict(record, **missing)
 
 
-def analyse_pending(pending):
+def analyse_pending(pending, *, allow_battery=False):
     analysed = 0
     from_cache = 0
     failed = []
     stopped = None
     for item in pending:
-        if power.on_battery() is not False:
+        if not allow_battery and power.on_battery() is not False:
             stopped = "power"
             break
         try:
@@ -551,6 +552,8 @@ def sync(args):
         fetched, matched, pending = jobs.select_new_games(args.user, args.max, perf=perf)
         pending.reverse()
         result = {"time_class": args.time_class, "fetched": fetched, "already": len(matched)}
+        if args.allow_battery:
+            result["allow_battery"] = True
         exit_code = 0
         if args.dry_run:
             result["would_analyse"] = [
@@ -562,7 +565,7 @@ def sync(args):
                 refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
                 if refusal:
                     return refuse(args, "cache_cap", refusal)
-            result.update(analyse_pending(pending))
+            result.update(analyse_pending(pending, allow_battery=args.allow_battery))
             exit_code = 2 if result["stopped"] else int(bool(result["failed"]))
         filled = 0
         if matched:
@@ -931,6 +934,9 @@ READ_ONLY = ("build", "attempts")
 
 
 def write_refusal(args):
+    allow_battery = args.command == "sync" and args.allow_battery
+    if allow_battery and args.max != 1:
+        return "invalid_max", "--allow-battery needs --max 1"
     if not args.dry_run:
         if not args.data_dir:
             message = f"pass --data-dir with the folder to write (without it this run would write {config.DATA_DIR})"
@@ -943,10 +949,11 @@ def write_refusal(args):
         if args.max is not None and args.max < 0:
             return "invalid_max", "--max must be zero or greater"
         if not args.dry_run:
-            battery = power.on_battery()
-            if battery is not False:
-                reason = "unknown_power" if battery is None else "battery"
-                return reason, f"{args.command} requires AC power"
+            if not allow_battery:
+                battery = power.on_battery()
+                if battery is not False:
+                    reason = "unknown_power" if battery is None else "battery"
+                    return reason, f"{args.command} requires AC power"
             if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
                 message = f"{args.command} requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
                 return "engine_budget", message
@@ -957,7 +964,10 @@ def refuse(args, reason, message):
     error = f"error: {message}"
     log(error)
     if args.command == "sync":
-        print(json.dumps({"time_class": args.time_class, "refused": reason, "message": error}))
+        result = {"time_class": args.time_class, "refused": reason, "message": error}
+        if args.allow_battery:
+            result["allow_battery"] = True
+        print(json.dumps(result))
     return 2
 
 
