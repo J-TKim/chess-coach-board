@@ -32,6 +32,7 @@ from server import config
 from server.core import multipgn
 from server.core import openings
 from server.core import session as session_mod
+from server.core.chesscom import _epoch_from_pgn_headers
 from server.core.evaluation import (
     RUSHED_CLOCK_SHARE,
     RUSHED_SECONDS,
@@ -748,8 +749,12 @@ def _engine_review(sess: ReviewSession) -> Optional[dict]:
     }
 
 
-def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
+def build_game_record(
+    sess: ReviewSession, data_dir: Optional[str] = None, *, metadata: dict | None = None,
+    stored_summary: str | None = None,
+) -> dict:
     """Turn a ReviewSession into one JSONL-ready coaching record."""
+    metadata = metadata or {}
     headers = sess.headers
     side = sess.player
     player_id, platform, player_name = resolve_identity(headers, side, data_dir)
@@ -811,6 +816,8 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         "platform": platform,
         "player_name": player_name,
         "date": _clean_date(headers),
+        "end_time": metadata.get("end_time") or _epoch_from_pgn_headers(headers) or None,
+        "coach_summary": stored_summary if stored_summary is not None else coach_summary(sess, data_dir),
         "white": headers.get("White", "?"),
         "black": headers.get("Black", "?"),
         "result": sess.result,
@@ -834,6 +841,7 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
         "phase_loss": {k: round(v, 1) for k, v in phase_loss.items()},
         "mistakes": mistakes,
     }
+    record.update({key: metadata[key] for key in ("rated", "accuracies", "time_class") if metadata.get(key) is not None})
     if review:
         record.update(phase_loss_all=review["phase_loss_all"], phase_moves=review["phase_moves"])
     return record
@@ -845,8 +853,13 @@ def build_game_record(sess: ReviewSession, data_dir: Optional[str] = None) -> di
 def append_record(record: dict, data_dir: Optional[str] = None) -> None:
     path = _history_path(data_dir)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    line = (json.dumps(record, ensure_ascii=False) + os.linesep).encode("utf-8")
+    with open(path, "a+b") as fh:
+        if fh.tell():
+            fh.seek(-1, os.SEEK_END)
+            if fh.read(1) not in (b"\r", b"\n"):
+                line = os.linesep.encode() + line
+        fh.write(line)
 
 
 def load_records(
@@ -1294,9 +1307,9 @@ def write_profile(player_id: str, data_dir: Optional[str] = None) -> dict:
 # --------------------------------------------------------------------------------------
 # Public entry points (used by the MCP tools)
 # --------------------------------------------------------------------------------------
-def record_game(sess: ReviewSession, data_dir: Optional[str] = None) -> dict:
+def record_game(sess: ReviewSession, data_dir: Optional[str] = None, *, metadata: dict | None = None) -> dict:
     """Append the game to history and refresh the player's profile cache. Returns the record."""
-    record = build_game_record(sess, data_dir)
+    record = build_game_record(sess, data_dir, metadata=metadata)
     append_record(record, data_dir)
     write_profile(record["player_id"], data_dir)
     return record

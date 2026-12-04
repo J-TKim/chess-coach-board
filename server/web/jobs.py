@@ -90,27 +90,29 @@ def _run(pgn: str, player: str, token: int) -> None:
             _state.update(status="ready", error=None)
 
 
-def record(sess: session_mod.ReviewSession, *, if_missing: bool = False) -> Optional[dict]:
+def record(sess: session_mod.ReviewSession, *, if_missing: bool = False, metadata: dict | None = None) -> Optional[dict]:
     if not config.HISTORY_ENABLED:
         return None
     try:
         if if_missing and history.has_record(sess):
             return None
-        return history.record_game(sess)
+        return history.record_game(sess, metadata=metadata)
     except Exception as exc:
         print(f"[chess-history] could not record game: {exc}", file=sys.stderr, flush=True)
         return None
 
 
-def save(sess: session_mod.ReviewSession, *, if_missing: bool = False) -> Optional[dict]:
+def save(sess: session_mod.ReviewSession, *, if_missing: bool = False, metadata: dict | None = None) -> Optional[dict]:
     if not if_missing or analysis_cache.read(history._game_id(sess), sess.player) is None:
         analysis_cache.store(sess)
-    return record(sess, if_missing=if_missing)
+    return record(sess, if_missing=if_missing, metadata=metadata)
 
 
-def analyze(pgn: str, player: str = "auto", **kwargs) -> tuple[session_mod.ReviewSession, Optional[dict]]:
+def analyze(
+    pgn: str, player: str = "auto", *, metadata: dict | None = None, **kwargs
+) -> tuple[session_mod.ReviewSession, Optional[dict]]:
     sess = _analyze_game(pgn, player=player, **kwargs)
-    return sess, save(sess)
+    return sess, save(sess, metadata=metadata)
 
 
 @dataclass
@@ -120,37 +122,45 @@ class PendingGame:
     side: str
 
 
-def select_new_games(username: str, limit: int, *, perf: str | None = None) -> tuple[int, int, list[PendingGame]]:
+def normalized_url(url: str | None) -> str:
+    return (url or "").strip().rstrip("/")
+
+
+def select_new_games(
+    username: str, limit: int, *, perf: str | None = None,
+) -> tuple[int, list[tuple[str | tuple[str, str], chesscom.GameSummary]], list[PendingGame]]:
     name = chesscom._resolve_username(username)
     games = chesscom.fetch_user_games(name, max=limit, perf=perf)
     records = history.load_records()
-    urls = {(r.get("game_url") or "").strip().rstrip("/") for r in records}
+    urls = {normalized_url(r.get("game_url")) for r in records}
     urls.discard("")
     keys = {(r.get("game_id"), r.get("reviewed_side")) for r in records}
-    already = 0
+    matched = []
     pending = []
     for game in games:
-        if (game.url or "").strip().rstrip("/") in urls:
-            already += 1
+        url = normalized_url(game.url)
+        if url in urls:
+            matched.append((url, game))
         elif game.pgn:
             game_id, side = analysis_cache.key_from_pgn(game.pgn, self_handle=name)
             if game_id is not None and (game_id, side) in keys:
-                already += 1
+                matched.append(((game_id, side), game))
             else:
                 pending.append(PendingGame(game, game_id, side))
-    return len(games), already, pending
+    return len(games), matched, pending
 
 
 def review_game(
-    pgn: str, side: str, *, accept_session: Callable[[session_mod.ReviewSession], bool] | None = None, **kwargs
+    pgn: str, side: str, *, accept_session: Callable[[session_mod.ReviewSession], bool] | None = None,
+    metadata: dict | None = None, **kwargs,
 ) -> bool:
     sess = analysis_cache.load(pgn, side)
     from_cache = sess is not None
     if sess is None:
-        sess, _ = analyze(pgn, player=side, **kwargs)
+        sess, _ = analyze(pgn, player=side, metadata=metadata, **kwargs)
     accepted = accept_session is None or accept_session(sess)
     if from_cache and accepted:
-        record(sess, if_missing=True)
+        record(sess, if_missing=True, metadata=metadata)
     return from_cache
 
 
@@ -191,7 +201,7 @@ def show(sess: session_mod.ReviewSession) -> dict:
 
 def _run_batch(
     games: list[str], sides: list[str], self_handle: str | None,
-    platform: str | None, token: int,
+    platform: str | None, token: int, metadata: list[dict] | None = None,
 ) -> None:
     """Analyse a list of games sequentially (one engine pool), recording each to history so the
     whole upload lands in "My games". The board is switched to the first game that analyses, so the
@@ -227,7 +237,8 @@ def _run_batch(
                     _state.update(done=done, total=total, eta_seconds=_eta(_started, done, total))
 
         try:
-            review_game(pgn, side, accept_session=show_first, on_progress=_progress)
+            review_game(pgn, side, accept_session=show_first, on_progress=_progress,
+                        metadata=metadata[i] if metadata is not None else None)
         except Exception as exc:
             with _lock:
                 if token == _state["token"]:
@@ -248,7 +259,7 @@ def _run_batch(
 
 def start_batch(
     games: list[str], sides: list[str], *, self_handle: str | None = None,
-    platform: str | None = None,
+    platform: str | None = None, metadata: list[dict] | None = None,
 ) -> dict:
     """Kick off a sequential background analysis of several games, superseding any in-flight job."""
     with _lock:
@@ -259,7 +270,7 @@ def start_batch(
             total_games=len(games), done_games=0, current_game=1,
         )
     threading.Thread(
-        target=_run_batch, args=(games, sides, self_handle, platform, token),
+        target=_run_batch, args=(games, sides, self_handle, platform, token, metadata),
         name="chess-analyze-batch", daemon=True,
     ).start()
     return status()

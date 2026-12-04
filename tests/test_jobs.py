@@ -4,6 +4,8 @@ open. Engine-free: the position evaluator is faked; names are made up."""
 from __future__ import annotations
 
 import os
+from datetime import datetime, timezone
+from unittest.mock import Mock
 
 import pytest
 
@@ -119,7 +121,8 @@ def test_batch_shows_a_cache_hit_before_recording_it_only_if_still_current(super
 
     recorded = []
 
-    def record(sess, *, if_missing):
+    def record(sess, *, if_missing, metadata):
+        assert metadata is None
         recorded.append((sess, session_mod.get_session(), if_missing))
 
     monkeypatch.setattr(analysis_cache, "load", load)
@@ -158,10 +161,18 @@ def test_mcp_analyze_game_never_counts_the_game_it_just_recorded(monkeypatch, ot
     monkeypatch.setattr(mcp_server.web_runner, "open_board_once", lambda: None)
     for i, moves in enumerate(others):
         history.append_record(_tagged_game(f"g{i}", moves))
-    summary = mcp_server.analyze_game(PGN, player="white")
+    coach = Mock(wraps=history.coach_summary)
+    monkeypatch.setattr(history, "coach_summary", coach)
+    pgn = PGN.replace('[UTCDate', '[EndDate "2026.12.01"]\n[EndTime "00:15:00"]\n[UTCDate')
+    summary = mcp_server.analyze_game(pgn, player="white")
+    coach.assert_called_once()
     assert summary["player_id"] == "alice"
     assert _history_lines() == len(others) + 1
     sess = session_mod.get_session()
     assert analysis_cache.read(history._game_id(sess), "white") is not None
     assert "The thread to watch: allowing forced mate" in summary["coach_summary"]
     assert ("recurring" in summary["coach_summary"]) is recurring
+    record = next(r for r in history.load_records() if r["game_id"] == history._game_id(sess))
+    assert record["end_time"] == datetime(2026, 12, 1, 0, 15, tzinfo=timezone.utc).timestamp()
+    assert record["coach_summary"] == summary["coach_summary"]
+    assert {"rated", "accuracies", "time_class"}.isdisjoint(record)

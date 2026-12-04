@@ -241,7 +241,7 @@ def time_view(sess: ReviewSession, usage: Optional[dict]) -> Optional[dict]:
     }
 
 
-def summarize_session(sess: ReviewSession) -> dict:
+def summarize_session(sess: ReviewSession, *, coach: str | None = None) -> dict:
     """Compact, JSON-friendly summary of a session.
 
     Shared by the MCP `analyze_game` tool and the web `GET /api/session` route so both
@@ -271,15 +271,13 @@ def summarize_session(sess: ReviewSession) -> dict:
         }
         for i, m in enumerate(sess.mistakes)
     ]
-    # Engine-free coaching blurb (history.coach_summary) — always computed (it's free). Lazy import
-    # avoids a circular dependency (history imports session); never allowed to break the summary.
-    coach = None
-    try:
-        from server.core import history
+    if coach is None:
+        try:
+            from server.core import history
 
-        coach = history.coach_summary(sess)
-    except Exception:
-        coach = None
+            coach = history.coach_summary(sess)
+        except Exception:
+            coach = None
     return {
         "result": sess.result,
         "player": sess.player,

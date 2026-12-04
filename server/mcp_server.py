@@ -70,7 +70,7 @@ def analyze_game(
     sess, rec = jobs.analyze(pgn, player=player, elo=elo, sensitivity=sensitivity)
     session_mod.set_session(sess)
 
-    summary = session_mod.summarize_session(sess)
+    summary = session_mod.summarize_session(sess, coach=rec.get("coach_summary") if rec else None)
     board_url = config.board_url()
     summary["board_url"] = board_url
     lan_url = config.lan_board_url()

@@ -3,11 +3,13 @@ import datetime
 import glob
 import json
 import os
+import re
 import shutil
 import statistics
 import sys
 import time
 from collections import Counter
+from pathlib import Path
 
 from pydantic import ValidationError
 
@@ -23,7 +25,6 @@ from server.core import puzzle_safety
 from server.core import puzzle_scan
 from server.core import puzzle_threats
 from server.core import settings
-from server.core.chesscom import _epoch_from_pgn_headers
 from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS
 from server.core.session import ReviewSession
 from server.insights import critical, dataset, explainer, filters, openings, report, sessions, stats, tagger
@@ -231,37 +232,19 @@ def retagged(record, fresh):
     )
 
 
-def retag_lines(lines):
-    counts = Counter()
-    players = set()
-    out = []
-    for line in lines:
-        try:
-            record = json.loads(line)
-        except ValueError:
-            counts["unreadable"] += 1
-            out.append(line)
-            continue
-        sess = analysis_cache.read(record.get("game_id"), record.get("reviewed_side"))
-        if sess is None:
-            counts["no_cached_review"] += 1
-            out.append(line)
-            continue
-        fresh = history.build_game_record(sess)
-        plies = [m.get("ply") for m in record.get("mistakes", [])]
-        if fresh["schema_version"] < history.SCHEMA_VERSION or plies != [m["ply"] for m in fresh["mistakes"]]:
-            counts["mismatched"] += 1
-            out.append(line)
-            continue
-        updated = retagged(record, fresh)
-        if updated == record:
-            counts["unchanged"] += 1
-            out.append(line)
-            continue
-        counts["changed"] += 1
-        players.add(record.get("player_id"))
-        out.append(json.dumps(updated, ensure_ascii=False))
-    return out, counts, players
+def retag_record(record, players):
+    sess = analysis_cache.read(record.get("game_id"), record.get("reviewed_side"))
+    if sess is None:
+        return "no_cached_review", record
+    fresh = history.build_game_record(sess, stored_summary=record.get("coach_summary") or "")
+    plies = [m.get("ply") for m in record.get("mistakes", [])]
+    if fresh["schema_version"] < history.SCHEMA_VERSION or plies != [m["ply"] for m in fresh["mistakes"]]:
+        return "mismatched", record
+    updated = retagged(record, fresh)
+    if updated == record:
+        return "unchanged", record
+    players.add(record.get("player_id"))
+    return "changed", updated
 
 
 def fork_counts(rows):
@@ -308,27 +291,73 @@ def selection_lines(block):
 
 
 def backup(path):
+    path = Path(path)
     stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
-    target, n = f"{path}.{stamp}.bak", 1
-    while os.path.exists(target):
+    pattern = re.compile(re.escape(path.name) + r"\.([0-9]{8}-[0-9]{6})(?:-([1-9][0-9]*))?\.bak")
+    copies = []
+    for entry in path.parent.iterdir():
+        match = pattern.fullmatch(entry.name)
+        if match and not entry.is_symlink() and entry.is_file():
+            try:
+                datetime.datetime.strptime(match[1], "%Y%m%d-%H%M%S")
+            except ValueError:
+                continue
+            copies.append((match[1], int(match[2] or 1), entry))
+    n = 1 + max((number for date, number, _ in copies if date == stamp), default=0)
+    while True:
+        suffix = "" if n == 1 else f"-{n}"
+        target = f"{path}.{stamp}{suffix}.bak"
+        if not os.path.lexists(target):
+            break
         n += 1
-        target = f"{path}.{stamp}-{n}.bak"
     shutil.copy2(path, target)
+    copies.append((stamp, n, Path(target)))
+    for _, _, expired in sorted(copies)[:-7]:
+        expired.unlink()
     return target
 
 
 def write_lines(path, lines, size):
     tmp = f"{path}.tmp"
-    with open(tmp, "w", encoding="utf-8") as fh:
-        fh.write("".join(f"{line}\n" for line in lines))
-        fh.flush()
-        os.fsync(fh.fileno())
-    if os.path.getsize(path) != size:
-        os.remove(tmp)
-        raise RuntimeError(f"{path} changed while retagging; run retag again")
-    saved = backup(path)
-    os.replace(tmp, path)
-    return saved
+
+    def check_size():
+        if os.path.getsize(path) != size:
+            raise RuntimeError("history changed")
+
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            fh.writelines(lines)
+            fh.flush()
+            os.fsync(fh.fileno())
+        check_size()
+        saved = backup(path)
+        check_size()
+        os.replace(tmp, path)
+        return saved
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def rewrite_history(path, update_record, dry_run):
+    counts = Counter()
+    lines = []
+    with open(path, encoding="utf-8", newline="") as fh:
+        size = os.fstat(fh.fileno()).st_size
+        for line in fh:
+            if line.strip():
+                try:
+                    record = json.loads(line)
+                except ValueError:
+                    status = "unreadable"
+                else:
+                    status, updated = update_record(record)
+                    if status == "changed":
+                        ending = line[len(line.rstrip("\r\n")):]
+                        line = json.dumps(updated, ensure_ascii=False) + ending
+                counts[status] += 1
+            lines.append(line)
+    saved = write_lines(path, lines, size) if counts["changed"] and not dry_run else None
+    return counts, saved
 
 
 def retag(args):
@@ -342,23 +371,19 @@ def retag(args):
     if not os.path.exists(path):
         log(f"error: no history at {path}")
         return 2
-    size = os.path.getsize(path)
-    with open(path, encoding="utf-8") as fh:
-        lines = [line.rstrip("\n") for line in fh if line.strip()]
-    out, counts, players = retag_lines(lines)
-    saved = None
-    if counts["changed"] and not args.dry_run:
-        try:
-            saved = write_lines(path, out, size)
-        except RuntimeError as exc:
-            log(f"error: {exc}")
-            return 1
+    players = set()
+    try:
+        counts, saved = rewrite_history(path, lambda record: retag_record(record, players), args.dry_run)
+    except RuntimeError as exc:
+        log(f"error: {exc}")
+        return 1
+    if saved:
         for player_id in sorted(player for player in players if player):
             history.write_profile(player_id)
     block = selection(args)
-    written = bool(counts["changed"]) and not args.dry_run
+    written = saved is not None
     if args.json:
-        result = {"history": path, "records": len(lines), "counts": dict(counts), "written": written}
+        result = {"history": path, "records": sum(counts.values()), "counts": dict(counts), "written": written}
         print(json.dumps({**result, "selection": block}, ensure_ascii=False, indent=1))
         return 0
     if args.dry_run:
@@ -366,7 +391,7 @@ def retag(args):
     else:
         done = f"wrote {path} (backup {saved})" if written else "wrote nothing"
     print(
-        f"Records: {len(lines)} lines; {counts['changed']} retagged, {counts['unchanged']} already up to date, "
+        f"Records: {sum(counts.values())} lines; {counts['changed']} retagged, {counts['unchanged']} already up to date, "
         f"{counts['no_cached_review']} without a cached review, {counts['mismatched']} not matching their cached "
         f"review, {counts['unreadable']} unreadable; {done}."
     )
@@ -374,8 +399,7 @@ def retag(args):
     return 0
 
 
-def end_time_iso(entry, sess):
-    epoch = (entry.get("game") or {}).get("end_time") or _epoch_from_pgn_headers(sess.headers)
+def end_time_iso(epoch):
     if not epoch:
         return history._now_iso()
     ended = datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc)
@@ -442,8 +466,11 @@ def import_review_cache(args):
     if todo and not args.dry_run and os.path.exists(path):
         saved = backup(path)
     for entry, sess, store in todo:
-        record = history.build_game_record(sess)
-        record["analyzed_at"] = end_time_iso(entry, sess)
+        record = history.build_game_record(
+            sess, metadata=chesscom.history_metadata(entry.get("game") or {}),
+            stored_summary=(entry.get("summary") or {}).get("coach_summary"),
+        )
+        record["analyzed_at"] = end_time_iso(record["end_time"])
         counts["imported"] += 1
         counts["cache_added" if store else "cache_kept"] += 1
         counts[f"schema_{record['schema_version']}"] += 1
@@ -470,24 +497,46 @@ def import_review_cache(args):
     return 0
 
 
+def fill_record(record, matches):
+    metadata = matches.get(jobs.normalized_url(record.get("game_url")))
+    if metadata is None:
+        metadata = matches.get((record.get("game_id"), record.get("reviewed_side")), {})
+    missing = {k: v for k, v in metadata.items() if record.get(k) is None and v is not None}
+    if not missing:
+        return "unchanged", record
+    return "changed", dict(record, **missing)
+
+
 def sync(args):
     started = time.monotonic()
     perf = None if args.time_class == ALL else args.time_class
     try:
-        fetched, already, pending = jobs.select_new_games(args.user, args.max, perf=perf)
+        fetched, matched, pending = jobs.select_new_games(args.user, args.max, perf=perf)
         pending.reverse()
-        result = {"time_class": args.time_class, "fetched": fetched, "already": already}
+        result = {"time_class": args.time_class, "fetched": fetched, "already": len(matched)}
+        if not args.dry_run and config.ANALYSIS_CACHE_ENABLED and pending:
+            keys = {(item.game_id, item.side) for item in pending if item.game_id is not None}
+            refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
+            if refusal:
+                return refuse(args, "cache_cap", refusal)
+        filled = 0
+        if matched:
+            matches = {key: game.history_metadata() for key, game in matched}
+            try:
+                counts, _ = rewrite_history(
+                    history._history_path(), lambda record: fill_record(record, matches), args.dry_run,
+                )
+            except RuntimeError as exc:
+                print(json.dumps({**result, "filled": 0, "fill_error": str(exc)}))
+                return 1
+            filled = counts["changed"]
+        result["would_fill" if args.dry_run else "filled"] = filled
         if args.dry_run:
             result["would_analyse"] = [
                 {"date": item.game.date, "url": item.game.url, "side": item.side} for item in pending
             ]
             print(json.dumps(result))
             return 0
-        if config.ANALYSIS_CACHE_ENABLED and pending:
-            keys = {(item.game_id, item.side) for item in pending if item.game_id is not None}
-            refusal = cache_cap_refusal(sum(analysis_cache.read(*key) is None for key in keys))
-            if refusal:
-                return refuse(args, "cache_cap", refusal)
         analysed = 0
         from_cache = 0
         failed = []
@@ -497,7 +546,7 @@ def sync(args):
                 stopped = "power"
                 break
             try:
-                cached = jobs.review_game(item.game.pgn, item.side)
+                cached = jobs.review_game(item.game.pgn, item.side, metadata=item.game.history_metadata())
                 if not history.has_record_key(item.game_id, item.side):
                     failed.append({"url": item.game.url, "error": "not recorded"})
                 elif cached:
