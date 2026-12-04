@@ -110,6 +110,7 @@ def test_every_forcing_win_becomes_a_card_misses_first(pool):
 
 def test_cards_carry_their_last_move_and_the_chip_squares(pool):
     knight, mate = pool[0]
+    assert (knight["tempt"], mate["tempt"]) == (4, 2)
     assert (knight["prev_fen"], knight["setup"], knight["setup_san"]) == (fen_after(LOOSE_KNIGHT[:3]), "c6d4", "Nd4")
     assert knight["conditions"] == {"open_king": [], "loose": [["d4"]], "overloaded": [], "line": []}
     assert (mate["conditions"]["line"], mate["count"]) == ([["h5", "e8", "f7"]], 1)
@@ -314,3 +315,68 @@ def test_the_board_counts_days_in_its_own_local_zone_by_default():
     attempts = {"scn-f3": [{"at": local.isoformat(), "ok": True}]}
     assert "scn-f3" in ids(daily_mix(_mix_pool(), attempts, config.training_day(local)))
     assert "scn-f3" in ids(daily_mix(_mix_pool(), attempts, datetime.date(2026, 12, 2)))
+
+
+@pytest.mark.parametrize(("fen", "count", "score"), [
+    pytest.param(chess.STARTING_FEN, 0, 0, id="no-terms"),
+    pytest.param("4k3/8/8/8/8/8/R7/4K3 w - - 0 1", 0, 1, id="check-only"),
+    pytest.param("4k3/8/8/3p4/2P5/8/8/4K3 w - - 0 1", 0, 0, id="loose-pawn-capture"),
+    pytest.param("4k3/8/4p3/3n4/8/8/3Q4/4K3 w - - 0 1", 1, 2, id="piece-capture-defended"),
+    pytest.param("3rk3/8/4p3/3n4/2P5/8/8/4K3 w - - 0 1", 0, 3, id="cheaper-capture-hanging"),
+    pytest.param("4r2k/8/8/8/8/3n4/4P3/4K3 w - - 0 1", 1, 3, id="hanging-but-capture-pinned"),
+    pytest.param("4k3/4p3/8/3n4/8/8/3QR3/4K3 w - - 0 1", 3, 6, id="conditions-capped-at-two"),
+])
+def test_scan_tempt_terms(fen, count, score):
+    board = chess.Board(fen)
+    assert board.is_valid()
+    assert tactic_cards.condition_count(tactic_cards.chip_conditions(board)) == count
+    assert tactic_cards.scan_tempt(board, count) == score
+
+
+def test_hidden_refutation_uses_largest_capture_then_first_check():
+    board = chess.Board("4k3/8/4p3/3n2p1/8/8/3Q4/R3K3 w - - 0 1")
+
+    def stored(uci, reply):
+        move = board.parse_uci(uci)
+        after = board.copy()
+        after.push(move)
+        return {"uci": uci, "check": after.is_check(), "refutation_uci": [after.parse_uci(reply).uci()]}
+
+    check = stored("a1a8", "e8f7")
+    pawn = stored("d2g5", "e8f8")
+    knight = stored("d2d5", "e6d5")
+    quiet = stored("e1f1", "e8f8")
+    assert not tactic_cards.hidden_refutation(board, [quiet])
+    assert tactic_cards.hidden_refutation(board, [quiet, check])
+    assert not tactic_cards.hidden_refutation(board, [check, pawn, knight])
+    assert not tactic_cards.hidden_refutation(board, [pawn, dict(knight, refutation_uci=[])])
+    assert tactic_cards.hidden_refutation(board, [check, pawn, stored("d2d5", "e8e7")])
+
+
+def test_decoy_pool_scores_the_call_position_and_stored_reply():
+    g = game(3, QUIET)
+    record = refute_record("scn-g3-5", "g3", 5, QUIET[:4])
+    assert decoy_pool([record], [g])[0]["tempt"] == 0
+    record["tries"][0]["refutation_uci"] = ["g8f6"]
+    assert decoy_pool([record], [g])[0]["tempt"] == 2
+    board = chess.Board("4k3/4p3/8/3n4/8/8/3QR3/4K3 w - - 0 1")
+    tries = [{"uci": "d2d5", "refutation_uci": ["e8f8"]}]
+    assert tactic_cards.scan_tempt(board, tactic_cards.condition_count(tactic_cards.chip_conditions(board)), tries) == 8
+
+
+def test_daily_decoys_rank_by_attempts_tempt_balance_and_file_order(monkeypatch):
+    specs = [("low", 1, True), ("unbalanced", 3, False), ("first", 3, True),
+             ("second", 3, True), ("high", 8, False), ("tried", 8, True), ("twice", 8, True)]
+    cards = [dict(card(cid, NO_TACTIC, balanced=bal), tempt=t) for cid, t, bal in specs]
+    old = {"at": "2026-12-01T12:00:00Z", "ok": False}
+    attempts = {"tried": [old], "twice": [old, old]}
+    ranked = ["high", "first", "second", "unbalanced", "low", "tried", "twice"]
+    with monkeypatch.context() as patch:
+        for slots in range(1, len(cards) + 1):
+            patch.setattr(tactic_cards, "DAILY_DECOYS", slots)
+            assert ids(daily_mix(cards, attempts, TODAY, KST)) == sorted(ranked[:slots])
+    chosen = ids(daily_mix(cards, attempts, TODAY, KST))
+    assert chosen == sorted(ranked[:5])
+    for cid in chosen:
+        attempts[cid] = [{"at": "2026-12-03T12:00:00Z", "ok": True}]
+        assert ids(daily_mix(cards, attempts, TODAY, KST)) == chosen

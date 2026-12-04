@@ -5,11 +5,13 @@ import re
 import chess
 
 from server import config
+from server.core import history
 from server.core.lines import material_balance
 from server.insights import dataset, principles
 from server.insights.tagger import (
     NET_LOSS_MIN,
     TACTIC_CONDITIONS,
+    captured_value,
     condition_count,
     conditions_on,
     settled,
@@ -45,6 +47,29 @@ def balanced(win):
 
 def chip_conditions(board):
     return conditions_on(board, not board.turn, TACTIC_CONDITIONS)
+
+
+def hidden_refutation(board, tries):
+    best_value = -1
+    best_try = None
+    for tried in tries:
+        move = chess.Move.from_uci(tried["uci"])
+        value = captured_value(board, move)
+        if value > best_value and (value or tried.get("check")):
+            best_value, best_try = value, tried
+    if not best_try or not best_try.get("refutation_uci"):
+        return False
+    reply = chess.Move.from_uci(best_try["refutation_uci"][0])
+    return reply.to_square != chess.Move.from_uci(best_try["uci"]).to_square
+
+
+def scan_tempt(board, count, tries=(), hanging=None):
+    pieces = board.occupied_co[not board.turn] & ~board.pawns & ~board.kings
+    if hanging is None:
+        hanging = any(history._is_hanging(board, square) for square in chess.scan_forward(pieces))
+    piece_cap = any(captured_value(board, move) >= 3 for move in board.generate_legal_captures(to_mask=pieces))
+    check = any(board.gives_check(move) for move in board.legal_moves)
+    return check + piece_cap + min(count, 2) + 2 * hanging + 2 * hidden_refutation(board, tries)
 
 
 def square_names(found):
@@ -102,6 +127,8 @@ def tactic_card(game, rows, user_move, chips):
     moves = [chess.Move.from_uci(uci) for uci in line]
     prior = rows.get(user_move.ply - 2, {}).get("win_after")
     mate = user_move.mate_before if user_move.mate_before is not None and user_move.mate_before > 0 else None
+    free = sorted(chess.square_name(square) for square in user_move.theirs if board.piece_type_at(square) != chess.PAWN)
+    count = condition_count(chips)
     return {
         "id": card_id(game_ref(game), user_move.ply),
         "expected": TACTIC,
@@ -118,8 +145,9 @@ def tactic_card(game, rows, user_move, chips):
         "mate": mate,
         "motif": tactic_kind(board, moves, user_move.mate_before, user_move.recapture),
         "conditions": square_names(chips),
-        "count": condition_count(chips),
-        "free": sorted(chess.square_name(square) for square in user_move.theirs if board.piece_type_at(square) != chess.PAWN),
+        "count": count,
+        "tempt": scan_tempt(board, count, hanging=bool(free)),
+        "free": free,
         "fresh": balanced(prior),
         "balanced": balanced(prior) and balanced(rows.get(user_move.ply, {}).get("win_before")),
         "missed": principles.forcing_with_mate(user_move) == principles.MISSED,
@@ -186,6 +214,7 @@ def decoy_card(record, game):
     board = chess.Board(record["fen"])
     best = board.parse_san(record["sweep_best_san"])
     chips = chip_conditions(board)
+    count = condition_count(chips)
     return {
         "id": record["id"],
         "expected": NO_TACTIC,
@@ -202,7 +231,8 @@ def decoy_card(record, game):
         "mate": None,
         "motif": None,
         "conditions": square_names(chips),
-        "count": condition_count(chips),
+        "count": count,
+        "tempt": scan_tempt(board, count, record["tries"]),
         "free": [],
         "fresh": False,
         "balanced": bool(record["balanced"]),
@@ -275,6 +305,8 @@ def answered_on(card, attempts, today, zone):
 
 def serve_key(card, attempts, index):
     tries = attempts.get(card["id"], [])
+    if card["expected"] == NO_TACTIC:
+        return (len(tries), -card.get("tempt", 0), not card["balanced"], index)
     return (len(tries), not (tries and not tries[0].get("ok")), not card["missed"], index)
 
 
@@ -282,9 +314,11 @@ def pick(group, slots, share, favoured, attempts, today, zone):
     keys = {card["id"]: serve_key(card, attempts, index) for index, card in enumerate(group)}
     kept = [card for card in group if answered_on(card, attempts, today, zone)]
     waiting = sorted((card for card in group if not answered_on(card, attempts, today, zone)), key=lambda card: keys[card["id"]])
+    room = max(0, slots - len(kept))
+    if favoured is None:
+        return kept + waiting[:room]
     liked = [card for card in waiting if card[favoured]]
     others = [card for card in waiting if not card[favoured]]
-    room = max(0, slots - len(kept))
     want_liked = min(room, max(0, share - sum(1 for card in kept if card[favoured])))
     want_others = min(room - want_liked, max(0, slots - share - sum(1 for card in kept if not card[favoured])))
     chosen = liked[:want_liked] + others[:want_others]
@@ -298,5 +332,5 @@ def daily_mix(cards, attempts, today, zone=None):
     tactics = [card for card in cards if card["expected"] == TACTIC]
     decoys = [card for card in cards if card["expected"] == NO_TACTIC]
     picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone)
-    picked += pick(decoys, DAILY_DECOYS, DAILY_DECOYS, "balanced", attempts, today, zone)
+    picked += pick(decoys, DAILY_DECOYS, 0, None, attempts, today, zone)
     return sorted(picked, key=lambda card: card["id"])

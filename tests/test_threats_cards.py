@@ -27,6 +27,7 @@ def games(tmp_path, monkeypatch):
 
 def test_three_kinds_from_stored_picks_and_an_unjudged_game(games):
     quiet, threat, free = threats.threats_pool(games, threats.read_verdicts())
+    assert [c["tempt"] for c in (quiet, threat, free)] == [0, 0, 2]
     assert [(c["id"], c["expected"], c["kind"], c["squares"], c["pv_san"]) for c in (quiet, threat, free)] == [
         ("thr-g1-2", "none", None, [], []),
         ("thr-g1-6", "threat", "hanging", ["d4"], ["Nxd4", "Nf6", "Nb5"]),
@@ -237,3 +238,32 @@ def test_pool_rebuilds_on_new_and_changed_verdict_files(tmp_path, monkeypatch):
 
     games.remove(loose)
     assert threats.pool()["cards"] == []
+
+
+@pytest.mark.parametrize(("fen", "setup", "previous_capture", "score"), [
+    pytest.param(chess.STARTING_FEN, "g1f3", None, 0, id="quiet"),
+    pytest.param("4k3/8/8/8/2p5/8/3R4/4K3 b - - 0 1", "c4c3", None, 3, id="pawn-attacks-rook"),
+    pytest.param("4k3/r7/8/8/8/8/B7/4K3 b - - 0 1", "a7a6", None, 2, id="moved-rook-still-attacks-bishop"),
+    pytest.param("4k3/r7/8/8/8/8/B7/4K3 b - - 0 1", "e8f8", None, 0, id="stationary-old-attack"),
+    pytest.param("r3k3/8/n7/8/8/2n5/Q7/4K3 b - - 0 1", "a6c7", None, 4, id="uncovered-rook-on-attacked-queen"),
+    pytest.param("r3k3/8/r7/8/8/8/B7/4K3 b - - 0 1", "a6a5", None, 2, id="rook-line-still-blocked"),
+    pytest.param("4k3/1b6/2p5/8/8/8/4K3/8 b - - 0 1", "c6c5", None, 1, id="line-into-king-zone"),
+    pytest.param("4k3/1b6/2p5/8/8/8/8/K7 b - - 0 1", "c6c5", None, 0, id="line-misses-king-zone"),
+    pytest.param("7k/1b6/2p5/1P6/4R3/8/8/6K1 b - - 0 1", "c6b5", "a4", 5, id="fresh-capture-all-terms"),
+    pytest.param("7k/1b6/2p5/1P6/4R3/8/8/6K1 b - - 0 1", "c6b5", "b5", 4, id="recapture-not-fresh"),
+])
+def test_setup_tempt_terms(fen, setup, previous_capture, score):
+    board = chess.Board(fen)
+    assert board.is_valid()
+    assert threats.setup_tempt(board, board.parse_uci(setup), previous_capture) == score
+
+
+@pytest.mark.parametrize(("moves", "score"), [
+    (["e4", "d5", "exd5", "Qxd5", "Nc3"], 0),
+    (["e4", "d5", "Nf3", "dxe4", "Nc3"], 5),
+])
+def test_none_card_uses_the_actual_preceding_capture(moves, score):
+    g = game(5, moves)
+    pick = {"ply": 5, "expected": threats.NONE, "gain": 30}
+    (card,) = threats.threats_pool([g], {(g.game_id, "white"): {"picks": [pick]}})
+    assert card["tempt"] == score

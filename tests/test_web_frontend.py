@@ -815,7 +815,8 @@ def test_tactic_or_not_is_the_third_puzzle_source():
     assert 'id="pz-src-scan"' in rows[1] and ">Tactic or not?</button>" in rows[1]
     result = index[index.index('id="pz-result"') : index.index('id="pz-next"')]
     assert 'id="pz-quiz-result"' in result
-    for element in ("pz-quiz-day", "pz-scan-chips", "pz-scan-odds", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
+    assert "pz-scan-odds" not in index
+    for element in ("pz-quiz-day", "pz-scan-chips", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
@@ -833,11 +834,12 @@ def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():
     training_js = _served_js("training.js")
     apply = _body(training_js, "function applyPuzzle(")
     assert "if (scan) applyScan(p);" in apply and '(!scan || scanPhase === "line")' in apply
-    assert "scanPicks.size" in _body(training_js, "function scanOddsLine(")
-    assert '$("pz-scan-odds").textContent = scanOddsLine();' in _body(training_js, "function toggleScanChip(")
+    assert "odds" not in _body(training_js, "function applyScan(")
+    assert "odds" not in _body(training_js, "function toggleScanChip(")
     call = _body(training_js, "async function scanCall(")
     assert 'fetch("/api/puzzle/answer"' in call and "chips: [...scanPicks]" in call
-    assert '$("pz-scan-odds").textContent = res.odds;' in call and "renderPuzzleBoard(true);" in call
+    assert call.index('fetch("/api/puzzle/answer"') < call.index('const result = $("pz-quiz-result")') < call.index("escapeHtml(res.odds)")
+    assert '$("pz-result").hidden = false;' in call and "renderPuzzleBoard(true);" in call
     assert "finishScan(res);" in call
 
 
@@ -912,7 +914,7 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = !threats;' in apply and "else if (threats) applyThreats(p);" in apply
     assert apply.index("chess.move(") < apply.index('renderPuzzleBoard(!threats && !safety && (!scan || scanPhase === "line"));')
     card = _body(training_js, "function applyThreats(")
-    assert 'answerPhase = "ask";' in card and "setQuizPrompt(p.question, p.allow_no_threat ?" in card
+    assert 'answerPhase = "ask";' in card and 'setQuizPrompt(p.question, "Tap their target or No threat");' in card
     assert 'setGhosts("call");' in card and "renderQuizDay(p.day);" in card
     assert "day.text" in _body(training_js, "function renderQuizDay(")
     finish = _body(training_js, "function finishAnswer(")
@@ -921,14 +923,15 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = true;' in _body(training_js, "function restorePrevPuzzle(")
 
 
-def test_threats_posts_the_tapped_square_or_no_threat_when_allowed():
+def test_threats_posts_the_tapped_square_or_no_threat_on_every_card():
     client = TestClient(app_module.create_app())
     index = client.get("/").text
     panel = index.split('<div class="pz-scan" id="pz-threats" hidden>', 1)[1].split("</div>", 1)[0]
     assert panel.count("<button") == 1 and 'id="pz-threats-none" class="pz-scan-btn no">No threat</button>' in panel
     assert "#pz-threats .pz-scan-btn { grid-column: 1 / -1; }" in _served_js("styles.css")
     training_js = _served_js("training.js")
-    assert '$("pz-threats-none").disabled = !p.allow_no_threat;' in _body(training_js, "function applyThreats(")
+    assert "allow_no_threat" not in training_js
+    assert '$("pz-threats-none").disabled' not in _body(training_js, "function applyThreats(")
     tap = _body(training_js, "export function onPuzzleSquare(")
     assert 'if (isThreats()) {' in tap and 'if (answerPhase === "ask") sendAnswer("threat", square);' in tap
     wiring = _body(training_js, "export function initTraining(")

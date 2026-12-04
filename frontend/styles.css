@@ -1674,6 +1674,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 .pz-scan-chip:disabled { cursor: default; }
 .pz-scan-chip:disabled:not(.on) { opacity: 0.55; }
 .pz-scan-odds { color: var(--muted); font-size: 13px; line-height: 1.45; }
+#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }
 .pz-scan-call { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .pz-scan-btn {
   min-height: 50px;
