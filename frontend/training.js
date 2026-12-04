@@ -361,6 +361,7 @@ export async function setPuzzleMode(on, opts = {}) {
     // Restore the analysis board to wherever the game cursor was.
     puzzleChatReset();
     puzzleData = null;
+    syncSafetyPick();
     puzzleShapes = [];
     if (timeline.length) gotoNode(cur);
     else {
@@ -437,6 +438,7 @@ async function loadNextPuzzle(opts = {}) {
   cancelAutoAdvance(); // supersede any pending auto-advance (also covers manual Next/Skip)
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
+  syncSafetyPick();
   pzStatus("Loading…");
   const q = new URLSearchParams();
   const src = opts.source !== undefined ? opts.source : puzzleSource;
@@ -448,14 +450,13 @@ async function loadNextPuzzle(opts = {}) {
   try {
     p = await fetch("/api/puzzle/next?" + q.toString()).then((r) => r.json());
   } catch (_) {
-    if (myGen === puzzleGen) puzzleBusy = false;
-    pzStatus("Couldn't load a puzzle.");
-    return;
+    p = { error: "Couldn't load a puzzle." };
   }
   if (myGen !== puzzleGen) return; // superseded by another load
   if (p && p.deck) renderDeckStatus(p.deck);
   if (!p || p.error || !p.fen) {
     puzzleBusy = false;
+    syncSafetyPick();
     pzStatus((p && p.error) || "No puzzles available.");
     return;
   }
@@ -595,13 +596,18 @@ function setGhosts(scanStep) {
   $("pz-solution").textContent = scanStep ? "Show line" : "Show solution";
 }
 
+function setQuizPrompt(full, short, shortClass = "pz-prompt-short") {
+  $("pz-prompt-sub").innerHTML = `<span class="pz-prompt-full">${escapeHtml(full)}</span>` +
+    `<span class="${shortClass}">${escapeHtml(short)}</span>`;
+}
+
 function applyScan(p) {
   scanPicks = new Set();
   scanPhase = "call";
   $("pz-scan-note").hidden = true;
   $("pz-scan-note").innerHTML = "";
   $("pz-scan-call").hidden = false;
-  $("pz-prompt-sub").textContent = "Tick what you see in their position, then call it.";
+  setQuizPrompt("Tick what you see in their position, then call it.", "Tick the clues, then call it");
   renderScanChips(false);
   $("pz-scan-odds").textContent = scanOddsLine();
   setGhosts("call");
@@ -896,7 +902,7 @@ function answerShapes(marks) {
 function applyThreats(p) {
   answerPhase = "ask";
   $("pz-threats-none").disabled = !p.allow_no_threat;
-  $("pz-prompt-sub").textContent = p.question;
+  setQuizPrompt(p.question, p.allow_no_threat ? "Tap their target or No threat" : "Tap their unguarded piece");
   setGhosts("call");
   renderQuizDay(p.day);
 }
@@ -905,9 +911,14 @@ function applySafety(p) {
   answerPhase = "ask";
   $("pz-safety-safe").disabled = false;
   $("pz-safety-unsafe").setAttribute("aria-pressed", "false");
-  $("pz-prompt-sub").textContent = p.question;
+  setQuizPrompt(p.question, `Is ${p.move_san} safe?`);
   setGhosts("call");
   renderQuizDay(p.day);
+}
+
+function syncSafetyPick() {
+  const waiting = puzzleMode && !stormShown && isSafety() && answerPhase === "pick" && !puzzleBusy && !puzzleDone;
+  $("board").classList.toggle("safety-pick", waiting);
 }
 
 function safetyUnsafe() {
@@ -916,7 +927,9 @@ function safetyUnsafe() {
   $("pz-safety-safe").disabled = true;
   $("pz-prev").hidden = true;
   $("pz-safety-unsafe").setAttribute("aria-pressed", "true");
-  $("pz-prompt-sub").textContent = "What do you lose? Tap that piece, or your king if it's mate.";
+  setQuizPrompt("What do you lose? Tap that piece, or your king if it's mate.",
+    "↑ Tap the piece you lose on the board (your king if it's mate)", "pz-safety-instruction");
+  syncSafetyPick();
   pzStatus("");
 }
 
@@ -937,6 +950,7 @@ async function sendAnswer(call, square = null) {
   } else if (!isSafety() || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
   puzzleBusy = true;
+  syncSafetyPick();
   let res;
   try {
     res = await fetch("/api/puzzle/answer", {
@@ -945,13 +959,12 @@ async function sendAnswer(call, square = null) {
       body: JSON.stringify(call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square }),
     }).then((r) => r.json());
   } catch (_) {
-    if (myGen === puzzleGen) puzzleBusy = false;
-    pzStatus("Couldn't send your answer. Try again.");
-    return;
+    res = { error: "Couldn't send your answer. Try again." };
   }
   if (myGen !== puzzleGen) return;
   puzzleBusy = false;
   if (res.error) {
+    syncSafetyPick();
     pzStatus(res.error);
     return;
   }
@@ -1202,6 +1215,7 @@ function setStormMode(on) {
     // Leaving the Solve trainer: cancel any in-flight puzzle handler + clear its board state.
     puzzleGen++;
     puzzleData = null;
+    syncSafetyPick();
     puzzleShapes = [];
     puzzleDone = false;
     pzStatus("");
