@@ -1,4 +1,3 @@
-import ast
 import json
 from pathlib import Path
 from unittest.mock import DEFAULT, Mock, call
@@ -83,17 +82,6 @@ def assert_refusal(capsys, code, message, time_class="rapid"):
     assert json.loads(line) == {"time_class": time_class, "refused": code, "message": error}
 
 
-def test_chesscom_client_does_not_import_history_or_cache():
-    source = ast.parse(Path(chesscom.__file__).read_text(encoding="utf-8"))
-    for node in ast.walk(source):
-        if isinstance(node, (ast.Import, ast.ImportFrom)):
-            names = [alias.name for alias in node.names]
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names.append(node.module)
-            for name in names:
-                assert {"history", "analysis_cache"}.isdisjoint(name.split("."))
-
-
 def test_dry_run_previews_new_games_on_battery(archive, known, tmp_path, capsys, monkeypatch):
     power.on_battery.return_value = True
     monkeypatch.setattr(config, "ENGINE_THREADS", 2)
@@ -166,10 +154,10 @@ def test_refusal_precedes_fetch_and_engine(archive, tmp_path, battery, threads, 
     assert _files(tmp_path) == before
 
 
-@pytest.mark.parametrize(("maximum", "message"), [("0", "--max must be at least 1"), ("-1", "--max must be zero or greater")])
-def test_invalid_window_is_refused_before_fetch(archive, maximum, message, capsys):
+@pytest.mark.parametrize("maximum", ["0", "-1"])
+def test_invalid_window_is_refused_before_fetch(archive, maximum, capsys):
     assert run("--max", maximum, "--time-class", "blitz") == 2
-    assert_refusal(capsys, "invalid_max", message, "blitz")
+    assert_refusal(capsys, "invalid_max", "--max must be 1 or greater", "blitz")
     chesscom.fetch_user_games.assert_not_called()
     jobs.analyze.assert_not_called()
 

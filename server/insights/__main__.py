@@ -870,10 +870,10 @@ def write_refusal(args):
         if os.path.realpath(config.DATA_DIR) == os.path.realpath(config._default_data_dir()) and not args.yes:
             return "board_requires_yes", f"{config.DATA_DIR} is the board's own data folder; add --yes to write it"
     if args.command in ("prepare", "sync"):
+        if args.command == "sync" and args.max < 1:
+            return "invalid_max", "--max must be 1 or greater"
         if args.max is not None and args.max < 0:
             return "invalid_max", "--max must be zero or greater"
-        if args.command == "sync" and args.max == 0:
-            return "invalid_max", "--max must be at least 1"
         if not args.dry_run:
             battery = power.on_battery()
             if battery is not False:
