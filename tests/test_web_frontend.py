@@ -160,6 +160,23 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     assert ".pz-prompt-full { display: none; }" in phone and ".pz-prompt-short { display: inline; }" in phone
 
 
+def test_next_button_comes_first_under_the_puzzle_verdict_at_every_width():
+    css = _served_js("styles.css")
+    media = "@media (max-width: 640px)"
+    phone = _body(css[css.rindex(media) :], media)
+    for rule in (".pz-verdict { order: -2; }", ".pz-actions, #pz-next { order: -1; }"):
+        assert rule not in phone
+        assert css.count(rule) == 1
+        before_rule = css[: css.index(rule)]
+        assert before_rule.count("{") == before_rule.count("}")
+    assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in css
+
+    index = _served_js("index.html")
+    result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
+    actions = result.split('<div class="pz-actions">', 1)[1].split("</div>", 1)[0]
+    assert 'id="pz-next"' in actions
+
+
 def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
     js = _served_js()
     assert "renderTimeUsage(session.time_view)" in _body(js, "function applySession(")

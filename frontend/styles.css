@@ -1513,12 +1513,14 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   gap: 12px;
 }
 .pz-verdict { font-size: 19px; font-weight: 700; }
+.pz-verdict { order: -2; }
 .pz-verdict.ok { color: var(--accent); }
 .pz-verdict.part { color: var(--mistake); } /* orange: solved after a miss (still a win, not a failure) */
 .pz-verdict.bad { color: var(--blunder); }
 .pz-theme { color: var(--muted); font-size: 14px; }
 .pz-theme b { color: var(--text); }
 .pz-actions { display: flex; gap: 10px; flex-wrap: wrap; }
+.pz-actions, #pz-next { order: -1; }
 .pz-explain, .pz-next {
   border: 0;
   border-radius: 7px;
@@ -1997,8 +1999,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   .pz-ghosts .pz-ghost { min-height: 44px; padding: 6px 10px; }
   .pz-ghosts:not(:has(button:not([hidden]))), #pz-status:empty { display: none; }
   .pz-result { padding: 8px 10px; gap: 6px; }
-  .pz-verdict { order: -2; }
-  .pz-actions, #pz-next { order: -1; }
   [data-answer-why], [data-answer-why] + div { order: -1; }
 
   /* --- board --- */
