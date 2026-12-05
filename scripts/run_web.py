@@ -17,22 +17,48 @@ headers (or fall back to default sensitivity).
 """
 from __future__ import annotations
 
+import logging
 import sys
 import threading
 import time
 import webbrowser
 from pathlib import Path
+from urllib.parse import unquote_plus
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import uvicorn
+from fastapi import FastAPI
 
 from server import config
 from server.core import engine
 from server.core import session as session_mod
 from server.core import settings
 from server.web import jobs
+from server.web.pairing import QUERY_PARAM
 from server.web.runner import app_for_serving, board_port_in_use
+
+
+def _redact_pairing_key(record: logging.LogRecord) -> bool:
+    args = record.args
+    if not isinstance(args, tuple) or len(args) != 5:
+        return True
+    client, method, target, version, status = args
+    if not isinstance(target, str):
+        return True
+    path, _, query = target.partition("?")
+    if query:
+        fields = query.split("&")
+        for index, field in enumerate(fields):
+            if unquote_plus(field.partition("=")[0]) == QUERY_PARAM:
+                fields[index] = f"{QUERY_PARAM}=<redacted>"
+        record.args = (client, method, path + "?" + "&".join(fields), version, status)
+    return True
+
+
+def _serve(app: FastAPI) -> None:
+    logging.getLogger("uvicorn.access").addFilter(_redact_pairing_key)
+    uvicorn.run(app, host=config.WEB_HOST, port=config.WEB_PORT, log_level="info")
 
 
 def main() -> int:
@@ -74,7 +100,7 @@ def main() -> int:
         threading.Timer(1.0, lambda: webbrowser.open(url)).start()
 
     try:
-        uvicorn.run(app_for_serving(), host=config.WEB_HOST, port=config.WEB_PORT, log_level="info")
+        _serve(app_for_serving())
     finally:
         engine.shutdown()
     return 0
