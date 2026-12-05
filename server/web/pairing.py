@@ -24,6 +24,7 @@ from server.core import settings
 from server.web.local_client import is_local_client
 
 COOKIE_NAME = "chess_pair"
+COOKIE_MAX_AGE = 400 * 24 * 60 * 60
 QUERY_PARAM = "pair"
 
 _token: str | None = None
@@ -153,7 +154,7 @@ def check(request: Request) -> Response | None:
         # Lax, not Strict: a Strict cookie is withheld from this same redirect when the link was
         # opened from another app or site, so the phone would land on the "pair" page. Lax still
         # withholds it from cross-site POSTs, and other sites are refused by the Origin checks.
-        resp.set_cookie(COOKIE_NAME, supplied, httponly=True, samesite="lax", path="/")
+        resp.set_cookie(COOKIE_NAME, supplied, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax", path="/")
         return resp
     if not _matches(request.cookies.get(COOKIE_NAME)):
         return _unpaired(request)

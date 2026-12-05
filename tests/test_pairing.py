@@ -6,6 +6,10 @@ import importlib
 import json
 import os
 import stat
+import subprocess
+import sys
+from http.cookies import SimpleCookie
+from textwrap import dedent
 
 import pytest
 from fastapi.testclient import TestClient
@@ -54,10 +58,47 @@ def test_unpaired_device_is_refused(lan):
 
 
 def test_valid_key_sets_cookie_and_redirects_without_the_key(lan):
-    r = _phone().get("/?pair=test-key")
+    r = _phone().get("/", params={pairing.QUERY_PARAM: "test-key"})
     assert r.status_code == 303 and r.headers["location"] == "/"
-    cookie = r.headers["set-cookie"].lower()
-    assert "chess_pair=test-key" in cookie and "httponly" in cookie and "samesite=lax" in cookie
+    cookie = SimpleCookie(r.headers["set-cookie"])[pairing.COOKIE_NAME]
+    assert cookie.value == "test-key"
+    assert cookie["max-age"] == "34560000"
+    assert cookie["httponly"] and cookie["samesite"].lower() == "lax"
+    assert cookie["path"] == "/" and not cookie["secure"]
+
+
+def test_standalone_access_log_redacts_pairing_keys():
+    targets = {
+        "/?pair=SECRET": "/?pair=<redacted>",
+        "/board?mode=a%20b&pair=SECRET%26x=y&turn=1+2": "/board?mode=a%20b&pair=<redacted>&turn=1+2",
+        "/?pair=SECRET&&p%61ir=SECOND": "/?pair=<redacted>&&pair=<redacted>",
+        "/?repair=one&next=/?pair=two": "/?repair=one&next=/?pair=two",
+        "/board": "/board",
+    }
+    # Uvicorn's dictConfig replaces process-wide logging handlers. Keep pytest's handlers isolated.
+    probe = dedent("""
+        import logging
+        import sys
+        from unittest.mock import patch
+
+        import uvicorn
+        from fastapi import FastAPI
+        from scripts.run_web import _serve
+
+        def emit(server):
+            server.started = True
+            logger = logging.getLogger("uvicorn.access")
+            for target in sys.argv[1:]:
+                logger.info('%s - "%s %s HTTP/%s" %d', "192.0.2.1:50000", "GET", target, "1.1", 303)
+
+        with patch.object(uvicorn.Server, "run", emit):
+            _serve(FastAPI())
+    """)
+    result = subprocess.run([sys.executable, "-c", probe, *targets], capture_output=True, text=True, check=True)
+    assert "SECRET" not in result.stdout and "SECOND" not in result.stdout
+    assert result.stdout.splitlines() == [
+        f'INFO:     192.0.2.1:50000 - "GET {target} HTTP/1.1" 303 See Other' for target in targets.values()
+    ]
 
 
 def test_paired_device_can_use_the_board(lan):
