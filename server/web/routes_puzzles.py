@@ -213,6 +213,7 @@ def puzzle_next(
     if (
         config.PUZZLE_MISTAKE_INTERLEAVE
         and difficulty is None
+        and theme is None
         and _has_engine()
         and random.random() < config.PUZZLE_MISTAKE_INTERLEAVE_PROB
         and _deck_has_work(state)

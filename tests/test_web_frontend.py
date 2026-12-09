@@ -825,7 +825,43 @@ def _source_rows(index: str) -> list[str]:
     return source.split('<div class="pz-source-row">')[1:]
 
 
-def test_tactic_or_not_is_the_third_puzzle_source():
+def test_defense_segment_sits_between_tactics_and_from_your_games():
+    first_row = _source_rows(_served_js("index.html"))[0].split("</div>", 1)[0]
+    defense = '<button type="button" id="pz-src-defense" class="pz-src-seg" role="tab">Defense</button>'
+    assert first_row.index('id="pz-src-tactics"') < first_row.index(defense) < first_row.index('id="pz-src-mine"')
+
+
+def test_clicking_defense_selects_the_defense_source():
+    wiring = _body(_served_js("training.js"), "export function initTraining(")
+    assert '$("pz-src-defense").addEventListener("click", () => setPuzzleSource("defense"));' in wiring
+
+
+def test_defense_requests_the_curated_defensive_move_theme():
+    load = _body(_served_js("training.js"), "async function loadNextPuzzle(")
+    assert ('if (src === "defense") q.set("theme", "defensiveMove");\n'
+            '  else if (src && src !== "lichess") q.set("source", src);') in load
+    assert load.count('q.set("source",') == 1
+
+
+def test_resuming_defense_keeps_the_segment_for_matching_curated_puzzles():
+    resume = _body(_served_js("training.js"), "async function resumeCurrentPuzzle(")
+    assert 'if (puzzleSource === "defense" && (isMine || !cur.themes?.includes("defensiveMove"))) return false;' in resume
+    assert 'if (puzzleSource !== "defense") puzzleSource = puzzleData.source;' in resume
+
+
+def test_selecting_defense_activates_defense_and_deactivates_tactics():
+    sync = _body(_served_js("training.js"), "function syncSourceUI(")
+    assert 'const defense = puzzleSource === "defense";' in sync
+    assert '$("pz-src-defense").classList.toggle("active", defense);' in sync
+    assert '$("pz-src-tactics").classList.toggle("active", !defense && !mine && !scan && !threats && !safety);' in sync
+
+
+def test_defense_hides_the_train_my_weaknesses_label():
+    sync = _body(_served_js("training.js"), "function syncSourceUI(")
+    assert 'document.querySelector("label.pz-weakness").style.display = defense ? "none" : "";' in sync
+
+
+def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     index = TestClient(app_module.create_app()).get("/").text
     rows = _source_rows(index)
     assert rows[0].index('id="pz-src-tactics"') < rows[0].index('id="pz-src-mine"')

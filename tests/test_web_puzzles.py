@@ -79,6 +79,23 @@ def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
     assert nx["win_drop"] == 12.3  # the original mistake's win% cost, for the badge
 
 
+def test_interleave_serves_curated_defense_for_a_themed_request(client, monkeypatch):
+    from server.web import routes_puzzles as rp
+
+    fake = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
+            "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "side_to_move": "white", "motifs": [],
+            "played_uci": "e2e4", "played_san": "e4", "best_uci": "d2d4", "win_drop": 12.3}
+    monkeypatch.setattr(rp, "_has_engine", lambda: True)
+    monkeypatch.setattr(rp.puzzle_mistakes, "next_mistake_puzzle", lambda *a, **k: dict(fake))
+    monkeypatch.setattr(rp.puzzle_mistakes, "deck_status", lambda *a, **k: {"due": 1, "new": 0, "cards": 1})
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    nx = client.get("/api/puzzle/next?theme=defensiveMove").json()
+    assert nx.get("source") != "your_games" and nx["id"]
+    assert "defensiveMove" in nx["themes"]
+    assert nx["trained_themes"] == ["defensiveMove"]
+
+
 def test_interleave_off_serves_curated_tactics(client, monkeypatch):
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
     nx = client.get("/api/puzzle/next").json()

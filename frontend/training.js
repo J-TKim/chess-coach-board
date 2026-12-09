@@ -384,6 +384,7 @@ async function resumeCurrentPuzzle() {
   if (myGen !== puzzleGen) return true; // superseded; caller should not load another
   if (!cur || !cur.active || cur.finished) return false;
   const isMine = cur.source === "your_games";
+  if (puzzleSource === "defense" && (isMine || !cur.themes?.includes("defensiveMove"))) return false;
   puzzleData = {
     id: cur.id,
     source: cur.source || "lichess",
@@ -403,7 +404,7 @@ async function resumeCurrentPuzzle() {
     played_san: cur.played_san,
     label: cur.label,
   };
-  puzzleSource = puzzleData.source;
+  if (puzzleSource !== "defense") puzzleSource = puzzleData.source;
   puzzleDone = false;
   puzzleFailed = !!cur.failed;
   puzzleHinted = !!cur.hinted;
@@ -442,7 +443,8 @@ async function loadNextPuzzle(opts = {}) {
   pzStatus("Loading…");
   const q = new URLSearchParams();
   const src = opts.source !== undefined ? opts.source : puzzleSource;
-  if (src && src !== "lichess") q.set("source", src);
+  if (src === "defense") q.set("theme", "defensiveMove");
+  else if (src && src !== "lichess") q.set("source", src);
   const diff = opts.difficulty !== undefined ? opts.difficulty : puzzleDifficulty;
   if (diff) q.set("difficulty", diff);
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
@@ -2168,16 +2170,19 @@ async function puzzleHint() {
 
 // Reflect the current source in the segmented control + show difficulty/weakness only for tactics.
 function syncSourceUI() {
+  const defense = puzzleSource === "defense";
   const mine = puzzleSource === "your_games";
   const scan = puzzleSource === "scan";
   const threats = puzzleSource === "threats";
   const safety = puzzleSource === "safety";
-  $("pz-src-tactics").classList.toggle("active", !mine && !scan && !threats && !safety);
+  $("pz-src-tactics").classList.toggle("active", !defense && !mine && !scan && !threats && !safety);
+  $("pz-src-defense").classList.toggle("active", defense);
   $("pz-src-mine").classList.toggle("active", mine);
   $("pz-src-scan").classList.toggle("active", scan);
   $("pz-src-threats").classList.toggle("active", threats);
   $("pz-src-safety").classList.toggle("active", safety);
   $("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";
+  document.querySelector("label.pz-weakness").style.display = defense ? "none" : "";
   renderDeckStatus(deckStatus);
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
@@ -2223,6 +2228,7 @@ export function initTraining() {
   $("pz-explain").addEventListener("click", puzzleExplain);
   $("pz-chat-form").addEventListener("submit", sendPuzzleChat);
   $("pz-src-tactics").addEventListener("click", () => setPuzzleSource("lichess"));
+  $("pz-src-defense").addEventListener("click", () => setPuzzleSource("defense"));
   $("pz-src-mine").addEventListener("click", () => setPuzzleSource("your_games"));
   $("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));
   $("pz-src-threats").addEventListener("click", () => setPuzzleSource("threats"));
