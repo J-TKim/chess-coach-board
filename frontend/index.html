@@ -110,90 +110,109 @@
         <button id="train-retry" class="secondary" hidden>Retry</button>
       </section>
 
-      <aside class="history-col" id="history-col" hidden>
-        <div class="seg" role="tablist">
-          <button id="mode-normal" class="active" type="button">My games</button>
-          <button id="mode-lichess" type="button">Lichess</button>
-          <button id="mode-chesscom" type="button">Chess.com</button>
-          <button id="mode-paste" type="button">Paste PGN</button>
-          <button id="mode-supabase" type="button">Cloud (Supabase)</button>
+      <aside class="history-col" id="history-col" aria-labelledby="root-title" hidden>
+        <div class="library">
+          <div class="game-sources">
+            <h2 class="desktop">Game source</h2>
+            <div class="seg" role="group" aria-label="Game source">
+              <button id="mode-normal" class="active" type="button" aria-pressed="true">My games</button>
+              <button id="mode-lichess" type="button" aria-pressed="false">Lichess</button>
+              <button id="mode-chesscom" type="button" aria-pressed="false">Chess.com</button>
+              <button id="mode-paste" type="button" aria-pressed="false">Paste PGN</button>
+              <button id="mode-supabase" type="button" aria-pressed="false">Cloud (Supabase)</button>
+            </div>
+            <form id="lichess-form" class="lichess-form" hidden>
+              <div class="lichess-row">
+                <label>Lichess username
+                  <input id="lichess-user" type="text" autocomplete="off" autocapitalize="none" />
+                </label>
+                <button type="submit">Load</button>
+              </div>
+              <button type="button" id="set-as-me" class="set-as-me"
+                title="Make this your account: used for 'My games', your profile, and auto-open on launch">
+                Set as my account
+              </button>
+            </form>
+            <form id="chesscom-form" class="lichess-form" hidden>
+              <div class="lichess-row">
+                <label>Chess.com username
+                  <input id="chesscom-user" type="text" autocomplete="off" autocapitalize="none" />
+                </label>
+                <button type="submit">Load</button>
+              </div>
+              <button type="button" id="chesscom-sync" class="set-as-me"
+                title="Fetch your chess.com games and analyze any new games">
+                ⟳ Sync new games
+              </button>
+              <p id="chesscom-hint" class="chesscom-hint" hidden>
+                Chess.com can take a minute or two to publish a game you just finished, so a fresh game
+                may not show up right away. If you need it now,
+                <button type="button" id="chesscom-hint-paste" class="linklike">upload its PGN instead</button>.
+              </p>
+            </form>
+            <form id="supabase-form" class="lichess-form" hidden>
+              <div class="lichess-row">
+                <select id="supabase-time-class" aria-label="Time class">
+                  <option value="">Speed</option>
+                  <option value="bullet">Bullet</option>
+                  <option value="blitz">Blitz</option>
+                  <option value="rapid">Rapid</option>
+                  <option value="daily">Daily</option>
+                </select>
+                <select id="supabase-color" aria-label="Your color">
+                  <option value="">Color</option>
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                </select>
+                <select id="supabase-result" aria-label="Result">
+                  <option value="">Result</option>
+                  <option value="win">Won</option>
+                  <option value="loss">Lost</option>
+                  <option value="draw">Drew</option>
+                </select>
+              </div>
+              <div class="lichess-row">
+                <label>From
+                  <input id="supabase-from" type="date" aria-label="Played on or after" />
+                </label>
+                <label>To
+                  <input id="supabase-to" type="date" aria-label="Played on or before" />
+                </label>
+              </div>
+              <label>Opening
+                <input id="supabase-opening" type="text" autocomplete="off" placeholder="Opening contains…" />
+              </label>
+              <button type="submit">Load</button>
+            </form>
+            <p class="desktop meta">Drop a PGN file anywhere in Games to analyze it right away.</p>
+          </div>
+          <div class="game-library">
+            <h2 id="library-title">My games</h2>
+            <form id="paste-form" class="paste-form" hidden>
+              <label>Game text
+                <textarea id="paste-pgn" rows="5" autocomplete="off" spellcheck="false"
+                  placeholder="Paste one or more games, or upload a PGN file"></textarea>
+              </label>
+              <input id="paste-file" type="file" accept=".pgn,.txt" hidden />
+              <div class="paste-row">
+                <button type="button" id="paste-upload">Upload .pgn</button>
+                <label>You played
+                  <select id="paste-side">
+                    <option value="auto">Auto</option>
+                    <option value="white">White</option>
+                    <option value="black">Black</option>
+                  </select>
+                </label>
+              </div>
+              <label>Username (optional for multiple games)
+                <input id="paste-username" type="text" autocomplete="off" autocapitalize="none" />
+              </label>
+              <button type="submit" data-key="paste-analyze">Analyze</button>
+            </form>
+            <div id="history-status" role="status" class="hist-status" aria-atomic="true"></div>
+            <ol id="history-list" class="history group" role="list" aria-labelledby="library-title"></ol>
+          </div>
         </div>
-        <form id="lichess-form" class="lichess-form" style="display:none">
-          <div class="lichess-row">
-            <input id="lichess-user" type="text" autocomplete="off" placeholder="lichess username" />
-            <button type="submit">Load</button>
-          </div>
-          <button type="button" id="set-as-me" class="set-as-me"
-            title="Make this your account: used for 'My games', your profile, and auto-open on launch">
-            Set as my account
-          </button>
-        </form>
-        <form id="chesscom-form" class="lichess-form" style="display:none">
-          <div class="lichess-row">
-            <input id="chesscom-user" type="text" autocomplete="off" placeholder="chess.com username" />
-            <button type="submit">Load</button>
-          </div>
-          <button type="button" id="chesscom-sync" class="set-as-me"
-            title="Fetch your chess.com games and analyze any new games">
-            ⟳ Sync new games
-          </button>
-          <p id="chesscom-hint" class="chesscom-hint" hidden>
-            Chess.com can take a minute or two to publish a game you just finished, so a fresh game
-            may not show up right away. If you need it now,
-            <button type="button" id="chesscom-hint-paste" class="linklike">upload its PGN instead</button>.
-          </p>
-        </form>
-        <form id="paste-form" class="paste-form" style="display:none">
-          <textarea id="paste-pgn" rows="8" autocomplete="off" spellcheck="false"
-            placeholder="Paste a PGN here (one or many games — e.g. Chess.com → Download games), use Upload .pgn, or drag a .pgn file onto this panel"></textarea>
-          <input id="paste-file" type="file" accept=".pgn,.txt" hidden />
-          <div class="paste-row">
-            <button type="button" id="paste-upload" title="Load a .pgn file (one or many games)">Upload .pgn</button>
-            <label class="paste-side">You played
-              <select id="paste-side">
-                <option value="auto">auto</option>
-                <option value="white">White</option>
-                <option value="black">Black</option>
-              </select>
-            </label>
-            <button type="submit">Analyze</button>
-          </div>
-          <input id="paste-username" type="text" autocomplete="off"
-            placeholder="your username (optional — for multi-game files)" />
-        </form>
-        <form id="supabase-form" class="lichess-form" style="display:none">
-          <div class="lichess-row">
-            <select id="supabase-time-class" aria-label="Time class">
-              <option value="">Speed</option>
-              <option value="bullet">Bullet</option>
-              <option value="blitz">Blitz</option>
-              <option value="rapid">Rapid</option>
-              <option value="daily">Daily</option>
-            </select>
-            <select id="supabase-color" aria-label="Your color">
-              <option value="">Color</option>
-              <option value="white">White</option>
-              <option value="black">Black</option>
-            </select>
-            <select id="supabase-result" aria-label="Result">
-              <option value="">Result</option>
-              <option value="win">Won</option>
-              <option value="loss">Lost</option>
-              <option value="draw">Drew</option>
-            </select>
-          </div>
-          <div class="lichess-row">
-            <input id="supabase-from" type="date" aria-label="Played on or after" title="Played on or after" />
-            <input id="supabase-to" type="date" aria-label="Played on or before" title="Played on or before" />
-          </div>
-          <div class="lichess-row">
-            <input id="supabase-opening" type="text" autocomplete="off" placeholder="opening contains…" />
-            <button type="submit">Load</button>
-          </div>
-        </form>
-        <div id="history-status" role="status" class="hist-status"></div>
-        <ol id="history-list" class="history"></ol>
-
 
         <!-- Cross-game insights: recurring themes + stats aggregated from every analyzed game in
              the chosen time window (GET /api/insights). Refreshes as new games are analyzed. -->
