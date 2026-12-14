@@ -1480,6 +1480,7 @@ function showRoute() {
   $("puzzle-rail").hidden = kind === "review" || !task;
   document.querySelector(".question").hidden = $("puzzle-rail").hidden || kind === "storm";
   document.querySelector(".side-col").hidden = kind !== "review";
+  $("game-meta").hidden = kind !== "review";
   const title = titles[kind] || trainingChoice(source).title;
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
@@ -4030,7 +4031,8 @@ function moveSettings() {
   const button = $("settings-toggle");
   const focused = button === document.activeElement;
   $(isPhone() ? "mobile-settings" : "desktop-settings").append(button);
-  document.querySelector(isPhone() ? ".board-col" : ".task-tools").prepend($("game-meta"));
+  if (isPhone()) document.querySelector(".board-col").prepend($("game-meta"));
+  else $("review-meta").after($("game-meta"));
   if (focused) (button.offsetWidth ? button : $("task-back")).focus({ preventScroll: true });
 }
 
