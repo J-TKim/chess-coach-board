@@ -108,7 +108,7 @@ def with_token(url: str | None) -> str | None:
 _UNPAIRED_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pair this device</title>
-<style>body{font-family:system-ui,sans-serif;max-width:30em;margin:12vh auto;padding:0 1.2em;line-height:1.5}</style>
+<style>html{color-scheme:light;background:#F6F7F0;color:#102D29;font:100%/1.5 system-ui,sans-serif}body{max-width:30rem;margin:clamp(1.5rem,10vh,6rem) auto;padding:0 clamp(18px,5vw,32px);overflow-wrap:anywhere}h1{font:700 2.125rem/2.375rem system-ui,sans-serif;letter-spacing:-.045em;margin:0}</style>
 </head><body>
 <h1>Pair this device</h1>
 <p>This board needs a pairing key before another device can use it.</p>
