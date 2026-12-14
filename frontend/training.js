@@ -105,14 +105,11 @@ const QUIZ_TITLES = { scan: "Tactic or not? stats", threats: "Threats stats", sa
 // trainer); `stormRunning` = a run is live (routes board moves to onStormMove + ticks the clock).
 let stormShown = false;
 export let stormRunning = false;
-let stormPuzzle = null; // {id, fen, side_to_move, themes}
 let stormBusy = false; // true while validating a move / animating a reply
 let stormGen = 0; // bumped per storm puzzle, so a stale async handler bails
 let stormTimerId = null;
 let stormDeadline = 0; // client-side ms wall-clock the run ends at (server remaining is authoritative)
-let stormScore = 0, stormCombo = 0;
-let stormReviewEntries = []; // per-puzzle log of the just-finished run (for the post-run AI review)
-let inStormReview = false; // true while reviewing one finished storm puzzle on the board
+let stormReviewReturn = null;
 // Shared solution step-through (Storm review AND the normal Solve trainer, once a puzzle is finished).
 export let solutionPlay = null; // {fens, ucis, sans, lastMoves, idx, yourMove, solved}
 let solutionGen = 0; // bumped to cancel an in-flight fetch/animation (leaving, new puzzle, manual scrub)
@@ -1332,12 +1329,13 @@ export async function onPuzzleMove(orig, dest) {
 function setStormMode(on) {
   if (on === stormShown) return;
   cancelAutoAdvance(); // a solve-trainer auto-advance must not fire into the storm sub-mode
-  inStormReview = false; // any open post-run review ends when we switch sub-mode
+  stormReviewReturn = null;
   clearSolutionPlayback();
   $("pz-next").textContent = "Next puzzle →"; // undo the "‹ Back to results" repurposing
   stormShown = on;
   $("pz-solve").hidden = on;
   $("pz-storm").hidden = !on;
+  $("pz-storm-info").hidden = !on;
   document.body.classList.toggle("puzzle-unrated", isUnratedSource());
   if (on) {
     // Leaving the Solve trainer: cancel any in-flight puzzle handler + clear its board state.
@@ -1347,9 +1345,8 @@ function setStormMode(on) {
     puzzleShapes = [];
     puzzleDone = false;
     pzStatus("");
-    renderStormBests();
     stormResetBoard();
-    stormShowStart(false);
+    stormShowStart();
   } else {
     endStormRun({ abandon: true });
   }
@@ -1357,12 +1354,14 @@ function setStormMode(on) {
 
 // A calm, empty board with the run stats reset — the between-runs resting state.
 function stormResetBoard() {
+  ground.cancelMove();
   chess.reset();
   puzzleLastMove = null;
   puzzleShapes = [];
   ground.set({
     fen: chess.fen(),
     orientation: orient,
+    check: false,
     lastMove: undefined,
     movable: { color: undefined, dests: new Map() },
     animation: { enabled: false },
@@ -1378,32 +1377,29 @@ function fmtClock(secs) {
 }
 
 // Show the "start / play again" button + the intro/game-over message (vs the live clock).
-function stormShowStart(gameOver, view) {
+function stormShowStart(view) {
   const btn = $("pz-storm-start");
   btn.hidden = false;
-  btn.textContent = gameOver ? "↻ Play again" : "⚡ Start storm";
+  btn.disabled = false;
+  btn.textContent = view ? "Play again" : "Start storm";
   setStormSide(null); // no live puzzle on the start / game-over screen
   const clockEl = $("pz-storm-clock");
-  const cfg = puzzleConfigCache || {};
-  const dur = (view && view.duration) || cfg.storm_duration || 180;
+  $("pz-storm-bonus").replaceChildren();
   clockEl.classList.remove("low");
   const msg = $("pz-storm-msg");
-  if (gameOver && view) {
+  if (view) {
     clockEl.textContent = "0:00";
-    $("pz-storm-score").textContent = view.score;
-    const nh = view.new_high ? ` <span class="pz-storm-nh">new best!</span>` : "";
-    msg.innerHTML =
-      `Time! You solved <b>${view.score}</b>` +
-      (view.misses ? ` · ${view.misses} missed` : "") +
-      (view.best_combo ? ` · best combo ${view.best_combo}` : "") +
-      nh;
+    const results = [`${view.score} solved`];
+    if (Number.isFinite(view.misses)) results.push(`${view.misses} missed`);
+    if (Number.isFinite(view.best_combo)) results.push(`Best combo ${view.best_combo}`);
+    msg.textContent = (view.new_high ? "New best! " : "Run complete. ") + results.join(" · ");
   } else {
-    clockEl.textContent = fmtClock(dur);
+    const duration = puzzleConfigCache?.storm_duration;
+    clockEl.textContent = Number.isFinite(duration) ? fmtClock(duration) : "–";
     $("pz-storm-score").textContent = "0";
-    $("pz-storm-combo").hidden = true;
-    $("pz-storm-results").innerHTML = "";
-    msg.innerHTML =
-      "Solve as many as you can before the clock runs out. A combo earns bonus time; a wrong move costs time.";
+    $("pz-storm-combo").textContent = "0";
+    $("pz-storm-results").replaceChildren();
+    msg.textContent = "Solve as many as you can before time runs out. Combos earn extra time. A wrong move costs time.";
     $("pz-storm-review").hidden = true; // no run to review on the intro screen
   }
   renderStormBests();
@@ -1411,63 +1407,63 @@ function stormShowStart(gameOver, view) {
 
 function renderStormBests() {
   const el = $("pz-storm-bests");
-  if (!el) return;
-  const cfg = puzzleConfigCache || {};
-  const high = cfg.storm_high || 0;
-  const combo = cfg.storm_best_combo || 0;
-  el.innerHTML = high || combo
-    ? `Best: <b>${high}</b> solved` + (combo ? ` · combo ${combo}` : "")
-    : "";
+  const { storm_high, storm_best_combo } = puzzleConfigCache;
+  el.innerHTML = [["Best score", storm_high], ["Best combo", storm_best_combo]]
+    .filter(([, value]) => Number.isFinite(value))
+    .map(([label, value]) => `<div><dt>${label}</dt><dd>${value}</dd></div>`)
+    .join("");
 }
 
 async function startStorm() {
-  if (stormStarting || stormRunning || !stormShown) return;
+  if (stormStarting || stormRunning || !stormShown || stormReviewReturn) return;
   stormStarting = true;
   const gen = ++stormGen;
   const btn = $("pz-storm-start");
-  btn.hidden = true;
-  inStormReview = false; // a new run supersedes any previous run's review
+  btn.disabled = true;
+  btn.textContent = "Starting…";
   clearSolutionPlayback();
-  $("pz-storm-review").hidden = true;
+  populateStormReview([]);
+  $("pz-retry").hidden = true;
   $("pz-next").textContent = "Next puzzle →";
   pzStatus("");
   let view;
   try {
     view = await stormRequest(async () => await fetch("/api/puzzle/storm/start", { method: "POST" }).then((r) => r.json()));
   } catch (_) {
-    if (gen !== stormGen) return;
-    stormStarting = false;
-    pzStatus("Couldn't start storm.");
-    btn.hidden = false;
-    return;
+    view = { error: "Couldn't start Storm. Try again." };
   }
   if (gen !== stormGen) return;
   stormStarting = false;
-  if (!view || view.error || !view.puzzle) {
-    pzStatus((view && view.error) || "No puzzles available.");
-    btn.hidden = false;
+  if (!view?.puzzle?.fen || view.error || !Number.isFinite(view.remaining)) {
+    if (view?.active) bankStormRun();
+    stormShowStart();
+    pzStatus(view?.error || "No puzzles available.");
     return;
   }
+  btn.hidden = true;
+  $("pz-storm-msg").textContent = "";
   stormRunning = true;
-  stormScore = 0;
-  stormCombo = 0;
   applyStormState(view);
-  startStormClock();
   applyStormPuzzle(view.puzzle);
+  startStormClock();
+  window.scrollTo(0, 0);
+  loadPuzzleStatCard();
 }
 
 function startStormClock() {
   stopStormClock();
   stormTimerId = setInterval(() => {
-    const remaining = (stormDeadline - Date.now()) / 1000;
-    const el = $("pz-storm-clock");
-    el.textContent = fmtClock(remaining);
-    el.classList.toggle("low", remaining <= 10);
-    if (remaining <= 0) {
-      stopStormClock();
-      stormTimeUp();
-    }
+    if (updateStormClock() <= 0 && !stormBusy) stormServeNext();
   }, 250);
+}
+
+function updateStormClock() {
+  const remaining = (stormDeadline - Date.now()) / 1000;
+  const el = $("pz-storm-clock");
+  const time = fmtClock(remaining);
+  if (el.textContent !== time) el.textContent = time;
+  el.classList.toggle("low", remaining <= 10);
+  return remaining;
 }
 
 function stopStormClock() {
@@ -1477,62 +1473,35 @@ function stopStormClock() {
   }
 }
 
-// The client clock hit zero: ask the server for the final (it finishes a run whose time is up).
-async function stormTimeUp() {
-  const gen = stormGen;
-  if (!stormRunning) return;
-  let view;
-  try {
-    view = await stormRequest(async () => await fetch("/api/puzzle/storm/next").then((r) => r.json()));
-  } catch (_) {
-    view = { ended: true, score: stormScore };
-  }
-  if (gen === stormGen) finishStorm(view);
-}
-
 // Update the live scoreboard from a server view (authoritative remaining/score/combo).
 function applyStormState(view) {
-  if (typeof view.remaining === "number") stormDeadline = Date.now() + view.remaining * 1000;
-  if (typeof view.score === "number") {
-    stormScore = view.score;
-    $("pz-storm-score").textContent = stormScore;
-  }
-  if (typeof view.combo === "number") {
-    stormCombo = view.combo;
-    const el = $("pz-storm-combo");
-    if (stormCombo >= 2) {
-      el.hidden = false;
-      el.textContent = "🔥 " + stormCombo + " combo";
-    } else {
-      el.hidden = true;
-    }
-  }
-  if (view.results) {
+  if (Number.isFinite(view.remaining)) stormDeadline = Date.now() + view.remaining * 1000;
+  if (Number.isFinite(view.score)) $("pz-storm-score").textContent = view.score;
+  if (Number.isFinite(view.combo)) $("pz-storm-combo").textContent = view.combo;
+  if (Array.isArray(view.results)) {
     $("pz-storm-results").innerHTML = view.results
       .slice(-16)
-      .map((ok) => `<span class="pz-pip ${ok ? "ok" : "bad"}"></span>`)
+      .map(ok => `<span class="pz-pip ${ok ? "ok" : "bad"}" role="img" aria-label="${ok ? "Solved" : "Missed"}"></span>`)
       .join("");
   }
-  const clockEl = $("pz-storm-clock");
-  const remaining = (stormDeadline - Date.now()) / 1000;
-  clockEl.textContent = fmtClock(remaining);
-  clockEl.classList.toggle("low", remaining <= 10);
+  updateStormClock();
 }
 
 // Load a storm puzzle onto the board. Storm serves the solve position directly (no setup-move
 // animation), so we just render it and hand the move to the solver.
 function applyStormPuzzle(pz) {
-  const myGen = ++stormGen;
-  stormPuzzle = pz;
+  stormGen++;
   stormBusy = false;
+  $("board-overlay").replaceChildren();
+  $("board").classList.remove("shake");
   puzzleShapes = [];
   puzzleLastMove = null;
   puzzleSolveColor = pz.side_to_move || "white";
   setOrient(puzzleSolveColor);
   chess.load(pz.fen);
-  renderPuzzleBoard(true);
   setStormSide(puzzleSolveColor);
-  return myGen;
+  ground.state.dom.bounds.clear();
+  renderPuzzleBoard(true);
 }
 
 // Show which side the solver plays for the current storm puzzle (the board also flips to it, but
@@ -1545,23 +1514,33 @@ function setStormSide(color) {
     return;
   }
   const white = color === "white";
-  el.innerHTML = `<span class="pz-storm-side-dot ${white ? "w" : "b"}"></span>You play ${white ? "White" : "Black"}`;
+  el.innerHTML = `<span class="disk${white ? " white" : ""}" aria-hidden="true"></span>${white ? "White" : "Black"} to move`;
   el.hidden = false;
 }
 
 async function stormServeNext() {
+  if (!stormRunning) return;
   const gen = stormGen;
+  stormBusy = true;
+  ground.cancelMove();
+  ground.stop();
+  $("pz-retry").hidden = true;
+  pzStatus("");
   let view;
   try {
     view = await stormRequest(async () => await fetch("/api/puzzle/storm/next").then((r) => r.json()));
   } catch (_) {
-    if (gen !== stormGen) return;
-    pzStatus("Couldn't load the next puzzle.");
-    return;
+    view = null;
   }
   if (gen !== stormGen || !stormRunning) return;
-  if (view.ended || !view.puzzle) {
+  if (view?.ended) {
     finishStorm(view);
+    return;
+  }
+  if (!view?.puzzle?.fen || view.error || !Number.isFinite(view.remaining)) {
+    pzStatus(view?.error || "Couldn't load Storm. Retry to continue.");
+    $("pz-retry").onclick = stormServeNext;
+    $("pz-retry").hidden = false;
     return;
   }
   applyStormState(view);
@@ -1569,10 +1548,12 @@ async function stormServeNext() {
 }
 
 export async function onStormMove(orig, dest) {
-  if (stormBusy || !stormRunning) {
-    renderPuzzleBoard(!stormBusy);
+  if (!stormRunning) return;
+  if (stormBusy || Date.now() >= stormDeadline) {
+    renderPuzzleBoard(false);
     return;
   }
+  pzStatus("");
   const promo = isPromotion(orig, dest) ? "q" : undefined;
   const uci = orig + dest + (promo ?? "");
   const mv = chess.move({ from: orig, to: dest, promotion: promo });
@@ -1580,6 +1561,7 @@ export async function onStormMove(orig, dest) {
     renderPuzzleBoard(true);
     return;
   }
+  const previousMove = puzzleLastMove;
   puzzleLastMove = [orig, dest];
   stormBusy = true;
   const myGen = stormGen;
@@ -1595,14 +1577,16 @@ export async function onStormMove(orig, dest) {
   } catch (_) {
     if (myGen !== stormGen) return;
     chess.undo();
+    puzzleLastMove = previousMove;
     renderPuzzleBoard(true);
     stormBusy = false;
+    pzStatus("Couldn't check your move. Try again.");
     return;
   }
   if (myGen !== stormGen || !stormRunning) return;
 
-  if (res.error || res.ended) {
-    finishStorm(res);
+  if (!res || res.error || res.ended) {
+    finishStorm(res || { error: "Storm unavailable. Start again." });
     return;
   }
   applyStormState(res);
@@ -1615,9 +1599,7 @@ export async function onStormMove(orig, dest) {
     if (myGen !== stormGen || !stormRunning) return;
     chess.undo();
     puzzleLastMove = null;
-    stormBusy = false;
-    stormServeNext();
-    return;
+    return stormServeNext();
   }
 
   if (res.puzzle_done && res.solved) {
@@ -1625,9 +1607,7 @@ export async function onStormMove(orig, dest) {
     // pause (they'd bleed onto the puzzle that's already replaced them, looking janky). The clock
     // bonus still floats over the clock, which is off-board and doesn't delay anything.
     if (res.time_bonus) floatBonus("+" + Math.round(res.time_bonus) + "s");
-    stormBusy = false;
-    stormServeNext();
-    return;
+    return stormServeNext();
   }
 
   // Correct but more to come: play the forced reply, keep the same puzzle.
@@ -1644,79 +1624,92 @@ export async function onStormMove(orig, dest) {
 
 // A brief floating "+5s" over the clock when a combo grants bonus time.
 function floatBonus(text) {
-  const clockEl = $("pz-storm-clock");
-  if (!clockEl) return;
   const b = document.createElement("span");
   b.className = "pz-storm-bonus";
   b.textContent = text;
-  clockEl.appendChild(b);
+  $("pz-storm-bonus").replaceChildren(b);
   setTimeout(() => b.remove(), 900);
 }
 
 // The run ended (time up or server-finished). Show the game-over card + refresh personal bests.
 function finishStorm(view) {
+  if (!stormRunning) return;
   const gen = ++stormGen;
   stormRunning = false;
   stormBusy = false;
   stopStormClock();
   stormResetBoard();
-  if (view) {
-    if (view.new_high || typeof view.high === "number") {
-      if (puzzleConfigCache) {
-        puzzleConfigCache.storm_high = Math.max(puzzleConfigCache.storm_high || 0, view.high || view.score || 0);
-        if (view.best_combo) {
-          puzzleConfigCache.storm_best_combo = Math.max(puzzleConfigCache.storm_best_combo || 0, view.best_combo);
-        }
-      }
-    }
-    stormShowStart(true, view);
-  } else {
-    stormShowStart(false);
+  if (view.error || !Number.isFinite(view.score)) {
+    if (!view.ended) bankStormRun();
+    stormShowStart();
+    pzStatus(view.error || "This run is no longer active. Start again.");
+    return;
   }
+  applyStormState(view);
+  updateStormBests(view.high ?? view.score, view.best_combo);
+  stormShowStart(view);
   // Turn the finished rush into study time: list every puzzle for AI review. The finish view
   // usually carries the log inline; fall back to a fetch (refresh-safe while the run lingers).
-  if (view && Array.isArray(view.log)) {
+  if (Array.isArray(view.log)) {
     populateStormReview(view.log);
   } else {
-    fetch("/api/puzzle/storm/review")
-      .then((r) => r.json())
-      .then((d) => gen === stormGen && populateStormReview((d && d.log) || []))
-      .catch(() => gen === stormGen && populateStormReview([]));
+    fetchStormReview(gen);
   }
+}
+
+function updateStormBests(score, combo) {
+  const cfg = puzzleConfigCache;
+  if (Number.isFinite(score)) cfg.storm_high = Math.max(cfg.storm_high ?? 0, score);
+  if (Number.isFinite(combo)) cfg.storm_best_combo = Math.max(cfg.storm_best_combo ?? 0, combo);
 }
 
 // --- post-run review: study the puzzles from a finished storm with the AI coach -----------------
 
+async function fetchStormReview(gen) {
+  if (gen !== stormGen) return;
+  $("pz-retry").hidden = true;
+  pzStatus("Loading run review…");
+  const data = await fetch("/api/puzzle/storm/review").then(r => r.json()).catch(() => null);
+  if (gen !== stormGen) return;
+  if (!Array.isArray(data?.log)) {
+    pzStatus(data?.error || "Couldn't load the run review.");
+    $("pz-retry").onclick = () => fetchStormReview(gen);
+    $("pz-retry").hidden = false;
+    return;
+  }
+  pzStatus("");
+  populateStormReview(data.log);
+}
+
 // Show the review list on the game-over card (misses pinned first). `has_llm` gates the AI bits.
 function populateStormReview(log) {
-  stormReviewEntries = Array.isArray(log) ? log : [];
   const wrap = $("pz-storm-review");
   const list = $("pz-storm-review-list");
   const summaryBtn = $("pz-storm-summary-btn");
+  list.replaceChildren();
   $("pz-storm-summary-out").hidden = true;
   $("pz-storm-summary-out").innerHTML = "";
-  if (!stormReviewEntries.length) {
+  if (!log.length) {
     wrap.hidden = true;
     return;
   }
-  const hasLlm = !!(puzzleConfigCache && puzzleConfigCache.has_llm);
-  summaryBtn.hidden = !hasLlm;
+  summaryBtn.hidden = !puzzleConfigCache?.has_llm;
   summaryBtn.disabled = false;
   // Misses first (that's where the learning is), then solves; stable within each group.
-  const rows = stormReviewEntries
+  const rows = log
     .map((e, i) => ({ e, i }))
     .sort((a, b) => (a.e.solved === b.e.solved ? a.i - b.i : a.e.solved ? 1 : -1));
-  list.innerHTML = "";
   rows.forEach(({ e }) => {
     const row = document.createElement("button");
     row.type = "button";
     row.className = "pz-storm-review-row " + (e.solved ? "ok" : "bad");
     const label = motifThemes(e.themes).slice(0, 2).join(", ") || "tactic";
     row.innerHTML =
-      `<span class="pz-rr-mark">${e.solved ? "✓" : "✗"}</span>` +
+      `<span class="pz-rr-mark">${e.solved ? "Solved" : "Missed"}</span>` +
       `<span class="pz-rr-theme">${escapeHtml(label)}</span>` +
-      `<span class="pz-rr-rating">${e.rating || ""}</span>`;
-    row.addEventListener("click", () => openStormReview(e));
+      `<span class="pz-rr-rating">${Number.isFinite(e.rating) ? e.rating : ""}</span>` +
+      '<span class="chevron" aria-hidden="true">›</span>';
+    row.addEventListener("click", () => openStormReview(e, row));
     list.appendChild(row);
   });
   wrap.hidden = false;
@@ -1724,15 +1717,15 @@ function populateStormReview(log) {
 
 // Open one finished storm puzzle on the board for review, reusing the Solve rail's result card so
 // the existing "Explain why" + follow-up chat work unchanged (they ground on puzzleData.id + fen).
-function openStormReview(entry) {
-  inStormReview = true;
+function openStormReview(entry, row) {
+  if (!stormShown || stormRunning || stormStarting || stormReviewReturn) return;
+  stormReviewReturn = { row, scroll: window.scrollY };
   $("pz-rating-change").textContent = "";
   $("pz-quiz-result").replaceChildren();
   $("pz-quiz-result").hidden = true;
   ++puzzleGen; // become the current puzzle; supersede any in-flight Solve-trainer handler
   puzzleBusy = false;
   puzzleDone = true;
-  puzzleSource = "lichess";
   puzzleData = {
     id: entry.id,
     fen: entry.fen,
@@ -1756,7 +1749,10 @@ function openStormReview(entry) {
 
   // Swap the storm scoreboard for the Solve result card (we stay in the storm sub-mode).
   $("pz-storm").hidden = true;
+  $("pz-storm-info").hidden = true;
   $("pz-solve").hidden = false;
+  renderPositionInfo(puzzleData);
+  $("pz-side").textContent = puzzleSolveColor === "white" ? "You played White" : "You played Black";
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
   $("pz-progress").hidden = true;
@@ -1777,15 +1773,20 @@ function openStormReview(entry) {
   $("pz-chat").hidden = true;
   $("pz-chat-messages").innerHTML = "";
   $("pz-next").textContent = "‹ Back to results"; // repurposed while reviewing (routed in the handler)
+  window.scrollTo(0, 0);
   presentResult();
 
   chess.load(entry.fen);
+  ground.state.dom.bounds.clear();
   renderPuzzleBoard(false); // locked review board; draws the played-move arrow at the solve position
-  pzStatus("Reviewing a storm puzzle — step through the solution below the board, or press Explain.");
+  pzStatus("");
   // Fetch + animate the solution, then leave the step-nav for scrubbing (storm review starts at the
   // solve position and plays forward).
+  const gen = puzzleGen;
   startSolutionPlayback({
     id: entry.id, yourMove: entry.your_move, solved: entry.solved, animate: true,
+  }).then(() => {
+    if (gen === puzzleGen && !solutionPlay) pzStatus("Solution unavailable. Reopen this puzzle to try again.");
   });
 }
 
@@ -1905,9 +1906,12 @@ function clearSolutionPlayback() {
 
 // Leave the single-puzzle review and return to the game-over card + review list.
 export function closeStormReview() {
-  if (!inStormReview) return false;
+  if (!stormReviewReturn) return false;
+  const { row, scroll } = stormReviewReturn;
   ++puzzleGen;
-  inStormReview = false;
+  stormReviewReturn = null;
+  puzzleData = null;
+  puzzleDone = false;
   clearSolutionPlayback();
   puzzleChatReset();
   $("pz-next").textContent = "Next puzzle →";
@@ -1915,10 +1919,14 @@ export function closeStormReview() {
   $("pz-explain-out").hidden = true;
   $("pz-explain-out").innerHTML = "";
   $("pz-solve").hidden = true;
+  $("pz-position").hidden = true;
   $("pz-storm").hidden = false;
+  $("pz-storm-info").hidden = false;
   pzStatus("");
   stormResetBoard();
-  $("pz-storm-start").focus();
+  window.scrollTo(0, scroll);
+  row.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest" });
   return true;
 }
 
@@ -1926,6 +1934,7 @@ async function summarizeStormRun() {
   const gen = stormGen;
   const btn = $("pz-storm-summary-btn");
   const out = $("pz-storm-summary-out");
+  if (!stormShown || stormRunning || stormStarting || btn.disabled || !puzzleConfigCache?.has_llm) return;
   btn.disabled = true;
   out.hidden = false;
   out.innerHTML = '<p class="muted">Coach is reviewing your run (thinking)</p>';
@@ -1939,21 +1948,33 @@ async function summarizeStormRun() {
     return;
   }
   if (gen !== stormGen) return;
-  out.innerHTML = renderMarkdown(res.error || res.answer || "");
+  out.innerHTML = renderMarkdown(res?.error || res?.answer || "Summary failed. Try again.");
   btn.disabled = false;
+}
+
+function bankStormRun() {
+  const gen = stormGen;
+  queueCard(() => fetch("/api/puzzle/storm/end", { method: "POST" }))
+    .then(async response => {
+      if (!response.ok || gen !== stormGen) return;
+      const state = await fetch("/api/puzzle/storm/state").then(r => r.json());
+      if (gen !== stormGen || !state) return;
+      updateStormBests(state.high, state.best_combo_ever);
+      if (stormShown) renderStormBests();
+      else refreshCatalogue();
+    })
+    .catch(() => {});
 }
 
 // End the run when leaving storm mode entirely (tell the server so the highscore is banked).
 function endStormRun({ abandon } = {}) {
   stopStormClock();
   stormGen++;
-  if ((stormStarting || stormRunning) && abandon) {
-    queueCard(() => fetch("/api/puzzle/storm/end", { method: "POST" })).catch(() => {});
-  }
+  if ((stormStarting || stormRunning) && abandon) bankStormRun();
   stormStarting = false;
   stormRunning = false;
   stormBusy = false;
-  stormPuzzle = null;
+  populateStormReview([]);
 }
 
 export function refreshDrillSource() {
@@ -2543,7 +2564,7 @@ function setPuzzleDifficulty(which) {
 }
 
 export function initTraining() {
-  $("pz-next").addEventListener("click", () => (inStormReview ? closeStormReview() : loadNextPuzzle()));
+  $("pz-next").addEventListener("click", () => (stormShown ? closeStormReview() : loadNextPuzzle()));
   $("pz-skip").addEventListener("click", () => loadNextPuzzle());
   $("pz-prev").addEventListener("click", restorePrevPuzzle);
   $("pz-hint").addEventListener("click", puzzleHint);
