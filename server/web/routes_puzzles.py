@@ -7,6 +7,7 @@ middleware already calls `lifecycle.touch()`, so handlers don't.
 """
 from __future__ import annotations
 
+import datetime
 import os
 import random
 import shutil
@@ -468,6 +469,19 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
         "solution_uci": moves[prog.ply_index:],
         "solution_san": puzzles_mod.solution_san(prog.puzzle),
     })
+
+
+@router.get("/puzzle/day")
+def puzzle_day():
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    state = puzzle_rating.load_state(read_only=True)
+    today = config.training_day(datetime.datetime.now().astimezone())
+    return {
+        "threats": puzzle_threats.day_status(state, today),
+        "scan": puzzle_scan.day_status(state, today),
+        "safety": puzzle_safety.day_status(state, today),
+    }
 
 
 @router.get("/puzzle/state")

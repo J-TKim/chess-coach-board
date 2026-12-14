@@ -174,7 +174,7 @@ def _default_state() -> dict:
     }
 
 
-def load_state(data_dir: Optional[str] = None) -> dict:
+def load_state(data_dir: Optional[str] = None, *, read_only: bool = False) -> dict:
     """Load the puzzle state, generating + persisting a fresh one (with a user_seed) on first run.
 
     Best-effort: a missing/corrupt/old-version file yields a fresh default state. An unreadable
@@ -196,9 +196,12 @@ def load_state(data_dir: Optional[str] = None) -> dict:
         return base
     except FileNotFoundError:
         state = _default_state()
-        save_state(state, data_dir)
+        if not read_only:
+            save_state(state, data_dir)
         return state
     except (ValueError, json.JSONDecodeError):
+        if read_only:
+            return _default_state()
         try:
             os.replace(path, f"{path}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
         except OSError:

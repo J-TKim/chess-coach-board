@@ -1322,6 +1322,7 @@ let liveReview = null;
 let reviewReady = false;
 let trainingEnabled = false;
 let configGen = 0;
+let drillProgressGen = 0;
 let dateTimer;
 let userActions = 0;
 let focusKey = "";
@@ -1503,6 +1504,7 @@ function goBack() {
 export function navigate(kind, opts = {}) {
   if (!opts.entry && !opts.replace && kind === route?.kind && Object.hasOwn(roots, kind)) {
     closePhonePop();
+    if (kind === "home") refreshDrillProgress();
     return;
   }
   const gen = ++navGen;
@@ -1534,7 +1536,10 @@ export function navigate(kind, opts = {}) {
   $("route-message").textContent = opts.message || "";
   showRoute();
   if (kind === "games") restoreGames(state.games);
-  if (kind === "home") refreshDate();
+  if (kind === "home") {
+    refreshDate();
+    refreshDrillProgress();
+  }
   if (kind === "review") {
     $("workspace").inert = true;
     $("workspace").style.visibility = "hidden";
@@ -1601,6 +1606,25 @@ async function configureTraining() {
   $("train-retry").hidden = $("today-training-retry").hidden = !failed;
   if (!trainingEnabled) $("train-status").textContent = failed ? "Could not load training." : "Training is disabled.";
   renderTrain();
+  if (route.kind === "home") refreshDrillProgress();
+}
+
+async function refreshDrillProgress() {
+  const gen = ++drillProgressGen;
+  const picker = $("today-train");
+  for (const badge of picker.querySelectorAll(".drill-progress")) badge.remove();
+  if (!trainingEnabled) return;
+  const days = await fetch("/api/puzzle/day").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (gen !== drillProgressGen || route.kind !== "home" || !days) return;
+  for (const row of picker.querySelectorAll(".drill-row")) {
+    const day = days[row.dataset.source];
+    const target = day?.goal ?? day?.total;
+    if (!(day?.done > 0 && target > 0)) continue;
+    const badge = document.createElement("span");
+    badge.className = "drill-progress";
+    badge.textContent = day.done >= target ? "✓ Done" : `${day.done}/${target}`;
+    row.querySelector(".chevron").before(badge);
+  }
 }
 
 function refreshDate() {
