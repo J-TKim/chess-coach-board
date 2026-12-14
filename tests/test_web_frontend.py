@@ -128,6 +128,59 @@ def _body(module: str, signature: str) -> str:
     return module[start : module.index("\n}\n", start)]
 
 
+def test_startup_selectors_exist_in_served_index_at_both_widths():
+    import re
+
+    index = _served_js("index.html")
+    main = _served_main_js()
+    startup = [
+        _body(main, f"function {name}(")
+        for name in (
+            "init", "initNavigation", "moveSettings", "initTransport", "initPgnDrop",
+            "initBoardResizer", "observeBoardLayout", "positionResizer", "refreshDate",
+            "configureTraining", "loadAll", "loadHistory", "renderRecent", "checkSetup",
+        )
+    ]
+    for name in ("training", "insights", "notes"):
+        startup.append(_body(_served_js(f"{name}.js"), f"function init{name.title()}("))
+
+    # Collect both operands of responsive lookups as well as plain literal lookups.
+    lookups = re.findall(
+        r'(\$|document\s*\.querySelector(?:All)?)\(\s*'
+        r'(?:isPhone\(\)\s*\?\s*"([^"]+)"\s*:\s*)?"([^"]+)"\s*\)',
+        "\n".join(startup),
+    )
+    selectors = {
+        "#" + value if method == "$" else value
+        for method, phone, default in lookups
+        for value in (phone, default) if value
+    }
+    assert {"#mobile-settings", "#desktop-settings", ".brand", ".set-tab-btn"} <= selectors
+    available = set(re.findall(r"<([\w-]+)\b", index))
+    available.update("#" + key for key in re.findall(r'\sid="([^"]+)"', index))
+    available.update("." + cls for group in re.findall(r'\sclass="([^"]+)"', index) for cls in group.split())
+    tabs = index.split('class="tabs"', 1)[1].split("</div>", 1)[0]
+    if re.search(r'<button\b(?![^>]*id="tab-train")', tabs):
+        available.add(".tabs button:not(#tab-train)")
+    sources = index.split('class="game-sources"', 1)[1].split('class="game-library"', 1)[0]
+    if "<form " in sources:
+        available.add(".game-sources form")
+    assert not selectors - available, f"Missing startup selectors: {sorted(selectors - available)}"
+
+
+def test_game_meta_is_visible_only_in_review_at_both_widths():
+    main = _served_main_js()
+    route = _body(main, "function showRoute(")
+    assert "document.body.dataset.view = kind;" in route
+    assert '$("game-meta").hidden = kind !== "review";' in route
+    assert "[hidden] { display: none !important; }" in _served_js("styles.css")
+    move = _body(main, "function moveSettings(")
+    assert 'if (isPhone()) document.querySelector(".board-col").prepend($("game-meta"));' in move
+    assert 'else $("review-meta").after($("game-meta"));' in move
+    header = _served_js("index.html").split('id="task-header"', 1)[1].split("</header>", 1)[0]
+    assert header.index('id="task-title"') < header.index('id="review-meta"') < header.index('id="flag-index"')
+
+
 def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
     index = _served_js("index.html")
     reading = index.split('class="side-col reading"', 1)[1].split("</aside>", 1)[0]
