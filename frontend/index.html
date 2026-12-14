@@ -216,10 +216,10 @@
 
         <!-- Cross-game insights: recurring themes + stats aggregated from every analyzed game in
              the chosen time window (GET /api/insights). Refreshes as new games are analyzed. -->
-        <section id="insights" class="insights">
+        <section id="insights" class="insights" aria-labelledby="insights-title">
           <div class="insights-head">
-            <h2>Insights</h2>
-            <div class="insights-filters">
+            <h2 id="insights-title">Insights</h2>
+            <div class="insights-filters" role="group" aria-label="Insights filters">
               <select id="insights-class" title="Time class" aria-label="Insights time class">
                 <option value="all" selected>All classes</option>
                 <option value="rapid">Rapid</option>
@@ -236,14 +236,17 @@
               </select>
             </div>
           </div>
-          <div id="insights-body" class="insights-body"></div>
-          <details id="insights-costs" class="insights-more">
-            <summary>What costs you most</summary>
-            <select id="insights-factor" title="Factor" aria-label="Importance table factor"></select>
-            <div id="insights-costs-body" class="insights-body"></div>
+          <div id="insights-body" class="group">
+            <div id="insights-record" role="status"></div>
+            <div id="insights-themes"></div>
+          </div>
+          <details id="insights-costs" class="insights-more group">
+            <summary id="insights-costs-title">What costs you most</summary>
+            <select id="insights-factor" title="Factor" aria-label="Importance table factor" hidden></select>
+            <div id="insights-costs-body" aria-live="polite"></div>
           </details>
-          <p id="insights-openings" class="insights-body ins-pointer">
-            <button type="button" id="insights-openings-link" class="linklike">Explore openings →</button>
+          <p id="insights-openings" class="ins-pointer">
+            <button type="button" id="insights-openings-link" class="secondary">Explore openings →</button>
           </p>
         </section>
       </aside>
