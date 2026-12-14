@@ -181,6 +181,21 @@ def test_game_meta_is_visible_only_in_review_at_both_widths():
     assert header.index('id="task-title"') < header.index('id="review-meta"') < header.index('id="flag-index"')
 
 
+def test_desktop_review_header_can_ellipsize_long_titles_and_game_meta():
+    css = _served_js("styles.css")
+    desktop = _body(css, "@media (min-width: 960px) {")
+    assert "#task-back { flex: none;" in desktop
+    assert '[data-view="review"] :is(#review-meta, #flag-index) { flex: none; white-space: nowrap; }' in desktop
+    assert '[data-view="review"] #task-title { flex: 0 1 auto; }' in desktop
+    assert "#task-header #game-meta { flex: 1 1 2rem; }" in desktop
+    shared = '[data-view="review"] #task-title, #task-header #game-meta {'
+    rules = desktop.split(shared, 1)[1].split("}", 1)[0]
+    for rule in ("min-width: 0", "white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"):
+        assert rule in rules
+    compact = _body(css, "@media (min-width: 960px) and (max-width: 1199px)")
+    assert "#review-meta { display: none; }" in compact
+
+
 def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
     index = _served_js("index.html")
     reading = index.split('class="side-col reading"', 1)[1].split("</aside>", 1)[0]

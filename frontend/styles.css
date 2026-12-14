@@ -2516,6 +2516,15 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     gap: 22px; align-items: center; border: 0; position: static;
   }
   body[data-view="review"] #task-header { min-height: 112px; }
+  [data-view="review"] :is(#review-meta, #flag-index) { flex: none; white-space: nowrap; }
+  [data-view="review"] #task-title { flex: 0 1 auto; }
+  #task-header #game-meta { flex: 1 1 2rem; }
+  [data-view="review"] #task-title, #task-header #game-meta {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .today { margin-bottom: 32px; border-bottom: 1px solid var(--rule); }
   .today > div:first-child { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
   .task-header h1 { font: var(--display); letter-spacing: -.045em; }
