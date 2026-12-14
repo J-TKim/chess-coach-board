@@ -251,7 +251,7 @@
         </section>
       </aside>
 
-      <section id="openings-view" class="openings-view" hidden>
+      <section id="openings-view" class="openings-view" aria-labelledby="root-title" hidden>
         <div class="op-filters">
           <select id="openings-class" title="Time class" aria-label="Openings time class">
             <option value="all">All classes</option>
@@ -261,18 +261,18 @@
             <option value="classical">Classical</option>
             <option value="correspondence">Correspondence</option>
           </select>
-          <div id="openings-period" class="seg op-seg" role="tablist" aria-label="Openings period">
-            <button type="button" class="active" data-days="0">All time</button>
-            <button type="button" data-days="30">Last 30 days</button>
+          <div id="openings-period" class="seg op-seg" role="group" aria-label="Openings period">
+            <button type="button" class="active" data-days="0" aria-pressed="true">All time</button>
+            <button type="button" data-days="30" aria-pressed="false">Last 30 days</button>
+          </div>
+          <div id="openings-side" class="seg op-seg" role="group" aria-label="Your colour">
+            <button type="button" class="active" data-side="white" aria-pressed="true">White</button>
+            <button type="button" data-side="black" aria-pressed="false">Black</button>
           </div>
         </div>
-        <div id="openings-scope" class="insights-body"></div>
-        <div id="openings-side" class="seg op-seg" role="tablist" aria-label="Your colour">
-          <button type="button" class="active" data-side="white">White</button>
-          <button type="button" data-side="black">Black</button>
-        </div>
+        <div id="openings-scope" role="status"></div>
         <div id="openings-status" role="status" class="op-status"></div>
-        <div id="openings-body" class="insights-body op-body"></div>
+        <div id="openings-body" class="op-body"></div>
       </section>
 
       <header id="task-header" class="task-header" hidden>

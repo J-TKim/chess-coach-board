@@ -2534,13 +2534,16 @@ async function openGame(pgn, side) {
 export async function openGameAt(gameId, side, node, { practice = false } = {}) {
   const gen = ++navGen;
   const card = puzzleGen;
+  const opener = openingsMode && $("openings-body").querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+  if (openingsMode) restoring = false;
   let games = [];
   try {
     games = (await fetch("/api/history").then((r) => r.json())).games || [];
   } catch (_) {}
-  if (gen !== navGen || card !== puzzleGen) return true;
+  if (gen !== navGen || card !== puzzleGen || (opener && !opener.isConnected)) return true;
   const row = games.find((r) => r.game_id === gameId && r.reviewed_side === side && r.has_pgn && r.pgn);
   if (!row) return false;
+  if (opener) focusKey = opener.dataset.key;
   remember();
   pendingGotoPly = node;
   pendingPractice = practice;

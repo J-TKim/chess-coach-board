@@ -645,25 +645,38 @@ def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles
 
 def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
     css = _served_js("styles.css")
-    assert "body.openings-mode header { position: static; }" in css.split("@media", 1)[0]
+    assert 'id="root-header" class="today"' in _served_js("index.html")
+    assert "position: sticky" not in css.split(".today {", 1)[1].split("}", 1)[0]
     layout = _body(css, ".op-board-tree {")
-    assert "display: grid;" in layout and "grid-template-columns: clamp(320px, 34vw, 440px) minmax(0, 1fr);" in layout
+    assert "display: grid;" in layout and "align-items: start;" in layout and "gap: var(--gutter);" in layout
+    assert "grid-template-columns: minmax(0, var(--default-track)) minmax(0, 1fr);" in layout
+    assert "#workspace, .op-board-tree { --default-track: min(60%, 600px, max(400px, 100vh - 200px)); }" in css
+    assert "#workspace, .op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }" in css
     figure = _body(css, ".op-board-tree > figure {")
-    assert "position: sticky;" in figure and "top: 0;" in figure
+    assert "position: sticky;" in figure and "top: calc(16px + env(safe-area-inset-top));" in figure
     assert ".op-board-tree > figure:has(" not in css
-    assert ".op-board { width: 100%; height: auto; aspect-ratio: 1; }" in css
-    assert ".op-board-caption { text-align: center; }" in css
-    assert ".op-row.op-selected { outline: 2px solid var(--accent); }" in css
+    assert "width: 100%; height: auto; aspect-ratio: 1;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
+    assert "text-align: center;" in css.split(".op-board-caption {", 1)[1].split("}", 1)[0]
+    assert "outline: 2px solid var(--action);" in css.split(".op-row.op-selected {", 1)[1].split("}", 1)[0]
 
 
 def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
     css = _served_js("styles.css")
-    phone = _body(css, "@media (max-width: 640px)")
-    assert ".op-board-tree { display: flex; flex-direction: column;" in phone
-    board = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
-    assert "position: static;" not in board
-    assert "width: min(" in board and "100vw - 2 * var(--phone-gutter)" in board
-    assert "100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px - 1lh" in board
+    phone = _body(css, "@media (max-width: 640px), (640px < width < 960px)")
+    stack = phone.split(".op-board-tree {", 1)[1].split("}", 1)[0]
+    assert "display: block;" in stack
+    assert "--op-rows: max(var(--op-measured-rows, 0px), 3 * (var(--op-row-min-height) + 2em));" in stack
+    figure = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
+    assert "position: static;" not in figure and "top: env(safe-area-inset-top);" in figure
+    assert "width: 100%;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
+    board = phone.split(".op-board {", 1)[1].split("}", 1)[0]
+    assert "max-width: max(0px, 100dvh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)" in board
+    assert "- var(--op-caption, 1lh) - 16px - var(--op-rows));" in board
+    measure = _body(_served_js("insights.js"), "function measureTree(")
+    assert "row.offsetHeight" in measure and "if (++rows === 3) break;" in measure
+    assert "treeBoardCaption.offsetHeight" in measure and 'document.querySelector(".tabs").offsetHeight' in measure
+    assert 'figure.classList.toggle("op-unpinned", limit < 120)' in measure
+    assert ".op-board-tree > figure.op-unpinned { position: static; }" in phone
 
 
 def test_a_leak_card_keeps_the_best_move_behind_show_best():
