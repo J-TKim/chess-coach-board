@@ -8,6 +8,7 @@ import {
   drawArrows,
   escapeHtml,
   ground,
+  historyTimeControl,
   isPromotion,
   lsGet,
   lsSet,
@@ -361,10 +362,12 @@ function clearCard() {
   ground.setAutoShapes([]);
   $("board-overlay").replaceChildren();
   $("pz-quiz-result").replaceChildren();
+  $("pz-verdict").textContent = "";
+  $("pz-rating-change").textContent = "";
   $("pz-status").textContent = "";
   $("board").classList.remove("shake");
   for (const id of ["pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats",
-    "pz-quiz-result", "pz-source-badge", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
+    "pz-quiz-result", "pz-source-badge", "pz-game-source", "pz-position", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
   syncSafetyPick();
@@ -457,7 +460,7 @@ async function resumeCurrentPuzzle(expectedId) {
   puzzleMissRating = null;
   puzzleBusy = false;
   puzzleChatReset();
-  clearSolutionPlayback(); // as applyPuzzle does: settle the step-nav on its inert "No solution yet"
+  clearSolutionPlayback();
   puzzleShapes = mistakePlayedShape(puzzleData); // grey "you played" arrow for mistake puzzles
   puzzleSolveColor = cur.side_to_move || "white";
   setOrient(puzzleSolveColor);
@@ -487,8 +490,10 @@ async function loadNextPuzzle() {
   // Remember the puzzle we're leaving so "‹ Previous" can bring it back — but only if it was
   // finished (a solve or a shown solution is worth revisiting; a skipped, unsolved one isn't, and
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
-  if (puzzleDone) capturePrevPuzzle();
-  else clearPrevPuzzle();
+  if (puzzleDone) {
+    capturePrevPuzzle();
+    if (isQuizSource()) window.scrollTo(0, 0);
+  } else clearPrevPuzzle();
   clearCard();
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
@@ -555,6 +560,7 @@ function applyPuzzle(p) {
   const scan = isScan(p);
   const threats = isThreats(p);
   const safety = isSafety(p);
+  if (scan || threats || safety) renderDrillPosition(p);
   $("pz-prompt-sub").textContent = isMine && p.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine || scan || threats || safety ? p : null);
   $("pz-scan").hidden = !scan;
@@ -588,7 +594,11 @@ function applyPuzzle(p) {
     if (myGen !== puzzleGen) return; // a newer puzzle loaded while we waited
     const su = p.setup_move;
     if (su) {
-      chess.move({ from: su.slice(0, 2), to: su.slice(2, 4), promotion: su.slice(4) || undefined });
+      const setup = chess.move({ from: su.slice(0, 2), to: su.slice(2, 4), promotion: su.slice(4) || undefined });
+      if ((scan || threats || safety) && !p.setup_san && setup?.san) {
+        p.setup_san = setup.san;
+        renderDrillPosition(p);
+      }
       puzzleLastMove = [su.slice(0, 2), su.slice(2, 4)];
     }
     if (safety) puzzleShapes = answerShapes({ move: p.move, squares: [] });
@@ -640,11 +650,27 @@ function renderScanChips(locked) {
     .join("");
 }
 
+function renderDrillPosition(p) {
+  const info = $("pz-position");
+  const side = p.side_to_move || p.reviewed_side;
+  info.hidden = !side && !p.setup_san;
+  const white = side === "white";
+  info.querySelector(".disk").classList.toggle("white", white);
+  $("pz-side").parentElement.hidden = !side;
+  $("pz-side").textContent = white ? "White to move" : "Black to move";
+  const last = $("pz-last");
+  last.parentElement.hidden = !p.setup_san;
+  const ply = p.ply - 1;
+  const number = side && Number.isInteger(ply) && ply > 0 ? Math.ceil(ply / 2) + (white ? "…" : ".") : "";
+  last.textContent = p.setup_san ? number + p.setup_san : "";
+}
+
 function renderQuizDay(day) {
   const el = $("pz-quiz-day");
-  const show = !!QUIZ_TITLES[puzzleSource] && !!day;
+  const show = isQuizSource() && !!day?.text;
   el.hidden = !show;
   el.textContent = show ? day.text : "";
+  el.classList.toggle("long", el.textContent.includes(" · "));
 }
 
 function setGhosts(scanStep) {
@@ -654,9 +680,11 @@ function setGhosts(scanStep) {
   $("pz-solution").textContent = scanStep ? "Show line" : "Show solution";
 }
 
-function setQuizPrompt(full, short, shortClass = "pz-prompt-short") {
-  $("pz-prompt-sub").innerHTML = `<span class="pz-prompt-full">${escapeHtml(full)}</span>` +
-    `<span class="${shortClass}">${escapeHtml(short)}</span>`;
+function setQuizPrompt(full, fallback = "") {
+  const text = full || fallback;
+  const split = text.indexOf("?") + 1 || text.length;
+  $("pz-prompt-line").textContent = text.slice(0, split);
+  $("pz-prompt-sub").textContent = text.slice(split).trim();
 }
 
 function applyScan(p) {
@@ -706,10 +734,10 @@ async function scanCall(call) {
     renderScanChips(true);
     $("pz-scan-call").hidden = true;
     const result = $("pz-quiz-result");
-    result.innerHTML = `<p class="pz-scan-odds" id="pz-scan-odds">${escapeHtml(res.odds)}</p>`;
+    result.innerHTML = `<p class="pz-scan-odds" id="pz-scan-odds" role="status">${escapeHtml(res.odds)}</p>`;
     result.hidden = false;
     $("pz-result").hidden = false;
-    $("pz-prompt-sub").textContent = "Play it: every move until it wins.";
+    setQuizPrompt("Play it: every move until it wins.");
     setGhosts("line");
     pzStatus("");
     renderPuzzleBoard(true);
@@ -891,6 +919,7 @@ function finishScan(result, extra = {}) {
   replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
   $("pz-explain").hidden = !(puzzleConfigCache && puzzleConfigCache.has_llm && result.expected === "tactic");
   renderQuizDay(result.day);
+  presentResult();
   loadPuzzleStatCard();
   const which = result.line ? "line" : result.your_move ? "yours" : "0";
   const line = scanLine(result, which);
@@ -978,6 +1007,9 @@ function applySafety(p) {
 function syncSafetyPick() {
   const waiting = puzzleMode && !stormShown && isSafety() && answerPhase === "pick" && !puzzleBusy && !puzzleDone;
   $("board").classList.toggle("safety-pick", waiting);
+  if (isSafety() && answerPhase === "pick") {
+    setQuizPrompt(waiting ? "What do you lose? Tap that piece, or your king if it's mate." : puzzleData.question);
+  }
 }
 
 function safetyUnsafe() {
@@ -986,8 +1018,7 @@ function safetyUnsafe() {
   $("pz-safety-safe").disabled = true;
   $("pz-prev").hidden = true;
   $("pz-safety-unsafe").setAttribute("aria-pressed", "true");
-  setQuizPrompt("What do you lose? Tap that piece, or your king if it's mate.",
-    "↑ Tap the piece you lose on the board (your king if it's mate)", "pz-safety-instruction");
+  $("pz-safety-instruction").textContent = "↑ Tap the piece you lose on the board (your king if it's mate)";
   syncSafetyPick();
   pzStatus("");
 }
@@ -1067,6 +1098,7 @@ function finishAnswer(result) {
   replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
   $("pz-explain").hidden = true;
   renderQuizDay(result.day);
+  presentResult();
   loadPuzzleStatCard();
   clearSolutionPlayback();
   puzzleShapes = answerShapes(result.marks);
@@ -1661,6 +1693,7 @@ function populateStormReview(log) {
 // the existing "Explain why" + follow-up chat work unchanged (they ground on puzzleData.id + fen).
 function openStormReview(entry) {
   inStormReview = true;
+  $("pz-rating-change").textContent = "";
   $("pz-quiz-result").replaceChildren();
   $("pz-quiz-result").hidden = true;
   ++puzzleGen; // become the current puzzle; supersede any in-flight Solve-trainer handler
@@ -1711,6 +1744,7 @@ function openStormReview(entry) {
   $("pz-chat").hidden = true;
   $("pz-chat-messages").innerHTML = "";
   $("pz-next").textContent = "‹ Back to results"; // repurposed while reviewing (routed in the handler)
+  presentResult();
 
   chess.load(entry.fen);
   renderPuzzleBoard(false); // locked review board; draws the played-move arrow at the solve position
@@ -1731,7 +1765,7 @@ function openStormReview(entry) {
 async function startSolutionPlayback({ id, yourMove = null, solved = true, animate = false, line = null, startAt = null }) {
   const myGen = ++solutionGen;
   solutionPlay = null;
-  updateSolutionNav(); // disabled "No solution yet" while the line fetches; hidden in analyze mode
+  updateSolutionNav();
   let base, ucis, sans;
   if (line) {
     base = line.base;
@@ -1751,7 +1785,7 @@ async function startSolutionPlayback({ id, yourMove = null, solved = true, anima
     sans = (sol && sol.solution_san) || [];
   }
   if (!base || !ucis.length) {
-    updateSolutionNav(); // the line came back empty -> settle on the disabled row
+    updateSolutionNav();
     return;
   }
   // Build the board position at each step of the solution, starting from the solve position.
@@ -1811,17 +1845,13 @@ function updateSolutionNav() {
   const nav = $("pz-review-nav");
   const p = solutionPlay;
   if (!p) {
+    nav.hidden = true;
     if (!puzzleMode || isQuizSource()) {
-      nav.hidden = true; // the step-through row only exists in puzzle mode
       return;
     }
-    // No solution loaded yet (still solving, or an own-game mistake with no forced line):
-    // keep the row visible but inert, so the controls are always in the same place and the
-    // layout doesn't jump when a solution appears.
-    nav.hidden = false;
     $("pz-review-prev").disabled = true;
     $("pz-review-next").disabled = true;
-    $("pz-review-label").textContent = "No solution yet";
+    $("pz-review-label").textContent = "";
     return;
   }
   nav.hidden = false;
@@ -1832,8 +1862,7 @@ function updateSolutionNav() {
     p.idx === 0 ? "Start position" : `Move ${p.idx} / ${total}: ${p.sans[p.idx - 1] || ""}`;
 }
 
-// Tear down any active solution playback (new puzzle, leaving, mode switch). The step nav shows
-// itself disabled in puzzle mode and hides in analyze mode — mode-aware via updateSolutionNav.
+// Tear down any active solution playback (new puzzle, leaving, mode switch).
 function clearSolutionPlayback() {
   ++solutionGen;
   solutionPlay = null;
@@ -1893,9 +1922,42 @@ function endStormRun({ abandon } = {}) {
   stormPuzzle = null;
 }
 
+export function refreshDrillSource() {
+  const p = puzzleData;
+  if (!p || !isQuizSource()) return;
+  const el = $("pz-game-source");
+  const badge = p.badge || {};
+  const side = p.reviewed_side;
+  const opponent = side === "white" ? badge.black : side === "black" ? badge.white : "";
+  const speed = badge.speed && badge.speed !== "unknown" ? badge.speed : "";
+  const time = p.game_id && side ? historyTimeControl(p.game_id, side) : "";
+  const meta = [speed && speed[0].toUpperCase() + speed.slice(1), time,
+    side === "white" ? "White" : side === "black" ? "Black" : ""].filter(Boolean);
+  el.hidden = !p.game_id && !opponent && !p.label;
+  el.replaceChildren();
+  if (el.hidden) return;
+  const title = document.createElement("span");
+  title.textContent = p.label || "From your game";
+  if (opponent) {
+    const name = document.createElement("strong");
+    name.textContent = opponent;
+    title.append(" vs ", name);
+  }
+  el.append(title);
+  if (meta.length) {
+    const details = document.createElement("span");
+    details.textContent = meta.join(" · ");
+    el.append(details);
+  }
+}
+
 // The amber "From your game" badge for a mistake puzzle (null hides it for curated tactics).
 function renderPuzzleBadge(p) {
   const el = $("pz-source-badge");
+  if (p && isQuizSource()) {
+    refreshDrillSource();
+    return;
+  }
   if (!p) { el.hidden = true; el.textContent = ""; return; }
   const b = p.badge || {};
   const opp = p.reviewed_side === "white" ? b.black : b.white;
@@ -1965,6 +2027,7 @@ function capturePrevPuzzle() {
     // Rendered result-card DOM so the verdict / theme / explanation / chat all survive intact.
     verdictText: $("pz-verdict").textContent,
     verdictClass: $("pz-verdict").className,
+    ratingChange: $("pz-rating-change").textContent,
     themeHTML: $("pz-theme").innerHTML,
     replayHidden: $("pz-replay").hidden,
     explainHidden: $("pz-explain").hidden,
@@ -1981,7 +2044,7 @@ function capturePrevPuzzle() {
 
 // Bring back the last finished puzzle in review mode: the board (locked) + its result card, so the
 // player can still press Explain / ask a follow-up about a puzzle auto-advance already moved past.
-function restorePrevPuzzle() {
+function restorePrevPuzzle({ returning = false } = {}) {
   const s = prevPuzzleSnapshot;
   if (!s) return;
   cancelAutoAdvance();
@@ -1994,9 +2057,9 @@ function restorePrevPuzzle() {
   solutionPlay = s.playback;
   updateSolutionNav();
   $("pz-next").textContent = s.next;
-  $("pz-quiz-day").textContent = s.day;
-  $("pz-quiz-day").hidden = s.dayHidden;
-  renderPuzzleBadge(puzzleData.badge ? puzzleData : null);
+  renderQuizDay(s.dayHidden ? null : { text: s.day });
+  if (isQuizSource()) renderDrillPosition(puzzleData);
+  renderPuzzleBadge(isQuizSource() || puzzleData.source === "your_games" ? puzzleData : null);
   puzzleShapes = s.shapes;
   puzzleFailed = s.failed;
   puzzleHinted = s.hinted;
@@ -2014,6 +2077,7 @@ function restorePrevPuzzle() {
   $("pz-result").hidden = false;
   $("pz-verdict").textContent = s.verdictText;
   $("pz-verdict").className = s.verdictClass;
+  $("pz-rating-change").textContent = s.ratingChange;
   $("pz-theme").innerHTML = s.themeHTML;
   $("pz-replay").hidden = s.replayHidden;
   if (!s.replayHidden) $("pz-replay").onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
@@ -2030,8 +2094,10 @@ function restorePrevPuzzle() {
   $("pz-quiz-result").hidden = s.quizResultHidden;
 
   renderPuzzleBoard(false); // locked (done): draws the stored solution/refutation arrows
-  pzStatus("Reviewing your previous puzzle — press Explain or ask below, then Next to continue.");
+  pzStatus(isQuizSource() ? "Reviewing your previous card." :
+    "Reviewing your previous puzzle — press Explain or ask below, then Next to continue.");
   updatePrevPuzzleButton();
+  if (!returning) presentResult();
 }
 
 // After a solve, queue the next puzzle — but only once the solve animation has had time to play out,
@@ -2051,6 +2117,20 @@ function scheduleAutoAdvance() {
   }, delay);
 }
 
+function presentResult() {
+  const gen = puzzleGen;
+  requestAnimationFrame(() => {
+    if (gen !== puzzleGen || !puzzleDone || document.querySelector('[role="dialog"]:not([hidden])')) return;
+    const next = $("pz-next");
+    if (puzzleAdvanceTimer === null) next.focus({ preventScroll: true });
+    const top = $("pz-verdict").getBoundingClientRect().top;
+    const bottom = next.getBoundingClientRect().bottom;
+    const start = Math.max(0, $("task-header").getBoundingClientRect().bottom) + 8;
+    if (top < start) window.scrollBy(0, top - start);
+    else if (bottom > window.innerHeight - 12) window.scrollBy(0, bottom - window.innerHeight + 12);
+  });
+}
+
 function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   puzzleDone = true;
   if (puzzleData.source === "your_games") refreshDeckStatus();
@@ -2062,6 +2142,8 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   const clean = solved && !puzzleFailed; // green only when solved with no wrong move
   const isMine = puzzleData.source === "your_games";
   const verdict = $("pz-verdict");
+  const ratingChange = $("pz-rating-change");
+  ratingChange.textContent = "";
   // Three states, so a correct final attempt never wears the same red as a genuine failure:
   //   green  = solved first try, orange = solved after a miss (still a win!), red = solution shown.
   verdict.className = "pz-verdict " + (!solved ? "bad" : clean ? "ok" : "part");
@@ -2081,11 +2163,11 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
         : null;
     if (applied) {
       const sign = applied.delta >= 0 ? "+" : "";
-      head += `  ${applied.rating_before} → ${applied.rating_after} (${sign}${applied.delta})`;
+      ratingChange.textContent = `${applied.rating_before} → ${applied.rating_after} (${sign}${applied.delta})`;
       updatePuzzleStats(applied.rating_after, applied.streak);
     } else if (ratingSummary || puzzleMissRating) {
       const su = ratingSummary || puzzleMissRating;
-      head += "  (unrated)";
+      ratingChange.textContent = "(unrated)";
       updatePuzzleStats(su.rating_after, su.streak);
     }
   }
@@ -2103,7 +2185,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
     replay.onclick = (e) => { e.preventDefault(); replayMistake(puzzleData); };
   } else {
     const themes = (puzzleData.themes || []).filter((t) => !/^mateIn\d|^oneMove$|^short$|^long$/.test(t));
-    $("pz-theme").innerHTML = themes.length ? "Theme: <b>" + themes.slice(0, 3).join(", ") + "</b>" : "";
+    $("pz-theme").innerHTML = themes.length ? "Theme: <b>" + escapeHtml(themes.slice(0, 3).join(", ")) + "</b>" : "";
     $("pz-replay").hidden = true;
   }
 
@@ -2129,6 +2211,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   // Flow-state grinding: on a solve, roll straight into the next puzzle after the animation plays
   // (opt-out in Settings). Never on "Show solution" (outcome "failed") — that's a study moment.
   if (solved) scheduleAutoAdvance();
+  presentResult();
 }
 
 export function refreshCatalogue() {
@@ -2385,7 +2468,7 @@ async function setPuzzleSource(src, opts) {
   loadPuzzleStatCard();
   if (opts.snapshot?.result) {
     prevPuzzleSnapshot = opts.snapshot.result;
-    restorePrevPuzzle();
+    restorePrevPuzzle({ returning: true });
     prevPuzzleSnapshot = opts.snapshot.previous;
     updatePrevPuzzleButton();
     return;

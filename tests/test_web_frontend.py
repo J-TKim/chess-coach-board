@@ -143,21 +143,52 @@ def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
 
 
 def test_phone_puzzle_answers_precede_review_and_settings():
+    index = _served_js("index.html")
+    task = index.split('id="task-header"', 1)[1].split('id="pz-storm"', 1)[0]
+    slots = [
+        "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve", "pz-scan-chips",
+        "pz-scan-call", "pz-scan-note", "pz-threats", "pz-safety-instruction", "pz-safety-safe",
+        "pz-safety-unsafe", "pz-ghosts", "pz-solution", "pz-result", "pz-review-nav", "pz-game-source",
+        "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
+    ]
+    positions = [task.index(f'id="{key}"') for key in slots]
+    assert positions == sorted(positions)
+    js = _served_js("training.js")
+    prompt = _body(js, "function setQuizPrompt(")
+    assert 'text.indexOf("?") + 1' in prompt and "text = full || fallback" in prompt
+    assert '$("pz-prompt-line").textContent = text.slice(0, split)' in prompt
+    assert '$("pz-prompt-sub").textContent = text.slice(split).trim()' in prompt
+    assert 'setGhosts("line")' in _body(js, "async function scanCall(")
+    assert 'answerPhase = "pick"' in _body(js, "function safetyUnsafe(")
     css = _served_js("styles.css")
     phone = _body(css[css.rindex("@media (max-width: 640px)") :], "@media (max-width: 640px)")
-    phone = " ".join(phone.split())
-    solve = "body.puzzle-mode main:has(#pz-solve:not([hidden]))"
-    for selectors, declaration in (
-        ((".puzzle-rail", "#pz-solve"), "display: contents"),
-        (("#pz-prompt", "#pz-result"), "order: 2"),
-        (("#pz-quiz-day",), "order: 3"),
-        (("#pz-scan", "#pz-threats", "#pz-safety", "#pz-ghosts"), "order: 4"),
-        ((".pz-review-nav",), "order: 6"),
-        ((".pz-stats",), "order: 7"),
-    ):
-        group = ", ".join(f"{solve} {selector}" for selector in selectors)
-        assert f"{group} {{ {declaration}; }}" in phone
-    assert ".pz-prompt-full { display: none; }" in phone and ".pz-prompt-short { display: inline; }" in phone
+    assert "flex-direction: column" in phone.split("#workspace {", 1)[1].split("}", 1)[0]
+    assert '[data-view="drill"] .question { display: block;' in css
+    assert "pz-prompt-short" not in css and "main:has(#board.safety-pick) .pz-safety-instruction" in phone
+    assert "flex-direction: column" in css.split("#pz-solve {", 1)[1].split("}", 1)[0]
+    assert "nav.hidden = true" in _body(js, "function updateSolutionNav(").split("if (!p) {", 1)[1]
+    assert 'grid-template-areas: "board info" "board question" "board answers"' in css
+
+
+def test_result_starts_with_verdict_and_full_width_next_before_secondary_actions():
+    index = _served_js("index.html")
+    verdict, button = _tag(index, "pz-verdict"), _tag(index, "pz-next")
+    result = index.split(_tag(index, "pz-result"), 1)[1].split('id="pz-review-nav"', 1)[0]
+    assert " ".join(result.split()).startswith(f'{verdict}</div> <div class="pz-actions"> {button}')
+    assert 'aria-live="polite"' in verdict and 'aria-describedby="pz-verdict"' in button
+    assert "tabindex" not in result and "disabled" not in button
+    css = _served_js("styles.css")
+    layout = _body(css, ".pz-result {")
+    assert "flex-direction: column" in layout and "gap: 10px" in layout
+    for selector in ("\n.pz-actions {", "\n#pz-next {"):
+        assert "width: 100%" in css.split(selector, 1)[1].split("}", 1)[0]
+    js = _served_js("training.js")
+    for name in ("finishAnswer", "finishScan", "finishPuzzle", "restorePrevPuzzle", "openStormReview"):
+        assert "presentResult()" in _body(js, f"function {name}(")
+    assert "if (puzzleAdvanceTimer === null) next.focus(" in _body(js, "function presentResult(")
+    assert 'ratingChange: $("pz-rating-change").textContent' in _body(js, "function capturePrevPuzzle(")
+    assert '$("pz-rating-change").textContent = s.ratingChange' in _body(js, "function restorePrevPuzzle(")
+    assert '$("pz-rating-change").textContent = ""' in _body(js, "function openStormReview(")
 
 
 def test_next_button_comes_first_under_the_puzzle_verdict_at_every_width():
@@ -970,8 +1001,9 @@ def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     groups = _source_groups(index)
     assert [source for _, source, _ in groups["Solve"]] == ["lichess", "defense", "your_games"]
     assert ("pz-src-scan", "scan", "Tactic or not?") in groups["Drills"]
-    result = index[index.index('id="pz-result"') : index.index('id="pz-next"')]
-    assert 'id="pz-quiz-result"' in result
+    result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
+    assert result.index('id="pz-next"') < result.index('id="pz-quiz-result"')
+    assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in _served_js("styles.css")
     assert "pz-scan-odds" not in index
     for element in ("pz-quiz-day", "pz-scan-chips", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
         assert f'id="{element}"' in index, element
@@ -1160,8 +1192,14 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     styles = _served_js("styles.css")
     for element in ("#pz-rating", "#pz-streak", "#pz-progress"):
         assert f"body.puzzle-unrated {element}" in styles, element
-    base = styles.split("@media", 1)[0]
-    assert "body.puzzle-mode header { position: static; }" in base and "body.puzzle-mode .board-col { top: 0; }" in base
+    phone, desktop = styles.split("@media (min-width: 960px)", 1)
+    header = _body(phone, "#task-header {")
+    assert "position: sticky" in header and "top: env(safe-area-inset-top)" in header
+    assert "position: static" in desktop.split("#task-header {", 1)[1].split("}", 1)[0]
+    stacked = phone.split("@media (max-width: 640px)", 1)[1]
+    assert "position: static" in stacked.split(".board-col {", 1)[1].split("}", 1)[0]
+    assert "position: sticky" in _body(phone, ".board-col {")
+    assert "top: 0" in phone.split("body.puzzle-mode .board-col {", 1)[1].split("}", 1)[0]
     training_js = _served_js("training.js")
     assert "return !stormShown && !!QUIZ_TITLES[puzzleSource];" in _body(training_js, "function isQuizSource(")
     assert 'return isQuizSource() || (!stormShown && puzzleSource === "your_games");' in _body(training_js, "function isUnratedSource(")

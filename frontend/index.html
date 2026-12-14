@@ -256,6 +256,7 @@
       <header id="task-header" class="task-header" hidden>
         <button id="task-back"><span aria-hidden="true">‹</span> Back</button>
         <h1 id="task-title" tabindex="-1"></h1>
+        <div class="status" id="pz-quiz-day" hidden></div>
         <div class="task-tools status">
           <div id="game-meta" class="muted" role="status"></div>
         <span class="help" tabindex="0" aria-label="Keyboard shortcuts">?
@@ -271,17 +272,20 @@
         </span>
         </div>
       </header>
-      <div id="workspace" role="region" aria-labelledby="task-title" hidden>
+      <div id="workspace" class="exercise" role="region" aria-labelledby="task-title" hidden>
       <div class="question" hidden>
-        <div class="pz-deck" id="pz-quiz-day" hidden></div>
         <!-- "From your game" badge (mistake puzzles only); hidden for curated tactics. -->
         <div class="pz-source-badge" id="pz-source-badge" hidden></div>
 
         <div class="pz-card" id="pz-prompt">
-          <div class="pz-prompt-line" id="pz-prompt-line">Loading puzzle…</div>
+          <h2 class="pz-prompt-line" id="pz-prompt-line">Loading puzzle…</h2>
           <div class="pz-prompt-sub" id="pz-prompt-sub">Find the best move</div>
         </div>
 
+      </div>
+      <div class="position-info" id="pz-position" hidden>
+        <h2><span class="disk" aria-hidden="true"></span><span id="pz-side"></span></h2>
+        <span class="last" hidden>Last move <b id="pz-last"></b></span>
       </div>
       <section class="board-col position">
         <div id="scoreboard" class="scoreboard" hidden></div>
@@ -345,7 +349,7 @@
       <aside class="puzzle-rail" id="puzzle-rail" hidden>
         <!-- Everything below (down to the stat card) is the per-puzzle "Solve" trainer; hidden as a
              block while a storm run is on so the scoreboard becomes the single focal point. -->
-        <div id="pz-solve">
+        <div id="pz-solve" class="answers">
         <div class="pz-scan" id="pz-scan" hidden>
           <div class="pz-scan-chips" id="pz-scan-chips" role="group" aria-label="What you see in their position"></div>
           <div class="pz-scan-call" id="pz-scan-call">
@@ -362,6 +366,7 @@
         </div>
 
         <div class="pz-scan" id="pz-safety" hidden>
+          <div class="pz-safety-instruction" id="pz-safety-instruction" role="status"></div>
           <div class="pz-scan-call">
             <button type="button" id="pz-safety-safe" class="pz-scan-btn no">Safe</button>
             <button type="button" id="pz-safety-unsafe" class="pz-scan-btn no" aria-pressed="false">Unsafe</button>
@@ -379,15 +384,16 @@
         </div>
 
         <div class="pz-result" id="pz-result" hidden>
-          <div class="pz-verdict" id="pz-verdict" role="status"></div>
+          <div class="pz-verdict" id="pz-verdict" role="status" aria-live="polite"></div>
+          <div class="pz-actions">
+            <button type="button" id="pz-next" class="pz-next" aria-describedby="pz-verdict">Next puzzle →</button>
+          </div>
+          <div class="pz-theme" id="pz-rating-change"></div>
           <div class="pz-theme" id="pz-theme"></div>
           <div class="pz-scan-result" id="pz-quiz-result" hidden></div>
-          <div class="pz-actions">
-            <button type="button" id="pz-explain" class="pz-explain">✨ Explain why</button>
-            <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
-            <button type="button" id="pz-next" class="pz-next">Next puzzle →</button>
-          </div>
+          <button type="button" id="pz-explain" class="pz-explain">✨ Explain why</button>
           <div class="pz-explain-out" id="pz-explain-out" hidden></div>
+          <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
           <!-- Follow-up chat: appears only after "Explain why", threaded on that explanation. -->
           <div class="pz-chat" id="pz-chat" hidden>
             <div id="pz-chat-messages" class="chat-messages"></div>
@@ -407,6 +413,7 @@
           <button type="button" id="pz-review-next" title="Next move (→)">›</button>
         </div>
 
+        <div class="source" id="pz-game-source" hidden></div>
         <div id="pz-source" role="group" aria-label="Source settings">
           <div class="pz-deck" id="pz-deck" hidden></div>
 

@@ -18,6 +18,7 @@ import {
 import {
   initTraining,
   refreshCatalogue,
+  refreshDrillSource,
   closeStormReview,
   trainingChoice,
   trainingSnapshot,
@@ -1529,6 +1530,16 @@ function refreshDate() {
   dateTimer = setTimeout(refreshDate, next - now + 100);
 }
 
+function timeControl(pgn) {
+  const tc = pgn?.match(/^\[TimeControl "(\d+)(?:\+(\d+))?"\]/m);
+  return tc ? Number(tc[1]) / 60 + "+" + (tc[2] || "0") : "";
+}
+
+export function historyTimeControl(gameId, side) {
+  const game = historyGames.find(g => g.game_id === gameId && g.reviewed_side === side);
+  return timeControl(game?.pgn);
+}
+
 function renderRecent(failed = false) {
   const box = $("recent-games");
   const active = controlKey(document.activeElement);
@@ -1539,9 +1550,9 @@ function renderRecent(failed = false) {
   $("recent-status").textContent = failed ? "Could not load games." : recent.length ? "" : "No rapid games to reopen yet.";
   for (const g of recent) {
     const white = g.reviewed_side === "white";
-    const tc = g.pgn.match(/^\[TimeControl "(\d+)(?:\+(\d+))?"\]/m);
+    const tc = timeControl(g.pgn);
     const meta = [white ? "White" : "Black"];
-    if (tc) meta.push(Number(tc[1]) / 60 + "+" + (tc[2] || "0"));
+    if (tc) meta.push(tc);
     const date = new Date(String(g.date).replaceAll(".", "-") + "T12:00:00");
     const day = Number.isNaN(+date) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
     const result = resultClass(g.player_result);
@@ -2652,6 +2663,7 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   myPlayerId = data.player_id || myPlayerId;
   if (myPlayerId) $("lichess-user").placeholder = myPlayerId;
   historyGames = data.games || [];
+  refreshDrillSource();
   if (resetPaging) {
     historyCount = HISTORY_PAGE;
     $("history-list").scrollTop = 0;
