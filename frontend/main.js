@@ -1551,7 +1551,7 @@ export function navigate(kind, opts = {}) {
     kind, source: route.source, resume: opts.resume || opts.pop, traverse: opts.pop, snapshot: state.snapshot,
     report: state.report,
   });
-  if (kind === "train") renderTrain(!!state.statsOpen);
+  if (kind === "home" || kind === "train") renderTrain(state.statsOpen);
   applyBoardSize();
   if (kind !== route.root) {
     window.scrollTo(0, 0);
@@ -1580,23 +1580,25 @@ export function navigate(kind, opts = {}) {
 
 function renderTrain(statsOpen = $("train-stats").open) {
   $("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
-  $("today-train").disabled = !trainingEnabled;
+  $("today-train").hidden = !trainingEnabled;
   if (trainingEnabled) {
     $("train-status").textContent = trainingChoice().reason;
     if ($("train-stats").open !== statsOpen) $("train-stats").open = statsOpen;
     else if (route.kind === "train") refreshCatalogue();
   }
+  $("today-training-status").textContent = $("train-status").textContent;
 }
 
 async function configureTraining() {
   const gen = ++configGen;
-  const cfg = await fetch("/api/puzzle/config").then(r => r.json()).catch(() => null);
+  const cfg = await fetch("/api/puzzle/config").then(r => r.ok ? r.json() : null).catch(() => null);
   if (gen !== configGen) return;
-  trainingEnabled = !!cfg?.enabled;
+  const failed = !!cfg?.error || typeof cfg?.enabled !== "boolean";
+  trainingEnabled = !!cfg?.enabled && !failed;
   if (trainingEnabled) setPuzzleConfig(cfg);
-  $("today-train").textContent = trainingEnabled ? "Train" : "Training unavailable";
-  $("train-retry").hidden = !!cfg && !cfg.error;
-  $("train-status").textContent = cfg && !cfg.error ? "Training is disabled." : "Could not load training.";
+  else $("today-streak").hidden = true;
+  $("train-retry").hidden = $("today-training-retry").hidden = !failed;
+  if (!trainingEnabled) $("train-status").textContent = failed ? "Could not load training." : "Training is disabled.";
   renderTrain();
 }
 
@@ -1763,11 +1765,7 @@ async function boot() {
   checkOnline(); // surface a banner if there's no internet (network features unavailable)
 
   await config;
-  const session = await fetch("/api/session").then(r => r.json()).catch(() => null);
-  if (sessionVersion === sessionGen && session?.pgn && !session.empty && !liveReview) {
-    liveReview = { game: reviewId(session.pgn), side: session.player };
-    $("today-return").hidden = false;
-  }
+  const session = await refreshReturn(sessionVersion);
   if (gen !== navGen || userActions) return;
   if (entry && !validRoute(entry)) {
     navigate("home", { replace: true, message: "Saved view unavailable. Choose a tab." });
@@ -1787,9 +1785,8 @@ async function boot() {
     else navigate(choice.kind, { ...choice, root: "train", resume: true, replace: true });
   } else if (saved === "openings") navigate("openings", { replace: true });
   else if (legacy === "analyze" && liveReview) navigate("review", { ...liveReview, root: "games", replace: true });
-  else if (!session) $("route-message").textContent = "Could not check for a review. Reload to retry.";
   else if (legacy && legacy !== "analyze") $("route-message").textContent = "Saved activity unavailable. Choose a tab.";
-  else if (appMode && session.empty) await maybeAutoload();
+  else if (appMode && session?.empty) await maybeAutoload();
 }
 
 function savedActivity() {
@@ -2424,6 +2421,7 @@ function beginProvisional(pgn, side, metaText) {
   $("route-message").textContent = "";
   $("note").hidden = true;
   $("today-return").hidden = true;
+  $("today-review-retry").hidden = true;
   liveReview = null;
   analyzing = true;
   provisionalMoved = false;
@@ -2634,11 +2632,17 @@ function stopPolling() {
 }
 
 async function refreshReturn(version) {
-  const session = await fetch("/api/session").then(r => r.json()).catch(() => null);
-  if (version !== sessionGen || !session?.pgn || route.kind === "review") return;
-  if (liveReview?.game === reviewId(session.pgn) && liveReview.side === session.player) return;
-  liveReview = { game: reviewId(session.pgn), side: session.player };
-  $("today-return").hidden = false;
+  const session = await fetch("/api/session").then(r => r.ok ? r.json() : null).catch(() => null);
+  if (version !== sessionGen || route.kind === "review") return;
+  const failed = !session?.empty && !session?.pgn;
+  $("today-review-retry").hidden = !failed;
+  if (failed) return;
+  if (session.empty) liveReview = null;
+  else if (liveReview?.game !== reviewId(session.pgn) || liveReview.side !== session.player) {
+    liveReview = { game: reviewId(session.pgn), side: session.player };
+  }
+  $("today-return").hidden = !liveReview;
+  return session;
 }
 
 async function onAnalysisReady(gen = navGen, cursor, restore = false) {
@@ -2755,7 +2759,7 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   if (historyMode === "normal" && !historyGames.length) $("history-status").textContent = "Loading…";
   let data;
   try {
-    data = await fetch("/api/history").then((r) => r.json());
+    data = await fetch("/api/history").then(r => r.ok ? r.json() : null);
     if (data?.error || !Array.isArray(data?.games)) throw new Error("Invalid history");
   } catch (_) {
     if (seq !== historyGen) return;
@@ -4057,12 +4061,12 @@ function initNavigation() {
   document.querySelector("nav").addEventListener("scroll", () => {
     if (!$("phone-pop").hidden) positionPhonePop();
   });
-  for (const tab of document.querySelectorAll(".tabs button")) {
+  for (const tab of document.querySelectorAll(".tabs button:not(#tab-train)")) {
     tab.addEventListener("click", () => navigate(tab.dataset.root));
   }
+  $("tab-train").addEventListener("click", () => navigate("train"));
   document.querySelector(".brand").addEventListener("click", () => navigate("home"));
   $("task-back").addEventListener("click", goBack);
-  $("today-train").addEventListener("click", () => navigate("train"));
   function importGame() {
     setMode("paste");
     navigate("games", { reset: true });
@@ -4072,17 +4076,29 @@ function initNavigation() {
   $("today-return").addEventListener("click", () => {
     if (liveReview) navigate("review", liveReview);
   });
-  $("today-retry").addEventListener("click", () => loadHistory());
-  $("train-retry").addEventListener("click", configureTraining);
-  $("train-start").addEventListener("click", e => {
-    const button = e.target.closest("button[data-source]");
-    if (!trainingEnabled || route.kind !== "train" || !button || button.disabled) return;
-    const choice = trainingChoice(button.dataset.source);
-    if (choice.available) navigate(choice.kind, choice);
+  $("today-review-retry").addEventListener("click", async () => {
+    $("today-review-retry").disabled = true;
+    await refreshReturn(sessionGen);
+    $("today-review-retry").disabled = false;
   });
   $("pz-mode-storm").addEventListener("click", () => {
     if (trainingEnabled && route.kind === "train") navigate("storm");
   });
+  $("train-start").addEventListener("click", startSource);
+  $("today-train").addEventListener("click", startSource);
+  function startSource(e) {
+    const button = e.target.closest("button[data-source]");
+    if (!trainingEnabled || !button || button.disabled) return;
+    if (e.currentTarget === $("train-start") ? route.kind !== "train" : route.kind !== "home") return;
+    const choice = trainingChoice(button.dataset.source);
+    if (choice.available) navigate(choice.kind, choice);
+  }
+  $("today-retry").addEventListener("click", () => {
+    $("recent-status").textContent = "Loading games…";
+    loadHistory();
+  });
+  $("train-retry").addEventListener("click", configureTraining);
+  $("today-training-retry").addEventListener("click", configureTraining);
   let returningToStorm = false;
   window.addEventListener("popstate", e => {
     if (returningToStorm && e.state?.id === route.id) {
