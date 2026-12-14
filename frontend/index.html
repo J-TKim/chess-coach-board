@@ -71,9 +71,42 @@
       </div>
       <section id="train-view" hidden>
         <div id="train-status" role="status">Checking training availability…</div>
-        <button id="train-start" class="primary" hidden></button>
-        <button type="button" id="pz-mode-storm" class="secondary" hidden
-          title="Timed rush: solve as many as you can before the clock runs out">⚡ Storm</button>
+        <div id="train-start" hidden>
+          <div class="practice" data-picker>
+            <section aria-labelledby="train-drills">
+              <h2 id="train-drills">Drills</h2>
+              <div class="group drills">
+                <button type="button" id="pz-src-threats" class="drill-row" data-source="threats">
+                  <span class="piece" aria-hidden="true">♝︎</span><strong>Threats</strong><span class="chevron" aria-hidden="true">›</span>
+                </button>
+                <button type="button" id="pz-src-scan" class="drill-row" data-source="scan">
+                  <span class="piece" aria-hidden="true">♞︎</span><strong>Tactic or not?</strong><span class="chevron" aria-hidden="true">›</span>
+                </button>
+                <button type="button" id="pz-src-safety" class="drill-row" data-source="safety">
+                  <span class="piece" aria-hidden="true">♚︎</span><strong>Safety</strong><span class="chevron" aria-hidden="true">›</span>
+                </button>
+              </div>
+            </section>
+            <section aria-labelledby="train-solve">
+              <h2 id="train-solve">Solve</h2>
+              <div class="group choices">
+                <button type="button" id="pz-src-tactics" class="choice" data-source="lichess">Tactics</button>
+                <button type="button" id="pz-src-defense" class="choice" data-source="defense">Defense</button>
+                <button type="button" id="pz-src-mine" class="choice" data-source="your_games" aria-describedby="train-engine" disabled>From your games</button>
+              </div>
+              <p id="train-engine" class="meta" hidden>Starting a new puzzle from your games requires Stockfish.</p>
+            </section>
+          </div>
+          <div class="train-more">
+            <button type="button" id="pz-mode-storm" class="secondary" hidden
+              title="Timed rush: solve as many as you can before the clock runs out">⚡ Storm<span id="train-bests" class="meta"></span></button>
+            <details id="train-stats" class="group">
+              <summary id="train-stats-toggle">Stats</summary>
+              <div id="train-stats-body" role="status"></div>
+              <button type="button" id="train-stats-retry" class="secondary" hidden>Retry</button>
+            </details>
+          </div>
+        </div>
         <button id="train-retry" class="secondary" hidden>Retry</button>
       </section>
 
@@ -374,30 +407,18 @@
           <button type="button" id="pz-review-next" title="Next move (→)">›</button>
         </div>
 
-        <!-- Source: curated tactics vs the player's own past mistakes. "From your games" is
-             disabled (with a tooltip) when the engine is missing, since it validates moves live. -->
-        <div class="pz-source" id="pz-source" role="tablist" aria-label="Puzzle source">
-          <div class="pz-source-row">
-            <button type="button" id="pz-src-tactics" class="pz-src-seg active" role="tab">Tactics</button>
-            <button type="button" id="pz-src-defense" class="pz-src-seg" role="tab">Defense</button>
-            <button type="button" id="pz-src-mine" class="pz-src-seg" role="tab">From your games</button>
-          </div>
-          <div class="pz-source-row">
-            <button type="button" id="pz-src-scan" class="pz-src-seg" role="tab">Tactic or not?</button>
-            <button type="button" id="pz-src-threats" class="pz-src-seg" role="tab">Threats</button>
-            <button type="button" id="pz-src-safety" class="pz-src-seg" role="tab">Safety</button>
-          </div>
-        </div>
-        <div class="pz-deck" id="pz-deck" hidden></div>
+        <div id="pz-source" role="group" aria-label="Source settings">
+          <div class="pz-deck" id="pz-deck" hidden></div>
 
-        <!-- Difficulty + weakness bias. Kept low-emphasis so solve mode stays calm. -->
-        <div class="pz-controls" id="pz-controls">
-          <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
-            <input type="checkbox" id="pz-weakness" /> Train my weaknesses
-          </label>
-          <div class="pz-diff">
-            <button type="button" id="pz-easier" class="pz-ghost" title="Slightly easier puzzles">◂ easier</button>
-            <button type="button" id="pz-harder" class="pz-ghost" title="Slightly harder puzzles">harder ▸</button>
+          <!-- Difficulty + weakness bias. Kept low-emphasis so solve mode stays calm. -->
+          <div class="pz-controls" id="pz-controls">
+            <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
+              <input type="checkbox" id="pz-weakness" /> Train my weaknesses
+            </label>
+            <div class="pz-diff">
+              <button type="button" id="pz-easier" class="pz-ghost" title="Slightly easier puzzles">◂ easier</button>
+              <button type="button" id="pz-harder" class="pz-ghost" title="Slightly harder puzzles">harder ▸</button>
+            </div>
           </div>
         </div>
 
@@ -443,6 +464,7 @@
 
         <div id="pz-status" class="pz-status" role="status"></div>
         <button id="pz-retry" class="secondary" hidden>Retry</button>
+        <button id="pz-import" class="secondary" hidden>Import a game</button>
       </aside>
 
       <aside class="side-col">
