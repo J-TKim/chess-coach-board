@@ -94,13 +94,9 @@ let historyMode = "normal"; // "normal" (local games) | "lichess" | "chesscom" |
 let myPlayerId = ""; // configured user's id, for inferring side on lichess lookups
 let pollTimer = null; // analysis-status poller
 let batchInfo = null; // {total, self_handle, lastDone} while a multi-game upload is analyzing
-let lichessCount = 5; // how many recent lichess games to show ("Load more" grows it)
-let lichessUser = ""; // the handle currently shown in lichess mode (for "Load more")
 const LICHESS_PAGE = 5; // initial count + how many more each "Load more"
-let chesscomCount = 5; // paging for the Chess.com tab, same scheme as lichess
-let chesscomUser = "";
-// "My games": /api/history returns every analysed game; we render them in pages (inside the
-// fixed-height scroll box) so the list starts short and grows on "Show more", not the page.
+let historyMessage = "Loading…";
+let sourceMessage = "";
 let historyGames = []; // all rows from the last /api/history fetch
 let historyCount = 10; // how many to show now ("Show more" grows it)
 const HISTORY_PAGE = 10; // initial count + how many more each "Show more"
@@ -1258,7 +1254,6 @@ let route;
 let navGen = 0;
 let positionGen = 0;
 let historyGen = 0;
-let providerGen = 0;
 let sessionQueue = Promise.resolve();
 let sessionGen = 0;
 let liveReview = null;
@@ -1320,7 +1315,7 @@ function captureOffsets() {
   const state = entries.get(route.id);
   state.y = window.scrollY;
   const host = $(roots[route.kind] || "workspace");
-  state.offsets = [...host.querySelectorAll(".board-col, .chat-messages, #history-list, #movelist, #mistakes, #paste-pgn, #note-text")]
+  state.offsets = [...host.querySelectorAll(".board-col, .chat-messages, #movelist, #mistakes, #paste-pgn, #note-text")]
     .map(el => [el.id, el.scrollLeft, el.scrollTop]);
 }
 
@@ -1332,9 +1327,10 @@ function remember() {
   if (route.kind === route.root) lastRoot.set(route.root, state);
   if (route.kind === "train") state.statsOpen = $("train-stats").open;
   if (route.kind === "games") {
-    state.games = { mode: historyMode, count: historyCount, lichessCount, chesscomCount,
+    state.games = { mode: historyMode, count: historyCount,
       filters: [...$("history-col").querySelectorAll("form input:not([type=file]), form select")].map(el => [el.id, el.value]),
-      supabaseGames, supabaseTotal, remote: remoteRows, status: $("history-status").textContent };
+      supabaseGames, supabaseTotal, remote: remoteRows, status: sourceMessage,
+      chesscomHint: !$("chesscom-hint").hidden };
   }
   if (route.kind === "openings" || route.kind === "games") state.report = reportState(route.kind);
   if (puzzleMode && route.kind !== "storm") state.snapshot = trainingSnapshot();
@@ -1347,21 +1343,27 @@ function remember() {
 
 function restoreGames(saved) {
   if (!saved) return;
-  const changed = historyMode !== saved.mode;
-  if (changed) activateTab(saved.mode);
+  activateTab(saved.mode);
   for (const [id, value] of saved.filters) $(id).value = value;
   historyCount = saved.count;
-  lichessCount = saved.lichessCount;
-  chesscomCount = saved.chesscomCount;
-  if (historyMode === "normal") renderMyGames();
-  else if (historyMode === "supabase") {
+  if (historyMode === "normal") {
+    renderMyGames();
+    return;
+  }
+  if (historyMode === "paste") {
+    updatePasteHint();
+    return;
+  }
+  if (historyMode === "supabase") {
     supabaseGames = saved.supabaseGames;
     supabaseTotal = saved.supabaseTotal;
     renderSupabaseGames();
-  } else if (historyMode !== "paste" && saved.remote) {
+  } else if (saved.remote) {
     renderRemote(saved.remote);
   }
-  if (changed) $("history-status").textContent = saved.status;
+  if (historyMode === "lichess") reflectSetAsMe();
+  if (historyMode === "chesscom") $("chesscom-hint").hidden = !saved.chesscomHint;
+  sourceFeedback(saved.status || ($("history-list").childElementCount ? "" : "Select Load to see matching games."));
 }
 
 function finishEntry(gen, state, actions = userActions) {
@@ -1530,9 +1532,18 @@ function refreshDate() {
   dateTimer = setTimeout(refreshDate, next - now + 100);
 }
 
-function timeControl(pgn) {
-  const tc = pgn?.match(/^\[TimeControl "(\d+)(?:\+(\d+))?"\]/m);
+function formatTimeControl(value) {
+  const tc = String(value).match(/^(\d+)(?:\+(\d+))?$/);
   return tc ? Number(tc[1]) / 60 + "+" + (tc[2] || "0") : "";
+}
+
+function timeControl(pgn) {
+  return formatTimeControl(pgn?.match(/^\[TimeControl "([^"]+)"\]/m)?.[1]);
+}
+
+function shortGameDate(value) {
+  const date = new Date(String(value).replaceAll(".", "-") + "T12:00:00");
+  return Number.isNaN(+date) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
 
 export function historyTimeControl(gameId, side) {
@@ -1553,8 +1564,7 @@ function renderRecent(failed = false) {
     const tc = timeControl(g.pgn);
     const meta = [white ? "White" : "Black"];
     if (tc) meta.push(tc);
-    const date = new Date(String(g.date).replaceAll(".", "-") + "T12:00:00");
-    const day = Number.isNaN(+date) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    const day = shortGameDate(g.date);
     const result = resultClass(g.player_result);
     const button = document.createElement("button");
     button.className = "game";
@@ -2106,10 +2116,9 @@ function clearChesscomHint() {
 
 // ones history hasn't seen. Returns true when a sync batch was started (the board shows its first
 // game). `quiet` suppresses the "nothing new" message (used on app launch).
-async function syncChesscom(quiet, gen = ++navGen) {
+async function syncChesscom(quiet, gen = sourceIntent("Syncing Chess.com games…")) {
   const actions = userActions;
   if (!chesscomUsername) return false;
-  if (!quiet) $("history-status").textContent = "Syncing chess.com games…";
   let res;
   try {
     res = await sessionRequest(gen, () => fetch("/api/sync/chesscom", {
@@ -2120,24 +2129,22 @@ async function syncChesscom(quiet, gen = ++navGen) {
     if (gen !== navGen) return;
   } catch (_) {
     if (gen !== navGen) return;
-    if (!quiet) $("history-status").textContent = "Could not reach Chess.com.";
+    if (!quiet) sourceFeedback("Could not reach Chess.com.");
     return false;
   }
   if (quiet && (modal() || actions !== userActions)) {
     if (res?.new_games) watchBackground(sessionGen);
     return false;
   }
-  if (!res || res.error || !res.new_games) {
-    if (!quiet)
-      $("history-status").textContent =
-        res && res.error ? res.error : "chess.com is up to date — no new games.";
+  if (res?.error || !res?.new_games) {
+    const message = res?.new_games === 0 ? "Chess.com is up to date — no new games." : "Could not sync Chess.com games.";
+    if (!quiet) sourceFeedback(res?.error || message);
     return false;
   }
   const n = res.new_games;
   clearChesscomHint(); // new games arrived — the "chess.com is slow" advice no longer applies
   batchInfo = { total: n, self_handle: res.self_handle, lastDone: -1 };
-  $("history-status").textContent =
-    `Syncing ${n} new chess.com game${n === 1 ? "" : "s"} → they'll appear in My games.`;
+  if (!quiet) sourceFeedback(`Syncing ${n} new Chess.com game${n === 1 ? "" : "s"} into My games.`);
   beginProvisional(
     res.first_pgn,
     res.first_side,
@@ -2177,7 +2184,8 @@ async function autoOpenLatestChesscom(username) {
 async function saveIdentity(lichess, chesscom) {
   appUsername = (lichess || "").trim();
   chesscomUsername = (chesscom || "").trim();
-  if (appUsername) $("lichess-user").placeholder = appUsername;
+  $("lichess-user").placeholder = appUsername;
+  $("chesscom-user").placeholder = chesscomUsername;
   try {
     await fetch("/api/settings", {
       method: "POST",
@@ -2189,15 +2197,19 @@ async function saveIdentity(lichess, chesscom) {
 
 // Persist the configured username server-side (unified identity) and reflect it locally.
 async function saveUsername(username) {
-  appUsername = (username || "").trim();
-  if (appUsername) $("lichess-user").placeholder = appUsername;
   try {
-    await fetch("/api/settings", {
+    const response = await fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username: appUsername }),
+      body: JSON.stringify({ username }),
     });
-  } catch (_) {}
+    if (!response.ok) return false;
+    appUsername = username;
+    $("lichess-user").placeholder = appUsername;
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 // Infer which side `who` played in a Lichess game (same rule as renderHistory's lichess branch).
@@ -2463,7 +2475,7 @@ export async function openGameAt(gameId, side, node, { practice = false } = {}) 
 // Analyze a multi-game PGN (e.g. a Chess.com export): the backend splits + analyzes each game in
 // the background and records them to "My games"; we show the first game while the rest run.
 async function openBatch(pgnText, side, username) {
-  const gen = ++navGen;
+  const gen = sourceIntent("Starting batch analysis…");
   let res;
   try {
     res = await sessionRequest(gen, () => fetch("/api/analyze-batch", {
@@ -2477,8 +2489,8 @@ async function openBatch(pgnText, side, username) {
     $("history-status").textContent = "Could not start analysis.";
     return;
   }
-  if (res.error || !res.total_games) {
-    $("history-status").textContent = res.error || "No valid games found in that PGN.";
+  if (res?.error || !res?.total_games || !res.first_pgn) {
+    $("history-status").textContent = res?.error || "No valid games found in that PGN.";
     return;
   }
   batchInfo = { total: res.total_games, self_handle: res.self_handle, lastDone: -1 };
@@ -2615,8 +2627,7 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
     const n = batchInfo.total;
     const who = batchInfo.self_handle ? ` as ${batchInfo.self_handle}` : "";
     batchInfo = null;
-    activateTab("normal");
-    loadHistory(`Analyzed ${n} game${n === 1 ? "" : "s"}${who}. Showing the first below.`);
+    loadHistory(`Analyzed ${n} game${n === 1 ? "" : "s"}${who}.`);
   } else {
     loadHistory(); // the just-analyzed game now appears in the list
   }
@@ -2637,7 +2648,6 @@ function onAnalysisError(msg, reload) {
   analyzing = false;
   setAnalyzingUI(false);
   renderGraph();
-  $("history-status").textContent = `Analysis failed: ${msg || "unknown error"}`;
   $("game-meta").textContent = "Analysis failed — you can still step through the moves.";
 }
 
@@ -2648,143 +2658,127 @@ function onAnalysisError(msg, reload) {
 // to find an older game they were looking at.
 async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   const seq = ++historyGen;
-  if (historyMode === "normal") $("history-status").textContent = "Loading…";
+  if (historyMode === "normal" && !historyGames.length) $("history-status").textContent = "Loading…";
   let data;
   try {
     data = await fetch("/api/history").then((r) => r.json());
-    if (!Array.isArray(data?.games)) throw new Error("Invalid history");
+    if (data?.error || !Array.isArray(data?.games)) throw new Error("Invalid history");
   } catch (_) {
     if (seq !== historyGen) return;
     renderRecent(true);
-    if (historyMode === "normal") $("history-status").textContent = "Could not load history.";
+    historyMessage = "Could not load history. Select My games to retry.";
+    if (historyMode === "normal") $("history-status").textContent = historyMessage;
     return;
   }
   if (seq !== historyGen) return;
-  myPlayerId = data.player_id || myPlayerId;
-  if (myPlayerId) $("lichess-user").placeholder = myPlayerId;
+  myPlayerId = data.player_id || "";
   historyGames = data.games || [];
   refreshDrillSource();
   if (resetPaging) {
     historyCount = HISTORY_PAGE;
-    $("history-list").scrollTop = 0;
   } else {
     // Keep the current page count (clamped to the list) so an expanded list stays expanded.
     historyCount = Math.min(Math.max(historyCount, HISTORY_PAGE), Math.max(historyGames.length, HISTORY_PAGE));
   }
   renderRecent();
-  if (historyMode === "normal") {
-    renderMyGames();
-    $("history-status").textContent = historyGames.length ? doneMsg || "" : "No analyzed games yet.";
-  }
+  historyMessage = historyGames.length ? doneMsg || "" : "No analyzed games yet. Choose a source or paste a PGN.";
+  if (historyMode === "normal") renderMyGames();
   loadInsights(); // the aggregate reflects whatever just landed in history
 }
 
-// Render the current page of "My games" into the (fixed-height, scrollable) list, with a
-// "Show more" row when there are extra games beyond what's shown. No refetch — pages a cached list.
 function renderMyGames() {
-  const box = $("history-list");
-  const active = controlKey(document.activeElement);
-  const prevScroll = box.scrollTop; // rebuilding the list resets scroll; restore it below
-  renderHistory(historyGames.slice(0, historyCount), "normal");
+  $("history-status").textContent = historyMessage;
   const remaining = historyGames.length - historyCount;
-  if (remaining > 0) {
-    const li = document.createElement("li");
-    li.className = "load-more";
-    li.tabIndex = 0;
-    li.setAttribute("role", "button");
-    li.textContent = `Show more (${remaining})`;
-    li.addEventListener("click", () => {
+  renderHistory(historyGames.slice(0, historyCount), "normal", "", remaining > 0 && {
+    label: `Show more (${remaining})`,
+    load() {
       historyCount += HISTORY_PAGE;
       renderMyGames();
-    });
-    box.appendChild(li);
-  }
-  box.scrollTop = prevScroll;
-  if (active) [...box.children].find(el => el.dataset.key === active)?.focus({ preventScroll: true });
+    },
+  });
+}
+
+function sourceFeedback(message) {
+  sourceMessage = message;
+  $("history-status").textContent = message;
+}
+
+function placeHistoryStatus(after) {
+  const status = $("history-status");
+  if (after) after.after(status);
+  else if (status.closest("li")) $("history-list").before(status);
+  return status;
+}
+
+function sourceIntent(message = "", after) {
+  restoring = false;
+  sourceMessage = "";
+  const status = placeHistoryStatus(after);
+  status.textContent = message;
+  return ++navGen;
 }
 
 let remoteRows;
+function clearSourceRows() {
+  remoteRows = null;
+  supabaseGames = [];
+  supabaseTotal = 0;
+  $("history-list").replaceChildren();
+}
+
 function renderRemote(data) {
   remoteRows = data;
-  const { games, who, mode } = data;
-  if (mode === "lichess") lichessUser = who;
-  else chesscomUser = who;
-  renderHistory(games, mode, who);
-  $("history-status").textContent = games.length ? "" : "No games found.";
-  if (games.length < (mode === "lichess" ? lichessCount : chesscomCount)) return;
-  const li = document.createElement("li");
-  li.className = "load-more";
-  li.tabIndex = 0;
-  li.setAttribute("role", "button");
-  li.textContent = "Load more";
-  li.addEventListener("click", () => {
-    if (mode === "lichess") {
-      lichessCount += LICHESS_PAGE;
-      loadLichess(lichessUser);
-    } else {
-      chesscomCount += LICHESS_PAGE;
-      loadChesscom(chesscomUser);
-    }
+  const { games, who, mode, count } = data;
+  renderHistory(games, mode, who, games.length >= count && {
+    label: "Load more",
+    load: () => loadRemote(mode, who, count + LICHESS_PAGE),
   });
-  $("history-list").appendChild(li);
 }
 
-async function loadLichess(username) {
-  const seq = ++providerGen;
-  lichessUser = username;
-  $("history-status").textContent = "Fetching from Lichess…";
-  const q = new URLSearchParams();
-  if (username) q.set("username", username);
-  q.set("max", String(lichessCount));
+async function loadSourcePage(mode, label, query, append, render) {
+  const pager = append && $("history-list").querySelector(".load-more");
+  const gen = sourceIntent(`Loading from ${label}…`, pager);
+  if (!append) clearSourceRows();
   let data;
   try {
-    data = await fetch("/api/lichess/games?" + q.toString()).then((r) => r.json());
-    if (seq !== providerGen) return;
-  } catch (_) {
-    if (seq !== providerGen) return;
-    $("history-status").textContent = "Could not reach Lichess.";
+    data = await fetch(`/api/${mode}/games?` + query).then(r => r.json());
+  } catch {}
+  if (gen !== navGen) return;
+  if (data?.error || !Array.isArray(data?.games)) {
+    sourceFeedback(data?.error || `Could not reach ${label}. Try again.`);
     return;
   }
-  if (data.error) {
-    $("history-status").textContent = data.error;
-    $("history-list").innerHTML = "";
-    return;
-  }
-  const games = data.games || [];
-  const who = (username || myPlayerId || "").toLowerCase();
-  reflectSetAsMe(who); // is the looked-up account already "me"?
-  renderRemote({ games, who, mode: "lichess" });
+  placeHistoryStatus().textContent = "";
+  render(data);
 }
 
-async function loadChesscom(username) {
-  const seq = ++providerGen;
-  chesscomUser = username;
-  $("history-status").textContent = "Fetching from Chess.com…";
+function providerHandle(username, account) {
+  const handle = username.trim().toLowerCase();
+  return !handle || handle === "me" ? account.toLowerCase() : handle;
+}
+
+function loadRemote(mode, username, count = LICHESS_PAGE) {
+  const lichess = mode === "lichess";
   const q = new URLSearchParams();
   if (username) q.set("username", username);
-  q.set("max", String(chesscomCount));
-  let data;
-  try {
-    data = await fetch("/api/chesscom/games?" + q.toString()).then((r) => r.json());
-    if (seq !== providerGen) return;
-  } catch (_) {
-    if (seq !== providerGen) return;
-    $("history-status").textContent = "Could not reach Chess.com.";
-    return;
-  }
-  if (data.error) {
-    $("history-status").textContent = data.error;
-    $("history-list").innerHTML = "";
-    return;
-  }
-  const games = data.games || [];
-  const who = (username || chesscomUsername || "").toLowerCase();
-  renderRemote({ games, who, mode: "chesscom" });
+  q.set("max", String(count));
+  const who = providerHandle(username, lichess ? appUsername : chesscomUsername);
+  if (lichess) reflectSetAsMe();
+  return loadSourcePage(mode, lichess ? "Lichess" : "Chess.com", q, count > LICHESS_PAGE, data => {
+    renderRemote({ games: data.games, who, mode, count });
+    sourceFeedback(data.games.length ? "" : "No games found.");
+  });
 }
 
-async function loadSupabase(append = false) {
-  const seq = ++providerGen;
-  $("history-status").textContent = "Loading from Supabase…";
+function loadLichess(username) {
+  return loadRemote("lichess", username);
+}
+
+function loadChesscom(username) {
+  return loadRemote("chesscom", username);
+}
+
+function loadSupabase(append = false) {
   const q = new URLSearchParams();
   for (const [key, id] of SUPABASE_FILTERS) {
     const value = $(id).value.trim();
@@ -2792,48 +2786,24 @@ async function loadSupabase(append = false) {
   }
   q.set("limit", String(SUPABASE_PAGE));
   q.set("offset", String(append ? supabaseGames.length : 0));
-  let data;
-  try {
-    data = await fetch("/api/supabase/games?" + q.toString()).then((r) => r.json());
-    if (seq !== providerGen) return;
-  } catch (_) {
-    if (seq !== providerGen) return;
-    if (historyMode === "supabase") $("history-status").textContent = "Could not reach Supabase.";
-    return;
-  }
-  if (historyMode !== "supabase") return;
-  if (data.error) {
-    $("history-status").textContent = data.error;
-    $("history-list").innerHTML = "";
-    return;
-  }
-  supabaseGames = append ? supabaseGames.concat(data.games || []) : data.games || [];
-  supabaseTotal = data.total || 0;
-  renderSupabaseGames();
-  if (!append) $("history-list").scrollTop = 0;
-  $("history-status").textContent = supabaseGames.length ? "" : "No games match these filters.";
+  return loadSourcePage("supabase", "Supabase", q, append, data => {
+    supabaseGames = supabaseGames.concat(data.games);
+    supabaseTotal = data.total || 0;
+    renderSupabaseGames();
+    sourceFeedback(supabaseGames.length ? "" : "No games match these filters.");
+  });
 }
 
 function renderSupabaseGames() {
-  const box = $("history-list");
-  const prevScroll = box.scrollTop;
-  renderHistory(supabaseGames, "supabase");
   const remaining = supabaseTotal - supabaseGames.length;
-  if (remaining > 0) {
-    const li = document.createElement("li");
-    li.className = "load-more";
-    li.tabIndex = 0;
-    li.setAttribute("role", "button");
-    li.textContent = `Show more (${remaining})`;
-    li.addEventListener("click", () => loadSupabase(true));
-    box.appendChild(li);
-  }
-  box.scrollTop = prevScroll;
+  renderHistory(supabaseGames, "supabase", "", remaining > 0 && {
+    label: `Show more (${remaining})`,
+    load: () => loadSupabase(true),
+  });
 }
 
-async function openSupabaseGame(gameId) {
-  const gen = ++navGen;
-  $("history-status").textContent = "Opening from Supabase…";
+async function openSupabaseGame(gameId, row) {
+  const gen = sourceIntent("Opening from Supabase…", row);
   let res;
   try {
     res = await sessionRequest(gen, () => fetch("/api/supabase/open", {
@@ -2847,8 +2817,8 @@ async function openSupabaseGame(gameId) {
     $("history-status").textContent = "Could not reach Supabase.";
     return;
   }
-  if (res.error) {
-    $("history-status").textContent = res.error;
+  if (res?.error || typeof res?.analysed !== "boolean" || (res.analysed && !res.pgn)) {
+    $("history-status").textContent = res?.error || "Could not open this game.";
     return;
   }
   if (!res.analysed) {
@@ -2865,83 +2835,133 @@ async function openSupabaseGame(gameId) {
 
 function showNotAnalysed(pgn, side) {
   const status = $("history-status");
-  status.textContent = "Not analysed yet. ";
+  status.textContent = "Not analysed yet. " + (pgn ? "" : "No PGN available for this game.");
   if (!pgn) return;
+  const row = status.previousElementSibling;
   const btn = document.createElement("button");
   btn.type = "button";
   btn.className = "set-as-me";
   btn.textContent = "Analyze";
   btn.addEventListener("click", () => {
+    focusKey = row.dataset.key;
     status.textContent = "";
     openGame(pgn, side);
   });
   status.appendChild(btn);
+  if (focusKey === row.dataset.key && !modal()) btn.focus();
 }
 
 const resultClass = (r) => (r === "win" ? "win" : r === "loss" ? "loss" : r === "draw" ? "draw" : "");
-const resultWord = (r) => ({ win: "Won", loss: "Lost", draw: "Drew" }[r] || "");
+function remoteResult(result, side) {
+  if (result === "1/2-1/2") return "draw";
+  if (side === "auto" || !["1-0", "0-1"].includes(result)) return "";
+  return (result === "1-0") === (side === "white") ? "win" : "loss";
+}
 
-function renderHistory(games, mode, who) {
-  const ol = $("history-list");
-  ol.innerHTML = "";
-  for (const g of games) {
+function historyRow(g, mode, who) {
+  const local = mode === "normal";
+  const cloud = mode === "supabase";
+  const side = local ? g.reviewed_side : cloud ? g.color : sideForUser(g, who);
+  const color = side === "white" ? "White" : side === "black" ? "Black" : "";
+  const mine = local && (g.is_me || (myPlayerId && g.player_id === myPlayerId));
+  const title = cloud ? g.opponent : !color ? `${g.white || "?"} vs ${g.black || "?"}` :
+    side === "white" ? g.black : g.white;
+  const result = local ? resultClass(g.player_result) : cloud ? resultClass(g.result) : remoteResult(g.result, side);
+  const speed = cloud ? g.time_class : g.speed;
+  const date = cloud ? g.played_at?.slice(0, 10) : g.date;
+  const line = parts => parts.filter(Boolean).join(" · ");
+  const tc = timeControl(g.pgn);
+  const cloudTime = cloud && !tc && formatTimeControl(g.time_control);
+  const meta = line([mine && color ? "You as " + color : color, tc, speed !== "unknown" && speed, date]);
+  const compact = line([color, tc || cloudTime, shortGameDate(date)]);
+  const details = [];
+  if (g.accuracy != null) details.push(`${g.accuracy}% accuracy`);
+  const blunders = g.counts?.blunder;
+  if (blunders) details.push(`${blunders} blunder${blunders === 1 ? "" : "s"}`);
+  if (cloud && !g.has_session) details.push("Not analysed yet");
+  if (!local && !cloud && !result && g.result && g.result !== "*") details.push(g.result);
+
+  const disabled = !cloud && (!g.pgn || (local && !g.has_pgn));
+  const li = document.createElement("li");
+  if (mine) li.className = "mine";
+  const row = document.createElement(disabled ? "div" : "button");
+  row.className = "game";
+  row.innerHTML =
+    (color ? `<span class="disk ${side}" aria-hidden="true"></span>` : "") +
+    `<span class="opponent"><strong>${escapeHtml(title || "Opponent")}</strong></span>`;
+  const opponent = row.querySelector(".opponent");
+  const addSpan = (parent, className, text) => {
+    const span = document.createElement("span");
+    span.className = className;
+    span.textContent = text;
+    parent.append(span);
+    return span;
+  };
+  if (meta || cloudTime) {
+    const full = addSpan(opponent, "meta full-meta", meta);
+    if (cloudTime) addSpan(full, "mobile", (meta ? " · " : "") + cloudTime);
+  }
+  if (!disabled && compact) {
+    addSpan(opponent, "meta mobile", compact).setAttribute("aria-hidden", "true");
+  }
+  if (g.opening || details.length) {
+    const description = addSpan(opponent, "meta game-details", "");
+    if (g.opening) addSpan(description, "opening", g.opening);
+    if (details.length) addSpan(description, "summary", (g.opening ? " · " : "") + line(details));
+  }
+  if (result) {
+    const badge = document.createElement("span");
+    badge.className = "result " + result;
+    badge.textContent = result[0].toUpperCase() + result.slice(1);
+    row.append(badge);
+  }
+  if (disabled) {
+    row.classList.add("unavailable");
+    const reason = document.createElement("span");
+    reason.className = "reason";
+    reason.textContent = local
+      ? "No PGN was saved. Import the game again to review it."
+      : "No PGN available for this game.";
+    opponent.append(reason);
+  } else {
+    row.type = "button";
+    row.dataset.key = mode + "-" + (g.game_id || reviewId(g.pgn || title)) + "-" + side;
+    row.insertAdjacentHTML("beforeend", '<span class="chevron" aria-hidden="true">›</span>');
+    row.addEventListener("click", () => {
+      if (cloud) openSupabaseGame(g.game_id, row);
+      else openGame(g.pgn, side);
+    });
+  }
+  li.append(row);
+  return li;
+}
+
+function renderHistory(games, mode, who, more) {
+  const list = $("history-list");
+  const active = list.contains(document.activeElement) ? document.activeElement : null;
+  const previous = list.childElementCount - 1;
+  list.replaceChildren(...games.map(g => historyRow(g, mode, who)));
+  if (more) {
     const li = document.createElement("li");
-    let side, title, sub, blunders, disabled, cls;
-    if (mode === "normal") {
-      side = g.reviewed_side;
-      const opp = side === "white" ? g.black : g.white;
-      cls = resultClass(g.player_result);
-      const acc = g.accuracy != null ? `${g.accuracy}%` : "?";
-      title = `${resultWord(g.player_result) || "vs"} ${opp || "?"}`;
-      sub = `${g.date || ""} · ${g.opening || "—"} · ${acc} · ${g.speed}`;
-      blunders = (g.counts && g.counts.blunder) || 0;
-      disabled = !g.has_pgn || !g.pgn;
-      // Tint games recorded under the configured user ("you") so they stand out from games
-      // analysed for someone else (e.g. an opponent-side review, or another account's PGN).
-      // The backend computes `is_me` against the CURRENT identity (so a chess.com game recorded
-      // before that handle was added to "me" still tints); fall back to the frozen id match.
-      if (g.is_me || (myPlayerId && g.player_id && g.player_id === myPlayerId)) cls += " mine";
-    } else if (mode === "supabase") {
-      side = g.color;
-      cls = `${resultClass(g.result)} mine`;
-      const acc = g.accuracy != null ? `${g.accuracy}%` : "?";
-      title = `${resultWord(g.result) || "vs"} ${g.opponent || "?"}`;
-      sub =
-        `${(g.played_at || "").slice(0, 10)} · ${g.opening || "—"} · ${acc} · ${g.time_class || ""}` +
-        (g.has_session ? "" : " · not analysed yet");
-      blunders = null;
-      disabled = false;
-    } else {
-      const w = (g.white || "").toLowerCase();
-      const b = (g.black || "").toLowerCase();
-      side = who && w === who ? "white" : who && b === who ? "black" : "auto";
-      cls = "";
-      title = `${g.white || "?"} vs ${g.black || "?"}`;
-      sub = `${g.date || ""} · ${g.opening || "—"} · ${g.speed} · ${g.result || ""}`;
-      blunders = null;
-      disabled = !g.pgn;
-    }
-    li.className = cls + (disabled ? " disabled" : "");
-    li.innerHTML =
-      `<div class="h-title"><span>${escapeHtml(title)}</span>` +
-      (blunders ? `<span class="h-blunders">●${blunders}</span>` : "") +
-      `</div><div class="h-sub">${escapeHtml(sub)}</div>`;
-    if (disabled) {
-      li.title =
-        mode === "normal"
-          ? "Can't reopen — this game was analyzed before PGNs were stored. Re-analyze it from Lichess."
-          : "No PGN available for this game.";
-    } else if (mode === "supabase") {
-      li.addEventListener("click", () => openSupabaseGame(g.game_id));
-    } else {
-      li.addEventListener("click", () => openGame(g.pgn, side));
-    }
-    if (!disabled) {
-      li.tabIndex = 0;
-      li.setAttribute("role", "button");
-      li.dataset.key = mode + "-" + (g.game_id || reviewId(g.pgn || title)) + "-" + side;
-    }
-    ol.appendChild(li);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "load-more";
+    button.dataset.key = mode + "-more";
+    button.textContent = more.label;
+    button.addEventListener("click", () => {
+      button.focus({ preventScroll: true });
+      more.load();
+    });
+    li.append(button);
+    list.append(li);
+  }
+  if (!active) return;
+  const buttons = [...list.querySelectorAll("button")];
+  if (active.classList.contains("load-more")) {
+    const next = [...list.children].slice(previous).find(li => li.firstElementChild.matches("button"));
+    (next?.firstElementChild || buttons.at(-1))?.focus();
+  } else {
+    buttons.find(button => button.dataset.key === active.dataset.key)?.focus({ preventScroll: true });
   }
 }
 
@@ -3003,28 +3023,32 @@ function pgnHeaders(pgn) {
 
 // Just the tab chrome (active button + which form/list is shown), no data fetch.
 function activateTab(mode) {
-  providerGen++;
-  remoteRows = null;
   historyMode = mode;
   clearChesscomHint(); // leaving/returning to a tab resets the rapid-refresh detector
-  $("mode-normal").classList.toggle("active", mode === "normal");
-  $("mode-lichess").classList.toggle("active", mode === "lichess");
-  $("mode-chesscom").classList.toggle("active", mode === "chesscom");
-  $("mode-paste").classList.toggle("active", mode === "paste");
-  $("mode-supabase").classList.toggle("active", mode === "supabase");
-  $("lichess-form").style.display = mode === "lichess" ? "flex" : "none";
-  $("chesscom-form").style.display = mode === "chesscom" ? "flex" : "none";
-  $("paste-form").style.display = mode === "paste" ? "flex" : "none";
-  $("supabase-form").style.display = mode === "supabase" ? "flex" : "none";
-  $("history-list").style.display = mode === "paste" ? "none" : "";
+  const list = $("history-list");
+  placeHistoryStatus();
+  clearSourceRows();
+  sourceFeedback("");
+  const titles = {
+    normal: "My games", lichess: "Lichess games", chesscom: "Chess.com games",
+    paste: "Paste PGN", supabase: "Cloud games",
+  };
+  for (const key of Object.keys(titles)) {
+    const button = $("mode-" + key);
+    button.classList.toggle("active", key === mode);
+    button.setAttribute("aria-pressed", String(key === mode));
+    if (key !== "normal") $(key + "-form").hidden = key !== mode;
+  }
+  $("library-title").textContent = titles[mode];
+  list.hidden = mode === "paste";
 }
 
 // Update the "Set as my account" button to reflect whether `who` (lowercased) is already you.
-function reflectSetAsMe(who) {
+function reflectSetAsMe() {
   const btn = $("set-as-me");
-  if (!btn) return;
-  const isMe = !!appUsername && appUsername.toLowerCase() === who && !!who;
-  btn.disabled = isMe;
+  const who = providerHandle($("lichess-user").value, appUsername);
+  const isMe = !!who && appUsername.toLowerCase() === who;
+  btn.disabled = !who || isMe;
   btn.textContent = isMe ? "✓ This is your account" : "Set as my account";
 }
 
@@ -3379,7 +3403,9 @@ async function saveSettings(e) {
   }
   appUsername = (res.settings && res.settings.username) || "";
   chesscomUsername = (res.settings && res.settings.chesscom_username) || "";
-  if (appUsername) $("lichess-user").placeholder = appUsername;
+  $("lichess-user").placeholder = appUsername;
+  $("chesscom-user").placeholder = chesscomUsername;
+  if (historyMode === "lichess") reflectSetAsMe();
   if (lanChanged) {
     // The socket is already bound; the new host only takes effect after a full app restart, so
     // keep the panel open a beat with an explicit note instead of silently closing as usual.
@@ -3411,17 +3437,18 @@ async function saveSettings(e) {
 function setMode(mode) {
   activateTab(mode);
   if (mode === "normal") {
+    sourceIntent();
+    renderMyGames();
     loadHistory();
   } else if (mode === "lichess") {
-    lichessCount = LICHESS_PAGE; // fresh search starts at the first page
     loadLichess($("lichess-user").value.trim());
   } else if (mode === "chesscom") {
-    chesscomCount = LICHESS_PAGE;
     loadChesscom($("chesscom-user").value.trim());
   } else if (mode === "supabase") {
     loadSupabase();
   } else {
     // paste: nothing to fetch; just a hint until they submit.
+    sourceIntent();
     updatePasteHint();
   }
 }
@@ -3465,19 +3492,19 @@ function startPasteAnalysis(pgn, side, username) {
 // anywhere on the Games panel uses analyze=true so people don't have to click Upload then Analyze.
 function loadPgnFile(file, analyze) {
   if (!file) return;
-  const gen = ++navGen;
+  const gen = sourceIntent("Reading PGN…");
   const reader = new FileReader();
   reader.onload = () => {
     if (gen !== navGen) return;
     setMode("paste"); // reveal the Paste panel so the loaded PGN is visible/editable
     $("paste-pgn").value = reader.result || "";
     updatePasteHint();
-    if (!analyze) return;
     const pgn = ($("paste-pgn").value || "").trim();
     if (!pgn) {
       $("history-status").textContent = "That file had no PGN text.";
       return;
     }
+    if (!analyze) return;
     startPasteAnalysis(pgn, $("paste-side").value || "auto", ($("paste-username").value || "").trim());
   };
   reader.onerror = () => {
@@ -3943,8 +3970,8 @@ function initNavigation() {
   $("task-back").addEventListener("click", goBack);
   $("today-train").addEventListener("click", () => navigate("train"));
   function importGame() {
-    navigate("games", { reset: true });
     setMode("paste");
+    navigate("games", { reset: true });
   }
   $("today-import").addEventListener("click", importGame);
   $("pz-import").addEventListener("click", importGame);
@@ -4085,6 +4112,14 @@ function init() {
   $("mode-chesscom").addEventListener("click", () => setMode("chesscom"));
   $("mode-paste").addEventListener("click", () => setMode("paste"));
   $("mode-supabase").addEventListener("click", () => setMode("supabase"));
+  for (const form of document.querySelectorAll(".game-sources form")) {
+    form.addEventListener("input", () => {
+      sourceIntent();
+      clearSourceRows();
+      if (historyMode === "lichess") reflectSetAsMe();
+      sourceFeedback("Select Load to see matching games.");
+    });
+  }
   $("supabase-form").addEventListener("submit", (e) => {
     e.preventDefault();
     loadSupabase();
@@ -4097,7 +4132,11 @@ function init() {
     e.target.value = ""; // allow re-selecting the same file later
   });
   initPgnDrop(); // drag a .pgn onto the Games panel to load + analyze it
-  $("paste-pgn").addEventListener("input", updatePasteHint);
+  $("paste-form").addEventListener("input", e => {
+    if (e.target.type === "file") return;
+    sourceIntent();
+    updatePasteHint();
+  });
   $("paste-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const pgn = $("paste-pgn").value.trim();
@@ -4109,32 +4148,39 @@ function init() {
   });
   $("lichess-form").addEventListener("submit", (e) => {
     e.preventDefault();
-    lichessCount = LICHESS_PAGE; // a new lookup starts fresh
     loadLichess($("lichess-user").value.trim());
   });
   $("chesscom-form").addEventListener("submit", (e) => {
     e.preventDefault();
     noteChesscomRefresh();
-    chesscomCount = LICHESS_PAGE;
     loadChesscom($("chesscom-user").value.trim());
   });
   // Manual "Sync new games": fetch + analyze anything history hasn't seen for the configured user.
   $("chesscom-sync").addEventListener("click", () => {
     if (!chesscomUsername) {
-      $("history-status").textContent = "Set your chess.com username in ⚙ Settings first.";
+      sourceIntent();
+      sourceFeedback("Set your chess.com username in ⚙ Settings first.");
       return;
     }
     noteChesscomRefresh();
     syncChesscom(false);
   });
   // Hint shortcut: jump straight to the Paste PGN tab.
-  $("chesscom-hint-paste").addEventListener("click", () => setMode("paste"));
+  $("chesscom-hint-paste").addEventListener("click", () => {
+    setMode("paste");
+    $("paste-pgn").focus();
+  });
   // "Set as my account": make the looked-up Lichess handle your unified identity.
   $("set-as-me").addEventListener("click", async () => {
-    const u = ($("lichess-user").value.trim() || lichessUser || "").trim();
+    const u = $("lichess-user").value.trim();
     if (!u) return;
-    await saveUsername(u);
-    reflectSetAsMe((u || "").toLowerCase());
+    const gen = sourceIntent("Saving account…");
+    const saved = await saveUsername(u);
+    if (gen === navGen) {
+      reflectSetAsMe();
+      sourceFeedback(saved ? "Account saved." : "Could not save your account. Try again.");
+    }
+    if (!saved) return;
     loadHistory(undefined, { resetPaging: true }); // "My games" now resolves to this account
   });
   // First-run prompt (no configured account): two fields, fill in either. Save both, then sync +

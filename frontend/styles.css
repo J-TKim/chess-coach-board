@@ -82,11 +82,11 @@ code, kbd { font-family: var(--mono); }
   outline-offset: -3px;
 }
 :is(.toggle, .set-check, .pz-weakness) input:focus-visible { outline: none; }
-:where(.comment, .verdict, .note, .scoreboard, .movelist, .mistakes li, .history li,
+:where(.comment, .verdict, .note, .scoreboard, .movelist, .mistakes li,
   .pz-progress, .pz-statcard, .pz-card, .pz-result, .pz-scan-note, .op-card, .op-row, #time-usage) {
   box-shadow: inset 0 0 0 1px var(--rule);
 }
-:where(.history li, .mistakes li, summary) { min-height: var(--tap); }
+:where(.mistakes li, summary) { min-height: var(--tap); }
 
 [hidden] { display: none !important; }
 body.openings-mode header { position: static; }
@@ -837,8 +837,11 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   justify-content: center;
 }
 
-/* --- games / history panel (third column) --- */
 .history-col { min-width: 0; overflow-wrap: anywhere; }
+.library { display: grid; gap: 24px; }
+.library > * { min-width: 0; }
+.library h2 { margin: 0 0 12px; font: var(--section); letter-spacing: -.025em; }
+.game-sources p.meta { margin: 16px 0 0; }
 /* Highlight the whole Games panel while a .pgn file is dragged over it (drop to analyze). */
 .history-col.drag-over {
   outline: 2px dashed var(--accent);
@@ -871,7 +874,9 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   cursor: pointer;
 }
 .seg button { min-width: 0; padding-inline: var(--space); white-space: normal; }
-.seg #mode-supabase { grid-column: span 2; }
+.game-sources .seg { margin: 0; grid-template-columns: 1fr .9fr 1.1fr; }
+.game-sources .seg button { min-height: 48px; border-radius: 10px; }
+.game-sources #mode-supabase { grid-column: span 2; }
 .seg button.active, .set-tab-btn.active {
   background: var(--action);
   color: var(--surface);
@@ -879,24 +884,30 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .seg button:not(.active):hover { background: var(--panel2); color: var(--text); }
 
-.lichess-form, .paste-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
-.lichess-row { display: flex; gap: 8px; }
-.lichess-row input[type="text"] { flex: 1; }
-#supabase-form .lichess-row { flex-wrap: wrap; }
-#supabase-form select { flex: 1 1 5.25rem; padding-inline: var(--space); }
-#supabase-form input[type="date"] { flex: 1 1 10rem; width: 100%; }
+.lichess-form, .paste-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 16px;
+  background: var(--surface);
+  border-radius: var(--radius);
+  box-shadow: inset 0 0 0 1px var(--rule);
+}
+.lichess-form { margin-top: 16px; }
+.library label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; font: 600 var(--label); }
+.library label :is(input, select, textarea) { width: 100%; font-weight: 400; }
+.library button[type="submit"], .hist-status button { font: 650 var(--body); }
+.library .set-as-me, #paste-upload { min-height: 48px; }
+.library .set-as-me:enabled:hover, #paste-upload:enabled:hover { background: var(--wash); }
+.lichess-row, .paste-row { display: flex; align-items: end; flex-wrap: wrap; gap: 10px; }
+.lichess-row label, .paste-row > * { flex: 1 1 8rem; }
+#supabase-form select { flex: 1 1 5.4rem; padding-inline: 6px; }
+#supabase-form label { flex-basis: 10rem; }
 .auto-open-toggle { font-size: var(--label-size); }
 
 /* Paste-PGN mode (so Chess.com users can analyze without the Lichess fetch). */
 .paste-form textarea { width: 100%; resize: vertical; font-family: var(--mono); }
-.paste-row { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 8px; }
-.paste-row button[type="submit"] { grid-column: 1 / -1; }
-.paste-side {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--space);
-  font-size: var(--label-size); line-height: 1.25rem; color: var(--muted);
-}
-.paste-side select { flex: 1 0 auto; max-width: 100%; }
-#paste-username { width: 100%; }
+.paste-form:not([hidden]) + .hist-status:not(:empty) { margin-top: 12px; }
 
 /* First-run prompt (app mode): centred card over a dimmed backdrop. */
 body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
@@ -1006,7 +1017,18 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 #settings-status { max-height: 5rem; overflow-y: auto; color: var(--ink); }
 #settings-status:empty { display: none; }
 
-.hist-status { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; margin-bottom: 8px; }
+.hist-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  background: var(--wash);
+  border-radius: 10px;
+  font: var(--label);
+}
+.hist-status:not(:empty) + .history:not(:empty) { margin-top: 12px; }
 .hist-status:empty { display: none; }
 
 .chesscom-hint {
@@ -1022,27 +1044,24 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .chesscom-hint .linklike { font-size: inherit; }
 
 .history { list-style: none; margin: 0; padding: 0; }
-.history li {
-  background: var(--panel);
-  border-radius: var(--radius);
-  border-left: var(--space) solid transparent;
-  padding: 8px 12px 8px 8px;
-  cursor: pointer;
-  font-size: var(--label-size);
-  line-height: 1.25rem;
+.history li { position: relative; }
+.history li .hist-status { margin: 0 12px 12px; }
+.history .opponent { flex: 1; overflow-wrap: anywhere; }
+.history .result { flex: none; max-width: 30%; }
+.history .mine .disk { box-shadow: 0 0 0 5px var(--wash); }
+.history .unavailable { color: var(--muted); }
+.history .reason { font: 600 var(--label); color: var(--error); }
+.history .load-more {
+  display: block;
+  width: 100%;
+  min-height: 52px;
+  padding: 12px;
+  color: var(--action);
+  font: 650 var(--body);
+  background: transparent;
+  border: none;
 }
-.history li + li { margin-top: var(--space); }
-.history li:not(.disabled):hover { background: var(--panel2); }
-.history li.disabled { cursor: default; color: var(--muted); }
-/* Games recorded under "you" — a subtle green-tinted tone vs. the neutral panel of other games. */
-.history li.mine { background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
-.history li.mine:not(.disabled):hover { background: color-mix(in srgb, var(--accent) 6%, var(--panel2)); }
-.history li.win { border-left-color: var(--accent); }
-.history li.loss { border-left-color: var(--blunder); }
-.history li.draw { border-left-color: var(--muted); }
-.history li .h-title { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; font-weight: 650; letter-spacing: -.012em; }
-.history li .h-sub { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; margin-top: var(--space); }
-.history li .h-blunders { flex: none; color: var(--blunder); font-size: var(--label-size); white-space: nowrap; }
+.history .load-more:is(:hover, :active) { background: var(--wash); }
 /* "Open this game on Lichess/Chess.com" ↗ link in the board header, right after the player names. */
 .meta-open {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
@@ -1050,13 +1069,8 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   color: var(--accent); font-size: var(--body-size); font-weight: 700; text-underline-offset: 2px;
 }
 .meta-open:hover { color: var(--text); background: var(--panel2); }
-.history li.ph, .mistakes li.ph { background: none; color: var(--muted); font-style: italic; cursor: default; padding: 6px 0; }
+.mistakes li.ph { background: none; color: var(--muted); font-style: italic; cursor: default; padding: 6px 0; }
 .mistakes li.ph:hover { background: none; }
-.history li.load-more {
-  text-align: center; color: var(--accent); font-weight: 600; background: none;
-  border: 1px solid var(--border); padding: 8px 12px;
-}
-.history li.load-more:hover { border-color: var(--accent); }
 
 /* --- Insights panel (cross-game themes + stats over a chosen time period) ------------------ */
 #insights { margin-top: 16px; border-top: 1px solid var(--rule); padding-top: 16px; }
@@ -1970,7 +1984,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   .setup-banner.guide { padding-right: calc(var(--tap) + 2 * var(--gutter)); }
   .setup-banner.guide .sb-x { right: var(--gutter); }
   .setup-banner .sb-fix { display: block; margin: 8px 0 0; }
-  .history li.load-more, #insights .insights-more summary { padding-block: 12px; }
+  #insights .insights-more summary { padding-block: 12px; }
 
   .firstrun-card { width: 100%; padding: var(--gutter); }
   #settings { padding: 0; }
@@ -2276,7 +2290,7 @@ nav[aria-label="Main"] {
 .primary:focus-visible { outline: 3px solid white; outline-offset: -5px; }
 .primary:is(:hover, :active) { background: var(--ink); }
 .secondary { background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule); color: var(--action); }
-:is(.secondary, .game, #task-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
+:is(.secondary, button.game, #task-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
 #train-start, .train-more { display: grid; gap: 24px; align-items: start; }
 #train-start > * { min-width: 0; }
 #train-view h2 { margin: 0 0 12px; font: var(--section); letter-spacing: -.025em; }
@@ -2383,7 +2397,13 @@ nav[aria-label="Main"] {
   text-align: left;
   font: var(--body);
 }
-.game + .game::before { content: ""; position: absolute; inset: 0 16px auto 48px; height: 1px; background: var(--rule); }
+.history li + li::before, .game + .game::before {
+  content: "";
+  position: absolute;
+  inset: 0 16px auto 48px;
+  height: 1px;
+  background: var(--rule);
+}
 .game strong { font-weight: 650; letter-spacing: -.012em; }
 .disk { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); }
 .disk.white { background: white; border: 1px solid #869790; }
@@ -2491,6 +2511,37 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 }
 .source strong { color: var(--ink); }
 @media (width < 960px) {
+  .history .game {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto auto;
+    gap: 2px 0;
+  }
+  .history .opponent { display: contents; }
+  .history .disk { grid-area: 1 / 1; margin-right: 12px; }
+  .history strong { grid-area: 1 / 2; }
+  .history .result { grid-area: 1 / 3; margin-left: 12px; max-width: none; }
+  .history .chevron { grid-area: 1 / 4; margin-left: 12px; line-height: 1; }
+  .history .meta, .history .reason { grid-column: 2 / -1; }
+  .history .full-meta, .history .unavailable .game-details {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .history .game-details { display: flex; }
+  .history strong, .history .meta, .history .game-details > span {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .history .opening + span { flex-shrink: 0; max-width: 100%; white-space: pre; }
+  .history .reason {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
   html:has(#workspace:not([hidden])) { scroll-padding-block: calc(72px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-bottom)); }
   html:has(#pz-quiz-day.long:not([hidden])) { scroll-padding-top: calc(108px + env(safe-area-inset-top)); }
   html:has([data-view="review"]) { scroll-padding-bottom: calc(var(--toolbar-h) + 12px + env(safe-area-inset-bottom)); }
@@ -2565,8 +2616,15 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .task-header h1 { font: var(--display); letter-spacing: -.045em; }
   .task-tools { position: relative; margin-left: auto; flex: 1; }
   #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
+  .library { align-items: start; column-gap: var(--gutter); }
+  .game-sources { grid-area: 1 / 2; }
+  .game-library { grid-area: 1 / 1; }
+  .library h2.desktop, .game-sources p.desktop { display: block; }
+  .library h2 { margin-bottom: 14px; }
+  .paste-form { padding: 20px; gap: 16px; }
+  .paste-form textarea { min-height: 12rem; }
   #train-start, #today-view, #workspace { display: grid; align-items: start; column-gap: var(--gutter); }
-  #train-start, #today-view { grid-template-columns: minmax(0, min(58%, 600px)) minmax(0, 1fr); }
+  .library, #train-start, #today-view { grid-template-columns: minmax(0, min(58%, 600px)) minmax(0, 1fr); }
   #workspace {
     --default-track: min(60%, 600px, max(400px, 100vh - 200px));
     grid-template-columns: minmax(0, var(--board-user, var(--default-track))) minmax(0, 1fr);
@@ -2620,7 +2678,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .game, .game + .game { display: flex; min-height: calc(482px / 6); }
 }
 @media (min-width: 960px) and (max-width: 1199px) {
-  #train-start, #today-view { grid-template-columns: minmax(0, 1fr) 330px; }
+  .library, #train-start, #today-view { grid-template-columns: minmax(0, 1fr) 330px; }
   #workspace { --default-track: calc(100% - 330px - var(--gutter)); }
   .puzzle-mode #workspace.exercise { --inset: 16px; }
   :is([data-view="solve"], [data-view="storm"]) .position-info { padding-block: 16px; }
