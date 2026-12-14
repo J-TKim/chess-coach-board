@@ -262,8 +262,8 @@ function renderRatingCurve(history) {
   const area = `M0,${H} L${seq.join(" L")} L${W},${H} Z`;
   const svg =
     `<svg class="pz-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-    `<rect x="0" y="0" width="${W}" height="${H}" fill="#14130f"/>` +
-    `<path d="${area}" fill="rgba(236,234,228,0.12)"/>` +
+    `<rect x="0" y="0" width="${W}" height="${H}" fill="#15191b"/>` +
+    `<path d="${area}" fill="rgba(246,242,233,0.12)"/>` +
     `<path d="${line}" fill="none" stroke="#e8e6e3" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
     `</svg>`;
 
