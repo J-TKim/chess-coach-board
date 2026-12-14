@@ -161,6 +161,7 @@ export function clearBoardShapes() {
   bestArrows = [];
 }
 const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // Phone layout (the "Phone layout" block at the end of styles.css). Only for behaviour CSS can't
 // express; it's false at desktop widths, so every desktop code path stays exactly as it was.
 const PHONE_MQ = window.matchMedia("(max-width: 640px)");
@@ -347,8 +348,8 @@ async function fetchThreats(fen, myGen) {
 // The eval bar matches board orientation: the side at the BOTTOM of the board fills from
 // the bottom. White-at-bottom (reviewing white) → white fills up; black-at-bottom → black.
 function applyEvalBarTheme() {
-  const light = "#f0f0f0";
-  const dark = "#2b2a27";
+  const light = "var(--surface)";
+  const dark = "var(--ink)";
   const fill = $("evalbar-fill");
   const bar = $("evalbar");
   if (orient === "white") {
@@ -379,7 +380,7 @@ function setEvalBarMate(mateWhite) {
   const winnerIsWhite = mateWhite > 0;
   const winnerIsBottom = winnerIsWhite === (orient === "white"); // bottom = the oriented player
   // Contrast with the winner's fill colour: White's fill is light (dark text), Black's is dark.
-  el.style.color = winnerIsWhite ? "#2b2a27" : "#f0f0f0";
+  el.style.color = winnerIsWhite ? "var(--ink)" : "var(--surface)";
   el.textContent = `M${Math.abs(mateWhite)}`;
   el.className = `show ${winnerIsBottom ? "bottom" : "top"}`;
 }
@@ -620,8 +621,8 @@ function renderGraph() {
   const pts = timeline.map((nd, i) => `${x(i).toFixed(1)},${y(val(nd)).toFixed(1)}`).join(" L");
   const belowArea = `M0,${GH} L${pts} L${GW},${GH} Z`; // bottom = the player's side
   const aboveArea = `M0,0 L${pts} L${GW},0 Z`; // top = the opponent's side
-  const LIGHT = "rgba(246,242,233,0.22)"; // White
-  const DARK = "rgba(21,25,27,0.45)"; // Black
+  const LIGHT = "var(--surface)"; // White
+  const DARK = "color-mix(in srgb, var(--ink) 22%, var(--wash))"; // Black
   const bottomFill = orient === "white" ? LIGHT : DARK;
   const topFill = orient === "white" ? DARK : LIGHT;
 
@@ -633,7 +634,7 @@ function renderGraph() {
   const mistakeDots = flagged
     .map(
       (nd) =>
-        `<circle cx="${x(nd.node).toFixed(1)}" cy="${y(val(nd)).toFixed(1)}" r="3" ` +
+        `<circle cx="${x(nd.node).toFixed(1)}" cy="${y(val(nd)).toFixed(1)}" r="5" stroke="var(--surface)" stroke-width="1" ` +
         `fill="${classColor(nd.classification)}" vector-effect="non-scaling-stroke"/>`
     )
     .join("");
@@ -654,21 +655,21 @@ function renderGraph() {
   const cx = x(cur).toFixed(1);
   const cy = y(val(timeline[cur])).toFixed(1);
   const marker =
-    `<line x1="${cx}" y1="0" x2="${cx}" y2="${GH}" stroke="#a6d9be" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="4" fill="#a6d9be" vector-effect="non-scaling-stroke"/>`;
+    `<line x1="${cx}" y1="0" x2="${cx}" y2="${GH}" stroke="var(--action)" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
+    `<circle cx="${cx}" cy="${cy}" r="6" fill="var(--action)" stroke="var(--surface)" stroke-width="1" vector-effect="non-scaling-stroke"/>`;
 
   const analyzingNote = hasEval
     ? ""
-    : `<text x="${GW / 2}" y="${GH / 2 - 4}" fill="#b4c0c2" font-size="9" text-anchor="middle" ` +
+    : `<text x="${GW / 2}" y="${GH / 2 - 10}" fill="var(--ink)" font-size="16" text-anchor="middle" ` +
       `vector-effect="non-scaling-stroke">analyzing… moves are navigable now</text>`;
 
   svg.innerHTML =
-    `<rect x="0" y="0" width="${GW}" height="${GH}" fill="#202628"/>` +
+    `<rect x="0" y="0" width="${GW}" height="${GH}" fill="var(--surface)"/>` +
     `<path d="${aboveArea}" fill="${topFill}"/>` +
     `<path d="${belowArea}" fill="${bottomFill}"/>` +
-    `<line x1="0" y1="${GH / 2}" x2="${GW}" y2="${GH / 2}" stroke="#839598" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` +
+    `<line x1="0" y1="${GH / 2}" x2="${GW}" y2="${GH / 2}" stroke="var(--muted)" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` +
     (hasEval
-      ? `<path d="${line}" fill="none" stroke="#f6f2e9" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`
+      ? `<path d="${line}" fill="none" stroke="var(--ink)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`
       : "") +
     mistakeDots +
     marker +
@@ -678,7 +679,8 @@ function renderGraph() {
 
 function classColor(cls) {
   return (
-    { inaccuracy: "#f0d473", mistake: "#ffab72", blunder: "#ff9094" }[cls] || "#a6d9be"
+    { inaccuracy: "var(--inaccuracy)", mistake: "var(--mistake)", blunder: "var(--blunder)" }[cls] ||
+    "var(--action)"
   );
 }
 
@@ -3326,17 +3328,21 @@ function init() {
   // On small screens the Games panel is a drawer that overlays the board, so start it closed.
   closeHistoryDrawer();
   ground = Chessground($("board"), {
+    animation: { enabled: !reducedMotion.matches },
     fen: chess.fen(),
     orientation: orient,
     movable: { free: false, color: "white", dests: computeDests(), showDests: true },
     events: { move: onUserMove, select: onPuzzleSquare },
     drawable: { enabled: true },
   });
+  reducedMotion.addEventListener("change", () => {
+    ground.set({ animation: { enabled: !reducedMotion.matches } });
+  });
   // Add a neutral grey brush for the "move you played" arrow (it marks what you did, not a
   // judgement, so grey reads more intuitively than blue). Keeps all default brushes intact.
   ground.state.drawable.brushes.grey = {
     key: "grey",
-    color: "#7c7c7c",
+    color: "#526963",
     opacity: 0.9,
     lineWidth: 10,
   };

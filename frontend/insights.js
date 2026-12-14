@@ -9,6 +9,7 @@ import {
   lsSet,
   openGameAt,
   positionResizer,
+  reducedMotion,
   renderMarkdown,
   setActivity,
 } from "/main.js";
@@ -255,6 +256,7 @@ function selectTreeNode(node, clickEvent) {
   const { row } = treeRows.get(node);
   row.classList.add("op-selected");
   treeBoard.set({
+    animation: { enabled: !reducedMotion.matches },
     fen: node.fen,
     orientation: openingsSide,
     lastMove: [node.uci.slice(0, 2), node.uci.slice(2, 4)],
@@ -295,6 +297,7 @@ function showLeak(leak, button) {
   button.setAttribute("aria-current", "true");
   treeBoardCaption.textContent = leak.line;
   treeBoard.set({
+    animation: { enabled: !reducedMotion.matches },
     fen: leak.fen,
     orientation: leak.side,
     lastMove: leak.last_uci ? [leak.last_uci.slice(0, 2), leak.last_uci.slice(2, 4)] : undefined,

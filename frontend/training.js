@@ -22,6 +22,7 @@ import {
   orient,
   personalizeHistory,
   positionResizer,
+  reducedMotion,
   renderBoard,
   renderMarkdown,
   setOrient,
@@ -108,7 +109,7 @@ let solutionGen = 0; // bumped to cancel an in-flight fetch/animation (leaving, 
 // Pulse a square in the decoupled overlay (survives chessground redraws). kind: ok|part|bad.
 // A solve (ok/part) also gets a soft expanding ripple ring, which reads cleaner than a scaling fill.
 function blinkSquare(square, kind) {
-  if (!puzzleAnimations) return; // animations off -> result shown by verdict text colour only
+  if (!puzzleAnimations || reducedMotion.matches) return; // animations off -> result shown by verdict text colour only
   const overlay = $("board-overlay");
   if (!overlay || !square) return;
   const xy = squareXY(square, orient);
@@ -131,7 +132,7 @@ function blinkSquare(square, kind) {
 // A little confetti burst from the solved square. Multicoloured green/gold for a clean solve,
 // a smaller warmer amber puff when the solve came after a miss (still a win, but calmer).
 function spawnConfetti(square, kind) {
-  if (!puzzleAnimations) return;
+  if (!puzzleAnimations || reducedMotion.matches) return;
   const overlay = $("board-overlay");
   if (!overlay || !square) return;
   const xy = squareXY(square, orient);
@@ -139,8 +140,8 @@ function spawnConfetti(square, kind) {
   const cy = parseFloat(xy.top) + 6.25 + "%";
   const colors =
     kind === "part"
-      ? ["#e08000", "#f0a640", "#f5c451", "#ffffff"]
-      : ["#7bb434", "#a3d160", "#f5c451", "#ffffff", "#5a9216"];
+      ? ["var(--ink)", "var(--wash)", "var(--surface)"]
+      : ["var(--action)", "var(--wash)", "var(--surface)", "var(--ink)"];
   const n = kind === "part" ? 10 : 18;
   for (let i = 0; i < n; i++) {
     const p = document.createElement("div");
@@ -165,7 +166,7 @@ function spawnConfetti(square, kind) {
 }
 
 function shakeBoard() {
-  if (!puzzleAnimations) return;
+  if (!puzzleAnimations || reducedMotion.matches) return;
   const b = $("board");
   if (!b) return;
   b.classList.remove("shake");
@@ -192,7 +193,7 @@ function renderPuzzleBoard(movable) {
       free: false,
       showDests: true,
     },
-    animation: { enabled: true },
+    animation: { enabled: !reducedMotion.matches },
   });
   drawArrows(); // draws puzzleShapes in puzzle mode
 }
@@ -262,9 +263,9 @@ function renderRatingCurve(history) {
   const area = `M0,${H} L${seq.join(" L")} L${W},${H} Z`;
   const svg =
     `<svg class="pz-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-    `<rect x="0" y="0" width="${W}" height="${H}" fill="#15191b"/>` +
-    `<path d="${area}" fill="rgba(246,242,233,0.12)"/>` +
-    `<path d="${line}" fill="none" stroke="#e8e6e3" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
+    `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--surface)"/>` +
+    `<path d="${area}" fill="var(--wash)"/>` +
+    `<path d="${line}" fill="none" stroke="var(--action)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
     `</svg>`;
 
   el.classList.toggle("open", ratingCurveExpanded);
@@ -520,7 +521,7 @@ function applyPuzzle(p) {
     check: chess.inCheck(),
     lastMove: undefined, // clear any highlight carried over from the previous puzzle
     movable: { color: undefined, dests: new Map() },
-    animation: { enabled: true },
+    animation: { enabled: !reducedMotion.matches },
   });
   drawArrows();
 

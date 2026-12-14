@@ -2,36 +2,51 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#F6F7F0" />
   <title>Chess Coach Board — starting…</title>
   <style>
-    :root { --bg: #15191b; --panel: #202628; --text: #b4c0c2; --bright: #f6f2e9; --accent: #a6d9be; color-scheme: dark; }
+    :root {
+      --paper: #F6F7F0; --surface: #FFFFFF; --ink: #102D29; --action: #006551;
+      --wash: #DDF3DD; --rule: #D6DED5; --muted: #526963;
+      color-scheme: light;
+      font: 100%/1.5 system-ui, sans-serif;
+      font-variant-numeric: tabular-nums;
+      -webkit-text-size-adjust: 100%;
+    }
     * { box-sizing: border-box; }
-    html, body { height: 100%; margin: 0; }
     body {
-      background: var(--bg); color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
-      display: flex; align-items: center; justify-content: center; padding: 24px;
+      margin: 0; min-height: 100vh; min-height: 100dvh;
+      background: var(--paper); color: var(--ink);
+      display: grid; place-items: center;
+      padding: calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right))
+               calc(24px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
     }
     .card {
-      max-width: 440px; width: 100%; text-align: center;
-      background: var(--panel); border-radius: 12px; padding: 32px 24px;
-      box-shadow: 0 6px 20px rgb(0 0 0 / 32%);
+      max-width: 440px; width: 100%; text-align: center; overflow-wrap: anywhere;
+      background: var(--surface); border-radius: 14px; padding: 32px clamp(16px, 5vw, 24px);
+      box-shadow: inset 0 0 0 1px var(--rule);
     }
-    h1 { color: var(--bright); font-size: 1.375rem; line-height: 1.75rem; margin: 0 0 8px; }
+    h1 { font: 700 1.25rem/1.625rem system-ui, sans-serif; letter-spacing: -.025em; margin: 0 0 8px; }
     .spinner {
-      width: 48px; height: 48px; margin: 8px auto 24px;
-      border: 4px solid rgba(255, 255, 255, 0.12);
-      border-top-color: var(--accent); border-radius: 50%;
+      width: 48px; height: 48px; margin: 0 auto 24px;
+      border: 4px solid var(--wash);
+      border-top-color: var(--action); border-radius: 50%;
       animation: spin 0.9s linear infinite;
     }
     @keyframes spin { to { transform: rotate(360deg); } }
-    p { line-height: 1.5; font-size: 1rem; margin: 0 0 12px; }
-    .muted { color: var(--text); font-size: 0.875rem; line-height: 1.25rem; }
-    .slow { color: #ffd180; font-size: 0.875rem; margin-top: 16px; display: none; }
-    .manual { margin-top: 16px; display: none; }
-    a { color: var(--accent); font-weight: 600; text-decoration: underline; }
-    a:hover { text-decoration: underline; }
+    p { margin: 0 0 12px; }
+    .muted, .slow, .plabel { font-size: .875rem; line-height: 1.25rem; }
+    .muted { color: var(--muted); margin: 0; }
+    .slow, .manual { margin: 16px 0 0; display: none; }
+    .slow { background: var(--wash); border-radius: 10px; padding: 12px; }
+    a {
+      display: inline-flex; align-items: center; min-height: 48px; padding: 8px 16px;
+      border-radius: 14px; background: var(--action); color: var(--surface);
+      font-weight: 650; text-decoration: none;
+    }
+    a:hover, a:active { background: var(--ink); }
+    a:focus-visible { outline: 3px solid var(--surface); outline-offset: -5px; }
 
     /* Progress bar — hidden until the installer reports its first milestone (a warm start has no
        install to report, so the plain spinner + auto-redirect is all that shows). */
@@ -39,19 +54,23 @@
     .progress.show { display: block; }
     .bar {
       height: 8px; border-radius: 4px; overflow: hidden;
-      background: rgba(255, 255, 255, 0.10);
+      background: var(--wash);
     }
     .fill {
       height: 100%; width: 0%; border-radius: 4px;
-      background: var(--accent);
+      background: var(--action);
       transition: width 0.4s ease;
     }
     .plabel {
       display: flex; justify-content: space-between; gap: 12px;
-      margin: 8px 0 0; font-size: 0.75rem; line-height: 1rem; color: var(--bright);
+      margin: 8px 0 0;
     }
     .pstep { text-align: left; }
-    .ppct { color: var(--text); font-variant-numeric: tabular-nums; }
+    .ppct { color: var(--action); font-weight: 650; flex: none; }
+    @media (prefers-reduced-motion: reduce) {
+      .spinner { animation: none; }
+      .fill { transition: none; }
+    }
   </style>
 </head>
 <body>
