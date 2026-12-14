@@ -12,11 +12,13 @@ import {
   exploreLine,
   exploreVerdict,
   exploring,
+  finishPractice,
   isPhone,
   mistakes,
   orient,
   renderMarkdown,
   returnToReview,
+  reviewKey,
   reviewedMoveNode,
   setChatSession,
   squareXY,
@@ -29,7 +31,7 @@ import { puzzleMode } from "/training.js";
 export function renderVerdict(payload, line) {
   delete $("verdict").dataset.cls; // colour key for the phone verdict card (unused by desktop CSS)
   if (!payload) return void ($("verdict").innerHTML = "");
-  if (payload.error) return void ($("verdict").innerHTML = `<span class="line">${payload.error}</span>`);
+  if (payload.error) return void ($("verdict").innerHTML = `<span class="line">${escapeHtml(payload.error)}</span>`);
   const m = payload.move;
   const refute = m.refutation_line_san.slice(0, 6).join(" ");
   const better = m.is_engine_best ? "Engine's top choice." : `Best was <b>${m.better_move_san}</b>.`;
@@ -89,6 +91,7 @@ export function updateStatus() {
     const g = mv >= 0 && timeline[mv] ? classGlyph(timeline[mv].classification) : "";
     el.innerHTML = g + escapeHtml(currentPrompt || nodeLabel(cur));
   }
+  $("comment").hidden = hiddenAnswerNode >= 0 || !atMistakeAnchor();
   renderMoveBadge();
   renderNote();
 }
@@ -102,7 +105,7 @@ export function renderMoveBadge() {
   const layer = $("move-badge-layer");
   if (!layer) return;
   layer.innerHTML = "";
-  if (!isPhone() || puzzleMode || !timeline.length) return;
+  if (!isPhone() || puzzleMode || hiddenAnswerNode >= 0 || !timeline.length) return;
   let square = null;
   let cls = null;
   if (exploring) {
@@ -132,10 +135,19 @@ export function renderComment(mistake) {
   commented = mistake;
   if (noteNode >= 0) renderNoteFacts(noteNode);
   const el = $("comment");
-  if (!mistake) return void (el.innerHTML = "");
+  el.replaceChildren();
+  $("explanations").replaceChildren();
+  if (!mistake) return;
   const explain = mistake.explain || {};
+  const best = mistake.best_move_san || timeline[mistake.node_index]?.best_san;
+  const san = mistake.move_number + (mistake.color === "white" ? "." : "…") + mistake.move_san;
+  const grade = ["inaccuracy", "mistake", "blunder"].includes(mistake.classification) ? mistake.classification : "flagged";
+  const comment = escapeHtml(mistake.comment || "").replace(/\. (?=\D)/g, ".<br>");
   el.innerHTML =
-    escapeHtml(mistake.comment || "") +
+    `<h2>${escapeHtml(san)}<span class="grade ${grade}">${grade[0].toUpperCase() + grade.slice(1)}</span>` +
+    (best ? `<span class="best">Best <b>${escapeHtml(best)}</b></span>` : "") +
+    `</h2><p>${best ? comment.replace(escapeHtml(best), "<b>" + escapeHtml(best) + "</b>") : comment}</p>`;
+  $("explanations").innerHTML =
     explainLines("Better line", explain.best) +
     explainLines("Played line", explain.played);
 }
@@ -151,6 +163,7 @@ function explainLines(title, lines) {
 
 let notes = new Map();
 let notesGen = 0;
+let noteVersion = 0;
 let noteNode = -1;
 export let hiddenAnswerNode = -1;
 let commented = null;
@@ -169,26 +182,44 @@ export function recordTriedLine(fen, ucis) {
   triedLines.set(fen, kept);
 }
 
+function draftKey(ply) {
+  return reviewKey() + ":" + ply;
+}
+
+export function invalidateNotes() {
+  notesGen++;
+  noteVersion++;
+  noteNode = -1;
+  $("note").hidden = true;
+  $("review-lines").hidden = true;
+}
+
 export async function loadNotes() {
-  const gen = ++notesGen;
+  invalidateNotes();
+  const gen = notesGen;
   notes = new Map();
-  drafts.clear();
   triedLines.clear();
   playedFacts.clear();
-  noteNode = -1;
   let res = null;
   try {
     res = await fetch("/api/notes").then((r) => r.json());
   } catch (_) {}
   if (gen !== notesGen) return;
-  for (const note of (res && res.notes) || []) notes.set(note.ply, note);
+  for (const note of (res && res.notes) || []) {
+    if (!notes.has(note.ply)) notes.set(note.ply, note);
+  }
+  if (noteNode >= 0 && ($("note-save").disabled || drafts.has(draftKey(timeline[noteNode].ply)))) return;
   noteNode = -1;
   renderNote();
 }
 
 export function initNotes() {
   $("note-text").addEventListener("input", () => {
-    if (noteNode >= 0) drafts.set(timeline[noteNode].ply, $("note-text").value);
+    if (noteNode < 0) return;
+    noteVersion++;
+    drafts.set(draftKey(timeline[noteNode].ply), $("note-text").value);
+    setNoteBusy(false, "");
+    renderFeedback(null);
   });
   $("note-save").addEventListener("click", saveNote);
   $("note-check").addEventListener("click", checkNote);
@@ -201,20 +232,29 @@ export function hideAnswerAt(node) {
 }
 
 export function revealAnswer() {
+  const wasHidden = hiddenAnswerNode >= 0;
   hiddenAnswerNode = -1;
   syncAnswer();
+  if (wasHidden) finishPractice();
 }
 
 function syncAnswer() {
   const hidden = hiddenAnswerNode >= 0;
   $("comment").hidden = hidden;
   $("note-facts").hidden = hidden;
+  $("review-more").hidden = hidden;
+  $("evalbar").style.visibility = hidden ? "hidden" : "";
+  if (hidden) {
+    $("coach-excerpt").hidden = true;
+    $("note").hidden = true;
+    $("review-lines").hidden = true;
+  }
   $("show-answer").hidden = !hidden;
   syncQuickSummary();
 }
 
 function ownMoveNode() {
-  if (analyzing || puzzleMode || !timeline.length) return -1;
+  if (hiddenAnswerNode >= 0 || analyzing || puzzleMode || !timeline.length) return -1;
   const here = timeline[cur];
   if (here && here.move_uci && here.is_my_move) return cur;
   const before = timeline[cur - 1];
@@ -225,21 +265,20 @@ function renderNote() {
   const box = $("note");
   if (!box) return;
   const node = ownMoveNode();
-  if (node < 0) {
-    box.hidden = true;
-    noteNode = -1;
-    return;
-  }
-  box.hidden = false;
+  box.hidden = node < 0;
+  $("review-lines").hidden = node < 0;
   if (node === noteNode) return;
+  noteVersion++;
   noteNode = node;
+  setNoteBusy(false, "");
+  if (node < 0) return;
   const nd = timeline[node];
   const saved = notes.get(nd.ply);
-  $("note-label").textContent = `Why did you play ${nodeLabel(node + 1)}?`;
-  $("note-text").value = drafts.has(nd.ply) ? drafts.get(nd.ply) : saved ? saved.note : "";
-  $("note-status").textContent = "";
+  const key = draftKey(nd.ply);
+  $("note-text").value = drafts.get(key) ?? saved?.note ?? "";
+  $("note-text").setAttribute("aria-label", `My note for ${nodeLabel(node + 1)}`);
   renderNoteFacts(node);
-  renderFeedback(saved);
+  renderFeedback(drafts.has(key) ? null : saved);
 }
 
 function renderNoteFacts(node) {
@@ -247,6 +286,7 @@ function renderNoteFacts(node) {
   const nd = timeline[node];
   const line = { node, prefix: [], color: nd.color };
   const flagged = nd.mistake_index != null ? mistakes[nd.mistake_index] : null;
+  $("explanations").hidden = !flagged || flagged !== commented;
   const facts = flagged ? flagged.explain : playedFacts.get(nd.ply);
   if (facts && facts.played_line) {
     el.innerHTML = factsHtml(facts, line, !flagged || flagged !== commented);
@@ -259,6 +299,8 @@ function renderNoteFacts(node) {
 }
 
 async function fetchPlayedFacts(node) {
+  const gen = notesGen;
+  const version = noteVersion;
   const nd = timeline[node];
   $("note-facts").innerHTML = `<span class="muted">Evaluating…</span>`;
   let res = null;
@@ -269,10 +311,11 @@ async function fetchPlayedFacts(node) {
       body: JSON.stringify({ fen: nd.fen, move: nd.move_uci }),
     }).then((r) => r.json());
   } catch (_) {}
+  if (gen !== notesGen) return;
   if (res && res.facts) playedFacts.set(nd.ply, { ...res.facts, move: res.move });
   if (noteNode !== node) return;
   renderNoteFacts(node);
-  if (!res || !res.facts) $("note-status").textContent = "Couldn't evaluate that move. Try again.";
+  if (version === noteVersion && !res?.facts) $("note-status").textContent = "Couldn't evaluate that move. Try again.";
 }
 
 function gameMoveLine(facts) {
@@ -412,7 +455,7 @@ function setNoteBusy(busy, status) {
   $("note-status").textContent = status;
 }
 
-async function storeNote(node) {
+async function storeNote(node, version) {
   const nd = timeline[node];
   const res = await fetch("/api/note", {
     method: "POST",
@@ -420,25 +463,27 @@ async function storeNote(node) {
     body: JSON.stringify({ ply: nd.ply, note: $("note-text").value }),
   }).then((r) => r.json());
   if (res.error) throw new Error(res.error);
-  drafts.delete(nd.ply);
-  if (res.note && res.note.note) notes.set(nd.ply, res.note);
-  else notes.delete(nd.ply);
+  if (version !== noteVersion) return;
+  drafts.delete(draftKey(nd.ply));
+  notes.set(nd.ply, res.note?.note ? res.note : null);
   return res.note;
 }
 
 async function saveNote() {
   const node = noteNode;
   if (node < 0) return;
+  const version = ++noteVersion;
   setNoteBusy(true, "Saving…");
   let status = "";
   try {
-    const saved = await storeNote(node);
+    const saved = await storeNote(node, version);
+    if (version !== noteVersion) return;
     status = saved && saved.note ? "Saved." : "Note cleared.";
-    if (noteNode === node) renderFeedback(saved);
+    renderFeedback(saved);
   } catch (err) {
     status = `Couldn't save the note: ${err.message}`;
   }
-  setNoteBusy(false, noteNode === node ? status : "");
+  if (version === noteVersion) setNoteBusy(false, status);
 }
 
 async function checkNote() {
@@ -449,11 +494,13 @@ async function checkNote() {
     return;
   }
   const nd = timeline[node];
+  const version = ++noteVersion;
   setNoteBusy(true, "Coach is checking your reasoning…");
   let res = null;
   let failure = "";
   try {
-    await storeNote(node);
+    await storeNote(node, version);
+    if (version !== noteVersion) return;
     res = await fetch("/api/note/check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -463,10 +510,10 @@ async function checkNote() {
   } catch (err) {
     failure = err.message;
   }
+  if (version !== noteVersion) return;
   if (res && res.note) notes.set(nd.ply, res.note);
   if (res && res.session_id) setChatSession(res.session_id);
   setNoteBusy(false, "");
-  if (noteNode !== node) return;
   if (failure) return renderFeedback(notes.get(nd.ply), `The check failed: ${failure}`);
   const catalogNote = res.catalog_error ? `No tags: your principles.json has problems. ${res.catalog_error}` : "";
   renderFeedback(res.note, catalogNote, true);

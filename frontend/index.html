@@ -283,21 +283,13 @@
             <button type="button" id="pz-harder" aria-pressed="false">Harder ▸</button>
           </div>
         </details>
-        <div class="task-tools status">
-          <div id="game-meta" class="muted" role="status"></div>
-        <span class="help" tabindex="0" aria-label="Keyboard shortcuts">?
-          <span class="help-tip" role="tooltip">
-            <b>Keyboard shortcuts</b>
-            <span><kbd>←</kbd> / <kbd>→</kbd> previous / next move</span>
-            <span><kbd>↑</kbd> / <kbd>↓</kbd> start / end of game</span>
-            <span><kbd>Space</kbd> next move</span>
-            <span><kbd>n</kbd> / <kbd>p</kbd> next / previous mistake</span>
-            <span><kbd>f</kbd> flip board</span>
-            <span><kbd>l</kbd> toggle best move</span>
-          </span>
-        </span>
-        </div>
+        <span class="desktop muted" id="review-meta"></span>
+        <span class="status" id="flag-index" role="status"></span>
       </header>
+      <div id="analysis-progress" role="status" hidden>
+        <div id="analysis-progress-label">Analyzing…</div>
+        <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
+      </div>
       <div id="workspace" class="exercise" role="region" aria-labelledby="task-title" hidden>
       <div class="question" hidden>
         <!-- "From your game" badge (mistake puzzles only); hidden for curated tactics. -->
@@ -326,7 +318,6 @@
         <div class="pz-storm-results" id="pz-storm-results"></div>
       </div>
       <section class="board-col position">
-        <div id="scoreboard" class="scoreboard" hidden></div>
         <div class="board-wrap">
           <div id="evalbar"><div id="evalbar-fill"></div><div id="evalbar-mate"></div></div>
           <div id="board" class="cg-wrap"></div>
@@ -339,37 +330,14 @@
           <div id="move-badge-layer" class="move-badge-layer" aria-hidden="true"></div>
         </div>
 
-        <div id="graph-wrap">
-          <svg id="graph" preserveAspectRatio="none"></svg>
-          <div id="analysis-progress" hidden>
-            <div id="analysis-progress-label">Analyzing…</div>
-            <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
+        <div class="transport" role="group" aria-label="Review moves">
+          <div class="group move-steps">
+            <button id="back" aria-label="Previous move" title="Previous move (←)">‹ <span>Previous</span></button>
+            <button id="fwd" aria-label="Next move" title="Next move (→ or Space)"><span>Next</span> ›</button>
           </div>
+          <button class="primary" id="next-mistake" title="Next mistake (n)">Next mistake <span aria-hidden="true">›</span></button>
+          <button class="primary" id="reset" hidden>↩ Return</button>
         </div>
-
-        <div class="controls">
-          <!-- Icons and labels are wrapped in spans (.ico / .lbl / .lbl-long) only so the phone
-               layout can restyle this row as a bottom toolbar; on desktop they render as plain text. -->
-          <div class="ctrl-group">
-            <button id="back" title="Back one move (←)"><span class="ico">◀</span> <span class="lbl">Back</span></button>
-            <button id="fwd" title="Forward one move (→ or Space)"><span class="lbl">Forward</span> <span class="ico">▶</span></button>
-          </div>
-          <div class="ctrl-group">
-            <button id="prev-mistake" title="Previous mistake (p)"><span class="ico">‹</span> <span class="lbl">Mistake</span></button>
-            <button id="next-mistake" title="Next mistake (n)"><span class="lbl">Mistake</span> <span class="ico">›</span></button>
-            <button id="reset" title="Snap back to the move under review"><span class="ico">↩</span> <span class="lbl">Reset<span class="lbl-long"> to move</span></span></button>
-          </div>
-          <label class="toggle" title="Toggle best-move arrows (l)">
-            <input type="checkbox" id="best-toggle" /><span class="ico ico-phone">💡</span> <span class="lbl"><span class="lbl-long">Show </span>best<span class="lbl-long"> move</span></span>
-          </label>
-          <label class="toggle" title="Toggle threat arrows (t) — what the side that just moved is threatening, in yellow">
-            <input type="checkbox" id="threat-toggle" /><span class="ico ico-phone">⚠</span> <span class="lbl"><span class="lbl-long">Show </span>threats</span>
-          </label>
-          <button id="flip-review" type="button" hidden
-            title="Re-analyse this same game from the other player's perspective (in case the wrong side was picked)"><span class="ico">↺</span> <span class="lbl"><span class="lbl-long">Review </span>other side</span></button>
-        </div>
-
-        <div id="status" class="status"></div>
       </section>
 
       <!-- iPad-split-view-style drag handle: drag left/right to resize the board (and reflow the
@@ -503,61 +471,117 @@
         <button id="pz-import" class="secondary" hidden>Import a game</button>
       </aside>
 
-      <aside class="side-col">
-        <!-- Templated "quick" summary. Once the fuller AI coach summary is on screen it's
-             collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
-        <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
-        <div id="coach" class="coach" hidden></div>
-        <!-- AI summary lives in this scrolling column so the board column stays short enough to pin
-             (see .board-col position:sticky in styles.css). Per-move feedback (#comment / #verdict)
-             sits lower, between the Moves list and Mistakes. -->
-        <div class="coach-ai-wrap">
-          <button id="coach-ai-btn" class="coach-ai-btn" hidden
-            title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
-            ✨ Generate AI coach summary
-          </button>
-          <div id="coach-ai" class="coach-ai" hidden></div>
+      <aside class="side-col reading" aria-label="Game review">
+        <section class="coach" id="coach-excerpt" hidden>
+          <h2>Coach<span id="coach-heading"></span></h2>
+          <div id="coach-opening"></div>
+        </section>
+        <div class="analysis">
+          <button type="button" id="show-answer" class="primary" hidden>Show answer</button>
+          <section id="comment" class="comment" aria-live="polite"></section>
+          <section id="note" class="note" hidden>
+            <label id="note-label" class="note-label" for="note-text">My note</label>
+            <textarea id="note-text" rows="2" maxlength="2000" placeholder="Why did you play this?"></textarea>
+            <div class="note-actions">
+              <button type="button" id="note-save">Save note</button>
+              <button type="button" id="note-check" class="note-check"
+                title="Coach checks your reason against the engine facts (uses your Claude subscription)">
+                Check my reasoning
+              </button>
+              <span id="note-status" class="note-status" role="status"></span>
+            </div>
+            <div id="note-feedback" class="note-feedback" aria-live="polite" hidden></div>
+          </section>
+          <div id="verdict" class="verdict" role="status"></div>
+          <details id="review-lines" hidden>
+            <summary>Line facts</summary>
+            <div id="explanations"></div>
+            <div id="note-facts" class="note-facts"></div>
+          </details>
         </div>
-        <section id="movelist-panel" class="movelist-panel">
-          <div class="movelist-head">
-            <h2>Moves</h2>
-            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
-          </div>
-          <ol id="movelist" class="movelist compact"></ol>
-        </section>
-        <!-- Per-move feedback: the mistake explanation (#comment) + technical verdict (#verdict),
-             between Moves and Mistakes. Both update as you step through the moves. -->
-        <button type="button" id="show-answer" class="facts-btn" hidden>Show answer</button>
-        <div id="comment" class="comment"></div>
-        <section id="note" class="note" hidden>
-          <div id="note-facts" class="note-facts"></div>
-          <label id="note-label" class="note-label" for="note-text">Why did you play this?</label>
-          <textarea id="note-text" rows="3" maxlength="2000" placeholder="Why did you play this?"></textarea>
-          <div class="note-actions">
-            <button type="button" id="note-save">Save note</button>
-            <button type="button" id="note-check" class="note-check"
-              title="Coach checks your reason against the engine facts (uses your Claude subscription)">
-              Check my reasoning
-            </button>
-            <span id="note-status" class="note-status"></span>
-          </div>
-          <div id="note-feedback" class="note-feedback" hidden></div>
-        </section>
-        <div id="verdict" class="verdict"></div>
-        <section id="time-usage" aria-label="Time" hidden></section>
-        <h2>Mistakes</h2>
-        <ol id="mistakes" class="mistakes"></ol>
-        <div class="chat-panel">
-          <h2>Ask your AI coach</h2>
-          <p class="muted chat-hint">
-            Ask Coach about the current board position (uses your Claude subscription).
-          </p>
-          <div id="chat-messages" class="chat-messages"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" autocomplete="off"
-              placeholder="e.g. why is this bad? · what should I do here?" />
-            <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
-          </form>
+        <div class="more" id="review-more">
+          <details id="review-moves">
+            <summary>Move list</summary>
+            <section id="movelist-panel" class="movelist-panel">
+              <div class="movelist-head">
+                <h2>Moves</h2>
+                <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+              </div>
+              <ol id="movelist" class="movelist compact"></ol>
+            </section>
+          </details>
+          <details id="review-graph">
+            <summary>Win chance graph</summary>
+            <div id="graph-wrap">
+              <svg id="graph" preserveAspectRatio="none" aria-label="Win chance by move"></svg>
+            </div>
+          </details>
+          <details>
+            <summary>Timing</summary>
+            <section id="time-usage" aria-label="Time" hidden></section>
+          </details>
+          <details>
+            <summary>Mistakes</summary>
+            <ol id="mistakes" class="mistakes"></ol>
+          </details>
+          <details>
+            <summary>Full summary</summary>
+            <!-- Templated "quick" summary. Once the fuller AI coach summary is on screen it's
+                 collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
+            <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
+            <div id="coach" hidden></div>
+            <div class="coach-ai-wrap">
+              <button id="coach-ai-btn" class="coach-ai-btn" hidden
+                title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
+                ✨ Generate AI coach summary
+              </button>
+              <div id="coach-ai" class="coach-ai" hidden></div>
+            </div>
+          </details>
+          <details>
+            <summary>Chat</summary>
+            <div class="chat-panel">
+              <h2>Ask your AI coach</h2>
+              <p class="muted chat-hint">
+                Ask Coach about the current board position (uses your Claude subscription).
+              </p>
+              <div id="chat-messages" class="chat-messages"></div>
+              <form id="chat-form" class="chat-form">
+                <input id="chat-input" type="text" autocomplete="off"
+                  placeholder="e.g. why is this bad? · what should I do here?" />
+                <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
+              </form>
+            </div>
+          </details>
+          <details id="review-tools">
+            <summary>Review tools</summary>
+            <div id="status" class="status"></div>
+            <div class="controls">
+              <button id="prev-mistake" title="Previous mistake (p)">‹ Previous mistake</button>
+              <button id="flip-board" title="Flip board (f)">Flip board</button>
+              <label class="toggle" title="Toggle best-move arrows (l)">
+                <input type="checkbox" id="best-toggle" /> Show best moves
+              </label>
+              <label class="toggle" title="Toggle threat arrows (t)">
+                <input type="checkbox" id="threat-toggle" /> Show threats
+              </label>
+              <button id="flip-review" type="button" hidden
+                title="Re-analyse this game from the other player's perspective">Review other side</button>
+            </div>
+            <div id="evaluation"></div>
+            <div id="game-meta" class="muted" role="status"></div>
+            <div id="scoreboard" class="scoreboard" hidden></div>
+            <div class="help-tip">
+              <b>Keyboard shortcuts</b>
+              <span><kbd>←</kbd> / <kbd>→</kbd> previous / next move</span>
+              <span><kbd>↑</kbd> / <kbd>↓</kbd> start / end of game</span>
+              <span><kbd>Space</kbd> next move</span>
+              <span><kbd>n</kbd> / <kbd>p</kbd> next / previous mistake</span>
+              <span><kbd>f</kbd> flip board</span>
+              <span><kbd>l</kbd> toggle best move</span>
+              <span><kbd>t</kbd> toggle threats</span>
+            </div>
+          </details>
         </div>
       </aside>
 

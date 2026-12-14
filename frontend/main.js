@@ -7,6 +7,7 @@ import {
   hiddenAnswerNode,
   hideAnswerAt,
   initNotes,
+  invalidateNotes,
   loadNotes,
   recordTriedLine,
   renderComment,
@@ -67,7 +68,8 @@ let exploreUcis = [];
 // null = none, "pending" = evaluating, move dict = result, {error:true} = failed.
 export let exploreVerdict = null;
 
-let bestArrowOn = false;
+let bestArrowOn = null;
+let provisionalMoved = false;
 // Live best-move arrows: progressively deepen and refine while you sit on a position,
 // cancelled the moment the position changes, with a hard time cap so it never runs forever.
 let bestArrows = [];
@@ -199,12 +201,14 @@ function pieceGlyph(san) {
 // --- board rendering -----------------------------------------------------
 export function renderBoard() {
   const color = turnColor();
+  const last = exploring ? exploreUcis.at(-1) : timeline[cur - 1]?.move_uci;
   ground.set({
+    lastMove: last ? [last.slice(0, 2), last.slice(2, 4)] : undefined,
     fen: chess.fen(),
     orientation: orient,
     turnColor: color,
     check: chess.inCheck(),
-    movable: { color, dests: computeDests(), free: false, showDests: true },
+    movable: { color: practicing && exploring ? undefined : color, dests: computeDests(), free: false, showDests: true },
   });
   drawArrows();
 }
@@ -235,13 +239,15 @@ export function drawArrows() {
     ground.setAutoShapes([]);
     return;
   }
+  if (hiddenAnswerNode >= 0) {
+    ground.setAutoShapes([]);
+    return;
+  }
   const shapes = [];
-  // The move you actually played, drawn only at a mistake anchor. There the board sits on the
-  // position BEFORE your move (you're to move, so the green best-move arrow is for YOUR side), so
-  // the played move is this node's OUTGOING move. Grey = neutral "here's what you did", shown
-  // alongside the green best move so you can compare what you did vs. what was best.
   if (!practicing && !exploring && !analyzing && atMistakeAnchor() && timeline[cur] && timeline[cur].move_uci) {
-    shapes.push(arrowShape(timeline[cur].move_uci, "grey"));
+    shapes.push(arrowShape(timeline[cur].move_uci, "red"));
+    const best = timeline[cur].best_uci || mistakes[currentMistake]?.explain?.best_line?.[0]?.uci;
+    if (best && bestArrowOn !== false && !bestArrows.length) shapes.push(arrowShape(best, "green"));
   }
   if (bestArrowOn) for (const a of bestArrows) shapes.push(a);
   if (threatArrowOn) for (const a of threatArrows) shapes.push(a);
@@ -294,6 +300,7 @@ function refreshBestMoves() {
   bestArrows = [];
   threatArrows = [];
   drawArrows();
+  if (hiddenAnswerNode >= 0) return;
   const myGen = searchGen;
   const fen = chess.fen();
   if (bestArrowOn) deepenBestMoves(fen, myGen);
@@ -369,6 +376,9 @@ function setEvalBar(winWhite, mateWhite = null) {
   const bottomShare = orient === "white" ? w : 100 - w;
   $("evalbar-fill").style.height = `${clamp(bottomShare, 0, 100)}%`;
   setEvalBarMate(mateWhite);
+  $("evaluation").textContent = mateWhite
+    ? `${mateWhite > 0 ? "White" : "Black"} mates in ${Math.abs(mateWhite)}`
+    : winWhite == null ? "" : `Win chance · White ${Math.round(w)}% · Black ${Math.round(100 - w)}%`;
 }
 
 // Show a Lichess-style "M5" at the winning side's end of the eval bar (or clear it).
@@ -401,6 +411,8 @@ function mateWhiteFromEval(evalStr, sideToMove) {
 // --- navigation ----------------------------------------------------------
 export function gotoNode(n) {
   if (route?.kind !== "review" || !timeline.length) return;
+  if (hiddenAnswerNode >= 0 && n !== hiddenAnswerNode) return;
+  if (analyzing) provisionalMoved = true;
   positionGen++;
   exploring = false;
   exploreUcis = [];
@@ -436,6 +448,7 @@ function flipBoard() {
   orient = orient === "white" ? "black" : "white";
   applyEvalBarTheme();
   renderBoard();
+  renderMoveBadge();
   setEvalBar(
     timeline[cur] ? timeline[cur].win_white : 50,
     timeline[cur] ? timeline[cur].mate_white : null,
@@ -445,6 +458,7 @@ function flipBoard() {
 
 // Toggle the "Show best move" arrows from the keyboard (hotkey `l`), keeping the checkbox in sync.
 function toggleBestArrows() {
+  if (analyzing || practicing) return;
   const box = $("best-toggle");
   box.checked = !box.checked;
   bestArrowOn = box.checked;
@@ -453,6 +467,7 @@ function toggleBestArrows() {
 
 // Toggle the yellow "Show threats" arrows from the keyboard (hotkey `t`), keeping the checkbox in sync.
 function toggleThreatArrows() {
+  if (analyzing || practicing) return;
   const box = $("threat-toggle");
   box.checked = !box.checked;
   threatArrowOn = box.checked;
@@ -461,13 +476,15 @@ function toggleThreatArrows() {
 
 function stepBack() {
   if (exploring) undoOne();
+  else if (practicing) return;
   else if (cur > 0) gotoNode(cur - 1);
 }
 function stepForward() {
-  if (!exploring && cur < timeline.length - 1) gotoNode(cur + 1);
+  if (!practicing && !exploring && cur < timeline.length - 1) gotoNode(cur + 1);
 }
 
 function undoOne() {
+  positionGen++;
   chess.undo();
   exploreUcis.pop();
   if (samePosition(chess.fen(), timeline[exploreBaseNode].fen)) {
@@ -480,20 +497,21 @@ function undoOne() {
   renderBoard();
   renderVerdict(null);
   updateStatus();
+  updateNav();
   renderGraph();
   syncExplore(); // refresh the eval bar for the new explored position
   refreshBestMoves(); // and the best-move arrows
 }
 
 async function syncExplore() {
-  const gen = navGen;
+  const gen = positionGen;
   try {
     const info = await fetch("/api/best-move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fen: chess.fen() }),
     }).then((r) => r.json());
-    if (gen !== navGen) return;
+    if (gen !== positionGen) return;
     setEvalBar(
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
@@ -505,6 +523,8 @@ async function syncExplore() {
 }
 
 export function exploreLine(node, ucis) {
+  if (practicing) return;
+  positionGen++;
   exploring = true;
   exploreBaseNode = node;
   cur = node;
@@ -530,6 +550,8 @@ async function onUserMove(orig, dest) {
   if (stormRunning) return onStormMove(orig, dest);
   if (puzzleMode) return onPuzzleMove(orig, dest);
   if (route.kind !== "review" || $("workspace").inert || !timeline.length) return;
+  if (practicing && exploring) return renderBoard();
+  if (analyzing) provisionalMoved = true;
   const gen = ++positionGen;
   const moverColor = turnColor();
   const fenBefore = chess.fen();
@@ -570,6 +592,7 @@ async function onUserMove(orig, dest) {
   exploreVerdict = "pending"; // banner shows "evaluating…" until the engine replies
   renderBoard();
   updateStatus();
+  updateNav();
   renderGraph();
   refreshBestMoves(); // live best-move arrows for the new position
 
@@ -584,6 +607,7 @@ async function onUserMove(orig, dest) {
     });
     if (!r.ok) throw new Error(`engine error (${r.status})`);
     res = await r.json();
+    if (!res?.move || res.error) throw new Error("Missing evaluation");
   } catch (err) {
     if (gen !== positionGen) return;
     // Never leave the verdict stuck on "Evaluating…": surface the failure so the user
@@ -594,24 +618,23 @@ async function onUserMove(orig, dest) {
     return;
   }
   if (gen !== positionGen) return;
-  exploreVerdict = res.move || (res.error ? { error: true } : null);
-  updateStatus(); // surface good/mistake/blunder in the always-visible banner under the board
+  exploreVerdict = res.move;
+  updateStatus();
   renderVerdict(res, line);
   if (line.node === hiddenAnswerNode) revealAnswer();
   stampCursor();
-  if (res.move) {
-    setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
-    evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
-    drawArrows();
-  }
+  setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
+  evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
+  drawArrows();
 }
 
 // --- win graph -----------------------------------------------------------
-const GW = 1000;
-const GH = 100;
-
 function renderGraph() {
   const svg = $("graph");
+  if (hiddenAnswerNode >= 0 || !$("review-graph").open) return;
+  const GW = svg.clientWidth;
+  const GH = svg.clientHeight;
+  if (!GW || !GH) return;
   const n = timeline.length;
   if (n < 2) {
     svg.innerHTML = "";
@@ -755,6 +778,7 @@ function renderTimeUsage(usage) {
     bar.className = "time-bar";
     bar.classList.toggle("rushed", move.rushed);
     bar.title = move.label;
+    bar.setAttribute("aria-label", move.label);
     const seconds = Math.min(move.seconds_spent ?? 0, cap);
     bar.style.setProperty("--bar-height", `${100 * seconds / cap}%`);
     const fill = document.createElement("span");
@@ -782,10 +806,10 @@ function renderTimeUsage(usage) {
 function renderMistakeList(timeMoves = []) {
   const ol = $("mistakes");
   ol.innerHTML = "";
-  if (analyzing && !mistakes.length) {
+  if (!mistakes.length) {
     const li = document.createElement("li");
     li.className = "ph";
-    li.textContent = "Analyzing… mistakes will appear here when the engine finishes.";
+    li.textContent = analyzing ? "Analyzing… mistakes will appear here when the engine finishes." : "No flagged mistakes.";
     ol.appendChild(li);
     return;
   }
@@ -814,21 +838,20 @@ function renderMistakeList(timeMoves = []) {
 }
 
 async function selectMistake(i) {
-  const myGen = chatGen;
-  const gen = ++positionGen;
-  const pos = await fetch(`/api/position/${i}`).then((r) => r.json()).catch(() => ({ error: true }));
-  if (gen !== positionGen || !mistakes[i]) return;
-  if (myGen !== chatGen) return; // a different game opened while we were fetching
+  if (!mistakes[i] || (practicing && mistakes[i].node_index !== hiddenAnswerNode)) return;
   currentMistake = i;
-  currentPrompt = pos.error ? "" : pos.prompt;
-  // Land on the position BEFORE the mistake (you're on the move) so the engine's best-move arrow
-  // and any move you try are for YOUR side; the grey arrow still shows the move you actually played.
+  currentPrompt = "";
   anchorNode = mistakes[i].node_index;
   [...$("mistakes").children].forEach((li) =>
     li.classList.toggle("active", Number(li.dataset.index) === i)
   );
   gotoNode(anchorNode);
   renderComment(mistakes[i]);
+  const gen = positionGen;
+  const pos = await fetch(`/api/position/${i}`).then((r) => r.json()).catch(() => ({ error: true }));
+  if (gen !== positionGen || !pos || pos.error) return;
+  currentPrompt = pos.prompt;
+  updateStatus();
 }
 
 // --- scoreboard (game report header) -------------------------------------
@@ -906,7 +929,7 @@ function renderMoveList() {
 
 function plyCell(nd) {
   if (!nd) return `<span class="ply empty"></span>`;
-  return `<span class="ply" data-node="${nd.node}">${classGlyph(nd.classification)}${nd.move_san}</span>`;
+  return `<button class="ply" data-node="${nd.node}">${classGlyph(nd.classification)}${escapeHtml(nd.move_san)}</button>`;
 }
 
 function onMoveClick(i) {
@@ -946,10 +969,27 @@ function toggleMoveList() {
 
 function updateNav() {
   stampCursor();
-  $("back").disabled = !exploring && cur <= 0;
-  $("fwd").disabled = exploring || cur >= timeline.length - 1;
+  const away = exploring || cur !== anchorNode;
+  $("reset").hidden = !away;
+  $("next-mistake").hidden = away;
+  $("flag-index").textContent = analyzing ? "" : !mistakes.length ? "No flags" :
+    currentMistake < 0 ? `${mistakes.length} flagged` : `${currentMistake + 1} of ${mistakes.length}`;
+  $("best-toggle").checked = bestArrowOn ?? (!exploring && atMistakeAnchor());
+  syncCoachExcerpt();
+  $("back").disabled = !exploring && (practicing || cur <= 0);
+  $("fwd").disabled = practicing || exploring || cur >= timeline.length - 1;
   $("prev-mistake").disabled = currentMistake <= 0;
-  $("next-mistake").disabled = currentMistake < 0 || currentMistake >= mistakes.length - 1;
+  $("next-mistake").disabled = practicing || currentMistake >= mistakes.length - 1;
+}
+
+export function finishPractice() {
+  if (!practicing) return;
+  practicing = false;
+  bestArrowOn = null;
+  renderBoard();
+  updateStatus();
+  updateNav();
+  refreshBestMoves();
 }
 
 // --- chat ("why?") -------------------------------------------------------
@@ -1086,9 +1126,14 @@ function applySession(session) {
   const sens = session.review_elo
     ? ` · sensitivity ~${Math.round(session.review_elo)} Elo`
     : "";
-  // Names first (with an "open on Lichess/Chess.com" ↗ right after them), then the review details.
-  // The names + link live in the always-visible board header so they're reachable even when the
-  // Games panel is collapsed on narrow screens.
+  const opponent = session.player === "white" ? session.black : session.white;
+  const capitalize = value => value && value[0].toUpperCase() + value.slice(1);
+  const speed = session.speed !== "unknown" && session.speed;
+  $("task-title").textContent = opponent && opponent !== "?" ? opponent : "Game review";
+  $("review-meta").textContent = [
+    capitalize(speed), formatTimeControl(session.time_control) || timeControl(session.pgn),
+    capitalize(session.player), capitalize(remoteResult(session.result, session.player)),
+  ].filter(Boolean).join(" · ");
   currentGameUrl = session.game_url || null;
   setGameMeta(
     session.white,
@@ -1100,8 +1145,8 @@ function applySession(session) {
   mistakes = session.mistakes.map((m, i) => ({ ...m, explain: (session.explain || [])[i] }));
   // Remember the game (PGN + names) so "Review other side" can re-open it for the opponent.
   if (session.pgn) currentPgn = session.pgn;
-  gameWhite = session.white || gameWhite;
-  gameBlack = session.black || gameBlack;
+  gameWhite = session.white || "";
+  gameBlack = session.black || "";
   updateFlipReviewButton();
   renderMistakeList(session.time_view?.moves);
   renderScoreboard(session);
@@ -1158,6 +1203,20 @@ function showCoachButton(show) {
   if (btn) btn.hidden = !show;
 }
 
+function syncCoachExcerpt() {
+  $("coach-excerpt").hidden = hiddenAnswerNode >= 0 || !coachAiReady || currentMistake !== 0 ||
+    !atMistakeAnchor() || exploring || !$("coach-opening").textContent;
+}
+
+function renderCoachExcerpt(text) {
+  const lines = text.trim().split(/\r?\n/);
+  const heading = lines[0].match(/^(?:\*\*(.+?)\*\*|#{1,6}\s+(.+))$/);
+  if (heading) lines.shift();
+  const [opening] = lines.join("\n").trim().split(/\n\s*\n/);
+  $("coach-heading").textContent = heading ? heading[1] || heading[2] : "";
+  $("coach-opening").innerHTML = renderMarkdown(opening);
+}
+
 function setCoachAI(state, text) {
   const el = $("coach-ai");
   if (!el) return;
@@ -1189,6 +1248,8 @@ function setCoachAI(state, text) {
   // Only a finished AI summary supersedes the templated quick one; while it's pending/errored the
   // quick summary stays visible so there's never a gap with no overview.
   coachAiReady = state === "ready";
+  renderCoachExcerpt(coachAiReady ? text : "");
+  syncCoachExcerpt();
   syncQuickSummary();
 }
 
@@ -1205,13 +1266,14 @@ function prepareCoachAI(session) {
     showCoachButton(false);
     return;
   }
-  if (coachAiAuto) fetchCoachAI();
+  if (coachAiAuto && !practicing) fetchCoachAI();
   else showCoachButton(true);
 }
 
 // Actually request the summary (button press, or the auto path). Always allowed — it only ever
 // runs from an explicit user choice, so it spends Claude only when asked.
 async function fetchCoachAI(force = false) {
+  if (practicing) return;
   const tok = ++coachAiToken;
   showCoachButton(false);
   setCoachAI("pending");
@@ -1300,6 +1362,10 @@ function reviewId(pgn, moves) {
   return (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36);
 }
 
+export function reviewKey() {
+  return route.game + ":" + route.side;
+}
+
 function stampCursor() {
   if (route?.kind !== "review" || !reviewReady || history.state?.id !== route.id) return;
   setRoute({ node: hiddenAnswerNode >= 0 ? hiddenAnswerNode : cur, practice: hiddenAnswerNode >= 0 });
@@ -1335,7 +1401,11 @@ function remember() {
   if (route.kind === "openings" || route.kind === "games") state.report = reportState(route.kind);
   if (puzzleMode && route.kind !== "storm") state.snapshot = trainingSnapshot();
   if (route.kind === "review" && reviewReady) {
-    state.cursor = { cur, currentMistake, anchorNode, orient, hidden: hiddenAnswerNode, expanded: $("movelist").classList.contains("expanded") };
+    state.cursor = {
+      cur, currentMistake, anchorNode, orient, hidden: hiddenAnswerNode,
+      expanded: $("movelist").classList.contains("expanded"),
+      disclosures: [...document.querySelectorAll(".reading details")].map(el => el.open),
+    };
     liveReview = { game: route.game, side: player, node: cur, practice: hiddenAnswerNode >= 0, cursor: state.cursor };
     $("today-return").hidden = false;
   }
@@ -1443,6 +1513,10 @@ export function navigate(kind, opts = {}) {
   searchGen++;
   positionGen++;
   reviewReady = false;
+  invalidateNotes();
+  $("analysis-progress").hidden = true;
+  $("flag-index").textContent = "";
+  $("review-meta").textContent = "";
   ground.cancelMove();
   ground.stop();
   ground.setShapes([]);
@@ -1464,6 +1538,10 @@ export function navigate(kind, opts = {}) {
     $("workspace").inert = true;
     $("workspace").style.visibility = "hidden";
     $("game-meta").textContent = "Opening game…";
+    setCoachAI("hidden");
+    showCoachButton(false);
+    document.querySelectorAll(".reading details").forEach(el => { el.open = false; });
+    if ($("movelist").classList.contains("expanded")) toggleMoveList();
   } else {
     $("workspace").inert = false;
     $("workspace").style.visibility = "";
@@ -1628,15 +1706,18 @@ async function loadAll(gen, restore) {
   cur = clamp(prevCur, 0, tl.nodes.length - 1);
   analyzing = false;
   setAnalyzingUI(false);
-  revealAnswer();
   practicing = false;
+  revealAnswer();
+  bestArrowOn = null;
+  threatArrowOn = false;
+  $("threat-toggle").checked = false;
   currentMistake = -1;
   anchorNode = 0;
   currentPrompt = "";
   renderComment(null);
+  setRoute({ side: session.player });
   applySession(session);
   applyTimeline(tl);
-  setRoute({ side: player });
   liveReview = { game: route.game, side: player };
   $("today-return").hidden = false;
   reviewReady = true;
@@ -2337,14 +2418,15 @@ function beginProvisional(pgn, side, metaText) {
   }
   navigate("review", { game: reviewId(pgn), side: side || "auto", node: pendingGotoPly,
     practice: pendingPractice, open: true, prepared: !!landing });
-  $("workspace").style.visibility = "";
-  $("workspace").inert = false;
+  $("workspace").style.visibility = pendingPractice ? "hidden" : "";
+  $("workspace").inert = pendingPractice;
   $("chat-send").disabled = false;
   $("route-message").textContent = "";
   $("note").hidden = true;
   $("today-return").hidden = true;
   liveReview = null;
   analyzing = true;
+  provisionalMoved = false;
   practicing = false;
   revealAnswer();
   currentMistake = -1;
@@ -2362,12 +2444,8 @@ function beginProvisional(pgn, side, metaText) {
   $("scoreboard").hidden = true; // stale until the new game's stats land in phase-2
   quickSummaryHasText = false;
   quickSummaryUserExpanded = false;
-  coachAiReady = false;
   $("coach").hidden = true;
   $("coach-toggle").hidden = true;
-  coachAiToken++; // invalidate any in-flight AI summary from the previous game
-  setCoachAI("hidden");
-  showCoachButton(false);
   // Clear the chat panel for the new game; its prior in-memory transcript (if any) is restored
   // in onAnalysisReady once the session is loaded. chatSession is reset so we don't thread the
   // previous game's conversation into this one. Bumping chatGen invalidates any in-flight
@@ -2393,6 +2471,7 @@ function beginProvisional(pgn, side, metaText) {
     applyEvalBarTheme();
     renderMoveList(); // provisional notation: navigable immediately, glyphs fill in later
     gotoNode(0);
+    provisionalMoved = false;
     const tail = metaText || "analyzing… you can step through the moves now (← / →)";
     setGameMeta(hdr.white, hdr.black, currentGameUrl, ` — ${tail}`);
   } else {
@@ -2575,16 +2654,18 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
     return;
   }
   const { session, prevCur } = loaded;
+  if (!restore && provisionalMoved && !pendingPractice) pendingGotoPly = null;
   $("chat-send").disabled = false;
   $("chat-messages").replaceChildren();
   chatSession = null;
   if (cursor) {
     orient = cursor.orient;
     applyEvalBarTheme();
-    currentMistake = cursor.currentMistake;
-    anchorNode = cursor.anchorNode;
+    currentMistake = mistakes[cursor.currentMistake]?.node_index === cursor.anchorNode ? cursor.currentMistake : -1;
+    anchorNode = clamp(cursor.anchorNode, 0, timeline.length - 1);
     pendingGotoPly = cursor.hidden >= 0 ? cursor.hidden : cursor.cur;
     pendingPractice = cursor.hidden >= 0;
+    document.querySelectorAll(".reading details").forEach((el, i) => { el.open = !!cursor.disclosures?.[i]; });
     if ($("movelist").classList.contains("expanded") !== cursor.expanded) toggleMoveList();
   }
   // "Replay in full game" from a mistake puzzle wins: land on the exact position of the mistake.
@@ -2601,20 +2682,25 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
       hideAnswerAt(node);
     }
     const at = mistakes.findIndex((m) => m.node_index === node);
-    if (at >= 0) await selectMistake(at);
+    if (at >= 0 && (!cursor || node === cursor.anchorNode)) await selectMistake(at);
     else {
+      if (!cursor) anchorNode = node;
       gotoNode(node);
-      if (currentMistake >= 0) renderComment(mistakes[currentMistake]);
+      if (currentMistake >= 0) {
+        $("mistakes").children[currentMistake].classList.add("active");
+        renderComment(mistakes[currentMistake]);
+      }
     }
   }
   // Keep the user where they were navigating; if they hadn't moved, jump to the first mistake.
-  else if (prevCur === 0 && mistakes.length) await selectMistake(session.current_index ?? 0);
-  else gotoNode(clamp(prevCur, 0, timeline.length - 1));
+  else if ((restore || !provisionalMoved) && mistakes.length) {
+    await selectMistake(restore && mistakes[session.current_index] ? session.current_index : 0);
+  } else gotoNode(clamp(prevCur, 0, timeline.length - 1));
   if (gen !== navGen) return;
   $("workspace").inert = false;
   $("workspace").style.visibility = "";
   $("route-message").textContent = "";
-  if (cursor && cursor.hidden >= 0 && cursor.cur !== cur) gotoNode(cursor.cur);
+  provisionalMoved = false;
   stampCursor();
   restoreChat(); // repopulate this game's in-memory Q&A (if we've chatted about it this session)
   prepareCoachAI(session); // timeline is set now → show saved summary, auto-generate, or offer button
@@ -2642,7 +2728,12 @@ function onAnalysisError(msg, reload) {
   retry.onclick = () => {
     message.replaceChildren();
     if (reload) reload();
-    else if (currentPgn) openGame(currentPgn, route.side);
+    else if (currentPgn) {
+      pendingLanding = route.node != null;
+      pendingPractice = route.practice;
+      pendingGotoPly = route.node;
+      openGame(currentPgn, route.side);
+    }
   };
   message.append(retry);
   analyzing = false;
@@ -4022,6 +4113,36 @@ function initNavigation() {
   });
 }
 
+function initTransport() {
+  const strip = document.querySelector(".transport");
+  let start;
+  let suppressUntil = 0;
+  strip.addEventListener("touchstart", e => {
+    suppressUntil = 0;
+    start = e.touches.length === 1 ? { entry: route.id, x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  }, { passive: true });
+  strip.addEventListener("touchcancel", () => { start = null; });
+  strip.addEventListener("touchend", e => {
+    if (!start || start.entry !== route.id || route.kind !== "review" || $("workspace").inert) return;
+    const end = e.changedTouches[0];
+    const dx = end.clientX - start.x;
+    const dy = end.clientY - start.y;
+    start = null;
+    if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+    if (e.cancelable) e.preventDefault();
+    suppressUntil = performance.now() + 500;
+    if (dx < 0) stepForward();
+    else stepBack();
+  }, { passive: false });
+  strip.addEventListener("click", e => {
+    if (performance.now() < suppressUntil && e.detail) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+    suppressUntil = 0;
+  }, true);
+}
+
 function init() {
   history.scrollRestoration = "manual";
   ground = Chessground($("board"), {
@@ -4053,6 +4174,7 @@ function init() {
   observeBoardLayout();
   positionResizer();
 
+  initTransport();
   $("back").addEventListener("click", stepBack);
   $("fwd").addEventListener("click", stepForward);
   $("prev-mistake").addEventListener("click", () => currentMistake > 0 && selectMistake(currentMistake - 1));
@@ -4061,6 +4183,7 @@ function init() {
     () => currentMistake < mistakes.length - 1 && selectMistake(currentMistake + 1)
   );
   $("reset").addEventListener("click", returnToReview);
+  $("flip-board").addEventListener("click", flipBoard);
   $("flip-review").addEventListener("click", reviewOtherSide);
   $("best-toggle").addEventListener("change", (e) => {
     bestArrowOn = e.target.checked;
@@ -4098,9 +4221,11 @@ function init() {
   window.addEventListener("resize", () => {
     if (!$("phone-pop").hidden) positionPhonePop();
   });
+  $("review-graph").addEventListener("toggle", renderGraph);
+  $("review-moves").addEventListener("toggle", highlightCurrentMove);
   $("graph").addEventListener("click", onGraphClick);
   $("movelist-expand").addEventListener("click", toggleMoveList);
-  $("coach-ai-btn").addEventListener("click", fetchCoachAI);
+  $("coach-ai-btn").addEventListener("click", () => fetchCoachAI());
   $("coach-toggle").addEventListener("click", () => {
     quickSummaryUserExpanded = !quickSummaryUserExpanded;
     syncQuickSummary();
