@@ -324,18 +324,13 @@ function recordPuzzleResult(ok) {
   renderPuzzlePips();
 }
 
-const sources = {
-  lichess: "Tactics", defense: "Defense", your_games: "From your games",
-  scan: "Tactic or not?", threats: "Threats", safety: "Safety",
-};
+const sources = new Map();
 
-export function trainingChoice(saved = lsGet(PZ_SOURCE_KEY) || "lichess") {
-  const invalid = !Object.hasOwn(sources, saved);
-  const unavailable = saved === "your_games" && !puzzleConfigCache?.has_engine;
-  const source = invalid || unavailable ? "lichess" : saved;
-  const reason = invalid ? "Unknown saved activity. Choose a new start." :
-    unavailable ? "From your games needs Stockfish. You can start Tactics instead." : "";
-  return { source, reason, title: sources[source], kind: QUIZ_TITLES[source] ? "drill" : "solve" };
+export function trainingChoice(source = lsGet(PZ_SOURCE_KEY) || "lichess") {
+  const option = sources.get(source);
+  const reason = option ? "" : "Unknown saved activity. Choose a new start.";
+  const available = !!option && (!option.requiresEngine || !!puzzleConfigCache?.has_engine);
+  return { source, reason, available, title: option?.title || "Train", kind: QUIZ_TITLES[source] ? "drill" : "solve" };
 }
 
 export function trainingSnapshot() {
@@ -345,6 +340,11 @@ export function trainingSnapshot() {
   prevPuzzleSnapshot = previous;
   updatePrevPuzzleButton();
   return { id: puzzleData?.id, result, previous };
+}
+
+function lockCardInput(locked) {
+  $("board").inert = locked;
+  $("pz-solve").inert = locked;
 }
 
 function clearCard() {
@@ -364,7 +364,7 @@ function clearCard() {
   $("pz-status").textContent = "";
   $("board").classList.remove("shake");
   for (const id of ["pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats",
-    "pz-quiz-result", "pz-source-badge", "pz-quiz-day", "pz-retry"]) $(id).hidden = true;
+    "pz-quiz-result", "pz-source-badge", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
   syncSafetyPick();
@@ -374,6 +374,7 @@ export async function setPuzzleMode(on, opts = {}) {
   if (!on && !puzzleMode) return;
   puzzleGen++;
   puzzleMode = on;
+  lockCardInput(false);
   document.body.classList.toggle("puzzle-mode", on);
   clearCard();
   clearPrevPuzzle();
@@ -396,24 +397,31 @@ export async function setPuzzleMode(on, opts = {}) {
 // Resume the puzzle the server still has in progress (after a browser reload). Returns false if
 // there's nothing to resume (e.g. the server restarted), so the caller loads a fresh puzzle.
 async function resumeCurrentPuzzle(expectedId) {
-  const myGen = ++puzzleGen;
+  const myGen = puzzleGen;
+  lockCardInput(true);
   pzStatus("Checking your puzzle…");
   let cur;
   try {
     cur = await cardRequest(async () => await fetch("/api/puzzle/current").then((r) => r.json()));
+    if (typeof cur?.active !== "boolean") throw new Error();
   } catch (_) {
     if (myGen !== puzzleGen) return true;
     if (expectedId != null) return false;
-    pzStatus("Could not check your puzzle. Retry to start a new one.");
+    pzStatus("Could not check your puzzle. Retry to resume.");
+    $("pz-retry").onclick = async () => {
+      const retry = setPuzzleMode(true, { kind: "solve", source: puzzleSource, resume: true });
+      const gen = puzzleGen;
+      if ((await retry) === false && gen === puzzleGen) pzStatus($("train-engine").textContent);
+    };
     $("pz-retry").hidden = false;
     return true;
   }
   if (myGen !== puzzleGen) return true; // superseded; caller should not load another
-  if (!cur || !cur.active || cur.finished) return false;
+  if (!cur?.active || cur.finished || !cur.fen || !cur.id) return false;
   if (expectedId != null && expectedId !== cur.id) return false;
   if (puzzleSource === "your_games" && cur.source !== "your_games") return false;
   const isMine = cur.source === "your_games";
-  if (trainingChoice(cur.source || "lichess").reason) return false;
+  if (cur.source && !isMine && cur.source !== "lichess") return false;
   if (puzzleSource === "defense" && (isMine || !cur.themes?.includes("defensiveMove"))) return false;
   puzzleData = {
     id: cur.id,
@@ -426,6 +434,8 @@ async function resumeCurrentPuzzle(expectedId) {
     reviewed_side: cur.reviewed_side,
     ply: cur.ply,
     win_drop: cur.win_drop,
+    games: cur.games,
+    dates: cur.dates,
     badge: cur.badge,
     game_url: cur.game_url,
     fen: cur.fen,
@@ -434,7 +444,13 @@ async function resumeCurrentPuzzle(expectedId) {
     played_san: cur.played_san,
     label: cur.label,
   };
+  const requested = puzzleSource;
   if (puzzleSource !== "defense") puzzleSource = puzzleData.source;
+  if (requested !== puzzleSource) {
+    lsSet(PZ_SOURCE_KEY, puzzleSource);
+    updateTrainingRoute(puzzleSource);
+    syncSourceUI();
+  }
   puzzleDone = false;
   puzzleFailed = !!cur.failed;
   puzzleHinted = !!cur.hinted;
@@ -452,17 +468,22 @@ async function resumeCurrentPuzzle(expectedId) {
   $("pz-prompt-line").textContent = (puzzleSolveColor === "white" ? "White" : "Black") + " to move";
   $("pz-prompt-sub").textContent = isMine && cur.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine ? puzzleData : null);
-  syncSourceUI();
-  updateTrainingRoute(puzzleSource);
+  $("pz-next").textContent = "Next puzzle →";
   setGhosts(null);
   updatePuzzleStats(cur.your_rating, puzzleStreak);
   chess.load(cur.fen);
+  lockCardInput(false);
   renderPuzzleBoard(true);
   pzStatus(puzzleFailed ? "Resumed — keep trying, or press Show solution." : "Resumed your puzzle.");
   return true;
 }
 
-async function loadNextPuzzle(opts = {}) {
+async function loadNextPuzzle() {
+  if (!puzzleMode || stormShown) return;
+  if (!trainingChoice(puzzleSource).available) {
+    pzStatus($("train-engine").textContent + " Go back to choose another activity.");
+    return;
+  }
   // Remember the puzzle we're leaving so "‹ Previous" can bring it back — but only if it was
   // finished (a solve or a shown solution is worth revisiting; a skipped, unsolved one isn't, and
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
@@ -472,13 +493,13 @@ async function loadNextPuzzle(opts = {}) {
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
   syncSafetyPick();
+  lockCardInput(true);
   pzStatus("Loading…");
   const q = new URLSearchParams();
-  const src = opts.source !== undefined ? opts.source : puzzleSource;
+  const src = puzzleSource;
   if (src === "defense") q.set("theme", "defensiveMove");
   else if (src && src !== "lichess") q.set("source", src);
-  const diff = opts.difficulty !== undefined ? opts.difficulty : puzzleDifficulty;
-  if (diff) q.set("difficulty", diff);
+  if (puzzleDifficulty && (src === "lichess" || src === "defense")) q.set("difficulty", puzzleDifficulty);
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
   let p;
   try {
@@ -488,12 +509,17 @@ async function loadNextPuzzle(opts = {}) {
   }
   if (myGen !== puzzleGen) return; // superseded by another load
   if (p && p.deck) renderDeckStatus(p.deck);
-  if (!p || p.error || !p.fen) {
-    puzzleBusy = false;
-    syncSafetyPick();
+  const served = p?.source || "lichess";
+  const matches = src === "defense" ? served === "lichess" && p?.themes?.includes("defensiveMove") :
+    served === src || (src === "lichess" && served === "your_games");
+  if (!p?.fen || p.error || !matches) {
+    $("pz-retry").onclick = loadNextPuzzle;
     $("pz-retry").hidden = false;
     if (p?.day) renderQuizDay(p.day);
-    pzStatus((p && p.error) || "No puzzles available.");
+    const emptyDrill = src === "scan" ? p?.day?.total === 0 :
+      src === "threats" ? p?.day?.goal === 0 : src === "safety" && !!p?.day;
+    $("pz-import").hidden = !emptyDrill && p?.deck?.cards !== 0;
+    pzStatus(p?.error || "No puzzles available.");
     return;
   }
   applyPuzzle(p);
@@ -568,6 +594,7 @@ function applyPuzzle(p) {
     if (safety) puzzleShapes = answerShapes({ move: p.move, squares: [] });
     renderPuzzleBoard(!threats && !safety && (!scan || scanPhase === "line"));
     puzzleBusy = false;
+    lockCardInput(false);
   }, 430);
   updatePrevPuzzleButton(); // show "‹ Previous" if we just auto-advanced off a finished puzzle
 }
@@ -623,7 +650,7 @@ function renderQuizDay(day) {
 function setGhosts(scanStep) {
   $("pz-hint").hidden = !!scanStep;
   $("pz-solution").hidden = !!scanStep && scanStep !== "line";
-  $("pz-skip").hidden = !!scanStep;
+  $("pz-skip").hidden = !!scanStep || !trainingChoice(puzzleSource).available;
   $("pz-solution").textContent = scanStep ? "Show line" : "Show solution";
 }
 
@@ -2104,18 +2131,68 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   if (solved) scheduleAutoAdvance();
 }
 
-// Weakest-theme stats card, from /api/puzzle/state (quiet; hidden when there's nothing to show).
-async function loadPuzzleStatCard() {
+export function refreshCatalogue() {
+  if ($("train-view").hidden || !puzzleConfigCache?.enabled) return;
+  const { storm_high, storm_best_combo } = puzzleConfigCache;
+  const bests = [];
+  if (Number.isFinite(storm_high)) bests.push(`Best: ${storm_high} solved`);
+  if (Number.isFinite(storm_best_combo)) bests.push(`Best combo: ${storm_best_combo}`);
+  $("train-bests").textContent = bests.join(" · ");
+  if ($("train-stats").open) loadPuzzleStatCard(true);
+}
+
+function renderTrainStats(st) {
+  const body = $("train-stats-body");
+  body.replaceChildren();
+  function section(title, lines) {
+    if (!lines.length) return;
+    const group = document.createElement("section");
+    const heading = document.createElement("h3");
+    heading.textContent = title;
+    group.append(heading);
+    for (const line of lines) {
+      const p = document.createElement("p");
+      p.textContent = line;
+      group.append(p);
+    }
+    body.append(group);
+  }
+  const scores = [];
+  if (Number.isFinite(st.rating)) scores.push(`Puzzle rating: ${st.rating}`);
+  if (Number.isFinite(st.best_streak)) scores.push(`Best solve streak: ${st.best_streak}`);
+  if (Number.isFinite(st.best_daily_streak)) scores.push(`Best daily streak: ${st.best_daily_streak} days`);
+  section("Solve", scores);
+  section("Work on", (st.weak_themes || []).map(x => `${x.theme} · ${Math.round(x.rate * 100)}%`));
+  for (const [source, option] of sources) {
+    const block = st[source === "your_games" ? "deck" : source];
+    if (!block?.n) continue;
+    const lines = [...block.lines];
+    if (block.motifs) lines.push(block.motifs);
+    if (block.chips?.length) lines.push("Spotting the conditions", ...block.chips);
+    section(option.title, lines);
+  }
+  if (!body.childElementCount) body.textContent = "No training stats yet.";
+}
+
+async function loadPuzzleStatCard(catalogue = false) {
   const gen = ++statGen;
   const card = $("pz-statcard");
-  if (!card) return;
-  let st;
-  try {
-    st = await fetch("/api/puzzle/state").then((r) => r.json());
-  } catch (_) {
+  if (catalogue) {
+    $("train-stats-retry").hidden = true;
+    if (!$("train-stats-body").childElementCount) $("train-stats-body").textContent = "Loading stats…";
+  }
+  await cardQueue;
+  if (gen !== statGen) return;
+  const st = await fetch("/api/puzzle/state").then(r => r.json()).catch(() => null);
+  if (gen !== statGen || (catalogue && $("train-view").hidden)) return;
+  if (!st || st.error) {
+    if (catalogue) {
+      $("train-stats-body").textContent = st?.error || "Could not load stats.";
+      $("train-stats-retry").hidden = false;
+    }
     return;
   }
-  if (gen !== statGen) return;
+  if (catalogue) renderTrainStats(st);
   // Daily streak + the discrete rating curve ride on the same state fetch.
   renderDailyStreak(st && st.daily_streak, st && st.best_daily_streak);
   if (!puzzleMode || stormShown) return;
@@ -2133,7 +2210,7 @@ async function loadPuzzleStatCard() {
       `Work on <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
     `<div class="pz-statcard-body"${open ? "" : " hidden"}>` +
       weak
-        .map((x) => `<span class="pz-weak-theme">${x.theme} <b>${Math.round(x.rate * 100)}%</b></span>`)
+        .map((x) => `<span class="pz-weak-theme">${escapeHtml(x.theme)} <b>${Math.round(x.rate * 100)}%</b></span>`)
         .join("") +
     `</div>`;
   card.hidden = false;
@@ -2251,21 +2328,20 @@ async function puzzleHint() {
   }
 }
 
-// Reflect the current source in the segmented control + show difficulty/weakness only for tactics.
 function syncSourceUI() {
   const defense = puzzleSource === "defense";
   const mine = puzzleSource === "your_games";
   const scan = puzzleSource === "scan";
   const threats = puzzleSource === "threats";
   const safety = puzzleSource === "safety";
-  $("pz-src-tactics").classList.toggle("active", !defense && !mine && !scan && !threats && !safety);
-  $("pz-src-defense").classList.toggle("active", defense);
-  $("pz-src-mine").classList.toggle("active", mine);
-  $("pz-src-scan").classList.toggle("active", scan);
-  $("pz-src-threats").classList.toggle("active", threats);
-  $("pz-src-safety").classList.toggle("active", safety);
+  for (const button of document.querySelectorAll("[data-picker] button[data-source]")) {
+    const active = button.dataset.source === puzzleSource;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-current", String(active));
+  }
+  $("pz-source").hidden = isQuizSource();
   $("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";
-  document.querySelector("label.pz-weakness").style.display = defense ? "none" : "";
+  document.querySelector("label.pz-weakness").hidden = defense;
   renderDeckStatus(deckStatus);
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
@@ -2286,21 +2362,26 @@ async function refreshDeckStatus() {
   if (gen === puzzleGen && cfg && cfg.deck) renderDeckStatus(cfg.deck);
 }
 
-async function setPuzzleSource(src, entry) {
-  if (!puzzleMode || stormShown || (!entry && src === puzzleSource)) return;
-  const opts = entry || {};
+async function setPuzzleSource(src, opts) {
   const choice = trainingChoice(src);
-  if (!src || (choice.reason && !opts.snapshot?.result)) return false;
-  if (!entry) {
-    updateTrainingRoute(src);
-    clearPrevPuzzle();
-    clearCard();
-  }
+  if (!src || choice.reason || choice.kind !== opts.kind || (!choice.available && !opts.resume)) return false;
   puzzleSource = src;
-  lsSet(PZ_SOURCE_KEY, src); // remember the sub-tab across reloads + full app restarts
+  lsSet(PZ_SOURCE_KEY, src);
   syncSourceUI();
   updatePuzzleStats(puzzleConfigCache.your_rating, puzzleConfigCache.streak);
   renderDailyStreak(puzzleConfigCache.daily_streak, puzzleConfigCache.best_daily_streak);
+  if (opts.resume && !opts.snapshot?.result) {
+    if (opts.traverse && opts.snapshot?.id == null) return false;
+    const gen = puzzleGen;
+    const resumed = !isQuizSource() && (await resumeCurrentPuzzle(opts.snapshot?.id));
+    if (gen !== puzzleGen) return;
+    if (resumed) {
+      loadPuzzleStatCard();
+      return;
+    }
+    if (opts.traverse || !puzzleMode) return false;
+    if (!choice.available) return false;
+  }
   loadPuzzleStatCard();
   if (opts.snapshot?.result) {
     prevPuzzleSnapshot = opts.snapshot.result;
@@ -2308,11 +2389,6 @@ async function setPuzzleSource(src, entry) {
     prevPuzzleSnapshot = opts.snapshot.previous;
     updatePrevPuzzleButton();
     return;
-  }
-  if (opts.resume) {
-    if (opts.traverse && opts.snapshot?.id == null) return false;
-    if (!isQuizSource() && (await resumeCurrentPuzzle(opts.snapshot?.id))) return;
-    if (opts.traverse || !puzzleMode) return false;
   }
   await loadNextPuzzle();
 }
@@ -2332,12 +2408,13 @@ export function initTraining() {
   $("pz-solution").addEventListener("click", puzzleShowSolution);
   $("pz-explain").addEventListener("click", puzzleExplain);
   $("pz-chat-form").addEventListener("submit", sendPuzzleChat);
-  $("pz-src-tactics").addEventListener("click", () => setPuzzleSource("lichess"));
-  $("pz-src-defense").addEventListener("click", () => setPuzzleSource("defense"));
-  $("pz-src-mine").addEventListener("click", () => setPuzzleSource("your_games"));
-  $("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));
-  $("pz-src-threats").addEventListener("click", () => setPuzzleSource("threats"));
-  $("pz-src-safety").addEventListener("click", () => setPuzzleSource("safety"));
+  const mine = $("pz-src-mine");
+  for (const button of $("train-start").querySelectorAll("button[data-source]")) {
+    const title = (button.querySelector("strong") || button).textContent.trim();
+    sources.set(button.dataset.source, { title, requiresEngine: button === mine });
+  }
+  $("train-stats").addEventListener("toggle", refreshCatalogue);
+  $("train-stats-retry").addEventListener("click", refreshCatalogue);
   $("pz-threats-none").addEventListener("click", () => sendAnswer("none"));
   $("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));
   $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
@@ -2370,7 +2447,6 @@ export function initTraining() {
   $("pz-weakness").addEventListener("change", (e) => { puzzleWeakness = e.target.checked; loadNextPuzzle(); });
   $("pz-easier").addEventListener("click", () => setPuzzleDifficulty("easier"));
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));
-  $("pz-retry").addEventListener("click", () => loadNextPuzzle());
   $("pz-storm-start").addEventListener("click", startStorm);
   $("pz-storm-summary-btn").addEventListener("click", summarizeStormRun);
   $("pz-review-prev").addEventListener("click", () => solutionStep(-1));
@@ -2384,6 +2460,8 @@ export function setPuzzleSettings(s) {
 
 export function setPuzzleConfig(cfg) {
   puzzleConfigCache = cfg;
+  $("train-engine").hidden = !!cfg.has_engine;
+  $("pz-src-mine").setAttribute("aria-describedby", cfg.has_engine ? "" : "train-engine");
   $("pz-src-mine").disabled = !cfg.has_engine;
   $("pz-src-mine").title = cfg.has_engine ? "Practice positions from your own analysed games" :
     "Needs the chess engine (Stockfish) — unavailable";

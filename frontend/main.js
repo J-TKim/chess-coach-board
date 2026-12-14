@@ -17,6 +17,7 @@ import {
 } from "/notes.js";
 import {
   initTraining,
+  refreshCatalogue,
   closeStormReview,
   trainingChoice,
   trainingSnapshot,
@@ -1328,6 +1329,7 @@ function remember() {
   const state = entries.get(route.id);
   state.focus = focusKey || state.focus;
   if (route.kind === route.root) lastRoot.set(route.root, state);
+  if (route.kind === "train") state.statsOpen = $("train-stats").open;
   if (route.kind === "games") {
     state.games = { mode: historyMode, count: historyCount, lichessCount, chesscomCount,
       filters: [...$("history-col").querySelectorAll("form input:not([type=file]), form select")].map(el => [el.id, el.value]),
@@ -1453,7 +1455,6 @@ export function navigate(kind, opts = {}) {
   restoring = true;
   $("route-message").textContent = opts.message || "";
   showRoute();
-  if (kind === "train") renderTrain();
   if (kind === "games") restoreGames(state.games);
   if (kind === "home") refreshDate();
   if (kind === "review") {
@@ -1469,6 +1470,7 @@ export function navigate(kind, opts = {}) {
     kind, source: route.source, resume: opts.resume || opts.pop, traverse: opts.pop, snapshot: state.snapshot,
     report: state.report,
   });
+  if (kind === "train") renderTrain(!!state.statsOpen);
   applyBoardSize();
   if (kind !== route.root) {
     window.scrollTo(0, 0);
@@ -1495,12 +1497,14 @@ export function navigate(kind, opts = {}) {
   return gen;
 }
 
-function renderTrain() {
-  const choice = trainingChoice();
-  $("train-start").textContent = "Start · " + choice.title;
+function renderTrain(statsOpen = $("train-stats").open) {
   $("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
   $("today-train").disabled = !trainingEnabled;
-  if (trainingEnabled) $("train-status").textContent = choice.reason;
+  if (trainingEnabled) {
+    $("train-status").textContent = trainingChoice().reason;
+    if ($("train-stats").open !== statsOpen) $("train-stats").open = statsOpen;
+    else if (route.kind === "train") refreshCatalogue();
+  }
 }
 
 async function configureTraining() {
@@ -3926,19 +3930,22 @@ function initNavigation() {
   document.querySelector(".brand").addEventListener("click", () => navigate("home"));
   $("task-back").addEventListener("click", goBack);
   $("today-train").addEventListener("click", () => navigate("train"));
-  $("today-import").addEventListener("click", () => {
+  function importGame() {
     navigate("games", { reset: true });
     setMode("paste");
-  });
+  }
+  $("today-import").addEventListener("click", importGame);
+  $("pz-import").addEventListener("click", importGame);
   $("today-return").addEventListener("click", () => {
     if (liveReview) navigate("review", liveReview);
   });
   $("today-retry").addEventListener("click", () => loadHistory());
   $("train-retry").addEventListener("click", configureTraining);
-  $("train-start").addEventListener("click", () => {
-    if (!trainingEnabled || route.kind !== "train") return;
-    const choice = trainingChoice();
-    navigate(choice.kind, choice);
+  $("train-start").addEventListener("click", e => {
+    const button = e.target.closest("button[data-source]");
+    if (!trainingEnabled || route.kind !== "train" || !button || button.disabled) return;
+    const choice = trainingChoice(button.dataset.source);
+    if (choice.available) navigate(choice.kind, choice);
   });
   $("pz-mode-storm").addEventListener("click", () => {
     if (trainingEnabled && route.kind === "train") navigate("storm");

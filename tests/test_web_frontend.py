@@ -869,20 +869,63 @@ def test_the_phone_popover_can_make_a_new_pairing_key():
     assert "changes the key" not in main_js and "changes the pairing key" not in main_js
 
 
-def _source_rows(index: str) -> list[str]:
-    source = index[index.index('id="pz-source"') : index.index('id="pz-deck"')]
-    return source.split('<div class="pz-source-row">')[1:]
+def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
+    import re
+
+    train = index.split('id="train-view"', 1)[1].split('id="history-col"', 1)[0]
+    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 6
+    picker = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('id="pz-mode-storm"', 1)[0]
+    groups = {}
+    for name, body in re.findall(r"<h2[^>]*>(.*?)</h2>(.*?)</section>", picker, re.S):
+        buttons = []
+        for tag, content in re.findall(r"(<button [^>]*>)(.*?)</button>", body, re.S):
+            key = tag.split('id="')[1].split('"')[0]
+            source = tag.split('data-source="')[1].split('"')[0]
+            label = re.sub(r'<span [^>]*aria-hidden="true">.*?</span>', "", content)
+            assert 'type="button"' in tag and index.count(f'id="{key}"') == 1
+            buttons.append((key, source, re.sub(r"<[^>]+>", "", label).strip()))
+        groups[name] = buttons
+    assert list(groups) == ["Drills", "Solve"]
+    return groups
 
 
 def test_defense_segment_sits_between_tactics_and_from_your_games():
-    first_row = _source_rows(_served_js("index.html"))[0].split("</div>", 1)[0]
-    defense = '<button type="button" id="pz-src-defense" class="pz-src-seg" role="tab">Defense</button>'
-    assert first_row.index('id="pz-src-tactics"') < first_row.index(defense) < first_row.index('id="pz-src-mine"')
+    groups = _source_groups(_served_js("index.html"))
+    assert groups["Solve"] == [
+        ("pz-src-tactics", "lichess", "Tactics"),
+        ("pz-src-defense", "defense", "Defense"),
+        ("pz-src-mine", "your_games", "From your games"),
+    ]
 
 
 def test_clicking_defense_selects_the_defense_source():
-    wiring = _body(_served_js("training.js"), "export function initTraining(")
-    assert '$("pz-src-defense").addEventListener("click", () => setPuzzleSource("defense"));' in wiring
+    index = _served_js("index.html")
+    assert _source_groups(index)["Solve"][1] == ("pz-src-defense", "defense", "Defense")
+    main, training = _served_main_js(), _served_js("training.js")
+    init = _body(main, "function initNavigation(")
+    assert init.count('$("train-start").addEventListener("click"') == 1
+    click = init.split('$("train-start").addEventListener("click"', 1)[1].split("});", 1)[0]
+    assert 'e.target.closest("button[data-source]")' in click and 'route.kind !== "train"' in click
+    assert "trainingChoice(button.dataset.source)" in click and "button.disabled" in click
+    assert "if (choice.available) navigate(choice.kind, choice)" in click and click.count("navigate(") == 1
+    assert '$("pz-src-defense").addEventListener' not in main + training
+    wiring = _body(training, "export function initTraining(")
+    assert '$("train-start").querySelectorAll("button[data-source]")' in wiring
+    assert 'const mine = $("pz-src-mine")' in wiring and "requiresEngine: button === mine" in wiring
+    assert "sources.set(button.dataset.source," in wiring
+    choice = _body(training, "function trainingChoice(")
+    assert "sources.get(source)" in choice and "puzzleConfigCache?.has_engine" in choice
+    assert "return { source," in choice
+    assert "source: route.source" in _body(main, "export function navigate(")
+    assert "return setPuzzleSource(opts.source, opts)" in _body(training, "export async function setPuzzleMode(")
+    start = _body(training, "function setPuzzleSource(")
+    assert 'const PZ_SOURCE_KEY = "pzSource"' in training
+    assert start.index("puzzleSource = src;") < start.index("lsSet(PZ_SOURCE_KEY, src)") < start.index("syncSourceUI();")
+    assert "src === puzzleSource" not in start and start.count("loadNextPuzzle()") == 1
+    assert start.index("if (opts.resume && !opts.snapshot?.result)") < start.index("!isQuizSource() && (await resumeCurrentPuzzle(")
+    assert start.index("if (!choice.available) return false;") < start.index("loadNextPuzzle()")
+    assert "loadNextPuzzle" not in _body(training, "function refreshCatalogue(")
+    assert 'id="train-stats"' in index and 'aria-describedby="train-engine"' in _tag(index, "pz-src-mine")
 
 
 def test_defense_requests_the_curated_defensive_move_theme():
@@ -899,22 +942,34 @@ def test_resuming_defense_keeps_the_segment_for_matching_curated_puzzles():
 
 
 def test_selecting_defense_activates_defense_and_deactivates_tactics():
+    groups = _source_groups(_served_js("index.html"))
+    sources = [source for buttons in groups.values() for _, source, _ in buttons]
+    assert sources.count("defense") == 1 and "lichess" in sources and len(set(sources)) == 6
     sync = _body(_served_js("training.js"), "function syncSourceUI(")
     assert 'const defense = puzzleSource === "defense";' in sync
-    assert '$("pz-src-defense").classList.toggle("active", defense);' in sync
-    assert '$("pz-src-tactics").classList.toggle("active", !defense && !mine && !scan && !threats && !safety);' in sync
+    assert 'for (const button of document.querySelectorAll("[data-picker] button[data-source]"))' in sync
+    assert "const active = button.dataset.source === puzzleSource;" in sync
+    assert 'button.classList.toggle("active", active);' in sync
 
 
 def test_defense_hides_the_train_my_weaknesses_label():
-    sync = _body(_served_js("training.js"), "function syncSourceUI(")
-    assert 'document.querySelector("label.pz-weakness").style.display = defense ? "none" : "";' in sync
+    index, training = _served_js("index.html"), _served_js("training.js")
+    assert [source for _, source, _ in _source_groups(index)["Solve"]][:2] == ["lichess", "defense"]
+    assert 'class="pz-weakness"' in index and 'id="pz-weakness"' in index and "Train my weaknesses" in index
+    sync = _body(training, "function syncSourceUI(")
+    assert 'const defense = puzzleSource === "defense";' in sync
+    assert 'document.querySelector("label.pz-weakness").hidden = defense;' in sync
+    assert '$("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";' in sync
+    load = _body(training, "async function loadNextPuzzle(")
+    assert 'if (puzzleWeakness && src === "lichess") q.set("weakness", "1");' in load
+    assert load.count('q.set("weakness",') == 1
 
 
 def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     index = TestClient(app_module.create_app()).get("/").text
-    rows = _source_rows(index)
-    assert rows[0].index('id="pz-src-tactics"') < rows[0].index('id="pz-src-mine"')
-    assert 'id="pz-src-scan"' in rows[1] and ">Tactic or not?</button>" in rows[1]
+    groups = _source_groups(index)
+    assert [source for _, source, _ in groups["Solve"]] == ["lichess", "defense", "your_games"]
+    assert ("pz-src-scan", "scan", "Tactic or not?") in groups["Drills"]
     result = index[index.index('id="pz-result"') : index.index('id="pz-next"')]
     assert 'id="pz-quiz-result"' in result
     assert "pz-scan-odds" not in index
@@ -922,11 +977,13 @@ def test_tactic_or_not_is_in_the_second_puzzle_source_row():
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
-    assert '$("pz-src-scan").addEventListener("click", () => setPuzzleSource("scan"));' in wiring
+    assert "sources.set(button.dataset.source," in wiring
+    assert "trainingChoice(button.dataset.source)" in _body(_served_main_js(), "function initNavigation(")
     assert '$("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));' in wiring
     assert '$("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));' in wiring
     sync = _body(training_js, "function syncSourceUI(")
-    assert '$("pz-src-scan").classList.toggle("active", scan);' in sync
+    assert 'const scan = puzzleSource === "scan";' in sync
+    assert "button.dataset.source === puzzleSource" in sync and 'classList.toggle("active", active)' in sync
     assert '$("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";' in sync
     assert '$("pz-quiz-stats").hidden = true;' in sync
     assert "loadPuzzleStatCard();" in _body(training_js, "function setPuzzleSource(")
@@ -988,22 +1045,24 @@ def test_the_scan_result_and_stats_show_only_server_text():
 
 def test_the_sources_sit_in_two_rows_and_safety_ends_the_second():
     index = TestClient(app_module.create_app()).get("/").text
-    rows = _source_rows(index)
-    assert len(rows) == 2
-    assert rows[1].count('role="tab"') == 3
-    assert rows[1].index('id="pz-src-scan"') < rows[1].index('id="pz-src-threats"') < rows[1].index('id="pz-src-safety"')
-    assert ">Threats</button>" in rows[1] and ">Safety</button>" in rows[1]
+    groups = _source_groups(index)
+    assert groups["Drills"] == [
+        ("pz-src-threats", "threats", "Threats"),
+        ("pz-src-scan", "scan", "Tactic or not?"),
+        ("pz-src-safety", "safety", "Safety"),
+    ]
     for element in ("pz-safety", "pz-safety-safe", "pz-safety-unsafe"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
-    assert '$("pz-src-threats").addEventListener("click", () => setPuzzleSource("threats"));' in wiring
-    assert '$("pz-src-safety").addEventListener("click", () => setPuzzleSource("safety"));' in wiring
+    assert "sources.set(button.dataset.source," in wiring
+    assert "trainingChoice(button.dataset.source)" in _body(_served_main_js(), "function initNavigation(")
+    assert '$("pz-threats-none").addEventListener("click", () => sendAnswer("none"));' in wiring
     assert '$("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));' in wiring
     assert '$("pz-safety-unsafe").addEventListener("click", safetyUnsafe);' in wiring
     sync = _body(training_js, "function syncSourceUI(")
-    assert '$("pz-src-threats").classList.toggle("active", threats);' in sync
-    assert '$("pz-src-safety").classList.toggle("active", safety);' in sync
+    assert 'const threats = puzzleSource === "threats";' in sync and 'const safety = puzzleSource === "safety";' in sync
+    assert "button.dataset.source === puzzleSource" in sync and 'classList.toggle("active", active)' in sync
 
 
 def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_prompt_and_day():
