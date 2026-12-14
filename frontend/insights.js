@@ -32,16 +32,21 @@ let openingsDays = 0;
 let openingsClass = "rapid";
 let openingsSide = "white";
 let openings = null;
-let openingsQuery = "";
+let pendingTree = null;
 const treeBoardElement = document.createElement("div");
 treeBoardElement.className = "op-board";
+treeBoardElement.setAttribute("role", "img");
+treeBoardElement.setAttribute("aria-labelledby", "op-caption");
 const treeBoardCaption = document.createElement("figcaption");
+treeBoardCaption.id = "op-caption";
 treeBoardCaption.className = "op-board-caption";
+treeBoardCaption.setAttribute("aria-live", "polite");
 const treeLeaks = document.createElement("div");
 treeLeaks.className = "op-leaks";
 const leakWhy = document.createElement("div");
 let activeLeakButton = null;
 let treeBoard = null;
+let treeObserver;
 let selectedNode = null;
 const treeRows = new Map();
 const forwardNodes = [];
@@ -177,9 +182,11 @@ export function reportState(kind) {
   if (kind === "games") {
     return { insightsDays, insightsClass, insightsFactor, costs: $("insights-costs").open };
   }
+  if (pendingTree) return pendingTree;
   return {
     openingsDays, openingsClass, openingsSide, line: selectedNode?.line,
-    leak: activeLeakButton?.textContent,
+    leak: activeLeakButton?.dataset.key,
+    forward: forwardNodes.map(node => node.line),
     details: [...$("openings-body").querySelectorAll("details")].map(el => [el.dataset.key, el.open]),
   };
 }
@@ -194,11 +201,19 @@ export async function restoreInsights(state) {
 }
 
 function restoreTree(state) {
-  const node = [...treeRows.keys()].find(n => n.line === state.line);
+  const nodes = new Map([...treeRows.keys()].map(n => [n.line, n]));
+  const node = nodes.get(state.line);
   if (node) selectTreeNode(node);
+  let parent = node;
+  for (const line of state.forward.slice().reverse()) {
+    const child = nodes.get(line);
+    if (!parent || treeRows.get(child)?.parent !== parent) break;
+    forwardNodes.unshift(child);
+    parent = child;
+  }
   if (node && state.leak) {
-    const leak = openings.leaks.find(item => item.summary === state.leak);
-    const button = [...treeLeaks.querySelectorAll("button")].find(b => b.textContent === state.leak);
+    const leak = openings.leaks.find(item => leakKey(item) === state.leak);
+    const button = [...treeLeaks.querySelectorAll("button")].find(b => b.dataset.key === state.leak);
     if (leak && button) showLeak(leak, button);
   }
   const expanded = new Map(state.details);
@@ -214,28 +229,28 @@ export function setOpeningsMode(on, state) {
   openingsMode = on;
   document.body.classList.toggle("openings-mode", on);
   if (on) {
-    if (ground) drawArrows();
+    if (ground) {
+      ground.state.dom.bounds.clear();
+      drawArrows();
+    }
     closeHistoryDrawer();
+    pendingTree = state;
     if (state) {
       openingsClass = $("openings-class").value = state.openingsClass;
       openingsDays = state.openingsDays;
       openingsSide = state.openingsSide;
       for (const btn of $("openings-view").querySelectorAll(".seg button")) {
-        btn.classList.toggle("active", btn.dataset.side === openingsSide || btn.dataset.days === String(openingsDays));
+        pressSegment(btn, btn.dataset.side === openingsSide || btn.dataset.days === String(openingsDays));
       }
     }
-    const ready = loadOpenings();
-    const seq = loads.openings;
-    return ready.then(() => {
-      if (seq !== loads.openings) return;
-      if (state) restoreTree(state);
-      if (treeBoardElement.offsetWidth) treeBoard?.redrawAll();
-    });
+    return loadOpenings();
   }
+  treeObserver?.disconnect();
   const seq = loads.openings;
   requestAnimationFrame(() => {
     if (seq !== loads.openings) return;
     if (ground && $("board").offsetWidth) {
+      ground.state.dom.bounds.clear();
       ground.redrawAll();
       drawArrows();
     }
@@ -246,11 +261,10 @@ export function setOpeningsMode(on, state) {
 async function loadOpenings() {
   const q = query(openingsDays, openingsClass);
   const seq = ++loads.openings;
-  if (q !== openingsQuery) {
-    openings = null;
-    $("openings-scope").innerHTML = "";
-    sectionNote($("openings-body"), "Reading your openings… the first load takes a few seconds.");
-  }
+  openings = null;
+  resetTree();
+  $("openings-scope").textContent = "Reading your openings… the first load takes a few seconds.";
+  $("openings-body").setAttribute("aria-busy", "true");
   let data;
   try {
     data = await fetch(`/api/insights/openings?${q}`).then((r) => r.json());
@@ -259,32 +273,57 @@ async function loadOpenings() {
   }
   if (seq !== loads.openings) return;
   openings = data;
-  openingsQuery = q;
+  $("openings-body").removeAttribute("aria-busy");
   renderOpenings();
+  if (pendingTree && data?.games && !data.error) restoreTree(pendingTree);
+  measureTree();
+  pendingTree = null;
+}
+
+function resetTree() {
+  treeObserver?.disconnect();
+  treeLeaks.remove();
+  treeBoardElement.remove();
+  treeBoardCaption.remove();
+  activeLeakButton = null;
+  selectedNode = null;
+  treeRows.clear();
+  forwardNodes.length = 0;
+  $("openings-body").replaceChildren();
+  $("openings-status").textContent = "";
 }
 
 function renderOpenings() {
   const d = openings;
   const box = $("openings-body");
-  selectedNode = null;
-  treeRows.clear();
-  forwardNodes.length = 0;
-  $("openings-status").textContent = "";
   $("openings-scope").innerHTML = d && d.games ? scopeHtml({ ...d, summary: d.scope }) : "";
-  if (!d || d.error) return sectionNote(box, (d && d.error) || "No data.");
-  if (!d.games) return sectionNote(box, `No games match: ${d.filter}.`);
-  box.innerHTML = "";
+  if (!d || d.error) {
+    $("openings-status").textContent = d?.error || "No data.";
+    const retry = document.createElement("button");
+    retry.className = "secondary";
+    retry.textContent = "Retry";
+    retry.addEventListener("click", loadOpenings);
+    box.append(retry);
+    return;
+  }
+  if (!d.games) return sectionNote($("openings-scope"), `No games match: ${d.filter}.`);
   renderSide(box, d.sides[openingsSide]);
   box.append(heading("Repeated leaks"));
   box.insertAdjacentHTML("beforeend", `<div class="ins-stat muted">${escapeHtml(d.summary)}</div>`);
-  for (const row of d.leaks) box.appendChild(leakCard(row));
+  if (d.leaks.length) {
+    const cards = document.createElement("div");
+    cards.className = "op-cards";
+    for (const row of d.leaks) cards.appendChild(leakCard(row));
+    box.append(cards);
+  }
   if (d.costliest.length) box.append(heading("Costliest opening mistakes"), openList(d.costliest, true));
   box.append(heading("Opening loss by mistake type"));
   box.insertAdjacentHTML("beforeend", rankedHtml(d.tags.lines, [d.tags.unranked]));
+  box.querySelector(".ins-rank")?.classList.add("group");
 }
 
 function heading(text) {
-  const h = document.createElement("h3");
+  const h = document.createElement("h2");
   h.textContent = text;
   return h;
 }
@@ -296,8 +335,8 @@ function renderSide(box, side) {
   }
   box.insertAdjacentHTML(
     "beforeend",
-    `<div class="ins-stat">${escapeHtml(side.summary)}</div>` +
-      (side.families ? `<div class="ins-stat muted">Most played: ${escapeHtml(side.families)}</div>` : "")
+    `<div class="op-overview group"><div class="ins-stat">${escapeHtml(side.summary)}</div>` +
+      (side.families ? `<div class="ins-stat muted">Most played: ${escapeHtml(side.families)}</div>` : "") + "</div>"
   );
   box.append(heading("Repertoire tree"));
   if (!side.tree.length) {
@@ -310,25 +349,55 @@ function renderSide(box, side) {
   figure.append(treeBoardElement, treeBoardCaption);
   wrapper.append(figure, treeList(side.tree, null));
   box.appendChild(wrapper);
+  measureTree();
   if (!treeBoard) {
-    treeBoard = Chessground(treeBoardElement, { viewOnly: true });
-    if (typeof ResizeObserver !== "undefined") {
-      new ResizeObserver(() => {
-        if (openingsMode && treeBoardElement.offsetWidth) treeBoard.redrawAll();
-      }).observe(treeBoardElement);
+    treeBoard = Chessground(treeBoardElement, { viewOnly: true, fen: side.tree[0].fen, orientation: openingsSide });
+  }
+  if (typeof ResizeObserver !== "undefined") {
+    treeObserver ??= new ResizeObserver(measureTree);
+    for (const el of [treeBoardCaption, wrapper.lastElementChild, document.querySelector(".tabs")]) {
+      treeObserver.observe(el);
     }
   }
   selectTreeNode(side.tree[0]);
 }
 
+function measureTree() {
+  if (!openingsMode || !treeBoardElement.isConnected) return;
+  const figure = treeBoardElement.parentElement;
+  const wrapper = figure.parentElement;
+  let rows = 0;
+  let height = 0;
+  for (const row of wrapper.querySelectorAll(".op-row")) {
+    if (!row.offsetHeight) continue;
+    height += row.offsetHeight + 1;
+    if (++rows === 3) break;
+  }
+  wrapper.style.setProperty("--op-measured-rows", height + "px");
+  wrapper.style.setProperty("--op-caption", treeBoardCaption.offsetHeight + "px");
+  wrapper.style.setProperty("--op-tabs", document.querySelector(".tabs").offsetHeight + "px");
+  const limit = parseFloat(getComputedStyle(treeBoardElement).maxWidth);
+  figure.classList.toggle("op-unpinned", limit < 120);
+  wrapper.style.setProperty("--op-offset", limit < 120 ? "0px" : figure.offsetHeight + "px");
+  if (treeBoard && treeBoardElement.offsetWidth) {
+    treeBoard.state.dom.bounds.clear();
+    treeBoard.state.dom.redraw();
+  }
+}
+
 function selectTreeNode(node, clickEvent) {
   if (!treeBoardElement.offsetWidth) return;
   const selectionChanged = node !== selectedNode;
-  if (selectedNode) treeRows.get(selectedNode).row.classList.remove("op-selected");
+  if (selectedNode) {
+    const previous = treeRows.get(selectedNode);
+    previous.row.classList.remove("op-selected");
+    previous.control.removeAttribute("aria-current");
+  }
   selectedNode = node;
   treeBoardCaption.textContent = `${node.label} · ${node.games} games`;
   const { row } = treeRows.get(node);
   row.classList.add("op-selected");
+  treeRows.get(node).control.setAttribute("aria-current", "true");
   treeBoard.set({
     animation: { enabled: !reducedMotion.matches },
     fen: node.fen,
@@ -358,14 +427,20 @@ function selectTreeNode(node, clickEvent) {
   for (const leak of matches.slice(0, 3)) {
     const button = document.createElement("button");
     button.type = "button";
+    button.dataset.key = leakKey(leak);
     button.textContent = leak.summary;
     button.addEventListener("click", () => showLeak(leak, button));
     treeLeaks.appendChild(button);
   }
-  treeLeaks.scrollIntoView({ block: "nearest" });
+  if (clickEvent && selectionChanged) treeLeaks.scrollIntoView({ block: "nearest" });
+}
+
+function leakKey(leak) {
+  return "inline-" + leak.game_id + "-" + leak.side + "-" + leak.node;
 }
 
 function showLeak(leak, button) {
+  if (!openingsMode || !treeBoardElement.offsetWidth) return;
   activeLeakButton?.removeAttribute("aria-current");
   activeLeakButton = button;
   button.setAttribute("aria-current", "true");
@@ -393,6 +468,7 @@ function navigateTree(e) {
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       selectTreeNode(selectedNode);
+      focusTreeRow();
     }
     return;
   }
@@ -400,6 +476,7 @@ function navigateTree(e) {
     e.preventDefault();
     forwardNodes.push(selectedNode);
     selectTreeNode(parent);
+    focusTreeRow();
   } else if (e.key === "ArrowRight" && selectedNode.children.length) {
     e.preventDefault();
     row.parentElement.open = true;
@@ -407,7 +484,14 @@ function navigateTree(e) {
       next.games > best.games ? next : best
     );
     selectTreeNode(child);
+    focusTreeRow();
   }
+}
+
+function focusTreeRow() {
+  const { row, control } = treeRows.get(selectedNode);
+  control.focus({ preventScroll: true });
+  row.scrollIntoView({ block: "nearest" });
 }
 
 function hasWeak(node) {
@@ -428,13 +512,17 @@ function treeNode(node, parent) {
   const row = document.createElement(leaf ? "div" : "summary");
   row.className = "op-row";
   item.dataset.key = "branch-" + node.line;
-  row.dataset.key = "row-" + node.line;
-  row.innerHTML =
-    `<span class="op-line"><b class="op-move">${escapeHtml(node.label)}</b>` +
+  const line = document.createElement(leaf ? "button" : "span");
+  line.className = "op-line";
+  const control = leaf ? line : row;
+  control.dataset.key = "row-" + node.line;
+  line.innerHTML =
+    `<b class="op-move">${escapeHtml(node.label)}</b>` +
+    (node.weak ? '<span class="op-weak">Weak</span>' : "") +
     (node.name && node.name !== parent?.name ? `<span class="op-name">${escapeHtml(node.name)}</span>` : "") +
-    `<span class="op-stats">${escapeHtml(node.text)}</span></span>`;
-  row.appendChild(openButton(node));
-  treeRows.set(node, { parent, row });
+    `<span class="op-stats">${escapeHtml(node.text)}</span>`;
+  row.append(line, openButton(node));
+  treeRows.set(node, { parent, row, control });
   row.addEventListener("click", (e) => {
     const returningFromLeak = activeLeakButton && node === selectedNode;
     if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();
@@ -455,6 +543,7 @@ function openButton(row) {
   button.className = "op-open";
   button.dataset.key = "open-" + row.game_id + "-" + row.side + "-" + row.node;
   button.textContent = "Open ›";
+  button.setAttribute("aria-label", "Open game at " + row.line);
   button.addEventListener("click", (e) => {
     e.preventDefault();
     e.stopPropagation();
@@ -464,12 +553,17 @@ function openButton(row) {
 }
 
 async function openRow(row, options) {
-  if (!(await openGameAt(row.game_id, row.side, row.node, options))) $("openings-status").textContent = NOT_OPENED;
+  $("openings-status").textContent = "";
+  if (!(await openGameAt(row.game_id, row.side, row.node, options))) {
+    $("openings-status").textContent = NOT_OPENED;
+    $("openings-status").scrollIntoView({ block: "nearest" });
+  }
 }
 
 function thumbnail(fen, side) {
   const board = document.createElement("div");
   board.className = "op-thumb";
+  board.setAttribute("aria-hidden", "true");
   Chessground(board, { fen, orientation: side, viewOnly: true, coordinates: false });
   return board;
 }
@@ -504,13 +598,14 @@ function leakCard(row) {
   card.append(head, practise, disclosure("op-games", `${row.games.length} games`, openList(row.games, false)));
   for (const el of card.querySelectorAll("details")) {
     el.dataset.key = el.className + "-" + practise.dataset.key;
+    el.firstElementChild.dataset.key = "summary-" + el.dataset.key;
   }
   return card;
 }
 
 function openList(rows, boards) {
   const list = document.createElement("ul");
-  list.className = "ins-list ins-themes ins-open op-rows";
+  list.className = boards ? "op-rows group" : "op-rows";
   for (const row of rows) {
     const li = document.createElement("li");
     li.title = "Open this position in its game";
@@ -538,11 +633,18 @@ function classPicker(id, key, initial, choose) {
   return picker.value;
 }
 
+function pressSegment(button, active) {
+  button.classList.toggle("active", active);
+  button.setAttribute("aria-pressed", String(active));
+}
+
 function segment(id, key, choose) {
   const buttons = [...$(id).querySelectorAll("button")];
   for (const button of buttons) {
+    button.dataset.key = id + "-" + button.dataset[key];
     button.addEventListener("click", () => {
-      for (const other of buttons) other.classList.toggle("active", other === button);
+      for (const other of buttons) pressSegment(other, other === button);
+      pendingTree = null;
       choose(button.dataset[key]);
     });
   }
@@ -550,6 +652,7 @@ function segment(id, key, choose) {
 
 export function initInsights() {
   window.addEventListener("keydown", navigateTree);
+  window.addEventListener("resize", measureTree);
   insightsClass = classPicker("insights-class", CLASS_KEY, insightsClass, (value) => {
     insightsClass = value;
     loadInsights();
@@ -570,6 +673,7 @@ export function initInsights() {
   });
   $("insights-openings-link").addEventListener("click", () => navigate("openings"));
   openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {
+    pendingTree = null;
     openingsClass = value;
     loadOpenings();
   });
@@ -579,6 +683,10 @@ export function initInsights() {
   });
   segment("openings-side", "side", (value) => {
     openingsSide = value;
-    if (openings) renderOpenings();
+    if (openings) {
+      resetTree();
+      renderOpenings();
+      measureTree();
+    }
   });
 }
