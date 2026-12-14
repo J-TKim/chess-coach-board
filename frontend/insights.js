@@ -24,6 +24,7 @@ const NOT_OPENED = "Could not open that game here: its PGN isn't stored, or the 
 let insightsDays = 30;
 let insightsClass = "all";
 let insightsFactor = "tag";
+let insightsQuery = "";
 let importance = null;
 let importanceQuery = "";
 export let openingsMode = false;
@@ -55,46 +56,47 @@ export async function loadInsights() {
   if (!body) return;
   if ($("insights-costs").open) loadImportance();
   const seq = ++loads.summary;
+  const q = query(insightsDays, insightsClass);
+  body.setAttribute("aria-busy", "true");
+  if (q !== insightsQuery) {
+    insightsQuery = q;
+    sectionNote($("insights-record"), "Loading insights…");
+    $("insights-themes").replaceChildren();
+  }
   let data;
   try {
-    data = await fetch(`/api/insights?${query(insightsDays, insightsClass)}`).then((r) => r.json());
+    data = await fetch(`/api/insights?${q}`).then((r) => r.json());
   } catch (_) {
     data = { error: "Could not load insights." };
   }
   if (seq !== loads.summary) return;
   renderInsights(data);
+  body.removeAttribute("aria-busy");
   if ($("insights-costs").open) await importanceReady;
 }
 
 function renderInsights(d) {
-  const body = $("insights-body");
-  if (!d || d.error) {
-    body.innerHTML = `<p class="muted">${escapeHtml((d && d.error) || "No data.")}</p>`;
-    return;
-  }
-  if (!d.games) {
-    body.innerHTML = `<p class="muted">No analyzed games in this period yet.</p>`;
-    return;
+  const record = $("insights-record");
+  if (!d?.games || d.error) {
+    $("insights-themes").replaceChildren();
+    return sectionNote(record, d ? d.error || "No analyzed games in this period yet." : "No data.");
   }
   const r = d.results || {};
   const mt = d.mistake_totals || {};
+  const count = (n, name, plural = name + "s") => `${n || 0} ${n === 1 ? name : plural}`;
+  record.innerHTML =
+    `<div class="ins-stat"><strong>${count(d.games, "game")}</strong>` +
+    `<span>${r.win || 0}W–${r.loss || 0}L–${r.draw || 0}D</span></div>` +
+    (d.avg_accuracy != null ? `<div class="ins-stat">Average accuracy <strong>${d.avg_accuracy}%</strong></div>` : "") +
+    `<div class="ins-stat muted"><span>${count(mt.blunder, "blunder")}</span>` +
+    `<span>${count(mt.mistake, "mistake")}</span><span>${count(mt.inaccuracy, "inaccuracy", "inaccuracies")}</span></div>`;
   const parts = [];
-  parts.push(
-    `<div class="ins-stat"><b>${d.games}</b> game${d.games === 1 ? "" : "s"} · ` +
-      `${r.win || 0}W–${r.loss || 0}L–${r.draw || 0}D` +
-      (d.avg_accuracy != null ? ` · <b>${d.avg_accuracy}%</b> avg accuracy` : "") +
-      `</div>`
-  );
-  parts.push(
-    `<div class="ins-stat muted">${mt.blunder || 0} blunders · ${mt.mistake || 0} mistakes · ` +
-      `${mt.inaccuracy || 0} inaccuracies</div>`
-  );
   const themes = d.top_motifs || [];
   if (themes.length) {
     parts.push(
       `<h3>Recurring themes</h3>` +
-        `<div class="ins-stat muted">${escapeHtml(d.themes_window || "")}</div>` +
-        `<ul class="ins-list ins-themes">` +
+        `<p class="muted">${escapeHtml(d.themes_window || "")}</p>` +
+        `<ul class="ins-list" role="list">` +
         themes
           .map((m) => `<li${m.source === "static" ? ' class="muted"' : ""}>${renderMarkdown(m.text)}</li>`)
           .join("") +
@@ -102,9 +104,9 @@ function renderInsights(d) {
     );
   }
   if (d.weakest_phase_text) {
-    parts.push(`<div class="ins-stat ins-phase">Weakest phase: ${renderMarkdown(d.weakest_phase_text)}</div>`);
+    parts.push(`<h3>Weakest phase</h3>${renderMarkdown(d.weakest_phase_text)}`);
   }
-  body.innerHTML = parts.join("");
+  $("insights-themes").innerHTML = parts.join("");
 }
 
 function sectionNote(box, text) {
@@ -133,27 +135,41 @@ async function loadImportance() {
   const box = $("insights-costs-body");
   const q = query(insightsDays, insightsClass);
   const seq = ++loads.importance;
-  if (q !== importanceQuery) sectionNote(box, "Ranking every game… the first load takes a few seconds.");
+  if (q !== importanceQuery || !importance || importance.error) {
+    importance = null;
+    const picker = $("insights-factor");
+    picker.hidden = true;
+    picker.replaceChildren();
+    sectionNote(box, "Ranking every game… the first load takes a few seconds.");
+  }
+  importanceQuery = q;
   importanceReady = fetch(`/api/insights/importance?${q}`)
     .then(r => r.json())
     .catch(() => ({ error: "Could not load the importance table." }));
   const data = await importanceReady;
   if (seq !== loads.importance) return;
+  if (!$("insights-costs").open) return;
   importance = data;
-  importanceQuery = q;
-  renderImportance();
+  renderImportance(true);
 }
 
-function renderImportance() {
+function renderImportance(refreshPicker = false) {
   const box = $("insights-costs-body");
   const picker = $("insights-factor");
   const d = importance;
-  picker.innerHTML = "";
-  if (!d || d.error) return sectionNote(box, (d && d.error) || "No data.");
-  if (!d.games) return sectionNote(box, `No games match: ${d.filter}.`);
-  if (!d.factors.some((f) => f.factor === insightsFactor)) insightsFactor = d.factors[0].factor;
-  for (const f of d.factors) picker.add(new Option(f.title, f.factor, false, f.factor === insightsFactor));
-  const factor = d.factors.find((f) => f.factor === insightsFactor);
+  if (!d?.games || d.error || !d.factors?.length) {
+    picker.hidden = true;
+    picker.replaceChildren();
+    if (!d || d.error) return sectionNote(box, d?.error || "No data.");
+    if (!d.games) return sectionNote(box, `No games match: ${d.filter}.`);
+    return sectionNote(box, "Not enough data for a ranking yet.");
+  }
+  const factor = d.factors.find((f) => f.factor === insightsFactor) || d.factors[0];
+  insightsFactor = factor.factor;
+  if (refreshPicker) {
+    picker.replaceChildren(...d.factors.map((f) => new Option(f.title, f.factor, false, f === factor)));
+    picker.hidden = false;
+  }
   box.innerHTML = scopeHtml(d) + rankedHtml(factor.lines, [factor.unranked, factor.note]);
 }
 
@@ -547,7 +563,10 @@ export function initInsights() {
     if (importanceQuery === query(insightsDays, insightsClass)) renderImportance();
   });
   $("insights-costs").addEventListener("toggle", (e) => {
-    if (e.target.open) loadImportance();
+    if (!e.target.open) {
+      loads.importance++;
+      importanceQuery = "";
+    } else if (!importanceQuery) loadImportance();
   });
   $("insights-openings-link").addEventListener("click", () => navigate("openings"));
   openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {

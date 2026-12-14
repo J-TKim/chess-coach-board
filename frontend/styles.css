@@ -1007,23 +1007,47 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .mistakes li.ph:hover { background: none; }
 
 /* --- Insights panel (cross-game themes + stats over a chosen time period) ------------------ */
-#insights { margin-top: 16px; border-top: 1px solid var(--rule); padding-top: 16px; }
-#insights .insights-head { display: grid; gap: 8px; margin-bottom: 12px; }
-#insights .insights-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-#insights .insights-filters select { width: 100%; padding-inline: var(--space); }
-#insights .insights-more { margin-top: 12px; }
-#insights .insights-more summary {
-  cursor: pointer;
-  padding: 8px 12px;
-  border-radius: var(--radius);
-  background: var(--panel);
-  font-size: var(--label-size);
-  line-height: 1.25rem;
-  font-weight: 600;
+.insights {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  margin-top: 32px;
+  padding-top: 24px;
+  border-top: 1px solid var(--rule);
 }
-#insights .insights-more summary:hover { background: var(--panel2); }
-#insights .insights-more summary::marker { color: var(--accent); }
-#insights .insights-more select { display: block; width: 100%; margin: 8px 0; }
+.insights > * { min-width: 0; }
+.insights-head, .insights-filters { display: flex; flex-wrap: wrap; align-items: center; }
+.insights-head { grid-column: 1 / -1; justify-content: space-between; gap: 12px; }
+.insights-filters { gap: 8px; min-width: 0; }
+.insights-filters select { flex: 1 1 auto; background: var(--surface); }
+#insights-body, .insights-more { padding-inline: 16px; }
+#insights-body[aria-busy] { color: var(--muted); }
+#insights-record .ins-stat {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding-block: 10px;
+}
+#insights-record .ins-stat:first-child strong { font: var(--section); letter-spacing: -.025em; }
+#insights-record .ins-stat + .ins-stat, #insights-themes h3,
+.insights .ins-list > li + li { border-top: 1px solid var(--rule); }
+#insights-record p { margin: 0; padding-block: 16px; }
+#insights-themes h3 { margin: 0 0 4px; padding-top: 16px; font: 650 var(--body); letter-spacing: -.012em; }
+#insights-themes > p:last-child { padding-bottom: 16px; }
+.insights p, .insights .ins-list { margin: 0; }
+.insights .ins-list { list-style: none; padding: 0; }
+.insights .ins-list > li { padding-block: 12px; }
+.insights .ins-list strong { color: var(--action); }
+.insights .ins-rank { list-style: decimal outside; padding-left: 1.5em; }
+.insights .ins-rank > li { padding-left: 4px; }
+.insights .ins-rank > li::marker { color: var(--action); font-weight: 650; }
+.insights-more[open] { padding-bottom: 16px; }
+#insights-factor { display: block; width: 100%; margin-bottom: 12px; }
+#insights-costs-body > .muted + .muted { margin-top: 8px; }
+.insights .ins-pointer { grid-column: -2 / -1; }
+
 .insights-body { font-size: var(--label-size); }
 .insights-body h3 {
   font-size: var(--label-size); margin: 10px 0 4px; color: var(--muted);
@@ -1036,29 +1060,12 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   display: flex; justify-content: space-between; gap: 8px;
 }
 .insights-body .ins-themes li { display: block; }
-.insights-body .ins-themes p, .insights-body .ins-phase p { margin: 0; }
-.insights-body .ins-phase p { display: inline; }
+.insights-body .ins-themes p { margin: 0; }
 .insights-body .ins-rank { list-style: decimal inside; }
 .insights-body .ins-rank li { display: list-item; }
 .insights-body .ins-rank li p { display: inline; }
 .insights-body .ins-open li { cursor: pointer; }
 .insights-body .ins-open li:hover { background: var(--panel2); }
-#insights .insights-body { font-size: var(--label-size); line-height: 1.25rem; }
-#insights .insights-body h3 {
-  margin: 12px 0 var(--space);
-  color: var(--text);
-  font-size: var(--label-size);
-  font-weight: 600;
-  text-transform: none;
-  letter-spacing: normal;
-}
-#insights .ins-stat { margin: var(--space) 0; }
-#insights .ins-list { margin: 8px 0; }
-#insights .ins-list li { padding: 8px 12px; border-radius: var(--radius); }
-#insights .ins-rank li::marker { color: var(--accent); font-weight: 600; }
-#insights .ins-pointer { margin: 12px 0 0; color: var(--muted); }
-#insights .ins-pointer .linklike { color: var(--accent); }
-#insights .ins-pointer .linklike:hover { color: var(--text); }
 
 .openings-view {
   flex: 1 1 auto; min-width: 0; width: 100%; max-width: 1100px; margin: 0 auto;
@@ -1909,7 +1916,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   .setup-banner.guide { padding-right: calc(var(--tap) + 2 * var(--gutter)); }
   .setup-banner.guide .sb-x { right: var(--gutter); }
   .setup-banner .sb-fix { display: block; margin: 8px 0 0; }
-  #insights .insights-more summary { padding-block: 12px; }
 
   .firstrun-card { width: 100%; padding: var(--gutter); }
   #settings { padding: 0; }
@@ -2330,7 +2336,7 @@ body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
 .more { margin-inline: 14px; }
 .more > details { border-top: 1px solid var(--rule); }
 .more > details[open] { padding-bottom: 12px; }
-.reading summary {
+.reading summary, .insights-more > summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -2341,10 +2347,10 @@ body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
   padding: 12px 2px;
   min-height: 56px;
 }
-.reading summary::-webkit-details-marker { display: none; }
-.reading summary::after { content: "›"; color: var(--muted); font-size: 1.625rem; }
-.reading details[open] > summary::after { transform: rotate(90deg); }
-.reading summary:hover { color: var(--action); }
+.reading summary::-webkit-details-marker, .insights-more > summary::-webkit-details-marker { display: none; }
+.reading summary::after, .insights-more > summary::after { content: "›"; color: var(--muted); font-size: 1.625rem; }
+.reading details[open] > summary::after, .insights-more[open] > summary::after { transform: rotate(90deg); }
+.reading summary:hover, .insights-more > summary:hover { color: var(--action); }
 #review-lines summary { font: 600 var(--label); color: var(--action); padding-bottom: 0; min-height: 44px; }
 #review-tools > div { margin-bottom: 12px; }
 #evaluation { font: var(--label); }
@@ -2526,7 +2532,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .today > div:first-child { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
   .task-header h1 { font: var(--display); letter-spacing: -.045em; }
   #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
-  .library { align-items: start; column-gap: var(--gutter); }
+  .library, .insights { align-items: start; column-gap: var(--gutter); }
   .game-sources { grid-area: 1 / 2; }
   .game-library { grid-area: 1 / 1; }
   .library h2.desktop, .game-sources p.desktop { display: block; }
@@ -2534,7 +2540,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .paste-form { padding: 20px; gap: 16px; }
   .paste-form textarea { min-height: 12rem; }
   #train-start, #today-view, #workspace { display: grid; align-items: start; column-gap: var(--gutter); }
-  .library, #train-start, #today-view { grid-template-columns: minmax(0, min(58%, 600px)) minmax(0, 1fr); }
+  .library, .insights, #train-start, #today-view { grid-template-columns: minmax(0, min(58%, 600px)) minmax(0, 1fr); }
   #workspace {
     --default-track: min(60%, 600px, max(400px, 100vh - 200px));
     grid-template-columns: minmax(0, var(--board-user, var(--default-track))) minmax(0, 1fr);
@@ -2603,7 +2609,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .game, .game + .game { display: flex; min-height: calc(482px / 6); }
 }
 @media (min-width: 960px) and (max-width: 1199px) {
-  .library, #train-start, #today-view { grid-template-columns: minmax(0, 1fr) 330px; }
+  .library, .insights, #train-start, #today-view { grid-template-columns: minmax(0, 1fr) 330px; }
   #workspace { --default-track: calc(100% - 330px - var(--gutter)); }
   .puzzle-mode #workspace.exercise { --inset: 16px; }
   #review-meta { display: none; }
