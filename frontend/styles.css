@@ -2086,14 +2086,25 @@ nav[aria-label="Main"] {
 .tabs [aria-current]::before {
   content: "";
   position: absolute;
-  inset: 0 14px auto;
+  inset: 0 28% auto;
   height: 3px;
+  border-radius: 0 0 4px 4px;
   background: var(--action);
 }
 .today { display: flex; justify-content: space-between; align-items: center; margin-bottom: 26px; }
 .today h1, .task-header h1 { margin: 0; font: var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
-.today time, .meta { font: var(--label); color: var(--muted); }
-#mobile-settings button { width: 46px; height: 46px; font-size: 1.625rem; border-radius: 50%; }
+.today time { display: block; margin-top: 4px; color: var(--muted); }
+.meta { font: var(--label); color: var(--muted); }
+#mobile-settings button {
+  width: 46px;
+  height: 46px;
+  font-size: 1.625rem;
+  color: var(--action);
+  border-radius: var(--radius);
+  border: 1px solid var(--rule);
+  background-color: var(--surface);
+}
+#mobile-settings button:is(:hover, :active) { background-color: var(--wash); }
 #mobile-settings .lbl { display: none; }
 .primary, .secondary {
   display: block;
@@ -2111,7 +2122,7 @@ nav[aria-label="Main"] {
 :is(.secondary, button.game, #task-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
 #train-start, .train-more { display: grid; gap: 24px; align-items: start; }
 #train-start > * { min-width: 0; }
-#train-view h2 { margin: 0 0 12px; font: var(--section); letter-spacing: -.025em; }
+.practice h2, .recent h2 { margin: 0 0 10px 1px; font: var(--section); letter-spacing: -.025em; }
 .practice section + section { margin-top: 24px; }
 .group {
   background: var(--surface);
@@ -2155,13 +2166,14 @@ nav[aria-label="Main"] {
   font-size: 1.625rem;
   line-height: 1;
 }
-.drill-row .chevron { margin: -3px 0 0 auto; color: var(--action); font-weight: 500; line-height: 1.25rem; }
+.drill-row .chevron, .recent .chevron { margin-top: -3px; color: var(--action); font-weight: 500; line-height: 1.25rem; }
+.drill-row .chevron { margin-left: auto; }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }
 .choice + .choice { border-left: 1px solid var(--rule); }
-.group > button:enabled:hover, #train-stats summary:hover { background-color: var(--wash); }
+.group > button:enabled:is(:hover, :active), #train-stats summary:hover { background-color: var(--wash); }
 [data-source].active { box-shadow: inset 0 -3px var(--action); }
-#train-engine { margin: 8px 0 0; }
+.engine-note { margin: 8px 0 0; }
 #train-bests:not(:empty) { display: block; margin-top: 4px; }
 #train-stats { overflow-wrap: anywhere; }
 #train-stats summary { padding: 14px 18px; cursor: pointer; font: 650 var(--body); color: var(--action); }
@@ -2170,10 +2182,10 @@ nav[aria-label="Main"] {
 #train-stats-body section + section { margin-top: 16px; }
 #train-stats-body h3 { margin: 0; font: 650 var(--body); }
 #train-stats-body p { margin: 6px 0 0; color: var(--muted); font: var(--label); }
-#train-status:not(:empty) { margin-bottom: 12px; }
+#train-status:not(:empty), #today-training-status:not(:empty) { margin-bottom: 12px; }
 #route-message:not(:empty), #recent-status:not(:empty) { margin-bottom: 16px; color: var(--muted); }
-#train-status:empty { display: none; }
-.practice .secondary { margin-top: 16px; }
+#train-status:empty, #today-training-status:empty { display: none; }
+.recent > .secondary { margin-top: 16px; }
 .streak {
   display: flex;
   align-items: center;
@@ -2200,8 +2212,8 @@ nav[aria-label="Main"] {
 }
 .streak > span { font-size: 1.375rem; }
 .recent { margin-top: 24px; min-width: 0; }
-.recent h2 { margin: 0 0 12px; font: var(--section); letter-spacing: -.025em; }
-#recent-games { background: white; border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; }
+.recent .game { gap: 14px; padding: 8px 18px; }
+.recent .disk { width: 16px; height: 16px; }
 .game {
   position: relative;
   display: flex;
@@ -2575,7 +2587,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .streak { margin-top: 24px; min-height: 80px; padding: 16px 22px; font-size: 1.25rem; gap: 14px; }
   .streak::after { background-size: 40px 40px; }
   .streak > span { font-size: 1.625rem; }
-  #train-view h2 { margin-bottom: 14px; }
+  .practice h2, .recent h2 { margin-bottom: 14px; }
   .practice section + section { margin-top: 34px; }
   .drill-row { padding: 14px 24px 14px 18px; min-height: 76px; gap: 16px; }
   .drill-row .piece { width: 44px; height: 44px; font-size: 1.875rem; }

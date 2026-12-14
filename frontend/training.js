@@ -2563,6 +2563,17 @@ function setPuzzleDifficulty(which) {
   loadNextPuzzle();
 }
 
+function mountTodayPicker() {
+  const picker = $("train-start").querySelector("[data-picker]").cloneNode(true);
+  for (const el of picker.querySelectorAll("[id]")) el.id = "today-" + el.id;
+  for (const attr of ["aria-labelledby", "aria-describedby"]) {
+    for (const el of picker.querySelectorAll(`[${attr}]`)) {
+      el.setAttribute(attr, "today-" + el.getAttribute(attr));
+    }
+  }
+  $("today-train").replaceChildren(picker);
+}
+
 export function initTraining() {
   $("pz-next").addEventListener("click", () => (stormShown ? closeStormReview() : loadNextPuzzle()));
   $("pz-skip").addEventListener("click", () => loadNextPuzzle());
@@ -2576,6 +2587,7 @@ export function initTraining() {
     const title = (button.querySelector("strong") || button).textContent.trim();
     sources.set(button.dataset.source, { title, requiresEngine: button === mine });
   }
+  mountTodayPicker();
   $("train-stats").addEventListener("toggle", refreshCatalogue);
   $("train-stats-retry").addEventListener("click", refreshCatalogue);
   $("pz-threats-none").addEventListener("click", () => sendAnswer("none"));
@@ -2638,11 +2650,17 @@ export function setPuzzleSettings(s) {
 
 export function setPuzzleConfig(cfg) {
   puzzleConfigCache = cfg;
-  $("train-engine").hidden = !!cfg.has_engine;
-  $("pz-src-mine").setAttribute("aria-describedby", cfg.has_engine ? "" : "train-engine");
-  $("pz-src-mine").disabled = !cfg.has_engine;
-  $("pz-src-mine").title = cfg.has_engine ? "Practice positions from your own analysed games" :
-    "Needs the chess engine (Stockfish) — unavailable";
+  for (const picker of document.querySelectorAll("[data-picker]")) {
+    const mine = picker.querySelector('[data-source="your_games"]');
+    const note = picker.querySelector(".engine-note");
+    const { available } = trainingChoice(mine.dataset.source);
+    note.hidden = available;
+    mine.disabled = !available;
+    if (available) mine.removeAttribute("aria-describedby");
+    else mine.setAttribute("aria-describedby", note.id);
+    mine.title = available ? "Practice positions from your own analysed games" : note.textContent;
+  }
+  $("today-streak").hidden = !Number.isFinite(cfg.daily_streak);
   renderDailyStreak(cfg.daily_streak, cfg.best_daily_streak);
   deckStatus = cfg.deck || null;
 }

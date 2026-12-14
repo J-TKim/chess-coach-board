@@ -1276,3 +1276,87 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     assert "wordsList(result.steps)" in render and "data-answer-play" in render
     assert "startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });" in _body(training_js, "function playAnswerLine(")
     assert "renderQuizStats(st);" in _body(training_js, "async function loadPuzzleStatCard(")
+
+
+def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
+    import re
+
+    index, training = _served_js("index.html"), _served_js("training.js")
+    home = index.split('id="today-view"', 1)[1].split('id="train-view"', 1)[0]
+    assert home.index('id="today-train"') < home.index('id="today-streak"') < home.index('id="recent-games"')
+    assert "hidden" in _tag(home, "today-train") and 'id="board"' not in home
+    groups = _source_groups(index)
+    assert [(src, label) for _, src, label in groups["Drills"]] == [
+        ("threats", "Threats"), ("scan", "Tactic or not?"), ("safety", "Safety"),
+    ]
+    assert [(src, label) for _, src, label in groups["Solve"]] == [
+        ("lichess", "Tactics"), ("defense", "Defense"), ("your_games", "From your games"),
+    ]
+    assert _body(training, "export function initTraining(").count("mountTodayPicker();") == 1
+    mount = _body(training, "function mountTodayPicker(")
+    assert '$("train-start").querySelector("[data-picker]").cloneNode(true)' in mount
+    assert 'picker.querySelectorAll("[id]")) el.id = "today-" + el.id' in mount
+    assert '["aria-labelledby", "aria-describedby"]' in mount and 'el.setAttribute(attr, "today-" + el.getAttribute(attr))' in mount
+    assert '$("today-train").replaceChildren(picker)' in mount and "data-source" not in mount
+    picker = index.split(" data-picker>", 1)[1].split('class="train-more"', 1)[0]
+    ids = re.findall(r' id="([^"]+)"', picker)
+    assert len(ids) == len(set(ids)) and all(f'id="today-{key}"' not in index for key in ids)
+    assert set(re.findall(r'aria-(?:labelledby|describedby)="([^"]+)"', picker)) <= set(ids)
+
+
+def test_today_and_train_start_one_chosen_source_and_share_availability_and_selection():
+    main, training = _served_main_js(), _served_js("training.js")
+    init = _body(main, "function initNavigation(")
+    for host in ("today-train", "train-start"):
+        assert init.count(f'$("{host}").addEventListener("click", startSource)') == 1
+    start = init.split("function startSource(e) {", 1)[1].split("\n  }", 1)[0]
+    assert 'e.target.closest("button[data-source]")' in start and "button.disabled" in start
+    assert '!trainingEnabled' in start and 'route.kind !== "train"' in start and 'route.kind !== "home"' in start
+    assert start.count("navigate(") == 1 and "trainingChoice(button.dataset.source)" in start
+    assert "if (choice.available) navigate(choice.kind, choice)" in start
+    assert 'kind: QUIZ_TITLES[source] ? "drill" : "solve"' in _body(training, "function trainingChoice(")
+    config = _body(training, "export function setPuzzleConfig(")
+    assert 'document.querySelectorAll("[data-picker]")' in config and '[data-source="your_games"]' in config
+    assert "trainingChoice(mine.dataset.source)" in config and "mine.disabled = !available" in config
+    assert "note.hidden = available" in config and 'mine.setAttribute("aria-describedby", note.id)' in config
+    sync = _body(training, "function syncSourceUI(")
+    assert '[data-picker] button[data-source]' in sync and "const active = button.dataset.source === puzzleSource" in sync
+    assert 'button.setAttribute("aria-current", String(active))' in sync and 'label.pz-weakness").hidden = defense' in sync
+
+
+def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_start():
+    main, training = _served_main_js(), _served_js("training.js")
+    boot = _body(main, "async function boot(")
+    assert boot.index("await refreshReturn(") < boot.index("if (gen !== navGen || userActions) return;") < boot.index("if (validRoute(entry))")
+    for body in (_body(training, "function mountTodayPicker("), _body(training, "export function setPuzzleConfig("),
+                 _body(main, "function renderTrain("), _body(main, "function renderRecent(")):
+        assert "loadNextPuzzle(" not in body and "resumeCurrentPuzzle(" not in body and "fetch(" not in body
+    config = _body(main, "async function configureTraining(")
+    assert config.index("if (gen !== configGen) return;") < config.index("setPuzzleConfig(cfg)")
+    assert '$("today-training-retry").hidden = !failed' in config
+    assert '$("today-train").hidden = !trainingEnabled' in _body(main, "function renderTrain(")
+    assert "renderDailyStreak(cfg.daily_streak," in _body(training, "export function setPuzzleConfig(")
+    stats = _body(training, "async function loadPuzzleStatCard(")
+    assert stats.index('fetch("/api/puzzle/state")') < stats.rindex("gen !== statGen") < stats.index("renderDailyStreak(st && st.daily_streak")
+    for name in ("finishAnswer", "finishScan", "finishPuzzle"):
+        assert "loadPuzzleStatCard();" in _body(training, f"function {name}(")
+    load = _body(training, "async function loadNextPuzzle(")
+    assert load.index("await cardRequest(") < load.index("if (myGen !== puzzleGen) return;") < load.index("applyPuzzle(p)")
+
+
+def test_today_reopens_the_latest_rapid_by_game_and_side_and_keeps_return_separate():
+    main = _served_main_js()
+    history = _body(main, "async function loadHistory(")
+    assert history.index("if (seq !== historyGen) return;") < history.index("renderRecent(true)")
+    assert history.rindex("if (seq !== historyGen) return;") < history.index("historyGames = data.games") < history.index("renderRecent();")
+    recent = _body(main, "function renderRecent(")
+    assert 'historyGames.filter(g => g.speed === "rapid" && g.has_pgn && g.pgn).slice(0, 6)' in recent
+    assert 'button.dataset.key = "rapid-" + g.game_id + "-" + g.reviewed_side' in recent
+    assert 'g.reviewed_side === "white"' in recent and "white ? g.black : g.white" in recent
+    assert "timeControl(g.pgn)" in recent and "resultClass(g.player_result)" in recent
+    assert 'button.addEventListener("click", () => openGame(g.pgn, g.reviewed_side))' in recent
+    assert '$("today-import").hidden = failed || !!recent.length' in recent and '$("today-retry").hidden = !failed' in recent
+    init = _body(main, "function initNavigation(")
+    assert '$("today-import").addEventListener("click", importGame)' in init and 'navigate("review", liveReview)' in init
+    assert "version !== sessionGen" in _body(main, "async function refreshReturn(")
+    assert 'state.focus = outgoing.returnKey' in _body(main, "export function navigate(")

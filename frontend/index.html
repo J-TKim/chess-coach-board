@@ -30,7 +30,7 @@
         <button id="phone-toggle" class="hist-toggle" type="button" title="Use this board on your phone"
           aria-label="Use this board on your phone" aria-expanded="false" aria-controls="phone-pop"><span class="ico">📱</span> <span class="lbl">Phone</span></button>
         <div id="desktop-settings"><button id="settings-toggle" class="hist-toggle" title="Settings"
-          aria-label="Settings"><span class="ico">⚙</span> <span class="lbl">Settings</span></button></div>
+          aria-label="Settings"><span class="ico">⚙︎</span> <span class="lbl">Settings</span></button></div>
       </div>
     </nav>
 
@@ -56,18 +56,23 @@
       </header>
       <div id="route-message" role="status"></div>
       <div id="today-view">
-        <section class="practice">
-          <button id="today-train" class="primary" disabled>Train</button>
+        <div>
+          <div id="today-training-status" role="status">Checking training availability…</div>
+          <div id="today-train" hidden></div>
+          <button id="today-training-retry" class="secondary" hidden>Retry</button>
           <div class="streak" id="today-streak" hidden><span aria-hidden="true">🔥</span><strong></strong></div>
+        </div>
+        <div class="recent">
+          <section>
+            <h2><span class="mobile">Last rapid</span><span class="desktop">Recent rapid games</span></h2>
+            <div id="recent-games" class="group"></div>
+            <div id="recent-status" role="status">Loading games…</div>
+            <button id="today-import" class="secondary" hidden>Import a game</button>
+            <button id="today-retry" class="secondary" hidden>Retry</button>
+          </section>
           <button id="today-return" class="secondary" hidden>Return to review</button>
-        </section>
-        <section class="recent">
-          <h2><span class="mobile">Last rapid</span><span class="desktop">Recent rapid games</span></h2>
-          <div id="recent-games"></div>
-          <div id="recent-status" role="status">Loading games…</div>
-          <button id="today-import" class="secondary" hidden>Import a game</button>
-          <button id="today-retry" class="secondary" hidden>Retry</button>
-        </section>
+          <button id="today-review-retry" class="secondary" hidden>Could not check for a review. Retry</button>
+        </div>
       </div>
       <section id="train-view" hidden>
         <div id="train-status" role="status">Checking training availability…</div>
@@ -94,7 +99,7 @@
                 <button type="button" id="pz-src-defense" class="choice" data-source="defense">Defense</button>
                 <button type="button" id="pz-src-mine" class="choice" data-source="your_games" aria-describedby="train-engine" disabled>From your games</button>
               </div>
-              <p id="train-engine" class="meta" hidden>Starting a new puzzle from your games requires Stockfish.</p>
+              <p id="train-engine" class="meta engine-note" hidden>New puzzles from your games require Stockfish.</p>
             </section>
           </div>
           <div class="train-more">
