@@ -620,8 +620,8 @@ function renderGraph() {
   const pts = timeline.map((nd, i) => `${x(i).toFixed(1)},${y(val(nd)).toFixed(1)}`).join(" L");
   const belowArea = `M0,${GH} L${pts} L${GW},${GH} Z`; // bottom = the player's side
   const aboveArea = `M0,0 L${pts} L${GW},0 Z`; // top = the opponent's side
-  const LIGHT = "rgba(236,234,228,0.22)"; // White
-  const DARK = "rgba(0,0,0,0.45)"; // Black
+  const LIGHT = "rgba(246,242,233,0.22)"; // White
+  const DARK = "rgba(21,25,27,0.45)"; // Black
   const bottomFill = orient === "white" ? LIGHT : DARK;
   const topFill = orient === "white" ? DARK : LIGHT;
 
@@ -654,21 +654,21 @@ function renderGraph() {
   const cx = x(cur).toFixed(1);
   const cy = y(val(timeline[cur])).toFixed(1);
   const marker =
-    `<line x1="${cx}" y1="0" x2="${cx}" y2="${GH}" stroke="#629924" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
-    `<circle cx="${cx}" cy="${cy}" r="4" fill="#629924" vector-effect="non-scaling-stroke"/>`;
+    `<line x1="${cx}" y1="0" x2="${cx}" y2="${GH}" stroke="#a6d9be" stroke-width="1" vector-effect="non-scaling-stroke"/>` +
+    `<circle cx="${cx}" cy="${cy}" r="4" fill="#a6d9be" vector-effect="non-scaling-stroke"/>`;
 
   const analyzingNote = hasEval
     ? ""
-    : `<text x="${GW / 2}" y="${GH / 2 - 4}" fill="#9c9890" font-size="9" text-anchor="middle" ` +
+    : `<text x="${GW / 2}" y="${GH / 2 - 4}" fill="#b4c0c2" font-size="9" text-anchor="middle" ` +
       `vector-effect="non-scaling-stroke">analyzing… moves are navigable now</text>`;
 
   svg.innerHTML =
-    `<rect x="0" y="0" width="${GW}" height="${GH}" fill="#14130f"/>` +
+    `<rect x="0" y="0" width="${GW}" height="${GH}" fill="#202628"/>` +
     `<path d="${aboveArea}" fill="${topFill}"/>` +
     `<path d="${belowArea}" fill="${bottomFill}"/>` +
-    `<line x1="0" y1="${GH / 2}" x2="${GW}" y2="${GH / 2}" stroke="#4a4843" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` +
+    `<line x1="0" y1="${GH / 2}" x2="${GW}" y2="${GH / 2}" stroke="#839598" stroke-width="1" stroke-dasharray="4 4" vector-effect="non-scaling-stroke"/>` +
     (hasEval
-      ? `<path d="${line}" fill="none" stroke="#e8e6e3" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`
+      ? `<path d="${line}" fill="none" stroke="#f6f2e9" stroke-width="1.5" vector-effect="non-scaling-stroke"/>`
       : "") +
     mistakeDots +
     marker +
@@ -678,7 +678,7 @@ function renderGraph() {
 
 function classColor(cls) {
   return (
-    { inaccuracy: "#e0a800", mistake: "#e08000", blunder: "#dd3333" }[cls] || "#629924"
+    { inaccuracy: "#f0d473", mistake: "#ffab72", blunder: "#ff9094" }[cls] || "#a6d9be"
   );
 }
 
