@@ -130,16 +130,30 @@ def _body(module: str, signature: str) -> str:
 
 def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
     index = _served_js("index.html")
-    aside = index.split('<aside class="side-col">', 1)[1].split("</aside>", 1)[0]
-    assert aside.index('id="time-usage"') < aside.index("<h2>Mistakes</h2>") < aside.index('id="mistakes"')
-
+    reading = index.split('class="side-col reading"', 1)[1].split("</aside>", 1)[0]
+    sequence = [
+        'id="coach-excerpt"', 'id="comment"', "<summary>Move list", "<summary>Win chance graph",
+        "<summary>Timing", 'id="time-usage"', "<summary>Mistakes</summary>", 'id="mistakes"',
+        "<summary>Full summary", 'id="coach-ai"', "<summary>Chat",
+    ]
+    positions = [reading.index(item) for item in sequence]
+    assert positions == sorted(positions)
     css = _served_js("styles.css")
-    media = "@media (max-width: 640px)"
-    start = css.rindex(media, 0, css.index(".board-wrap { order: 1;"))
-    phone = _body(css[start:], media)
-    assert ".coach-ai-wrap { order: 10; }" in phone
-    assert "#time-usage { order: 11; }" in phone
-    assert "#mistakes { order: 12; }" in phone
+    phone, desktop = css.split("@media (min-width: 960px)", 1)
+    assert "flex-direction: column" in _body(phone, "#workspace {")
+    assert ".side-col { grid-area: 1 / 2;" in desktop
+    for rule in css.split("}"):
+        selector, _, declarations = rule.rpartition("{")
+        if any(name in selector for name in (".reading", ".more", ".coach", "#time-usage", "#mistakes")):
+            assert "order:" not in declarations.split()
+    transport = index.split('class="transport"', 1)[1].split('id="col-resizer"', 1)[0]
+    assert transport.index('id="back"') < transport.index('id="fwd"') < transport.index('id="next-mistake"')
+    js = _served_main_js()
+    assert "selectMistake(currentMistake + 1)" in _body(js, "function init(")
+    assert "selectMistake(i)" in _body(js, "function renderMistakeList(")
+    assert '$("review-graph").addEventListener("toggle", renderGraph)' in js
+    assert 'setCoachAI("ready", session.coach_ai_text)' in _body(js, "function prepareCoachAI(")
+    assert "currentMistake !== 0" in _body(js, "function syncCoachExcerpt(")
 
 
 def test_phone_puzzle_answers_precede_review_and_settings():
@@ -275,11 +289,14 @@ def test_the_comment_shows_the_best_and_played_line_explanations():
 
 
 def test_the_note_box_sits_under_the_comment_and_talks_only_to_the_note_routes():
-    # P1b: "Why did you play this?" on the reviewed player's moves, between the comment and the verdict.
     index = TestClient(app_module.create_app()).get("/").text
-    for element in ('id="note"', 'id="note-text"', 'id="note-save"', 'id="note-check"', "Check my reasoning"):
-        assert element in index, element
-    assert index.index('id="comment"') < index.index('id="note"') < index.index('id="verdict"')
+    reading = index.split('class="side-col reading"', 1)[1].split("</aside>", 1)[0]
+    analysis = reading.split('class="analysis"', 1)[1].split('class="more"', 1)[0]
+    assert analysis.index('id="comment"') < analysis.index('id="note"') < analysis.index('id="verdict"')
+    note = analysis.split('id="note"', 1)[1].split("</section>", 1)[0]
+    assert _tag(note, "note-text").startswith("<textarea")
+    for element in ('id="note-save"', 'id="note-check"', "Check my reasoning", 'id="note-feedback"'):
+        assert element in note, element
     main_js, notes_js = _served_main_js(), _served_js("notes.js")
     for route in ('"/api/notes"', '"/api/note"', '"/api/note/check"'):
         assert route in notes_js, route
@@ -287,6 +304,9 @@ def test_the_note_box_sits_under_the_comment_and_talks_only_to_the_note_routes()
     assert "loadNotes()" in _body(main_js, "function applySession(")
     # The box follows the cursor: every status refresh re-targets it.
     assert "renderNote()" in _body(notes_js, "export function updateStatus(")
+    assert "drafts.clear()" not in _body(notes_js, "export async function loadNotes(")
+    assert "reviewKey()" in _body(notes_js, "function draftKey(")
+    assert "draftKey(nd.ply)" in _body(notes_js, "function renderNote(")
 
 
 def test_a_tried_move_shows_its_line_facts_and_feeds_the_check():
@@ -480,8 +500,21 @@ def test_a_practice_landing_hides_the_answer_until_a_move_or_show_answer():
     assert move.index("renderVerdict(res, line);") < move.index("if (line.node === hiddenAnswerNode) revealAnswer();")
     failed = move.index("} catch (err) {")
     assert "revealAnswer" not in move[failed : move.index("return;", failed)]
-    # Phone layout: the button takes the comment's slot right under the status.
-    assert "#show-answer, #comment, #note { order: 6; }" in _served_js("styles.css")
+    analysis = index.split('class="analysis"', 1)[1].split('class="more"', 1)[0]
+    assert analysis.split(">", 1)[1].lstrip().startswith(_tag(index, "show-answer"))
+    assert 'id="comment"' in analysis and 'id="note"' in analysis
+    for gate in (
+        '$("review-more").hidden = hidden', '$("coach-excerpt").hidden = true', '$("note").hidden = true',
+        '$("review-lines").hidden = true', '$("evalbar").style.visibility = hidden ? "hidden" : ""',
+    ):
+        assert gate in sync
+    more = index.split('id="review-more"', 1)[1].split("</aside>", 1)[0]
+    for element in ("movelist", "graph", "time-usage", "mistakes", "coach-ai", "chat-messages", "status"):
+        assert f'id="{element}"' in more
+    assert "hiddenAnswerNode >= 0" in _body(notes_js, "function ownMoveNode(")
+    assert "hiddenAnswerNode >= 0" in _body(main_js, "function syncCoachExcerpt(")
+    assert "hiddenAnswerNode >= 0" in _body(main_js, "export function drawArrows(")
+    assert move.index("if (!res?.move || res.error) throw") < failed
 
 
 def test_the_quick_coach_summary_hides_with_the_answer():
