@@ -32,6 +32,7 @@ import {
 // side the user plays; `puzzleShapes` are the post-solve solution/refutation arrows.
 export let puzzleMode = false;
 let deckStatus = null; // {due, new, cards, retired, next_due} for the "N due · M new" readout
+let deckStats = null;
 let puzzleConfigCache = null; // /api/puzzle/config result (rating, has_engine, has_llm)
 let puzzleData = null; // current puzzle {id, fen, moves(not sent), side_to_move, ...}
 let puzzleSolveColor = "white";
@@ -216,7 +217,10 @@ function pzStatus(msg) {
 }
 
 function updatePuzzleStats(rating, streak) {
-  if (rating != null) $("pz-rating").textContent = "Puzzle · " + rating;
+  if (Number.isFinite(rating)) {
+    $("pz-rating").querySelector("b").textContent = rating;
+    $("pz-rating").hidden = false;
+  }
   if (streak != null) puzzleStreak = streak;
   if (puzzleConfigCache) {
     puzzleConfigCache.your_rating = rating ?? puzzleConfigCache.your_rating;
@@ -231,7 +235,7 @@ function renderPuzzlePips() {
   const el = $("pz-streak");
   if (!el) return;
   const last = puzzleResults.slice(-5);
-  let html = last.map((ok) => `<span class="pz-pip ${ok ? "ok" : "bad"}"></span>`).join("");
+  let html = last.map((ok) => `<span class="pz-pip ${ok ? "ok" : "bad"}" role="img" aria-label="${ok ? "Solved" : "Missed"}"></span>`).join("");
   if (puzzleStreak) html += `<span class="pz-streak-n">streak ${puzzleStreak}</span>`;
   el.innerHTML = html;
 }
@@ -346,6 +350,7 @@ export function trainingSnapshot() {
 function lockCardInput(locked) {
   $("board").inert = locked;
   $("pz-solve").inert = locked;
+  $("solve-difficulty").inert = locked;
 }
 
 function clearCard() {
@@ -365,8 +370,11 @@ function clearCard() {
   $("pz-verdict").textContent = "";
   $("pz-rating-change").textContent = "";
   $("pz-status").textContent = "";
+  $("solve-difficulty").open = false;
+  $("solve-stats").open = false;
+  if (!isQuizSource()) $("pz-quiz-stats").hidden = true;
   $("board").classList.remove("shake");
-  for (const id of ["pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats",
+  for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats",
     "pz-quiz-result", "pz-source-badge", "pz-game-source", "pz-position", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
@@ -466,9 +474,12 @@ async function resumeCurrentPuzzle(expectedId) {
   setOrient(puzzleSolveColor);
   $("pz-result").hidden = true;
   $("pz-explain-out").hidden = true;
+  $("pz-explain").disabled = false;
   $("pz-prompt").hidden = false;
   $("pz-ghosts").hidden = false;
-  $("pz-prompt-line").textContent = (puzzleSolveColor === "white" ? "White" : "Black") + " to move";
+  renderPositionInfo(puzzleData);
+  renderSolveControls(puzzleData);
+  renderDeckStatus(deckStatus);
   $("pz-prompt-sub").textContent = isMine && cur.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine ? puzzleData : null);
   $("pz-next").textContent = "Next puzzle →";
@@ -490,10 +501,9 @@ async function loadNextPuzzle() {
   // Remember the puzzle we're leaving so "‹ Previous" can bring it back — but only if it was
   // finished (a solve or a shown solution is worth revisiting; a skipped, unsolved one isn't, and
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
-  if (puzzleDone) {
-    capturePrevPuzzle();
-    if (isQuizSource()) window.scrollTo(0, 0);
-  } else clearPrevPuzzle();
+  if (puzzleDone || (puzzleData && !isQuizSource())) window.scrollTo(0, 0);
+  if (puzzleDone) capturePrevPuzzle();
+  else clearPrevPuzzle();
   clearCard();
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
@@ -513,11 +523,14 @@ async function loadNextPuzzle() {
     p = { error: "Couldn't load a puzzle." };
   }
   if (myGen !== puzzleGen) return; // superseded by another load
-  if (p && p.deck) renderDeckStatus(p.deck);
   const served = p?.source || "lichess";
   const matches = src === "defense" ? served === "lichess" && p?.themes?.includes("defensiveMove") :
     served === src || (src === "lichess" && served === "your_games");
   if (!p?.fen || p.error || !matches) {
+    if (p?.deck && src === "your_games") {
+      $("pz-source").hidden = false;
+      renderDeckStatus(p.deck);
+    }
     $("pz-retry").onclick = loadNextPuzzle;
     $("pz-retry").hidden = false;
     if (p?.day) renderQuizDay(p.day);
@@ -555,12 +568,15 @@ function applyPuzzle(p) {
   $("pz-prompt").hidden = false;
   $("pz-ghosts").hidden = false;
   $("pz-explain").disabled = false;
-  $("pz-prompt-line").textContent = (puzzleSolveColor === "white" ? "White" : "Black") + " to move";
   const isMine = p.source === "your_games";
   const scan = isScan(p);
   const threats = isThreats(p);
   const safety = isSafety(p);
-  if (scan || threats || safety) renderDrillPosition(p);
+  renderPositionInfo(p);
+  if (!isQuizSource()) {
+    renderSolveControls(p);
+    renderDeckStatus(p.deck);
+  }
   $("pz-prompt-sub").textContent = isMine && p.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine || scan || threats || safety ? p : null);
   $("pz-scan").hidden = !scan;
@@ -573,7 +589,6 @@ function applyPuzzle(p) {
   else if (threats) applyThreats(p);
   else if (safety) applySafety(p);
   else setGhosts(null);
-  if (p.deck) renderDeckStatus(p.deck);
   if (puzzleConfigCache) updatePuzzleStats(p.your_rating, puzzleConfigCache.streak);
   else updatePuzzleStats(p.your_rating, null);
 
@@ -595,9 +610,9 @@ function applyPuzzle(p) {
     const su = p.setup_move;
     if (su) {
       const setup = chess.move({ from: su.slice(0, 2), to: su.slice(2, 4), promotion: su.slice(4) || undefined });
-      if ((scan || threats || safety) && !p.setup_san && setup?.san) {
+      if (setup?.san && (!isQuizSource() || !p.setup_san)) {
         p.setup_san = setup.san;
-        renderDrillPosition(p);
+        renderPositionInfo(p);
       }
       puzzleLastMove = [su.slice(0, 2), su.slice(2, 4)];
     }
@@ -650,7 +665,7 @@ function renderScanChips(locked) {
     .join("");
 }
 
-function renderDrillPosition(p) {
+function renderPositionInfo(p) {
   const info = $("pz-position");
   const side = p.side_to_move || p.reviewed_side;
   info.hidden = !side && !p.setup_san;
@@ -661,8 +676,22 @@ function renderDrillPosition(p) {
   const last = $("pz-last");
   last.parentElement.hidden = !p.setup_san;
   const ply = p.ply - 1;
-  const number = side && Number.isInteger(ply) && ply > 0 ? Math.ceil(ply / 2) + (white ? "…" : ".") : "";
+  const number = isQuizSource() && side && Number.isInteger(ply) && ply > 0 ? Math.ceil(ply / 2) + (white ? "…" : ".") : "";
   last.textContent = p.setup_san ? number + p.setup_san : "";
+}
+
+function renderSolveControls(p) {
+  const personal = isUnratedSource();
+  document.body.classList.toggle("puzzle-unrated", personal);
+  $("pz-source").hidden = false;
+  $("pz-prompt-line").textContent = "";
+  const menu = $("solve-difficulty");
+  menu.hidden = personal;
+  menu.open = false;
+  const level = Number.isFinite(p.rating) ? p.rating : "–";
+  $("solve-level").textContent = level;
+  menu.querySelector("summary").setAttribute("aria-label", "Difficulty " + level);
+  renderQuizStats({ deck: deckStats });
 }
 
 function renderQuizDay(day) {
@@ -932,7 +961,7 @@ function finishScan(result, extra = {}) {
 
 function renderQuizStats(st) {
   const card = $("pz-quiz-stats");
-  const mine = puzzleSource === "your_games";
+  const mine = puzzleSource === "your_games" || puzzleData?.source === "your_games";
   const title = mine ? "From your games" : QUIZ_TITLES[puzzleSource];
   const block = st && st[mine ? "deck" : puzzleSource];
   if (!block || !block.n) {
@@ -976,6 +1005,7 @@ function isQuizSource() {
 }
 
 function isUnratedSource() {
+  if (!stormShown && puzzleData?.source === "your_games") return true;
   return isQuizSource() || (!stormShown && puzzleSource === "your_games");
 }
 
@@ -1244,7 +1274,7 @@ export async function onPuzzleMove(orig, dest) {
       puzzleShapes = refutationShapes(res.refutation_uci);
     }
     renderPuzzleBoard(true);
-    if (res.rating) {
+    if (res.rating && !isUnratedSource()) {
       puzzleMissRating = res.rating; // remember the applied loss for the final card
       updatePuzzleStats(res.rating.rating_after, res.rating.streak);
     }
@@ -1285,9 +1315,12 @@ export async function onPuzzleMove(orig, dest) {
   if (myGen !== puzzleGen) return;
   const reply = res.opponent_reply_uci;
   if (reply) {
-    chess.move({ from: reply.slice(0, 2), to: reply.slice(2, 4), promotion: reply.slice(4) || undefined });
+    const move = chess.move({ from: reply.slice(0, 2), to: reply.slice(2, 4), promotion: reply.slice(4) || undefined });
     puzzleLastMove = [reply.slice(0, 2), reply.slice(2, 4)];
+    puzzleShapes = [];
+    renderPositionInfo({ side_to_move: puzzleSolveColor, setup_san: move?.san });
   }
+  pzStatus("");
   renderPuzzleBoard(true);
   puzzleBusy = false;
 }
@@ -1837,6 +1870,7 @@ function solutionGotoStep(i) {
 // Manual scrub: cancel any running auto-animation, then step one move.
 export function solutionStep(delta) {
   if (!solutionPlay) return;
+  cancelAutoAdvance();
   ++solutionGen;
   solutionGotoStep(solutionPlay.idx + delta);
 }
@@ -1961,14 +1995,17 @@ function renderPuzzleBadge(p) {
   if (!p) { el.hidden = true; el.textContent = ""; return; }
   const b = p.badge || {};
   const opp = p.reviewed_side === "white" ? b.black : b.white;
-  const bits = [p.game_id ? "From your game" : p.label || "From your study list"];
+  const title = document.createElement("strong");
+  title.textContent = p.game_id ? "From your game" : p.label || "From your study list";
+  const bits = [];
   if (opp) bits.push("vs " + opp);
   if (b.speed && b.speed !== "unknown") bits.push(b.speed);
   if (b.date) bits.push(b.date);
   // How much win% the original move threw away — small context on the cost of the miss.
   if (p.win_drop != null && p.win_drop >= 1) bits.push("cost −" + Math.round(p.win_drop) + "% win chance");
-  if (p.games >= 2) bits.push(`same mistake in ${p.games} games: ${(p.dates || []).join(", ")}`);
-  el.textContent = bits.join(" · ");
+  if (p.games >= 2) bits.push(`same mistake in ${p.games} games` + (p.dates?.length ? ": " + p.dates.join(", ") : ""));
+  el.replaceChildren(title);
+  if (bits.length) el.append(" " + bits.join(" · "));
   el.hidden = false;
 }
 
@@ -2058,7 +2095,11 @@ function restorePrevPuzzle({ returning = false } = {}) {
   updateSolutionNav();
   $("pz-next").textContent = s.next;
   renderQuizDay(s.dayHidden ? null : { text: s.day });
-  if (isQuizSource()) renderDrillPosition(puzzleData);
+  renderPositionInfo(puzzleData);
+  if (!isQuizSource()) {
+    renderSolveControls(puzzleData);
+    renderDeckStatus(deckStatus);
+  }
   renderPuzzleBadge(isQuizSource() || puzzleData.source === "your_games" ? puzzleData : null);
   puzzleShapes = s.shapes;
   puzzleFailed = s.failed;
@@ -2133,6 +2174,8 @@ function presentResult() {
 
 function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   puzzleDone = true;
+  pzStatus("");
+  $("solve-difficulty").open = false;
   if (puzzleData.source === "your_games") refreshDeckStatus();
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
@@ -2210,7 +2253,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
 
   // Flow-state grinding: on a solve, roll straight into the next puzzle after the animation plays
   // (opt-out in Settings). Never on "Show solution" (outcome "failed") — that's a study moment.
-  if (solved) scheduleAutoAdvance();
+  if (solved && trainingChoice(puzzleSource).available) scheduleAutoAdvance();
   presentResult();
 }
 
@@ -2272,6 +2315,9 @@ async function loadPuzzleStatCard(catalogue = false) {
     if (catalogue) {
       $("train-stats-body").textContent = st?.error || "Could not load stats.";
       $("train-stats-retry").hidden = false;
+    } else if (puzzleMode && !stormShown && !isQuizSource()) {
+      $("solve-stats-status").textContent = "Could not refresh puzzle stats.";
+      $("solve-stats-status").hidden = false;
     }
     return;
   }
@@ -2280,6 +2326,9 @@ async function loadPuzzleStatCard(catalogue = false) {
   renderDailyStreak(st && st.daily_streak, st && st.best_daily_streak);
   if (!puzzleMode || stormShown) return;
   renderRatingCurve(st && st.history);
+  $("solve-stats-status").textContent = "Rating history appears after two rated attempts.";
+  $("solve-stats-status").hidden = !$("pz-progress").hidden;
+  deckStats = st.deck;
   renderQuizStats(st);
   // The server already filters to trainable motifs (no metadata tags like master/oneMove) and
   // ranks them worst-first, so the card just renders what it's given.
@@ -2324,6 +2373,7 @@ async function puzzleShowSolution() {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
     renderPuzzleBoard(true);
+    pzStatus("Could not show the solution. Try again.");
     return;
   }
   if (myGen !== puzzleGen) return;
@@ -2400,14 +2450,17 @@ async function puzzleHint() {
       body: JSON.stringify({ id: puzzleData.id }),
     }).then((r) => r.json()));
   } catch (_) {
-    return;
+    res = null;
   }
-  if (gen !== puzzleGen || puzzleDone || puzzleBusy) return;
-  if (res && res.from_square) {
+  if (gen !== puzzleGen || puzzleDone) return;
+  if (res?.from_square) {
     puzzleHinted = true;
+    if (puzzleBusy) return;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
     drawArrows();
-    pzStatus("Hint: move the piece on " + res.from_square + " (this attempt is now unrated).");
+    pzStatus("Hint: move the piece on " + res.from_square + (isUnratedSource() ? "." : " (this attempt is now unrated)."));
+  } else if (!puzzleBusy) {
+    pzStatus(res?.error || "Could not load a hint. Try again.");
   }
 }
 
@@ -2422,10 +2475,8 @@ function syncSourceUI() {
     button.classList.toggle("active", active);
     button.setAttribute("aria-current", String(active));
   }
-  $("pz-source").hidden = isQuizSource();
   $("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";
   document.querySelector("label.pz-weakness").hidden = defense;
-  renderDeckStatus(deckStatus);
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
   document.body.classList.toggle("puzzle-unrated", isUnratedSource());
@@ -2434,7 +2485,8 @@ function syncSourceUI() {
 function renderDeckStatus(deck) {
   deckStatus = deck || deckStatus;
   const el = $("pz-deck");
-  const show = puzzleSource === "your_games" && !!deckStatus;
+  const show = (puzzleSource === "your_games" || puzzleData?.source === "your_games") &&
+    Number.isFinite(deckStatus?.due) && Number.isFinite(deckStatus?.new);
   el.hidden = !show;
   el.textContent = show ? `${deckStatus.due} due · ${deckStatus.new} new` : "";
 }
@@ -2449,6 +2501,10 @@ async function setPuzzleSource(src, opts) {
   const choice = trainingChoice(src);
   if (!src || choice.reason || choice.kind !== opts.kind || (!choice.available && !opts.resume)) return false;
   puzzleSource = src;
+  deckStats = null;
+  $("pz-progress").hidden = true;
+  $("pz-statcard").hidden = true;
+  $("solve-stats-status").hidden = true;
   lsSet(PZ_SOURCE_KEY, src);
   syncSourceUI();
   updatePuzzleStats(puzzleConfigCache.your_rating, puzzleConfigCache.streak);
@@ -2477,9 +2533,12 @@ async function setPuzzleSource(src, opts) {
 }
 
 function setPuzzleDifficulty(which) {
+  const menu = $("solve-difficulty");
+  if (menu.hidden || menu.inert || !menu.open) return;
   puzzleDifficulty = puzzleDifficulty === which ? null : which; // click again to clear
-  $("pz-easier").classList.toggle("active", puzzleDifficulty === "easier");
-  $("pz-harder").classList.toggle("active", puzzleDifficulty === "harder");
+  $("pz-easier").setAttribute("aria-pressed", String(puzzleDifficulty === "easier"));
+  $("pz-harder").setAttribute("aria-pressed", String(puzzleDifficulty === "harder"));
+  $("task-title").focus({ preventScroll: true });
   loadNextPuzzle();
 }
 
@@ -2528,6 +2587,21 @@ export function initTraining() {
     }
   });
   $("pz-weakness").addEventListener("change", (e) => { puzzleWeakness = e.target.checked; loadNextPuzzle(); });
+  const menu = $("solve-difficulty");
+  for (const details of [menu, $("solve-stats")]) {
+    details.addEventListener("toggle", () => { if (details.open) cancelAutoAdvance(); });
+  }
+  for (const event of ["click", "focusin"]) {
+    document.addEventListener(event, e => {
+      if (menu.open && !menu.contains(e.target)) menu.open = false;
+    });
+  }
+  menu.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !menu.open) return;
+    menu.open = false;
+    menu.querySelector("summary").focus();
+    e.preventDefault();
+  });
   $("pz-easier").addEventListener("click", () => setPuzzleDifficulty("easier"));
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));
   $("pz-storm-start").addEventListener("click", startStorm);
