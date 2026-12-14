@@ -294,6 +294,18 @@
         <h2><span class="disk" aria-hidden="true"></span><span id="pz-side"></span></h2>
         <span class="last" hidden>Last move <b id="pz-last"></b></span>
       </div>
+      <div class="position-info pz-storm-info" id="pz-storm-info" hidden>
+        <div class="pz-storm-line">
+          <div class="pz-storm-time">
+            <span id="pz-storm-clock" class="pz-storm-clock" role="timer" aria-label="Time remaining"></span>
+            <span id="pz-storm-bonus" role="status"></span>
+          </div>
+          <span class="pz-storm-count"><b id="pz-storm-score">0</b> Solved</span>
+          <span class="pz-storm-count"><b id="pz-storm-combo">0</b> Combo</span>
+        </div>
+        <h2 id="pz-storm-side" aria-live="polite" hidden></h2>
+        <div class="pz-storm-results" id="pz-storm-results"></div>
+      </div>
       <section class="board-col position">
         <div id="scoreboard" class="scoreboard" hidden></div>
         <div class="board-wrap">
@@ -453,24 +465,17 @@
 
         <!-- Storm (timed rush) scoreboard: the hero while a run is on. Hidden in Solve mode. -->
         <div class="pz-storm" id="pz-storm" hidden>
-          <div class="pz-storm-clock" id="pz-storm-clock">3:00</div>
-          <div class="pz-storm-line">
-            <span class="pz-storm-score"><b id="pz-storm-score">0</b> solved</span>
-            <span class="pz-storm-combo" id="pz-storm-combo" hidden></span>
-          </div>
-          <div class="pz-storm-side" id="pz-storm-side" hidden></div>
-          <div class="pz-storm-results" id="pz-storm-results"></div>
-          <div class="pz-storm-msg" id="pz-storm-msg">Solve as many as you can before the clock runs out. A combo earns bonus time; a wrong move costs time.</div>
-          <div class="pz-storm-bests" id="pz-storm-bests"></div>
-          <button type="button" id="pz-storm-start" class="pz-next">⚡ Start storm</button>
+          <div id="pz-storm-msg" role="status"></div>
+          <button type="button" id="pz-storm-start" class="primary">Start storm</button>
+          <dl id="pz-storm-bests" class="pz-storm-bests group"></dl>
 
           <!-- Post-run review: shown on the game-over card so the rush turns into study time. Each
                row opens that puzzle on the board with the AI coach; "Summarize" recaps the misses. -->
           <div class="pz-storm-review" id="pz-storm-review" hidden>
-            <div class="pz-storm-review-head">Review your puzzles</div>
-            <button type="button" id="pz-storm-summary-btn" class="pz-explain">✨ Summarize my run</button>
-            <div class="pz-explain-out" id="pz-storm-summary-out" hidden></div>
-            <div class="pz-storm-review-list" id="pz-storm-review-list"></div>
+            <h2>Run review</h2>
+            <button type="button" id="pz-storm-summary-btn" class="pz-explain" hidden>Summarize my run</button>
+            <div class="pz-explain-out" id="pz-storm-summary-out" role="status" hidden></div>
+            <div class="pz-storm-review-list group" id="pz-storm-review-list"></div>
           </div>
         </div>
 
