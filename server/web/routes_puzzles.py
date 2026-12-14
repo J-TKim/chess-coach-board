@@ -472,15 +472,24 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
 
 
 @router.get("/puzzle/day")
-def puzzle_day():
+def puzzle_day(day: str | None = None):
     if not config.PUZZLES_ENABLED:
         return _disabled()
+    if day is None:
+        training_day = config.training_day(datetime.datetime.now().astimezone())
+    else:
+        try:
+            training_day = datetime.date.fromisoformat(day)
+            if training_day.isoformat() != day:
+                raise ValueError
+        except ValueError:
+            return JSONResponse({"error": "Expected day in YYYY-MM-DD format."}, status_code=400)
     state = puzzle_rating.load_state(read_only=True)
-    today = config.training_day(datetime.datetime.now().astimezone())
     return {
-        "threats": puzzle_threats.day_status(state, today),
-        "scan": puzzle_scan.day_status(state, today),
-        "safety": puzzle_safety.day_status(state, today),
+        "day": training_day.isoformat(),
+        "threats": puzzle_threats.day_status(state, training_day),
+        "scan": puzzle_scan.day_status(state, training_day),
+        "safety": puzzle_safety.day_status(state, training_day),
     }
 
 

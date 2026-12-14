@@ -34,6 +34,7 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     response = client.get("/api/puzzle/day")
     assert response.status_code == 200
     assert response.json() == {
+        "day": config.training_day(datetime.fromisoformat(attempt["at"])).isoformat(),
         "threats": {"done": 2, "goal": 10, "clean": 2, "text": "Today 2/10 · right first try 2/2"},
         "scan": {"done": 1, "total": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1"},
         "safety": {"done": 0, "goal": 8, "clean": 0, "text": "Today 0/8"},
@@ -61,3 +62,54 @@ def test_today_refresh_on_boot_tab_and_back():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_today_drill_badges():
     subprocess.run(["node", Path(__file__).parent / "js/today_drills.mjs"], check=True, timeout=30)
+
+
+def test_explicit_day_counts_across_midnight(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    monkeypatch.setattr(config, "DAY_START_HOUR", 3)
+    attempts = [
+        ("2025-04-10T02:59", False),
+        ("2025-04-10T23:59", True),
+        ("2025-04-11T00:01", True),
+        ("2025-04-11T02:59", True),
+        ("2025-04-11T03:01", True),
+    ]
+    cards = {
+        at: {"history": [{"at": datetime.fromisoformat(at).astimezone().isoformat(), "ok": ok}]}
+        for at, ok in attempts
+    }
+    modes = ("threats", "scan", "safety")
+    state = puzzle_rating.load_state()
+    state["quizzes"] = {mode: cards for mode in modes}
+    puzzle_rating.save_state(state)
+    monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": at} for at in cards])
+    monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 5)
+    monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 5)
+    client = TestClient(create_app())
+    for day, done, clean in [("2025-04-09", 1, 0), ("2025-04-10", 3, 3), ("2025-04-11", 1, 1)]:
+        response = client.get("/api/puzzle/day", params={"day": day})
+        assert response.status_code == 200
+        payload = response.json()
+        assert payload["day"] == day
+        for mode in modes:
+            assert (payload[mode]["done"], payload[mode]["clean"]) == (done, clean)
+
+
+@pytest.mark.parametrize("day", ["", "2025-02-30", "20250410", "2025-W15-4", "2025-4-10"])
+def test_day_rejects_malformed_date(monkeypatch, day):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    response = TestClient(create_app()).get("/api/puzzle/day", params={"day": day})
+    assert response.status_code == 400
+    assert response.json() == {"error": "Expected day in YYYY-MM-DD format."}
+
+
+def test_default_day_matches_current_training_day(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    today = datetime(2025, 4, 10).date()
+    monkeypatch.setattr(config, "training_day", lambda moment: today)
+    client = TestClient(create_app())
+    default = client.get("/api/puzzle/day")
+    explicit = client.get("/api/puzzle/day", params={"day": today.isoformat()})
+    assert default.status_code == explicit.status_code == 200
+    assert default.json()["day"] == today.isoformat()
+    assert default.json() == explicit.json()
