@@ -11,7 +11,7 @@ import {
   positionResizer,
   reducedMotion,
   renderMarkdown,
-  setActivity,
+  navigate,
 } from "/main.js";
 
 // --- insights panel --------------------------------------------------------
@@ -63,6 +63,7 @@ export async function loadInsights() {
   }
   if (seq !== loads.summary) return;
   renderInsights(data);
+  if ($("insights-costs").open) await importanceReady;
 }
 
 function renderInsights(d) {
@@ -127,17 +128,16 @@ function rankedHtml(lines, notes) {
   return parts.join("");
 }
 
+let importanceReady;
 async function loadImportance() {
   const box = $("insights-costs-body");
   const q = query(insightsDays, insightsClass);
   const seq = ++loads.importance;
   if (q !== importanceQuery) sectionNote(box, "Ranking every game… the first load takes a few seconds.");
-  let data;
-  try {
-    data = await fetch(`/api/insights/importance?${q}`).then((r) => r.json());
-  } catch (_) {
-    data = { error: "Could not load the importance table." };
-  }
+  importanceReady = fetch(`/api/insights/importance?${q}`)
+    .then(r => r.json())
+    .catch(() => ({ error: "Could not load the importance table." }));
+  const data = await importanceReady;
   if (seq !== loads.importance) return;
   importance = data;
   importanceQuery = q;
@@ -157,19 +157,69 @@ function renderImportance() {
   box.innerHTML = scopeHtml(d) + rankedHtml(factor.lines, [factor.unranked, factor.note]);
 }
 
-export function setOpeningsMode(on) {
-  if (on === openingsMode) return;
+export function reportState(kind) {
+  if (kind === "games") {
+    return { insightsDays, insightsClass, insightsFactor, costs: $("insights-costs").open };
+  }
+  return {
+    openingsDays, openingsClass, openingsSide, line: selectedNode?.line,
+    leak: activeLeakButton?.textContent,
+    details: [...$("openings-body").querySelectorAll("details")].map(el => [el.dataset.key, el.open]),
+  };
+}
+
+export async function restoreInsights(state) {
+  insightsClass = $("insights-class").value = state.insightsClass;
+  insightsDays = state.insightsDays;
+  $("insights-period").value = String(insightsDays);
+  insightsFactor = state.insightsFactor;
+  $("insights-costs").open = state.costs;
+  await loadInsights();
+}
+
+function restoreTree(state) {
+  const node = [...treeRows.keys()].find(n => n.line === state.line);
+  if (node) selectTreeNode(node);
+  if (node && state.leak) {
+    const leak = openings.leaks.find(item => item.summary === state.leak);
+    const button = [...treeLeaks.querySelectorAll("button")].find(b => b.textContent === state.leak);
+    if (leak && button) showLeak(leak, button);
+  }
+  const expanded = new Map(state.details);
+  for (const el of $("openings-body").querySelectorAll("details")) {
+    if (expanded.has(el.dataset.key)) el.open = expanded.get(el.dataset.key);
+  }
+}
+
+export function setOpeningsMode(on, state) {
+  $("openings-view").hidden = !on;
+  if (!on && !openingsMode) return;
+  loads.openings++;
   openingsMode = on;
   document.body.classList.toggle("openings-mode", on);
   if (on) {
     if (ground) drawArrows();
     closeHistoryDrawer();
-    window.scrollTo(0, 0);
-    loadOpenings();
-    return;
+    if (state) {
+      openingsClass = $("openings-class").value = state.openingsClass;
+      openingsDays = state.openingsDays;
+      openingsSide = state.openingsSide;
+      for (const btn of $("openings-view").querySelectorAll(".seg button")) {
+        btn.classList.toggle("active", btn.dataset.side === openingsSide || btn.dataset.days === String(openingsDays));
+      }
+    }
+    const ready = loadOpenings();
+    const seq = loads.openings;
+    return ready.then(() => {
+      if (seq !== loads.openings) return;
+      if (state) restoreTree(state);
+      if (treeBoardElement.offsetWidth) treeBoard?.redrawAll();
+    });
   }
+  const seq = loads.openings;
   requestAnimationFrame(() => {
-    if (ground) {
+    if (seq !== loads.openings) return;
+    if (ground && $("board").offsetWidth) {
       ground.redrawAll();
       drawArrows();
     }
@@ -244,11 +294,19 @@ function renderSide(box, side) {
   figure.append(treeBoardElement, treeBoardCaption);
   wrapper.append(figure, treeList(side.tree, null));
   box.appendChild(wrapper);
-  if (!treeBoard) treeBoard = Chessground(treeBoardElement, { viewOnly: true });
+  if (!treeBoard) {
+    treeBoard = Chessground(treeBoardElement, { viewOnly: true });
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => {
+        if (openingsMode && treeBoardElement.offsetWidth) treeBoard.redrawAll();
+      }).observe(treeBoardElement);
+    }
+  }
   selectTreeNode(side.tree[0]);
 }
 
 function selectTreeNode(node, clickEvent) {
+  if (!treeBoardElement.offsetWidth) return;
   const selectionChanged = node !== selectedNode;
   if (selectedNode) treeRows.get(selectedNode).row.classList.remove("op-selected");
   selectedNode = node;
@@ -311,7 +369,8 @@ function showLeak(leak, button) {
 }
 
 function navigateTree(e) {
-  if (!openingsMode || !openings || !selectedNode || e.defaultPrevented) return;
+  if (!openingsMode || !openings || !selectedNode || e.defaultPrevented || !treeBoardElement.offsetWidth) return;
+  if (!$("settings").hidden || !$("firstrun").hidden || !$("phone-pop").hidden || !window.getSelection().isCollapsed) return;
   if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
   const { parent, row } = treeRows.get(selectedNode);
   if (activeLeakButton) {
@@ -352,6 +411,8 @@ function treeNode(node, parent) {
   item.className = node.weak ? "op-node weak" : "op-node";
   const row = document.createElement(leaf ? "div" : "summary");
   row.className = "op-row";
+  item.dataset.key = "branch-" + node.line;
+  row.dataset.key = "row-" + node.line;
   row.innerHTML =
     `<span class="op-line"><b class="op-move">${escapeHtml(node.label)}</b>` +
     (node.name && node.name !== parent?.name ? `<span class="op-name">${escapeHtml(node.name)}</span>` : "") +
@@ -376,6 +437,7 @@ function openButton(row) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "op-open";
+  button.dataset.key = "open-" + row.game_id + "-" + row.side + "-" + row.node;
   button.textContent = "Open ›";
   button.addEventListener("click", (e) => {
     e.preventDefault();
@@ -420,9 +482,13 @@ function leakCard(row) {
   const practise = document.createElement("button");
   practise.type = "button";
   practise.className = "op-practise";
+  practise.dataset.key = "practice-" + row.game_id + "-" + row.side + "-" + row.node;
   practise.textContent = "Practise from here";
   practise.addEventListener("click", () => openRow(row, { practice: true }));
   card.append(head, practise, disclosure("op-games", `${row.games.length} games`, openList(row.games, false)));
+  for (const el of card.querySelectorAll("details")) {
+    el.dataset.key = el.className + "-" + practise.dataset.key;
+  }
   return card;
 }
 
@@ -432,6 +498,9 @@ function openList(rows, boards) {
   for (const row of rows) {
     const li = document.createElement("li");
     li.title = "Open this position in its game";
+    li.dataset.key = (boards ? "cost-" : "leak-") + row.game_id + "-" + row.side + "-" + row.node;
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
     if (boards) li.appendChild(thumbnail(row.fen, row.side));
     const text = document.createElement("div");
     text.innerHTML = renderMarkdown(row.text);
@@ -480,7 +549,7 @@ export function initInsights() {
   $("insights-costs").addEventListener("toggle", (e) => {
     if (e.target.open) loadImportance();
   });
-  $("insights-openings-link").addEventListener("click", () => setActivity("openings"));
+  $("insights-openings-link").addEventListener("click", () => navigate("openings"));
   openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {
     openingsClass = value;
     loadOpenings();

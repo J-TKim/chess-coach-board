@@ -17,44 +17,22 @@
     <link rel="stylesheet" href="/vendor/chessground.cburnett.css" />
     <link rel="stylesheet" href="/styles.css" />
   </head>
-  <body>
-    <header>
-      <h1>
-        Chess Coach Board
-        <span class="help" tabindex="0" aria-label="Keyboard shortcuts">?
-          <span class="help-tip" role="tooltip">
-            <b>Keyboard shortcuts</b>
-            <span><kbd>←</kbd> / <kbd>→</kbd> previous / next move</span>
-            <span><kbd>↑</kbd> / <kbd>↓</kbd> start / end of game</span>
-            <span><kbd>Space</kbd> next move</span>
-            <span><kbd>n</kbd> / <kbd>p</kbd> next / previous mistake</span>
-            <span><kbd>f</kbd> flip board</span>
-            <span><kbd>l</kbd> toggle best move</span>
-          </span>
-        </span>
-      </h1>
-      <div id="mode-switch" class="mode-switch" role="tablist" aria-label="Mode">
-        <button id="mode-analyze" class="mode-seg active" type="button">Analyze</button>
-        <button id="mode-puzzles" class="mode-seg" type="button" hidden>Puzzles</button>
-        <button id="mode-openings" class="mode-seg" type="button">Openings</button>
+  <body data-view="home">
+    <nav aria-label="Main">
+      <button class="brand"><span aria-hidden="true">♞︎</span>Chess Coach<br>Board</button>
+      <div class="tabs">
+        <button id="tab-today" data-root="home" aria-current="page">Today</button>
+        <button id="tab-train" data-root="train">Train</button>
+        <button id="tab-games" data-root="games">Games</button>
+        <button id="mode-openings" data-root="openings">Openings</button>
       </div>
-      <div id="game-meta" class="muted">Waiting to open a game…</div>
-      <!-- Right-aligned header actions, kept together as one group so they never split across rows
-           when the header wraps on narrower windows. -->
-      <div class="hdr-actions">
+      <div class="utilities">
         <button id="phone-toggle" class="hist-toggle" type="button" title="Use this board on your phone"
           aria-label="Use this board on your phone" aria-expanded="false" aria-controls="phone-pop"><span class="ico">📱</span> <span class="lbl">Phone</span></button>
-        <button id="settings-toggle" class="hist-toggle" title="Settings"
-          aria-label="Settings"><span class="ico">⚙</span> <span class="lbl">Settings</span></button>
-        <button id="history-toggle" class="hist-toggle" title="Show / hide the games panel"
-          aria-label="Toggle games panel"><span class="ico">☰</span> <span class="lbl">Games</span></button>
+        <div id="desktop-settings"><button id="settings-toggle" class="hist-toggle" title="Settings"
+          aria-label="Settings"><span class="ico">⚙</span> <span class="lbl">Settings</span></button></div>
       </div>
-    </header>
-
-    <!-- 📱 Phone popover (openPhonePop in main.js): a QR code + address for opening this board on a
-         phone on the same Wi-Fi, or a one-click "Turn on" when network access is off. Opens only when
-         the header button is clicked; never pops up on its own. -->
-    <div id="phone-pop" class="phone-pop" role="dialog" aria-label="Use this board on your phone" hidden></div>
+    </nav>
 
     <!-- Setup self-check banner (filled by checkSetup() from /api/doctor): shown only when an
          environment dependency is missing — red for a blocker (Stockfish), amber for the optional
@@ -72,303 +50,34 @@
     <div id="offline-banner" class="setup-banner" hidden></div>
 
     <main>
-      <section class="board-col">
-        <div id="scoreboard" class="scoreboard" hidden></div>
-        <div class="board-wrap">
-          <div id="evalbar"><div id="evalbar-fill"></div><div id="evalbar-mate"></div></div>
-          <div id="board" class="cg-wrap"></div>
-          <!-- Decoupled feedback layer for puzzle mode: square-blink pulses (green/yellow) and the
-               wrong-move red flash live here, positioned over the board independent of chessground's
-               internals so they survive its redraws + orientation flips. Shown only in puzzle mode. -->
-          <div id="board-overlay" class="board-overlay" aria-hidden="true"></div>
-          <!-- Phone layout only (display:none on desktop): a classification badge (?? / ? / ?! / ✓)
-               on the square a move landed on, so the verdict is readable on the board itself. -->
-          <div id="move-badge-layer" class="move-badge-layer" aria-hidden="true"></div>
-        </div>
-
-        <!-- Storm review: step through a finished puzzle's solution on the board. Puzzle mode only,
-             shown while reviewing one storm puzzle (see openStormReview in main.js). -->
-        <div id="pz-review-nav" class="pz-review-nav" hidden>
-          <button type="button" id="pz-review-prev" title="Previous move (←)">‹</button>
-          <span id="pz-review-label" class="pz-review-label">Start position</span>
-          <button type="button" id="pz-review-next" title="Next move (→)">›</button>
-        </div>
-
-        <div id="graph-wrap">
-          <svg id="graph" preserveAspectRatio="none"></svg>
-          <div id="analysis-progress" hidden>
-            <div id="analysis-progress-label">Analyzing…</div>
-            <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
-          </div>
-        </div>
-
-        <div class="controls">
-          <!-- Icons and labels are wrapped in spans (.ico / .lbl / .lbl-long) only so the phone
-               layout can restyle this row as a bottom toolbar; on desktop they render as plain text. -->
-          <div class="ctrl-group">
-            <button id="back" title="Back one move (←)"><span class="ico">◀</span> <span class="lbl">Back</span></button>
-            <button id="fwd" title="Forward one move (→ or Space)"><span class="lbl">Forward</span> <span class="ico">▶</span></button>
-          </div>
-          <div class="ctrl-group">
-            <button id="prev-mistake" title="Previous mistake (p)"><span class="ico">‹</span> <span class="lbl">Mistake</span></button>
-            <button id="next-mistake" title="Next mistake (n)"><span class="lbl">Mistake</span> <span class="ico">›</span></button>
-            <button id="reset" title="Snap back to the move under review"><span class="ico">↩</span> <span class="lbl">Reset<span class="lbl-long"> to move</span></span></button>
-          </div>
-          <label class="toggle" title="Toggle best-move arrows (l)">
-            <input type="checkbox" id="best-toggle" /><span class="ico ico-phone">💡</span> <span class="lbl"><span class="lbl-long">Show </span>best<span class="lbl-long"> move</span></span>
-          </label>
-          <label class="toggle" title="Toggle threat arrows (t) — what the side that just moved is threatening, in yellow">
-            <input type="checkbox" id="threat-toggle" /><span class="ico ico-phone">⚠</span> <span class="lbl"><span class="lbl-long">Show </span>threats</span>
-          </label>
-          <button id="flip-review" type="button" hidden
-            title="Re-analyse this same game from the other player's perspective (in case the wrong side was picked)"><span class="ico">↺</span> <span class="lbl"><span class="lbl-long">Review </span>other side</span></button>
-        </div>
-
-        <div id="status" class="status"></div>
-      </section>
-
-      <!-- Puzzle mode: a single slim rail beside the board (the dense 3-column analysis layout is
-           hidden in puzzle mode). The prompt card is the hero; the result block replaces it in
-           place after solving. Shown only when body.puzzle-mode is set. -->
-      <aside class="puzzle-rail" id="puzzle-rail" hidden>
-        <div class="pz-stats">
-          <span class="pz-rating" id="pz-rating">Puzzle · 1500</span>
-          <span class="pz-stats-right">
-            <span class="pz-daily" id="pz-daily" hidden></span>
-            <span class="pz-streak" id="pz-streak"></span>
-          </span>
-        </div>
-
-        <!-- Solve (per-puzzle trainer) vs Storm (timed rush). Switching to Storm hides the
-             per-puzzle controls and shows the storm scoreboard; the board is shared. -->
-        <div class="pz-mode-seg" id="pz-mode-seg" role="tablist" aria-label="Puzzle activity">
-          <button type="button" id="pz-mode-solve" class="pz-mode-btn active" role="tab">Solve</button>
-          <button type="button" id="pz-mode-storm" class="pz-mode-btn" role="tab" title="Timed rush: solve as many as you can before the clock runs out">⚡ Storm</button>
-        </div>
-
-        <!-- Everything below (down to the stat card) is the per-puzzle "Solve" trainer; hidden as a
-             block while a storm run is on so the scoreboard becomes the single focal point. -->
-        <div id="pz-solve">
-        <!-- Source: curated tactics vs the player's own past mistakes. "From your games" is
-             disabled (with a tooltip) when the engine is missing, since it validates moves live. -->
-        <div class="pz-source" id="pz-source" role="tablist" aria-label="Puzzle source">
-          <div class="pz-source-row">
-            <button type="button" id="pz-src-tactics" class="pz-src-seg active" role="tab">Tactics</button>
-            <button type="button" id="pz-src-defense" class="pz-src-seg" role="tab">Defense</button>
-            <button type="button" id="pz-src-mine" class="pz-src-seg" role="tab">From your games</button>
-          </div>
-          <div class="pz-source-row">
-            <button type="button" id="pz-src-scan" class="pz-src-seg" role="tab">Tactic or not?</button>
-            <button type="button" id="pz-src-threats" class="pz-src-seg" role="tab">Threats</button>
-            <button type="button" id="pz-src-safety" class="pz-src-seg" role="tab">Safety</button>
-          </div>
-        </div>
-        <div class="pz-deck" id="pz-deck" hidden></div>
-        <div class="pz-deck" id="pz-quiz-day" hidden></div>
-
-        <!-- Difficulty + weakness bias. Kept low-emphasis so solve mode stays calm. -->
-        <div class="pz-controls" id="pz-controls">
-          <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
-            <input type="checkbox" id="pz-weakness" /> Train my weaknesses
-          </label>
-          <div class="pz-diff">
-            <button type="button" id="pz-easier" class="pz-ghost" title="Slightly easier puzzles">◂ easier</button>
-            <button type="button" id="pz-harder" class="pz-ghost" title="Slightly harder puzzles">harder ▸</button>
-          </div>
-        </div>
-
-        <!-- "From your game" badge (mistake puzzles only); hidden for curated tactics. -->
-        <div class="pz-source-badge" id="pz-source-badge" hidden></div>
-
-        <div class="pz-card" id="pz-prompt">
-          <div class="pz-prompt-line" id="pz-prompt-line">Loading puzzle…</div>
-          <div class="pz-prompt-sub" id="pz-prompt-sub">Find the best move</div>
-        </div>
-
-        <div class="pz-scan" id="pz-scan" hidden>
-          <div class="pz-scan-chips" id="pz-scan-chips" role="group" aria-label="What you see in their position"></div>
-          <div class="pz-scan-call" id="pz-scan-call">
-            <button type="button" id="pz-scan-yes" class="pz-scan-btn yes">Tactic</button>
-            <button type="button" id="pz-scan-no" class="pz-scan-btn no">No tactic</button>
-          </div>
-          <div class="pz-scan-note" id="pz-scan-note" hidden></div>
-        </div>
-
-        <div class="pz-scan" id="pz-threats" hidden>
-          <div class="pz-scan-call">
-            <button type="button" id="pz-threats-none" class="pz-scan-btn no">No threat</button>
-          </div>
-        </div>
-
-        <div class="pz-scan" id="pz-safety" hidden>
-          <div class="pz-scan-call">
-            <button type="button" id="pz-safety-safe" class="pz-scan-btn no">Safe</button>
-            <button type="button" id="pz-safety-unsafe" class="pz-scan-btn no" aria-pressed="false">Unsafe</button>
-          </div>
-        </div>
-
-        <div class="pz-ghosts" id="pz-ghosts">
-          <!-- Shown only right after an auto-advance: jumps back to the puzzle you just solved so you
-               can still ask "why?" once the trainer has already moved you on. -->
-          <button type="button" id="pz-prev" class="pz-ghost" hidden
-            title="Go back to the puzzle you just solved (to review it or ask why)">‹ Previous</button>
-          <button type="button" id="pz-hint" class="pz-ghost">Hint</button>
-          <button type="button" id="pz-solution" class="pz-ghost">Show solution</button>
-          <button type="button" id="pz-skip" class="pz-ghost">Skip ›</button>
-        </div>
-
-        <div class="pz-result" id="pz-result" hidden>
-          <div class="pz-verdict" id="pz-verdict"></div>
-          <div class="pz-theme" id="pz-theme"></div>
-          <div class="pz-scan-result" id="pz-quiz-result" hidden></div>
-          <div class="pz-actions">
-            <button type="button" id="pz-explain" class="pz-explain">✨ Explain why</button>
-            <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
-            <button type="button" id="pz-next" class="pz-next">Next puzzle →</button>
-          </div>
-          <div class="pz-explain-out" id="pz-explain-out" hidden></div>
-          <!-- Follow-up chat: appears only after "Explain why", threaded on that explanation. -->
-          <div class="pz-chat" id="pz-chat" hidden>
-            <div id="pz-chat-messages" class="chat-messages"></div>
-            <form id="pz-chat-form" class="chat-form">
-              <input id="pz-chat-input" type="text" autocomplete="off"
-                placeholder="Ask a follow-up…" aria-label="Ask a follow-up question" />
-              <button type="submit" id="pz-chat-send" aria-label="Send" title="Send">→</button>
-            </form>
-          </div>
-        </div>
-
-        <!-- Rating progress from /api/puzzle/state: collapsed to "Rating <current>"; pressing the
-             header reveals a quiet white trend line. Hidden until there are >=2 rated points. -->
-        <div class="pz-progress" id="pz-progress" hidden></div>
-
-        <!-- Weakest themes from /api/puzzle/state, shown under the rail (quiet). -->
-        <div class="pz-statcard" id="pz-statcard" hidden></div>
-        <div class="pz-statcard" id="pz-quiz-stats" hidden></div>
-        </div><!-- /#pz-solve -->
-
-        <!-- Storm (timed rush) scoreboard: the hero while a run is on. Hidden in Solve mode. -->
-        <div class="pz-storm" id="pz-storm" hidden>
-          <div class="pz-storm-clock" id="pz-storm-clock">3:00</div>
-          <div class="pz-storm-line">
-            <span class="pz-storm-score"><b id="pz-storm-score">0</b> solved</span>
-            <span class="pz-storm-combo" id="pz-storm-combo" hidden></span>
-          </div>
-          <div class="pz-storm-side" id="pz-storm-side" hidden></div>
-          <div class="pz-storm-results" id="pz-storm-results"></div>
-          <div class="pz-storm-msg" id="pz-storm-msg">Solve as many as you can before the clock runs out. A combo earns bonus time; a wrong move costs time.</div>
-          <div class="pz-storm-bests" id="pz-storm-bests"></div>
-          <button type="button" id="pz-storm-start" class="pz-next">⚡ Start storm</button>
-
-          <!-- Post-run review: shown on the game-over card so the rush turns into study time. Each
-               row opens that puzzle on the board with the AI coach; "Summarize" recaps the misses. -->
-          <div class="pz-storm-review" id="pz-storm-review" hidden>
-            <div class="pz-storm-review-head">Review your puzzles</div>
-            <button type="button" id="pz-storm-summary-btn" class="pz-explain">✨ Summarize my run</button>
-            <div class="pz-explain-out" id="pz-storm-summary-out" hidden></div>
-            <div class="pz-storm-review-list" id="pz-storm-review-list"></div>
-          </div>
-        </div>
-
-        <div id="pz-status" class="pz-status"></div>
-      </aside>
-
-      <section id="openings-view" class="openings-view" hidden>
-        <div class="op-filters">
-          <select id="openings-class" title="Time class" aria-label="Openings time class">
-            <option value="all">All classes</option>
-            <option value="rapid" selected>Rapid</option>
-            <option value="blitz">Blitz</option>
-            <option value="bullet">Bullet</option>
-            <option value="classical">Classical</option>
-            <option value="correspondence">Correspondence</option>
-          </select>
-          <div id="openings-period" class="seg op-seg" role="tablist" aria-label="Openings period">
-            <button type="button" class="active" data-days="0">All time</button>
-            <button type="button" data-days="30">Last 30 days</button>
-          </div>
-        </div>
-        <div id="openings-scope" class="insights-body"></div>
-        <div id="openings-side" class="seg op-seg" role="tablist" aria-label="Your colour">
-          <button type="button" class="active" data-side="white">White</button>
-          <button type="button" data-side="black">Black</button>
-        </div>
-        <div id="openings-status" class="op-status"></div>
-        <div id="openings-body" class="insights-body op-body"></div>
-      </section>
-
-      <!-- iPad-split-view-style drag handle: drag left/right to resize the board (and reflow the
-           analysis column); double-click to reset to the responsive default. position:fixed in CSS,
-           so its DOM position here doesn't affect layout. Behaviour: main.js initBoardResizer(). -->
-      <div id="col-resizer" class="col-resizer" role="separator" aria-orientation="vertical"
-        aria-label="Resize board — drag, or double-click to reset" tabindex="0"
-        title="Drag to resize the board · double-click to reset">
-        <div class="grip"><span></span><span></span><span></span></div>
+      <header id="root-header" class="today">
+        <div><h1 id="root-title" tabindex="-1">Today</h1><time id="today-date"></time></div>
+        <div id="mobile-settings"></div>
+      </header>
+      <div id="route-message" role="status"></div>
+      <div id="today-view">
+        <section class="practice">
+          <button id="today-train" class="primary" disabled>Train</button>
+          <div class="streak" id="today-streak" hidden><span aria-hidden="true">🔥</span><strong></strong></div>
+          <button id="today-return" class="secondary" hidden>Return to review</button>
+        </section>
+        <section class="recent">
+          <h2><span class="mobile">Last rapid</span><span class="desktop">Recent rapid games</span></h2>
+          <div id="recent-games"></div>
+          <div id="recent-status" role="status">Loading games…</div>
+          <button id="today-import" class="secondary" hidden>Import a game</button>
+          <button id="today-retry" class="secondary" hidden>Retry</button>
+        </section>
       </div>
+      <section id="train-view" hidden>
+        <div id="train-status" role="status">Checking training availability…</div>
+        <button id="train-start" class="primary" hidden></button>
+        <button type="button" id="pz-mode-storm" class="secondary" hidden
+          title="Timed rush: solve as many as you can before the clock runs out">⚡ Storm</button>
+        <button id="train-retry" class="secondary" hidden>Retry</button>
+      </section>
 
-      <aside class="side-col">
-        <!-- Templated "quick" summary. Once the fuller AI coach summary is on screen it's
-             collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
-        <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
-        <div id="coach" class="coach" hidden></div>
-        <!-- AI summary lives in this scrolling column so the board column stays short enough to pin
-             (see .board-col position:sticky in styles.css). Per-move feedback (#comment / #verdict)
-             sits lower, between the Moves list and Mistakes. -->
-        <div class="coach-ai-wrap">
-          <button id="coach-ai-btn" class="coach-ai-btn" hidden
-            title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
-            ✨ Generate AI coach summary
-          </button>
-          <div id="coach-ai" class="coach-ai" hidden></div>
-        </div>
-        <section id="movelist-panel" class="movelist-panel">
-          <div class="movelist-head">
-            <h2>Moves</h2>
-            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
-          </div>
-          <ol id="movelist" class="movelist compact"></ol>
-        </section>
-        <!-- Per-move feedback: the mistake explanation (#comment) + technical verdict (#verdict),
-             between Moves and Mistakes. Both update as you step through the moves. -->
-        <button type="button" id="show-answer" class="facts-btn" hidden>Show answer</button>
-        <div id="comment" class="comment"></div>
-        <section id="note" class="note" hidden>
-          <div id="note-facts" class="note-facts"></div>
-          <label id="note-label" class="note-label" for="note-text">Why did you play this?</label>
-          <textarea id="note-text" rows="3" maxlength="2000" placeholder="Why did you play this?"></textarea>
-          <div class="note-actions">
-            <button type="button" id="note-save">Save note</button>
-            <button type="button" id="note-check" class="note-check"
-              title="Coach checks your reason against the engine facts (uses your Claude subscription)">
-              Check my reasoning
-            </button>
-            <span id="note-status" class="note-status"></span>
-          </div>
-          <div id="note-feedback" class="note-feedback" hidden></div>
-        </section>
-        <div id="verdict" class="verdict"></div>
-        <section id="time-usage" aria-label="Time" hidden></section>
-        <h2>Mistakes</h2>
-        <ol id="mistakes" class="mistakes"></ol>
-        <div class="chat-panel">
-          <h2>Ask your AI coach</h2>
-          <p class="muted chat-hint">
-            Ask Coach about the current board position (uses your Claude subscription).
-          </p>
-          <div id="chat-messages" class="chat-messages"></div>
-          <form id="chat-form" class="chat-form">
-            <input id="chat-input" type="text" autocomplete="off"
-              placeholder="e.g. why is this bad? · what should I do here?" />
-            <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
-          </form>
-        </div>
-      </aside>
-
-      <aside class="history-col" id="history-col">
-        <div class="hist-head">
-          <h2>Games</h2>
-          <button id="history-collapse" class="hist-x" title="Hide panel" aria-label="Hide panel">×</button>
-        </div>
+      <aside class="history-col" id="history-col" hidden>
         <div class="seg" role="tablist">
           <button id="mode-normal" class="active" type="button">My games</button>
           <button id="mode-lichess" type="button">Lichess</button>
@@ -449,7 +158,7 @@
             <button type="submit">Load</button>
           </div>
         </form>
-        <div id="history-status" class="hist-status"></div>
+        <div id="history-status" role="status" class="hist-status"></div>
         <ol id="history-list" class="history"></ol>
 
 
@@ -482,17 +191,331 @@
             <div id="insights-costs-body" class="insights-body"></div>
           </details>
           <p id="insights-openings" class="insights-body ins-pointer">
-            Openings → <button type="button" id="insights-openings-link" class="linklike">Openings tab</button>
+            <button type="button" id="insights-openings-link" class="linklike">Explore openings →</button>
           </p>
         </section>
       </aside>
+
+      <section id="openings-view" class="openings-view" hidden>
+        <div class="op-filters">
+          <select id="openings-class" title="Time class" aria-label="Openings time class">
+            <option value="all">All classes</option>
+            <option value="rapid" selected>Rapid</option>
+            <option value="blitz">Blitz</option>
+            <option value="bullet">Bullet</option>
+            <option value="classical">Classical</option>
+            <option value="correspondence">Correspondence</option>
+          </select>
+          <div id="openings-period" class="seg op-seg" role="tablist" aria-label="Openings period">
+            <button type="button" class="active" data-days="0">All time</button>
+            <button type="button" data-days="30">Last 30 days</button>
+          </div>
+        </div>
+        <div id="openings-scope" class="insights-body"></div>
+        <div id="openings-side" class="seg op-seg" role="tablist" aria-label="Your colour">
+          <button type="button" class="active" data-side="white">White</button>
+          <button type="button" data-side="black">Black</button>
+        </div>
+        <div id="openings-status" role="status" class="op-status"></div>
+        <div id="openings-body" class="insights-body op-body"></div>
+      </section>
+
+      <header id="task-header" class="task-header" hidden>
+        <button id="task-back"><span aria-hidden="true">‹</span> Back</button>
+        <h1 id="task-title" tabindex="-1"></h1>
+        <div class="task-tools status">
+          <div id="game-meta" class="muted" role="status"></div>
+        <span class="help" tabindex="0" aria-label="Keyboard shortcuts">?
+          <span class="help-tip" role="tooltip">
+            <b>Keyboard shortcuts</b>
+            <span><kbd>←</kbd> / <kbd>→</kbd> previous / next move</span>
+            <span><kbd>↑</kbd> / <kbd>↓</kbd> start / end of game</span>
+            <span><kbd>Space</kbd> next move</span>
+            <span><kbd>n</kbd> / <kbd>p</kbd> next / previous mistake</span>
+            <span><kbd>f</kbd> flip board</span>
+            <span><kbd>l</kbd> toggle best move</span>
+          </span>
+        </span>
+        </div>
+      </header>
+      <div id="workspace" role="region" aria-labelledby="task-title" hidden>
+      <div class="question" hidden>
+        <div class="pz-deck" id="pz-quiz-day" hidden></div>
+        <!-- "From your game" badge (mistake puzzles only); hidden for curated tactics. -->
+        <div class="pz-source-badge" id="pz-source-badge" hidden></div>
+
+        <div class="pz-card" id="pz-prompt">
+          <div class="pz-prompt-line" id="pz-prompt-line">Loading puzzle…</div>
+          <div class="pz-prompt-sub" id="pz-prompt-sub">Find the best move</div>
+        </div>
+
+      </div>
+      <section class="board-col position">
+        <div id="scoreboard" class="scoreboard" hidden></div>
+        <div class="board-wrap">
+          <div id="evalbar"><div id="evalbar-fill"></div><div id="evalbar-mate"></div></div>
+          <div id="board" class="cg-wrap"></div>
+          <!-- Decoupled feedback layer for puzzle mode: square-blink pulses (green/yellow) and the
+               wrong-move red flash live here, positioned over the board independent of chessground's
+               internals so they survive its redraws + orientation flips. Shown only in puzzle mode. -->
+          <div id="board-overlay" class="board-overlay" aria-hidden="true"></div>
+          <!-- Phone layout only (display:none on desktop): a classification badge (?? / ? / ?! / ✓)
+               on the square a move landed on, so the verdict is readable on the board itself. -->
+          <div id="move-badge-layer" class="move-badge-layer" aria-hidden="true"></div>
+        </div>
+
+        <div id="graph-wrap">
+          <svg id="graph" preserveAspectRatio="none"></svg>
+          <div id="analysis-progress" hidden>
+            <div id="analysis-progress-label">Analyzing…</div>
+            <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="controls">
+          <!-- Icons and labels are wrapped in spans (.ico / .lbl / .lbl-long) only so the phone
+               layout can restyle this row as a bottom toolbar; on desktop they render as plain text. -->
+          <div class="ctrl-group">
+            <button id="back" title="Back one move (←)"><span class="ico">◀</span> <span class="lbl">Back</span></button>
+            <button id="fwd" title="Forward one move (→ or Space)"><span class="lbl">Forward</span> <span class="ico">▶</span></button>
+          </div>
+          <div class="ctrl-group">
+            <button id="prev-mistake" title="Previous mistake (p)"><span class="ico">‹</span> <span class="lbl">Mistake</span></button>
+            <button id="next-mistake" title="Next mistake (n)"><span class="lbl">Mistake</span> <span class="ico">›</span></button>
+            <button id="reset" title="Snap back to the move under review"><span class="ico">↩</span> <span class="lbl">Reset<span class="lbl-long"> to move</span></span></button>
+          </div>
+          <label class="toggle" title="Toggle best-move arrows (l)">
+            <input type="checkbox" id="best-toggle" /><span class="ico ico-phone">💡</span> <span class="lbl"><span class="lbl-long">Show </span>best<span class="lbl-long"> move</span></span>
+          </label>
+          <label class="toggle" title="Toggle threat arrows (t) — what the side that just moved is threatening, in yellow">
+            <input type="checkbox" id="threat-toggle" /><span class="ico ico-phone">⚠</span> <span class="lbl"><span class="lbl-long">Show </span>threats</span>
+          </label>
+          <button id="flip-review" type="button" hidden
+            title="Re-analyse this same game from the other player's perspective (in case the wrong side was picked)"><span class="ico">↺</span> <span class="lbl"><span class="lbl-long">Review </span>other side</span></button>
+        </div>
+
+        <div id="status" class="status"></div>
+      </section>
+
+      <!-- iPad-split-view-style drag handle: drag left/right to resize the board (and reflow the
+           analysis column); double-click to reset to the responsive default. position:fixed in CSS,
+           so its DOM position here doesn't affect layout. Behaviour: main.js initBoardResizer(). -->
+      <div id="col-resizer" class="col-resizer" role="separator" aria-orientation="vertical"
+        aria-label="Resize board — drag, or double-click to reset" tabindex="0"
+        title="Drag to resize the board · double-click to reset">
+        <div class="grip"><span></span><span></span><span></span></div>
+      </div>
+
+      <!-- Puzzle mode: a single slim rail beside the board (the dense 3-column analysis layout is
+           hidden in puzzle mode). The prompt card is the hero; the result block replaces it in
+           place after solving. Shown only when body.puzzle-mode is set. -->
+      <aside class="puzzle-rail" id="puzzle-rail" hidden>
+        <!-- Everything below (down to the stat card) is the per-puzzle "Solve" trainer; hidden as a
+             block while a storm run is on so the scoreboard becomes the single focal point. -->
+        <div id="pz-solve">
+        <div class="pz-scan" id="pz-scan" hidden>
+          <div class="pz-scan-chips" id="pz-scan-chips" role="group" aria-label="What you see in their position"></div>
+          <div class="pz-scan-call" id="pz-scan-call">
+            <button type="button" id="pz-scan-yes" class="pz-scan-btn yes">Tactic</button>
+            <button type="button" id="pz-scan-no" class="pz-scan-btn no">No tactic</button>
+          </div>
+          <div class="pz-scan-note" id="pz-scan-note" hidden></div>
+        </div>
+
+        <div class="pz-scan" id="pz-threats" hidden>
+          <div class="pz-scan-call">
+            <button type="button" id="pz-threats-none" class="pz-scan-btn no">No threat</button>
+          </div>
+        </div>
+
+        <div class="pz-scan" id="pz-safety" hidden>
+          <div class="pz-scan-call">
+            <button type="button" id="pz-safety-safe" class="pz-scan-btn no">Safe</button>
+            <button type="button" id="pz-safety-unsafe" class="pz-scan-btn no" aria-pressed="false">Unsafe</button>
+          </div>
+        </div>
+
+        <div class="pz-ghosts" id="pz-ghosts">
+          <!-- Shown only right after an auto-advance: jumps back to the puzzle you just solved so you
+               can still ask "why?" once the trainer has already moved you on. -->
+          <button type="button" id="pz-prev" class="pz-ghost" hidden
+            title="Go back to the puzzle you just solved (to review it or ask why)">‹ Previous</button>
+          <button type="button" id="pz-hint" class="pz-ghost">Hint</button>
+          <button type="button" id="pz-solution" class="pz-ghost">Show solution</button>
+          <button type="button" id="pz-skip" class="pz-ghost">Skip ›</button>
+        </div>
+
+        <div class="pz-result" id="pz-result" hidden>
+          <div class="pz-verdict" id="pz-verdict" role="status"></div>
+          <div class="pz-theme" id="pz-theme"></div>
+          <div class="pz-scan-result" id="pz-quiz-result" hidden></div>
+          <div class="pz-actions">
+            <button type="button" id="pz-explain" class="pz-explain">✨ Explain why</button>
+            <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
+            <button type="button" id="pz-next" class="pz-next">Next puzzle →</button>
+          </div>
+          <div class="pz-explain-out" id="pz-explain-out" hidden></div>
+          <!-- Follow-up chat: appears only after "Explain why", threaded on that explanation. -->
+          <div class="pz-chat" id="pz-chat" hidden>
+            <div id="pz-chat-messages" class="chat-messages"></div>
+            <form id="pz-chat-form" class="chat-form">
+              <input id="pz-chat-input" type="text" autocomplete="off"
+                placeholder="Ask a follow-up…" aria-label="Ask a follow-up question" />
+              <button type="submit" id="pz-chat-send" aria-label="Send" title="Send">→</button>
+            </form>
+          </div>
+        </div>
+
+        <!-- Storm review: step through a finished puzzle's solution on the board. Puzzle mode only,
+             shown while reviewing one storm puzzle (see openStormReview in main.js). -->
+        <div id="pz-review-nav" class="pz-review-nav" hidden>
+          <button type="button" id="pz-review-prev" title="Previous move (←)">‹</button>
+          <span id="pz-review-label" class="pz-review-label">Start position</span>
+          <button type="button" id="pz-review-next" title="Next move (→)">›</button>
+        </div>
+
+        <!-- Source: curated tactics vs the player's own past mistakes. "From your games" is
+             disabled (with a tooltip) when the engine is missing, since it validates moves live. -->
+        <div class="pz-source" id="pz-source" role="tablist" aria-label="Puzzle source">
+          <div class="pz-source-row">
+            <button type="button" id="pz-src-tactics" class="pz-src-seg active" role="tab">Tactics</button>
+            <button type="button" id="pz-src-defense" class="pz-src-seg" role="tab">Defense</button>
+            <button type="button" id="pz-src-mine" class="pz-src-seg" role="tab">From your games</button>
+          </div>
+          <div class="pz-source-row">
+            <button type="button" id="pz-src-scan" class="pz-src-seg" role="tab">Tactic or not?</button>
+            <button type="button" id="pz-src-threats" class="pz-src-seg" role="tab">Threats</button>
+            <button type="button" id="pz-src-safety" class="pz-src-seg" role="tab">Safety</button>
+          </div>
+        </div>
+        <div class="pz-deck" id="pz-deck" hidden></div>
+
+        <!-- Difficulty + weakness bias. Kept low-emphasis so solve mode stays calm. -->
+        <div class="pz-controls" id="pz-controls">
+          <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
+            <input type="checkbox" id="pz-weakness" /> Train my weaknesses
+          </label>
+          <div class="pz-diff">
+            <button type="button" id="pz-easier" class="pz-ghost" title="Slightly easier puzzles">◂ easier</button>
+            <button type="button" id="pz-harder" class="pz-ghost" title="Slightly harder puzzles">harder ▸</button>
+          </div>
+        </div>
+
+        <div class="pz-stats">
+          <span class="pz-rating" id="pz-rating">Puzzle</span>
+          <span class="pz-stats-right">
+            <span class="pz-daily" id="pz-daily" hidden></span>
+            <span class="pz-streak" id="pz-streak"></span>
+          </span>
+        </div>
+
+        <!-- Rating progress from /api/puzzle/state: collapsed to "Rating <current>"; pressing the
+             header reveals a quiet white trend line. Hidden until there are >=2 rated points. -->
+        <div class="pz-progress" id="pz-progress" hidden></div>
+
+        <!-- Weakest themes from /api/puzzle/state, shown under the rail (quiet). -->
+        <div class="pz-statcard" id="pz-statcard" hidden></div>
+        <div class="pz-statcard" id="pz-quiz-stats" hidden></div>
+        </div><!-- /#pz-solve -->
+
+        <!-- Storm (timed rush) scoreboard: the hero while a run is on. Hidden in Solve mode. -->
+        <div class="pz-storm" id="pz-storm" hidden>
+          <div class="pz-storm-clock" id="pz-storm-clock">3:00</div>
+          <div class="pz-storm-line">
+            <span class="pz-storm-score"><b id="pz-storm-score">0</b> solved</span>
+            <span class="pz-storm-combo" id="pz-storm-combo" hidden></span>
+          </div>
+          <div class="pz-storm-side" id="pz-storm-side" hidden></div>
+          <div class="pz-storm-results" id="pz-storm-results"></div>
+          <div class="pz-storm-msg" id="pz-storm-msg">Solve as many as you can before the clock runs out. A combo earns bonus time; a wrong move costs time.</div>
+          <div class="pz-storm-bests" id="pz-storm-bests"></div>
+          <button type="button" id="pz-storm-start" class="pz-next">⚡ Start storm</button>
+
+          <!-- Post-run review: shown on the game-over card so the rush turns into study time. Each
+               row opens that puzzle on the board with the AI coach; "Summarize" recaps the misses. -->
+          <div class="pz-storm-review" id="pz-storm-review" hidden>
+            <div class="pz-storm-review-head">Review your puzzles</div>
+            <button type="button" id="pz-storm-summary-btn" class="pz-explain">✨ Summarize my run</button>
+            <div class="pz-explain-out" id="pz-storm-summary-out" hidden></div>
+            <div class="pz-storm-review-list" id="pz-storm-review-list"></div>
+          </div>
+        </div>
+
+        <div id="pz-status" class="pz-status" role="status"></div>
+        <button id="pz-retry" class="secondary" hidden>Retry</button>
+      </aside>
+
+      <aside class="side-col">
+        <!-- Templated "quick" summary. Once the fuller AI coach summary is on screen it's
+             collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
+        <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
+        <div id="coach" class="coach" hidden></div>
+        <!-- AI summary lives in this scrolling column so the board column stays short enough to pin
+             (see .board-col position:sticky in styles.css). Per-move feedback (#comment / #verdict)
+             sits lower, between the Moves list and Mistakes. -->
+        <div class="coach-ai-wrap">
+          <button id="coach-ai-btn" class="coach-ai-btn" hidden
+            title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
+            ✨ Generate AI coach summary
+          </button>
+          <div id="coach-ai" class="coach-ai" hidden></div>
+        </div>
+        <section id="movelist-panel" class="movelist-panel">
+          <div class="movelist-head">
+            <h2>Moves</h2>
+            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+          </div>
+          <ol id="movelist" class="movelist compact"></ol>
+        </section>
+        <!-- Per-move feedback: the mistake explanation (#comment) + technical verdict (#verdict),
+             between Moves and Mistakes. Both update as you step through the moves. -->
+        <button type="button" id="show-answer" class="facts-btn" hidden>Show answer</button>
+        <div id="comment" class="comment"></div>
+        <section id="note" class="note" hidden>
+          <div id="note-facts" class="note-facts"></div>
+          <label id="note-label" class="note-label" for="note-text">Why did you play this?</label>
+          <textarea id="note-text" rows="3" maxlength="2000" placeholder="Why did you play this?"></textarea>
+          <div class="note-actions">
+            <button type="button" id="note-save">Save note</button>
+            <button type="button" id="note-check" class="note-check"
+              title="Coach checks your reason against the engine facts (uses your Claude subscription)">
+              Check my reasoning
+            </button>
+            <span id="note-status" class="note-status"></span>
+          </div>
+          <div id="note-feedback" class="note-feedback" hidden></div>
+        </section>
+        <div id="verdict" class="verdict"></div>
+        <section id="time-usage" aria-label="Time" hidden></section>
+        <h2>Mistakes</h2>
+        <ol id="mistakes" class="mistakes"></ol>
+        <div class="chat-panel">
+          <h2>Ask your AI coach</h2>
+          <p class="muted chat-hint">
+            Ask Coach about the current board position (uses your Claude subscription).
+          </p>
+          <div id="chat-messages" class="chat-messages"></div>
+          <form id="chat-form" class="chat-form">
+            <input id="chat-input" type="text" autocomplete="off"
+              placeholder="e.g. why is this bad? · what should I do here?" />
+            <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
+          </form>
+        </div>
+      </aside>
+
+      </div>
     </main>
+
+    <!-- 📱 Phone popover (openPhonePop in main.js): a QR code + address for opening this board on a
+         phone on the same Wi-Fi, or a one-click "Turn on" when network access is off. Opens only when
+         the header button is clicked; never pops up on its own. -->
+    <div id="phone-pop" class="phone-pop" role="dialog" aria-label="Use this board on your phone" hidden></div>
 
     <!-- First-run prompt (app mode only): shown when there's no configured/saved account. Two
          fields — fill in either. A Lichess handle auto-opens your latest game; a Chess.com handle
          auto-syncs your recent games on every launch. More accounts can be
          added later in ⚙ Settings → Advanced. -->
-    <div id="firstrun" class="firstrun-overlay" hidden>
+    <div id="firstrun" class="firstrun-overlay" role="dialog" aria-modal="true" aria-label="Welcome" hidden>
       <form id="firstrun-form" class="firstrun-card">
         <h2>Welcome to Chess Coach Board</h2>
         <p class="muted">Enter your chess username so we can find your games. Fill in whichever you use.</p>
@@ -509,7 +532,7 @@
     </div>
 
     <!-- Settings: edit what used to live in .mcp.json, so the app is standalone. -->
-    <div id="settings" class="firstrun-overlay" hidden>
+    <div id="settings" class="firstrun-overlay" role="dialog" aria-modal="true" aria-label="Settings" hidden>
       <form id="settings-form" class="firstrun-card settings-card">
         <h2>Settings</h2>
         <div class="set-tabs" role="tablist">
