@@ -337,29 +337,68 @@ def _tag(index: str, element_id: str) -> str:
 
 
 def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
-    # One setActivity drives the three segments; the switch always shows and only Puzzles waits for
-    # /api/puzzle/config. The saved choice keeps its key, where "1" still means puzzles.
-    client = TestClient(app_module.create_app())
-    index = client.get("/").text
-    assert "hidden" not in _tag(index, "mode-switch")
-    assert "hidden" in _tag(index, "mode-puzzles") and "hidden" not in _tag(index, "mode-openings")
-    order = ['id="mode-analyze"', 'id="mode-puzzles"', 'id="mode-openings"']
-    assert [index.index(element) for element in order] == sorted(index.index(element) for element in order)
+    index = TestClient(app_module.create_app()).get("/").text
+    nav = index.split('<nav aria-label="Main">', 1)[1].split("</nav>", 1)[0]
+    tabs = {"tab-today": "home", "tab-train": "train", "tab-games": "games", "mode-openings": "openings"}
+    order = [nav.index(f'id="{key}"') for key in tabs]
+    assert order == sorted(order)
+    for key, root in tabs.items():
+        assert f'data-root="{root}"' in _tag(nav, key) and "hidden" not in _tag(nav, key)
+    assert 'aria-current="page"' in _tag(nav, "tab-today")
+    for key in ("train-start", "pz-mode-storm", "task-back", "today-train", "today-return", "today-import"):
+        assert index.count(f'id="{key}"') == 1
+    assert "hidden" in _tag(index, "train-start") and "hidden" in _tag(index, "pz-mode-storm")
+    assert "pz-mode-solve" not in index and index.count('id="board"') == 1
+    assert index.count('id="settings-toggle"') == 1
+    workspace = index.split('id="workspace"', 1)[1].split("</main>", 1)[0]
+    slots = ["pz-prompt", "board", "pz-result", "pz-review-nav", "pz-source", "pz-statcard"]
+    positions = [workspace.index(f'id="{key}"') for key in slots]
+    assert positions == sorted(positions)
     main_js, training_js = _served_main_js(), _served_js("training.js")
     assert 'const ACTIVITIES = ["analyze", "puzzles", "openings"];' in main_js
     activity = _body(main_js, "export async function setActivity(")
-    assert '$(`mode-${activity}`).classList.toggle("active", activity === name)' in activity
+    show = _body(main_js, "function showRoute(")
+    assert 'tab.dataset.root === selected' in show and 'tab.setAttribute("aria-current", "page")' in show
+    assert 'tab.removeAttribute("aria-current")' in show and 'kind === "review" ? "games" : "train"' in show
+    assert '$(id).hidden = kind !== key' in show and '$("workspace").hidden = !task' in show
     assert 'lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name)' in activity
-    assert 'setOpeningsMode(name === "openings")' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
+    assert 'setOpeningsMode(name === "openings", opts.report)' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
     assert 'if (saved === "1") return "puzzles";' in _body(main_js, "function savedActivity(")
-    assert 'addEventListener("click", () => setActivity(activity))' in _body(main_js, "function init(")
-    load = _body(main_js, "async function loadAll(")
-    assert '$("mode-puzzles").hidden = false' in load and "setActivity(activity, { resume: true })" in load
-    assert '$("mode-switch").hidden' not in main_js
+    assert 'const ACTIVITY_KEY = "pzLastMode";' in main_js
+    assert 'ACTIVITIES.includes(saved)' in _body(main_js, "function savedActivity(")
+    init = _body(main_js, "function initNavigation(")
+    assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in init
+    assert '$("task-back").addEventListener("click", goBack)' in init and 'navigate("storm")' in init
+    assert 'navigate(choice.kind, choice)' in init
+    assert 'navigate("train")' in init and 'setMode("paste")' in init
+    assert 'navigate("review", liveReview)' in init and 'history.back()' in _body(main_js, "function goBack(")
+    recent = _body(main_js, "function renderRecent(")
+    assert 'g.speed === "rapid" && g.has_pgn && g.pgn' in recent and ".slice(0, 6)" in recent
+    assert 'openGame(g.pgn, g.reviewed_side)' in recent
+    assert 'beginProvisional(pgn, side)' in _body(main_js, "async function openGame(")
+    assert 'navigate("review"' in _body(main_js, "function beginProvisional(")
+    route = _body(main_js, "export function navigate(")
+    assert 'kind === "openings" ? "openings"' in route and '? "puzzles" : "analyze"' in route
+    assert "setActivity(activity," in route and "resume: opts.resume || opts.pop" in route
+    config = _body(main_js, "async function configureTraining(")
+    assert '/api/puzzle/config' in config and 'trainingEnabled = !!cfg?.enabled' in config
+    assert '$("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled' in _body(main_js, "function renderTrain(")
+    boot = _body(main_js, "async function boot(")
+    assert 'saved === "puzzles"' in boot and 'resume: true' in boot and 'saved === "openings"' in boot
+    assert 'legacy === "analyze" && liveReview' in boot
+    assert boot.index("if (validRoute(entry))") < boot.index('if (saved === "puzzles")')
+    assert '/api/puzzle/next' not in main_js
+    mode = _body(training_js, "export async function setPuzzleMode(")
+    assert mode.index('opts.kind === "storm"') < mode.index("setStormMode(true)") < mode.index("setPuzzleSource(")
+    assert "loadNextPuzzle" not in _body(training_js, "function setStormMode(")
+    source = _body(training_js, "function setPuzzleSource(")
+    assert source.index("resumeCurrentPuzzle(") < source.index("if (opts.traverse || !puzzleMode) return false;") < source.index("loadNextPuzzle()")
     for leftover in ('$("mode-analyze")', '$("mode-puzzles")', "pzLastMode", "wasInPuzzleMode"):
         assert leftover not in training_js, leftover
     css = _served_js("styles.css")
-    assert "body.openings-mode .board-col," in css and "body.openings-mode .openings-view { display: block; }" in css
+    assert "[hidden] { display: none !important; }" in css
+    assert 'body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }' in css
+    assert "@media (min-width: 960px)" in css and "width: 184px;" in css
 
 
 def test_opening_a_game_leaves_openings_and_the_hotkeys_skip_it():
@@ -595,11 +634,21 @@ def test_the_drawer_points_to_the_openings_tab():
     index = TestClient(app_module.create_app()).get("/").text
     start = index.index('id="insights-openings"')
     pointer = index[start : index.index("</p>", start)]
-    assert "Openings →" in pointer and ">Openings tab</button>" in pointer
+    games = index.split('id="history-col"', 1)[1].split("</aside>", 1)[0]
+    assert games.index('id="insights"') < games.index(pointer)
+    assert 'id="insights-openings-link"' in pointer and ">Explore openings →</button>" in pointer
+    assert 'id="openings-body"' not in games
     insights_js = _served_js("insights.js")
     assert "Most played openings" not in insights_js
     init = _body(insights_js, "export function initInsights(")
-    assert '$("insights-openings-link").addEventListener("click", () => setActivity("openings"))' in init
+    assert '$("insights-openings-link").addEventListener("click", () => navigate("openings"))' in init
+    main_js = _served_main_js()
+    route = _body(main_js, "export function navigate(")
+    assert route.index("remember()") < route.index('"pushState"')
+    assert 'if (!opts.pop)' in route and 'if (kind === "games") restoreGames(state.games)' in route
+    assert 'navigate(e.state.kind, { entry: e.state, pop: true })' in _body(main_js, "function initNavigation(")
+    assert 'restoreInsights(opts.report)' in _body(main_js, "export async function setActivity(")
+    assert 'state.focus = outgoing.returnKey' in route and 'state.y' in _body(main_js, "function finishEntry(")
 
 
 def test_review_other_side_rechecked_after_timeline_loads():

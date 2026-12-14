@@ -33,19 +33,9 @@
   --puzzle-accent: var(--action);
   --puzzle-partial: var(--ink);
   --border: var(--rule);
-  /* Board scales with viewport height but caps out — and never takes more than ~half the viewport
-     width, so on smaller laptops the board and the analysis column still fit side by side (the
-     board stays pinned; see .board-col). This is the *default*; the drag handle between the board
-     and the analysis column (.col-resizer) overrides it via --board-user (a px value, clamped +
-     persisted in JS), and a double-click on the handle clears the override to fall back here. */
-  --board-default: min(68vh, 660px, 48vw);
-  --board-size: var(--board-user, var(--board-default));
-  /* Height reserved for the pinned (sticky) header, so the sticky board column starts below it
-     instead of tucking underneath. */
-  --header-h: 64px;
-  /* Full width of the board column = eval bar (20) + its gap (8) + the board. The win graph and
-     the other under-board panels span this so their right edge lines up with the board's. */
-  --col-width: calc(var(--board-size) + 28px);
+  --header-h: 0px;
+  --col-width: 100%;
+  --board-size: 100cqw;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --space: 4px;
   --tap: 44px;
@@ -98,24 +88,9 @@ code, kbd { font-family: var(--mono); }
 }
 :where(.history li, .mistakes li, summary) { min-height: var(--tap); }
 
-header {
-  min-height: var(--header-h);
-  padding: 5px 20px;
-  border-bottom: 1px solid var(--rule);
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  /* Pinned so the ⚙ Settings / ☰ Games buttons stay reachable while you scroll the analysis
-     column. Opaque background so content doesn't show through; z-index below the slide-in drawer
-     (95) and the modal overlays (100) so those still layer on top. */
-  position: sticky;
-  top: 0;
-  z-index: 90;
-  background: var(--surface);
-}
+[hidden] { display: none !important; }
 body.puzzle-mode header { position: static; }
 body.openings-mode header { position: static; }
-header h1 { position: relative; font: 750 .9375rem/1.125rem system-ui, sans-serif; margin: 0; white-space: nowrap; }
 .muted { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 #game-meta {
   flex: 1 1 12rem;
@@ -241,14 +216,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .setup-banner .sb-x:hover { background: var(--panel2); color: var(--text); }
 
-main {
-  display: flex;
-  gap: calc(6 * var(--space));
-  padding: 20px;
-  align-items: flex-start;
-  flex-wrap: nowrap;
-}
-
 /* The board column is pinned to the top of the viewport so the board stays in view while you
    scroll the (taller) analysis column beside it. If the column is ever taller than the viewport
    (a short window) it scrolls internally rather than pushing the board off-screen. */
@@ -263,7 +230,8 @@ main {
   max-height: calc(100vh - var(--header-h) - 12px);
   overflow-y: auto;
   overflow-x: hidden;
-  padding-right: 2px;
+  min-width: 0;
+  container-type: inline-size;
   /* The internal scrollbar (this column overflows on tall boards / short windows) used to make the
      panel's effective width diverge per browser: Chrome overlays it (floats over the right edge, so
      the fixed separator lands on top of it) while Firefox reserves a gutter (narrowing the panel).
@@ -289,14 +257,16 @@ body.puzzle-mode .board-col { top: 0; }
    last-resort fallback). */
 .board-col > * { flex-shrink: 0; }
 
-.board-wrap { display: flex; gap: 8px; }
+.board-wrap { display: flex; gap: 8px; --board-size: calc(100cqw - 28px); }
+.puzzle-mode .board-wrap { --board-size: 100cqw; }
+#board cg-container { width: 100% !important; height: 100% !important; }
 
 .cg-wrap {
   width: var(--board-size);
   height: var(--board-size);
   background: #f0d9b5;
 }
-.cg-wrap coords { font-size: 12px; }
+.cg-wrap coords { font: 600 10px/12px system-ui, sans-serif; }
 
 #board { box-shadow: 0 0 0 1px var(--border); }
 
@@ -662,17 +632,8 @@ body.puzzle-mode .board-col { top: 0; }
 }
 .coach-ai-refresh:hover { background: var(--action); color: var(--surface); }
 
-.side-col { flex: 0 1 380px; width: 380px; min-width: 0; }
-/* Widen the analysis/chat column on wide windows (the board caps at --board-size, so there's dead
-   space to spare) — mirrors the puzzle-rail steps. It can still flex-shrink if the board + Games
-   column leave less room. */
-@media (min-width: 1500px) {
-  .side-col { flex-basis: 440px; width: 440px; }
-}
-@media (min-width: 1900px) {
-  .side-col { flex-basis: 520px; width: 520px; }
-}
-.side-col h2, .hist-head h2, .insights-head h2, .firstrun-card h2 {
+.side-col { min-width: 0; }
+.side-col h2, .insights-head h2, .firstrun-card h2 {
   font: var(--section);
   letter-spacing: -.025em;
   margin: 0;
@@ -879,27 +840,7 @@ body.puzzle-mode .board-col { top: 0; }
 }
 
 /* --- games / history panel (third column) --- */
-/* Pushed to the right of the header; toggles the panel. There's plenty of horizontal room,
-   so the panel lives in the empty space — the board/sidebar keep their sizes. */
-.hist-toggle {
-  min-height: var(--tap);
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 6px 12px;
-  cursor: pointer;
-}
-.hist-toggle:hover { background: var(--panel2); }
-.hist-toggle[aria-expanded="true"] { border-color: var(--accent); background: var(--panel2); }
-
-.history-col {
-  flex: 0 0 auto;
-  width: 280px;
-  overflow-wrap: anywhere;
-  font-variant-numeric: tabular-nums;
-}
-body.history-hidden .history-col { display: none; }
+.history-col { min-width: 0; overflow-wrap: anywhere; }
 /* Highlight the whole Games panel while a .pgn file is dragged over it (drop to analyze). */
 .history-col.drag-over {
   outline: 2px dashed var(--accent);
@@ -908,16 +849,8 @@ body.history-hidden .history-col { display: none; }
   background: color-mix(in srgb, var(--accent) 8%, var(--bg)); /* --accent at low alpha */
 }
 
-.hist-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
-.hist-x {
-  min-width: var(--tap); min-height: var(--tap); border-radius: var(--radius);
-  background: none; border: none; color: var(--muted);
-  font-size: 1.625rem; line-height: 1; cursor: pointer; padding: 0;
-}
-.hist-x:hover { color: var(--text); background: var(--panel2); }
-
 /* segmented My games | Lichess control */
-.seg, .mode-switch {
+.seg {
   padding: var(--space);
   gap: var(--space);
   border-radius: var(--radius);
@@ -929,7 +862,7 @@ body.history-hidden .history-col { display: none; }
   grid-template-columns: 1fr 0.8fr 1fr;
   margin-bottom: 12px;
 }
-.seg button, .mode-seg {
+.seg button {
   flex: 1 1 auto;
   min-height: var(--tap);
   background: var(--panel);
@@ -941,12 +874,12 @@ body.history-hidden .history-col { display: none; }
 }
 .seg button { min-width: 0; padding-inline: var(--space); white-space: normal; }
 .seg #mode-supabase { grid-column: span 2; }
-.seg button.active, .mode-seg.active, .set-tab-btn.active, .pz-src-seg.active, .pz-mode-btn.active {
+.seg button.active, .set-tab-btn.active, .pz-src-seg.active {
   background: var(--action);
   color: var(--surface);
   font-weight: 700;
 }
-.seg button:not(.active):hover, .mode-seg:not(.active):hover { background: var(--panel2); color: var(--text); }
+.seg button:not(.active):hover { background: var(--panel2); color: var(--text); }
 
 .lichess-form, .paste-form { display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px; }
 .lichess-row { display: flex; gap: 8px; }
@@ -1090,7 +1023,7 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 }
 .chesscom-hint .linklike { font-size: inherit; }
 
-.history { list-style: none; margin: 0; padding: 0; max-height: 78vh; overflow-y: auto; }
+.history { list-style: none; margin: 0; padding: 0; }
 .history li {
   background: var(--panel);
   border-radius: var(--radius);
@@ -1181,13 +1114,6 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 #insights .ins-pointer .linklike { color: var(--accent); }
 #insights .ins-pointer .linklike:hover { color: var(--text); }
 
-body.openings-mode .board-col,
-body.openings-mode .side-col,
-body.openings-mode .history-col,
-body.openings-mode .col-resizer,
-body.openings-mode #game-meta,
-body.openings-mode #history-toggle { display: none !important; }
-body.openings-mode .openings-view { display: block; }
 .openings-view {
   flex: 1 1 auto; min-width: 0; width: 100%; max-width: 1100px; margin: 0 auto;
   font-variant-numeric: tabular-nums;
@@ -1293,40 +1219,9 @@ details.op-node[open] > .op-row::before { content: "▾"; }
 .op-games .op-rows li { border: 1px solid var(--border); }
 .op-body .op-rows .op-thumb.cg-wrap { width: 76px; }
 
-/* --- responsive: smaller laptops / windows -------------------------------------------------
-   The third (Games) column needs ~1400px to sit beside the board + analysis columns. Below that
-   it becomes an off-canvas drawer that slides in from the right (toggled by ☰ Games / closed by ×
-   or by opening a game), so it's always reachable instead of being pushed off-screen. */
-@media (max-width: 1400px) {
-  header { flex-wrap: wrap; row-gap: 8px; }
-  .history-col {
-    position: fixed;
-    top: 0;
-    right: 0;
-    z-index: 95;
-    width: 340px;
-    height: 100vh;
-    height: 100dvh;
-    margin: 0;
-    padding: 16px 16px 24px;
-    background: var(--bg);
-    border-left: 1px solid var(--border);
-    overflow-y: auto;
-    transform: translateX(0);
-    transition: transform 150ms ease-out;
-  }
-  /* Override the global display:none so the panel can slide out of view (and back in). */
-  body.history-hidden .history-col {
-    display: block;
-    transform: translateX(100%);
-    visibility: hidden;
-  }
-}
-
 /* Very narrow: stack the board over the analysis column and stop pinning the board (a pinned
    board would eat most of the height on a tiny window). */
-@media (max-width: 640px) {
-  main { flex-direction: column; }
+@media (max-width: 640px), (640px < width < 960px) {
   .op-filters select, .op-filters .op-seg { flex: 1 1 auto; }
   .op-filters .op-seg { grid-template-columns: auto auto; }
   .op-filters .op-seg button { padding-inline: var(--space); }
@@ -1341,6 +1236,8 @@ details.op-node[open] > .op-row::before { content: "▾"; }
   .op-board-tree { display: flex; flex-direction: column; gap: 8px; }
   .op-board-tree > figure {
     align-self: center;
+    top: env(safe-area-inset-top);
+    max-width: min(100%, max(0px, 100dvh - 3 * (var(--op-row-min-height) + 2em) - 76px - 1lh - env(safe-area-inset-top) - env(safe-area-inset-bottom)));
     width: min(calc(100vw - 2 * var(--phone-gutter)), calc(100dvh - 3 * (var(--op-row-min-height) + 2em) - 16px - 1lh));
   }
   .board-col {
@@ -1355,15 +1252,6 @@ details.op-node[open] > .op-row::before { content: "▾"; }
 }
 
 /* ===================== Puzzle mode ===================================================== */
-
-.mode-switch {
-  display: inline-flex;
-  flex: none;
-}
-.mode-seg {
-  padding-inline: 16px;
-  font-size: var(--label-size);
-}
 
 /* The board feedback overlay lives over the board (eval bar is hidden in puzzle mode, so the board
    sits at the wrap's left edge and the overlay aligns at left:0). pointer-events:none so it never
@@ -1452,51 +1340,21 @@ body.puzzle-mode .controls,
 body.puzzle-mode #scoreboard,
 body.puzzle-mode .board-col > #status,
 body.puzzle-mode .side-col,
-body.puzzle-mode .history-col,
-body.puzzle-mode #game-meta,
-body.puzzle-mode #history-toggle { display: none !important; }
+body.puzzle-mode .task-tools { display: none !important; }
 body.puzzle-mode .puzzle-rail { display: flex; }
-/* The board/rail drag handle stays live in puzzle mode (same --board-size override). The eval bar
-   it normally budgets for (--col-width = board + 28) is hidden here, so re-anchor the handle to the
-   board's real right edge instead of 28px past it. */
-body.puzzle-mode .col-resizer {
-  left: calc(20px + var(--board-size) + 6px);
-  /* Box the handle to the board's exact vertical extent (board col starts at header + main's 20px
-     top padding and is board-size tall) so the centered grip lines up with the board's center,
-     instead of the viewport's. */
-  top: calc(var(--header-h) + 20px);
-  height: var(--board-size);
-}
 /* In puzzle mode the board column holds ONLY the board (the graph/controls/comments that make the
    analysis column tall are hidden). The analysis-mode internal scroll (overflow-y:auto + capped
    max-height) then has nothing to scroll to, but sub-pixel rounding of the board height against the
    cap still sprouts an ugly vertical scrollbar down the board's edge at certain window sizes. Drop
    the scroll box here — let the page scroll if a huge board ever exceeds the viewport. */
 body.puzzle-mode .board-col { overflow: visible; max-height: none; }
-/* The rail's panels set `display: flex`, which would otherwise beat the UA `[hidden]` rule (equal
-   specificity, later source order) and leave a hidden panel visible — so toggling `.hidden` in JS
-   wouldn't actually hide it. Make the hidden attribute win inside the rail. */
-.puzzle-rail [hidden] { display: none !important; }
-
-/* The rail. Widens on wider windows (the board doesn't grow past --board-size, so on a big
-   screen there's dead space to the right) — the explanation/coach text is the main reason to
-   have room, and 320px reads cramped. Stays 320px on laptop-ish widths, stepping up past 1500px
-   and again past 1900px. */
 .puzzle-rail {
-  flex: 0 1 320px;
-  width: 320px;
   min-width: 0;
   flex-direction: column;
   gap: 16px;
 }
 #pz-solve { display: flex; flex-direction: column; gap: 12px; }
 #pz-solve > :is(.pz-controls, .pz-progress, .pz-statcard) { order: 1; }
-@media (min-width: 1500px) {
-  .puzzle-rail { flex-basis: 440px; width: 440px; }
-}
-@media (min-width: 1900px) {
-  .puzzle-rail { flex-basis: 560px; width: 560px; }
-}
 .pz-stats {
   display: flex;
   flex-wrap: wrap;
@@ -1654,7 +1512,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 
 /* Source segmented control (Tactics | From your games). */
 .pz-source { display: flex; flex-direction: column; gap: 8px; }
-.pz-source-row, .pz-mode-seg {
+.pz-source-row {
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -1662,7 +1520,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 }
 .pz-source-row { display: grid; grid-template-columns: 1fr 1.1fr 2fr; }
 .pz-source-row:last-child { grid-template-columns: 1.6fr 1fr 1fr; }
-.pz-src-seg, .pz-mode-btn {
+.pz-src-seg {
   min-width: 0;
   min-height: var(--tap);
   background: var(--panel);
@@ -1673,13 +1531,9 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
   overflow-wrap: anywhere;
   cursor: pointer;
 }
-.pz-src-seg:enabled:not(.active):hover, .pz-mode-btn:not(.active):hover { background: var(--panel2); }
+.pz-src-seg:enabled:not(.active):hover { background: var(--panel2); }
 .pz-src-seg:disabled { cursor: not-allowed; }
 .pz-src-seg:disabled:not(.active) { background: var(--paper); color: var(--ink); }
-
-/* Solve | Storm activity switch (peer to the source control, slightly more prominent). */
-.pz-mode-seg { display: inline-flex; align-self: flex-start; }
-.pz-mode-btn { padding-inline: 16px; font-weight: 600; }
 
 /* Storm scoreboard (the hero while a timed run is on). */
 .pz-storm {
@@ -1793,7 +1647,7 @@ body.puzzle-mode .board-col { overflow: visible; max-height: none; }
 
 /* Storm review: step-through-the-solution nav, sits directly below the board. Matches the puzzle
    rail's calm "ghost" button idiom so it reads as part of the app, not raw OS controls. */
-.pz-review-nav { display: flex; align-items: center; justify-content: center; gap: 8px; max-width: var(--board-size); }
+.pz-review-nav { display: flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; }
 /* display:flex above would otherwise beat the UA [hidden] rule (like .puzzle-rail), so the
    solution-step row must opt back in to the hidden attribute — it's only for puzzle review. */
 .pz-review-nav[hidden] { display: none; }
@@ -2018,15 +1872,6 @@ body.puzzle-unrated #pz-progress { display: none; }
 }
 .pz-weak-theme b { color: var(--text); }
 
-@media (max-width: 900px) {
-  .puzzle-rail { flex-basis: auto; width: 100%; }
-}
-
-/* --- 📱 Phone button + popover (header) -----------------------------------------------------
-   A quiet header button next to ⚙ Settings; the popover shows a QR code + the address to open this
-   board on a phone on the same Wi-Fi (or how to turn network access on). 📱 Phone, ⚙ Settings and
-   ☰ Games sit in one right-aligned group so a wrapping header never separates them. */
-.hdr-actions { margin-left: auto; display: flex; align-items: center; gap: 8px; flex: none; white-space: nowrap; }
 .phone-pop {
   position: fixed;
   z-index: 96; /* over the header (90) and the Games drawer (95), under modal overlays (100) */
@@ -2096,32 +1941,14 @@ body.puzzle-unrated #pz-progress { display: none; }
 .move-badge-layer,
 .ico-phone { display: none; }
 
-@media (max-width: 640px) {
+@media (max-width: 640px), (640px < width < 960px) {
   :root {
     --phone-gutter: max(8px, env(safe-area-inset-left), env(safe-area-inset-right));
-    --phone-evalbar: 16px; /* wide enough for the "M5" mate label */
-    --board-size: calc(100vw - 2 * var(--phone-gutter) - var(--phone-evalbar) - 6px);
-    --col-width: 100%;
     --toolbar-h: calc(2 * max(var(--tap), 3rem) + 13px);
   }
-  body.puzzle-mode { --board-size: calc(100vw - 2 * var(--phone-gutter)); }
-
-  /* --- top bar: [Analyze | Puzzles] ........ [⚙] [☰], then a one-line game summary --- */
-  header { min-height: 0; padding: calc(var(--space) + env(safe-area-inset-top)) var(--phone-gutter) var(--space); gap: var(--space); flex-wrap: wrap; }
-  header h1 { display: none; }
-  .mode-switch { flex: 1 1 13rem; min-width: 0; }
-  .mode-seg { padding-inline: var(--space); }
-  .mode-seg.active { font-weight: 750; }
-  .hist-toggle {
-    width: var(--tap); height: var(--tap); padding: 0; font-size: 1.625rem;
-    display: inline-flex; align-items: center; justify-content: center;
-  }
-  .hist-toggle .lbl { display: none; }
-  .hdr-actions { gap: var(--space); }
   /* You're already on the phone: no "open on your phone" button or popover here. */
   #phone-toggle,
   .phone-pop { display: none !important; }
-  #game-meta { order: 10; flex: 1 0 100%; }
   .setup-banner {
     display: grid;
     grid-template-columns: minmax(0, 1fr) var(--tap);
@@ -2133,11 +1960,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   .setup-banner.guide { padding-right: calc(var(--tap) + 2 * var(--gutter)); }
   .setup-banner.guide .sb-x { right: var(--gutter); }
   .setup-banner .sb-fix { display: block; margin: 8px 0 0; }
-  .history-col {
-    width: 88vw;
-    padding: calc(12px + env(safe-area-inset-top)) calc(12px + env(safe-area-inset-right))
-             calc(12px + env(safe-area-inset-bottom)) 12px;
-  }
   .history li.load-more, #insights .insights-more summary { padding-block: 12px; }
 
   .firstrun-card { width: 100%; padding: var(--gutter); }
@@ -2157,18 +1979,16 @@ body.puzzle-unrated #pz-progress { display: none; }
   .set-actions { padding-top: 12px; }
 
   /* --- one column, reordered --- */
-  main {
+  #workspace {
+    display: flex;
     flex-direction: column;
-    align-items: stretch;
     gap: 12px;
-    padding: 8px var(--phone-gutter) calc(var(--toolbar-h) + env(safe-area-inset-bottom));
+    padding: 0 var(--phone-gutter);
   }
-  body.puzzle-mode main,
-  body.openings-mode main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+  .question { display: contents; }
   .board-col,
   .side-col { display: contents; }
   .board-wrap { order: 1; gap: 6px; }
-  .pz-review-nav { order: 2; margin-top: 0; }
   .puzzle-rail { order: 3; }
   #verdict { order: 4; }
   #status { order: 5; }
@@ -2182,7 +2002,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   #mistakes { order: 12; }
   .chat-panel { order: 13; }
 
-  body.puzzle-mode main:has(#pz-solve:not([hidden])) { gap: 8px; }
+  body.puzzle-mode #workspace { gap: 8px; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) .puzzle-rail,
   body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-solve { display: contents; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-prompt,
@@ -2195,7 +2015,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-status { order: 5; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) .pz-review-nav { order: 6; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) .pz-stats { order: 7; }
-  body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-mode-seg { order: 8; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-source { order: 9; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-controls { order: 10; }
   body.puzzle-mode main:has(#pz-solve:not([hidden])) #pz-source-badge { order: 11; }
@@ -2229,7 +2048,12 @@ body.puzzle-unrated #pz-progress { display: none; }
   [data-answer-why], [data-answer-why] + div { order: -1; }
 
   /* --- board --- */
-  #evalbar { width: var(--phone-evalbar); flex: none; }
+  #evalbar { display: none; }
+  #workspace .board-wrap {
+    container-type: inline-size;
+    --board-size: 100cqw;
+    margin-inline: calc(-1 * var(--phone-gutter));
+  }
   #board { flex: none; }
   /* Chessground's default coordinate offsets are fixed pixels tuned for a big board; on a phone they
      drift off their squares. Pin each label to its own square instead. */
@@ -2244,7 +2068,7 @@ body.puzzle-unrated #pz-progress { display: none; }
     display: block;
     position: absolute;
     top: 0;
-    left: calc(var(--phone-evalbar) + 6px);
+    left: 0;
     width: var(--board-size);
     height: var(--board-size);
     pointer-events: none;
@@ -2285,7 +2109,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   .verdict[data-cls="blunder"] { border-left-color: var(--blunder); }
   .verdict .tag { text-transform: capitalize; }
 
-  .status { padding: 8px 12px; background: var(--surface); border-radius: 10px; }
+  #status { padding: 8px 12px; background: var(--surface); border-radius: 10px; }
   .status .ev { display: none; } /* the verdict card above already shows it */
   .status > .glyph { margin-right: 8px; font-size: var(--label-size); }
   .coach, .coach-ai { line-height: 1.3125rem; }
@@ -2333,7 +2157,8 @@ body.puzzle-unrated #pz-progress { display: none; }
     right: 0;
     bottom: 0;
     z-index: 85; /* under the Games drawer (95) and the modal overlays (100) */
-    max-width: none;
+    max-width: 600px;
+    margin-inline: auto;
     display: grid;
     grid-template-columns: repeat(12, minmax(0, 1fr));
     grid-template-rows: repeat(2, max(var(--tap), 3rem));
@@ -2404,12 +2229,12 @@ button:enabled:active, a:active, summary:active, .toggle:has(input:enabled):acti
 .movelist .ply.active:active, .coach-ai-refresh:enabled:active { background: var(--ink); }
 :is(button[type="submit"], .sb-btn, .sb-fix, .pp-btn, .hist-status .set-as-me, .note-check,
   .coach-ai-btn, .status.away button, .op-practise, .pz-next, .pz-scan-btn.yes,
-  .seg button.active, .mode-seg.active, .set-tab-btn.active, .pz-src-seg.active, .pz-mode-btn.active):is(:hover, :active):enabled {
+  .seg button.active, .set-tab-btn.active, .pz-src-seg.active):is(:hover, :active):enabled {
   background: var(--ink);
 }
 :is(button[type="submit"], .sb-btn, .sb-fix, .pp-btn, .hist-status .set-as-me, .note-check,
   .coach-ai-btn, .status.away button, .op-practise, .pz-next, .pz-scan-btn.yes,
-  .seg button.active, .mode-seg.active, .set-tab-btn.active, .pz-src-seg.active, .pz-mode-btn.active,
+  .seg button.active, .set-tab-btn.active, .pz-src-seg.active,
   .coach-ai-refresh:is(:hover, :active), .movelist .ply.active):focus-visible {
   outline-color: var(--surface);
   outline-offset: -5px;
@@ -2420,4 +2245,227 @@ button:enabled:active, a:active, summary:active, .toggle:has(input:enabled):acti
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+
+html { scroll-padding-block: 12px calc(84px + env(safe-area-inset-bottom)); }
+body { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+main {
+  max-width: 600px;
+  margin: auto;
+  padding: 24px var(--gutter) calc(84px + env(safe-area-inset-bottom));
+}
+body:has(#workspace:not([hidden])) main { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
+body[data-view="review"]:has(#workspace) main { padding-bottom: calc(24px + var(--toolbar-h, 0px) + env(safe-area-inset-bottom)); }
+nav[aria-label="Main"] {
+  position: fixed;
+  inset: auto 0 0;
+  z-index: 90;
+  padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--surface);
+  box-shadow: 0 -3px 14px rgb(16 45 41 / 6%);
+}
+.brand, .utilities, .desktop, .game + .game { display: none; }
+.tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.tabs button, .brand, .hist-toggle, #task-back {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  padding: 4px;
+}
+.tabs button { min-height: 60px; position: relative; }
+.tabs [aria-current] { color: var(--action); font-weight: 750; }
+.tabs [aria-current]::before {
+  content: "";
+  position: absolute;
+  inset: 0 14px auto;
+  height: 3px;
+  background: var(--action);
+}
+.today { display: flex; justify-content: space-between; align-items: center; margin-bottom: 26px; }
+.today h1, .task-header h1 { margin: 0; font: var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
+.today time, .meta { font: var(--label); color: var(--muted); }
+#mobile-settings button { width: 46px; height: 46px; font-size: 1.625rem; border-radius: 50%; }
+#mobile-settings .lbl { display: none; }
+.primary, .secondary {
+  display: block;
+  width: 100%;
+  padding: 12px 16px;
+  min-height: 52px;
+  border-radius: var(--radius);
+  border: 0;
+  font: 650 var(--body);
+}
+.primary { background: var(--action); color: white; }
+.primary:focus-visible { outline: 3px solid white; outline-offset: -5px; }
+.primary:is(:hover, :active) { background: var(--ink); }
+.secondary { background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule); color: var(--action); }
+:is(.secondary, .game, #task-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
+#train-view { max-width: 600px; display: grid; gap: 12px; }
+#route-message:not(:empty), #recent-status:not(:empty) { margin-bottom: 16px; color: var(--muted); }
+#train-status:empty { display: none; }
+.practice .secondary { margin-top: 16px; }
+.streak {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 16px;
+  min-height: 64px;
+  border-radius: var(--radius);
+  background: var(--action);
+  padding: 12px 16px;
+  color: white;
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  letter-spacing: -.01em;
+}
+.streak::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: 42%;
+  z-index: -1;
+  background: repeating-conic-gradient(#DDF3DD40 0 25%, transparent 0 50%) right top / 32px 32px;
+  mask-image: linear-gradient(90deg, transparent, black);
+}
+.streak > span { font-size: 1.375rem; }
+.recent { margin-top: 24px; min-width: 0; }
+.recent h2 { margin: 0 0 12px; font: var(--section); letter-spacing: -.025em; }
+#recent-games { background: white; border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--rule); overflow: hidden; }
+.game {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 14px 10px 18px;
+  background: transparent;
+  border: 0;
+  min-height: 74px;
+  text-align: left;
+  font: var(--body);
+}
+.game + .game::before { content: ""; position: absolute; inset: 0 16px auto 48px; height: 1px; background: var(--rule); }
+.game strong { font-weight: 650; letter-spacing: -.012em; }
+.disk { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); }
+.disk.white { background: white; border: 1px solid #869790; }
+.opponent { display: grid; gap: 2px; min-width: 0; }
+.game .result { margin-left: auto; padding: 3px 10px; border-radius: 8px; font: 650 var(--label); color: var(--muted); background: var(--paper); }
+.game .loss { background: var(--danger); color: var(--error); }
+.game .win { background: var(--wash); color: var(--action); }
+.chevron { color: var(--muted); font-size: 1.625rem; }
+#task-header {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 4px;
+  align-items: center;
+  min-height: 64px;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+  padding: 8px 14px;
+  position: sticky;
+  top: env(safe-area-inset-top);
+  z-index: 88;
+}
+body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
+.task-header h1 { font: var(--section); letter-spacing: -.03em; text-align: center; }
+#task-back { justify-self: start; color: var(--action); border-radius: 8px; font: 600 var(--body); }
+#task-back span { font-size: 1.25rem; }
+.task-tools { display: flex; align-items: center; justify-content: end; min-width: 0; }
+.help-tip { left: auto; right: 0; }
+#workspace .board-col, #workspace .side-col, .puzzle-rail, .question { min-width: 0; }
+#workspace:has(#pz-solve[hidden]) .question, .question:not(:has(> :not([hidden]))) { display: none; }
+body[data-view="storm"] #pz-solve :is(.pz-stats, #pz-source, #pz-controls, #pz-deck, #pz-quiz-stats) { display: none; }
+@media (width < 960px) {
+  html:has(#workspace:not([hidden])) { scroll-padding-block: calc(72px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-bottom)); }
+  html:has([data-view="review"]) { scroll-padding-bottom: calc(var(--toolbar-h) + 12px + env(safe-area-inset-bottom)); }
+  body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
+  #game-meta { order: 0; flex: none; }
+  body.puzzle-mode #game-meta { display: none; }
+  .help { margin-left: auto; }
+  .task-header h1 { max-width: min(434px, 100vw - 166px); }
+  #pz-retry { order: 5; }
+  .help-tip { right: 12px; }
+  #workspace { padding-top: 8px; }
+  .op-board-tree > figure { min-width: min(100%, 120px); }
+  body:has(#workspace:not([hidden])) #route-message:not(:empty) { padding-inline: var(--gutter); }
+}
+@media (width < 960px) and (max-height: 430px) {
+  .op-board-tree > figure { position: static; }
+}
+@media (max-width: 359px) {
+  :root { --gutter: 12px; }
+  #task-header { padding-inline: 8px; }
+  .controls .lbl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tabs button { padding-inline: 1px; }
+}
+@media (min-width: 960px) {
+  :root { --gutter: clamp(20px, 2.8vw, 44px); scroll-padding-block: 12px; }
+  body { padding-left: 184px; }
+  .mobile, #mobile-settings { display: none; }
+  .desktop { display: inline; }
+  nav[aria-label="Main"] {
+    inset: 0 auto 0 0;
+    display: flex;
+    width: 184px;
+    padding: 32px 14px 24px;
+    flex-direction: column;
+    border-right: 1px solid var(--rule);
+    box-shadow: none;
+    overflow-y: auto;
+  }
+  .brand {
+    display: flex; gap: 9px; align-items: center; text-align: left;
+    padding: 0 4px; color: var(--ink); font: 750 .9375rem/1.125rem system-ui, sans-serif;
+    letter-spacing: -.03em; margin-bottom: 42px; flex: none;
+  }
+  .brand span {
+    flex: none; display: grid; place-items: center; background: var(--action);
+    border-radius: 12px; height: 40px; width: 40px; font-size: 1.875rem; color: white;
+  }
+  .tabs, .utilities { display: grid; grid-template-columns: 1fr; gap: 5px; }
+  .tabs button, .hist-toggle {
+    width: 100%; text-align: left; padding: 12px 18px; font: 600 var(--body);
+    min-height: 48px; border-radius: var(--radius);
+  }
+  .tabs [aria-current] { background: var(--wash); font-weight: 700; }
+  .tabs [aria-current]::before, .hist-toggle .ico { display: none; }
+  .utilities { margin-top: auto; border-top: 1px solid var(--rule); padding-top: 16px; }
+  main, body:has(#workspace:not([hidden])) main { max-width: 1180px; padding: 0 var(--gutter) 24px; }
+  .today, #task-header {
+    padding: 18px 0; min-height: 112px; display: flex; background: var(--paper);
+    gap: 22px; align-items: center; border: 0; position: static;
+  }
+  body[data-view="review"] #task-header { min-height: 112px; }
+  .today { margin-bottom: 32px; border-bottom: 1px solid var(--rule); }
+  .today > div:first-child { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
+  .task-header h1 { font: var(--display); letter-spacing: -.045em; }
+  .task-tools { position: relative; margin-left: auto; flex: 1; }
+  #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
+  #today-view, #workspace { display: grid; align-items: start; column-gap: var(--gutter); }
+  #today-view { grid-template-columns: minmax(0, min(58%, 600px)) minmax(0, 1fr); }
+  #workspace {
+    --default-track: min(60%, 600px, max(400px, 100vh - 200px));
+    grid-template-columns: minmax(0, var(--board-user, var(--default-track))) minmax(0, 1fr);
+  }
+  .board-col { grid-area: 1 / 1; }
+  .side-col { grid-area: 1 / 2; }
+  .puzzle-mode .board-col { grid-row: 1 / 3; }
+  .question { grid-area: 1 / 2; display: grid; gap: 12px; padding-bottom: 12px; }
+  .puzzle-mode #workspace { grid-template-rows: min-content 1fr; }
+  .puzzle-rail { grid-area: 2 / 2; }
+  #board, #board cg-board { border-radius: 6px; }
+  .streak { margin-top: 24px; min-height: 80px; padding: 16px 22px; font-size: 1.25rem; gap: 14px; }
+  .streak::after { background-size: 40px 40px; }
+  .streak > span { font-size: 1.625rem; }
+  .recent { margin: 0; }
+  .game, .game + .game { display: flex; min-height: calc(482px / 6); }
+}
+@media (min-width: 960px) and (max-width: 1199px) {
+  #today-view { grid-template-columns: minmax(0, 1fr) 330px; }
+  #workspace { --default-track: calc(100% - 330px - var(--gutter)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes enter-page { from { transform: translateY(16px); opacity: 0; } }
+  .today, #today-view, #train-view, #history-col, #task-header, .op-filters { animation: enter-page 150ms ease-out; }
 }

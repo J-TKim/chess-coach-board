@@ -112,7 +112,7 @@ _UNPAIRED_HTML = """<!doctype html>
 </head><body>
 <h1>Pair this device</h1>
 <p>This board needs a pairing key before another device can use it.</p>
-<p>On the computer running the app, press <b>📱 Phone</b> at the top of the board and scan the QR code
+<p>On the computer running the app, press <b>📱 Phone</b> in the app and scan the QR code
 with this device's camera.</p>
 <p>(Typing the address by hand isn't enough. If this device was paired before, scan the code again.)</p>
 </body></html>"""

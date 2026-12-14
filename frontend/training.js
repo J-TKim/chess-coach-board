@@ -1,34 +1,26 @@
 import { Chess } from "/vendor/chess.min.js";
 import {
   $,
-  applyBoardSize,
-  boardSizeUser,
-  chatFen,
-  chatSession,
   chess,
   clearBoardShapes,
   closeHistoryDrawer,
   computeDests,
-  cur,
   drawArrows,
   escapeHtml,
-  gotoNode,
   ground,
   isPromotion,
   lsGet,
   lsSet,
   motifThemes,
   openGameAt,
+  updateTrainingRoute,
   orient,
   personalizeHistory,
-  positionResizer,
   reducedMotion,
-  renderBoard,
   renderMarkdown,
   setOrient,
   sleep,
   squareXY,
-  timeline,
   turnColor,
 } from "/main.js";
 
@@ -64,7 +56,26 @@ let puzzleResults = [];
 // Bumped every time a new puzzle is loaded/resumed. An in-flight move/solution handler captures it
 // and bails after each await if it changed, so a stale callback from the PREVIOUS puzzle can never
 // leak its result (or a forced reply) onto the puzzle now on the board.
-let puzzleGen = 0;
+export let puzzleGen = 0;
+let statGen = 0;
+let cardQueue = Promise.resolve();
+let stormStarting = false;
+
+function queueCard(request, fresh = () => true) {
+  const result = cardQueue.then(() => fresh() ? request() : null);
+  cardQueue = result.catch(() => {});
+  return result;
+}
+
+function cardRequest(request) {
+  const gen = puzzleGen;
+  return queueCard(request, () => gen === puzzleGen);
+}
+
+function stormRequest(request) {
+  const gen = stormGen;
+  return queueCard(request, () => gen === stormGen);
+}
 // Snapshot of the last FINISHED puzzle (solved or solution-shown), so a "‹ Previous" button can
 // restore it in review mode. This exists because auto-advance yanks you onto the next puzzle a beat
 // after a solve, which otherwise strands you: the finished puzzle (and any "why?" you'd want to ask
@@ -172,7 +183,8 @@ function shakeBoard() {
   b.classList.remove("shake");
   void b.offsetWidth; // restart the animation
   b.classList.add("shake");
-  setTimeout(() => b.classList.remove("shake"), 400);
+  const gen = puzzleGen;
+  setTimeout(() => { if (gen === puzzleGen) b.classList.remove("shake"); }, 400);
 }
 
 // Set the board to the current `chess` position for puzzle solving. `movable` gates whether the
@@ -205,6 +217,10 @@ function pzStatus(msg) {
 function updatePuzzleStats(rating, streak) {
   if (rating != null) $("pz-rating").textContent = "Puzzle · " + rating;
   if (streak != null) puzzleStreak = streak;
+  if (puzzleConfigCache) {
+    puzzleConfigCache.your_rating = rating ?? puzzleConfigCache.your_rating;
+    puzzleConfigCache.streak = puzzleStreak;
+  }
   renderPuzzlePips();
 }
 
@@ -221,7 +237,12 @@ function renderPuzzlePips() {
 
 // Day-over-day practice streak, shown as a quiet flame chip (brightens past a day).
 function renderDailyStreak(streak, best) {
-  if (streak != null) puzzleDailyStreak = streak;
+  if (Number.isFinite(streak)) {
+    puzzleDailyStreak = streak;
+    $("today-streak").hidden = false;
+    $("today-streak").querySelector("strong").textContent = streak + "-day puzzle streak";
+    if (puzzleConfigCache) puzzleConfigCache.daily_streak = streak;
+  }
   if (best != null) puzzleBestDaily = best;
   const el = $("pz-daily");
   if (!el) return;
@@ -303,88 +324,96 @@ function recordPuzzleResult(ok) {
   renderPuzzlePips();
 }
 
+const sources = {
+  lichess: "Tactics", defense: "Defense", your_games: "From your games",
+  scan: "Tactic or not?", threats: "Threats", safety: "Safety",
+};
+
+export function trainingChoice(saved = lsGet(PZ_SOURCE_KEY) || "lichess") {
+  const invalid = !Object.hasOwn(sources, saved);
+  const unavailable = saved === "your_games" && !puzzleConfigCache?.has_engine;
+  const source = invalid || unavailable ? "lichess" : saved;
+  const reason = invalid ? "Unknown saved activity. Choose a new start." :
+    unavailable ? "From your games needs Stockfish. You can start Tactics instead." : "";
+  return { source, reason, title: sources[source], kind: QUIZ_TITLES[source] ? "drill" : "solve" };
+}
+
+export function trainingSnapshot() {
+  const previous = prevPuzzleSnapshot;
+  if (puzzleDone && !stormShown) capturePrevPuzzle();
+  const result = puzzleDone && !stormShown ? prevPuzzleSnapshot : null;
+  prevPuzzleSnapshot = previous;
+  updatePrevPuzzleButton();
+  return { id: puzzleData?.id, result, previous };
+}
+
+function clearCard() {
+  cancelAutoAdvance();
+  puzzleBusy = true;
+  puzzleDone = false;
+  puzzleData = null;
+  puzzleShapes = [];
+  puzzleLastMove = null;
+  answerPhase = scanPhase = null;
+  ground.cancelMove();
+  ground.stop();
+  ground.setShapes([]);
+  ground.setAutoShapes([]);
+  $("board-overlay").replaceChildren();
+  $("pz-quiz-result").replaceChildren();
+  $("pz-status").textContent = "";
+  $("board").classList.remove("shake");
+  for (const id of ["pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats",
+    "pz-quiz-result", "pz-source-badge", "pz-quiz-day", "pz-retry"]) $(id).hidden = true;
+  clearSolutionPlayback();
+  puzzleChatReset();
+  syncSafetyPick();
+}
+
 export async function setPuzzleMode(on, opts = {}) {
-  if (on === puzzleMode) return;
-  cancelAutoAdvance(); // don't let a queued advance fire after switching activities
+  if (!on && !puzzleMode) return;
+  puzzleGen++;
   puzzleMode = on;
   document.body.classList.toggle("puzzle-mode", on);
-  // Puzzle mode frees the eval-bar + Games-column width, so the two modes have different board-size
-  // bounds. Re-clamp any user override to the mode we're entering (also redraws the board).
-  if (boardSizeUser != null) applyBoardSize();
-  // The mode swap hides/shows elements around the board, shifting its on-screen position; chessground
-  // caches its bounding rect, so without a redraw grabs land offset from the cursor. Recompute bounds
-  // after the layout settles (next frame).
-  requestAnimationFrame(() => {
-    if (ground) ground.redrawAll();
-    positionResizer(); // eval bar hides/shows, so the panel's right edge (and the handle) moves
-  });
-  if (on) {
-    closeHistoryDrawer();
-    clearBoardShapes();
-    loadPuzzleResults();
-    if (!puzzleConfigCache) {
-      puzzleConfigCache = await fetch("/api/puzzle/config").then((r) => r.json()).catch(() => null);
-    }
-    // "From your games" needs the engine (it validates moves live); disable the segment otherwise.
-    const hasEngine = !!(puzzleConfigCache && puzzleConfigCache.has_engine);
-    const mineBtn = $("pz-src-mine");
-    mineBtn.disabled = !hasEngine;
-    mineBtn.title = hasEngine
-      ? "Practice positions from your own analysed games"
-      : "Needs the chess engine (Stockfish) — unavailable";
-    if (!hasEngine && puzzleSource === "your_games") puzzleSource = "lichess";
-    syncSourceUI();
-    if (puzzleConfigCache) {
-      updatePuzzleStats(puzzleConfigCache.your_rating, puzzleConfigCache.streak);
-      renderDailyStreak(puzzleConfigCache.daily_streak, puzzleConfigCache.best_daily_streak);
-    }
-    loadPuzzleStatCard(); // daily streak + discrete rating curve (quiet, under the rail)
-    // On a reload, resume the in-progress puzzle at the same spot; otherwise start a fresh one.
-    if (opts.resume && (await resumeCurrentPuzzle())) return;
-    await loadNextPuzzle();
-  } else {
-    // Supersede every in-flight puzzle handler (a setup move still animating in, a pending "Next
-    // puzzle" fetch, a solution playback). They all check puzzleGen; without this bump, leaving right
-    // after "Next puzzle" let the delayed setup move land on the analysis board ("Invalid move").
-    puzzleGen++;
-    clearSolutionPlayback(); // drop any solution step-through + hide its nav
-    // Leaving puzzles entirely: bank + drop any storm run and reset the sub-mode to Solve.
-    if (stormShown) {
-      endStormRun({ abandon: true });
-      stormShown = false;
-      inStormReview = false;
-      $("pz-next").textContent = "Next puzzle →";
-      $("pz-solve").hidden = false;
-      $("pz-storm").hidden = true;
-      $("pz-mode-solve").classList.add("active");
-      $("pz-mode-storm").classList.remove("active");
-    }
-    // Restore the analysis board to wherever the game cursor was.
-    puzzleChatReset();
-    puzzleData = null;
-    syncSafetyPick();
-    puzzleShapes = [];
-    if (timeline.length) gotoNode(cur);
-    else {
-      chess.reset();
-      renderBoard();
-    }
+  clearCard();
+  clearPrevPuzzle();
+  if (stormShown) setStormMode(false);
+  syncSafetyPick();
+  document.body.classList.remove("puzzle-unrated");
+  if (!on) return;
+  if (!puzzleConfigCache?.enabled) return false;
+  statGen++;
+  closeHistoryDrawer();
+  clearBoardShapes();
+  loadPuzzleResults();
+  if (opts.kind === "storm") {
+    setStormMode(true);
+    return;
   }
+  return setPuzzleSource(opts.source, opts);
 }
 
 // Resume the puzzle the server still has in progress (after a browser reload). Returns false if
 // there's nothing to resume (e.g. the server restarted), so the caller loads a fresh puzzle.
-async function resumeCurrentPuzzle() {
+async function resumeCurrentPuzzle(expectedId) {
   const myGen = ++puzzleGen;
+  pzStatus("Checking your puzzle…");
   let cur;
   try {
-    cur = await fetch("/api/puzzle/current").then((r) => r.json());
+    cur = await cardRequest(async () => await fetch("/api/puzzle/current").then((r) => r.json()));
   } catch (_) {
-    return false;
+    if (myGen !== puzzleGen) return true;
+    if (expectedId != null) return false;
+    pzStatus("Could not check your puzzle. Retry to start a new one.");
+    $("pz-retry").hidden = false;
+    return true;
   }
   if (myGen !== puzzleGen) return true; // superseded; caller should not load another
   if (!cur || !cur.active || cur.finished) return false;
+  if (expectedId != null && expectedId !== cur.id) return false;
+  if (puzzleSource === "your_games" && cur.source !== "your_games") return false;
   const isMine = cur.source === "your_games";
+  if (trainingChoice(cur.source || "lichess").reason) return false;
   if (puzzleSource === "defense" && (isMine || !cur.themes?.includes("defensiveMove"))) return false;
   puzzleData = {
     id: cur.id,
@@ -424,6 +453,8 @@ async function resumeCurrentPuzzle() {
   $("pz-prompt-sub").textContent = isMine && cur.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine ? puzzleData : null);
   syncSourceUI();
+  updateTrainingRoute(puzzleSource);
+  setGhosts(null);
   updatePuzzleStats(cur.your_rating, puzzleStreak);
   chess.load(cur.fen);
   renderPuzzleBoard(true);
@@ -437,7 +468,7 @@ async function loadNextPuzzle(opts = {}) {
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
   if (puzzleDone) capturePrevPuzzle();
   else clearPrevPuzzle();
-  cancelAutoAdvance(); // supersede any pending auto-advance (also covers manual Next/Skip)
+  clearCard();
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
   syncSafetyPick();
@@ -451,7 +482,7 @@ async function loadNextPuzzle(opts = {}) {
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
   let p;
   try {
-    p = await fetch("/api/puzzle/next?" + q.toString()).then((r) => r.json());
+    p = await cardRequest(async () => await fetch("/api/puzzle/next?" + q.toString()).then((r) => r.json()));
   } catch (_) {
     p = { error: "Couldn't load a puzzle." };
   }
@@ -460,6 +491,8 @@ async function loadNextPuzzle(opts = {}) {
   if (!p || p.error || !p.fen) {
     puzzleBusy = false;
     syncSafetyPick();
+    $("pz-retry").hidden = false;
+    if (p?.day) renderQuizDay(p.day);
     pzStatus((p && p.error) || "No puzzles available.");
     return;
   }
@@ -612,7 +645,7 @@ function applyScan(p) {
 }
 
 function toggleScanChip(name) {
-  if (!isScan() || scanPhase !== "call" || puzzleDone) return;
+  if (!isScan() || scanPhase !== "call" || puzzleBusy || puzzleDone) return;
   if (scanPicks.has(name)) scanPicks.delete(name);
   else scanPicks.add(name);
   renderScanChips(false);
@@ -624,13 +657,14 @@ async function scanCall(call) {
   puzzleBusy = true;
   let res;
   try {
-    res = await fetch("/api/puzzle/answer", {
+    res = await cardRequest(async () => await fetch("/api/puzzle/answer", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: puzzleData.id, call, chips: [...scanPicks] }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {
-    if (myGen === puzzleGen) puzzleBusy = false;
+    if (myGen !== puzzleGen) return;
+    puzzleBusy = false;
     pzStatus("Couldn't send your call. Try again.");
     return;
   }
@@ -951,11 +985,11 @@ async function sendAnswer(call, square = null) {
   syncSafetyPick();
   let res;
   try {
-    res = await fetch("/api/puzzle/answer", {
+    res = await cardRequest(async () => await fetch("/api/puzzle/answer", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {
     res = { error: "Couldn't send your answer. Try again." };
   }
@@ -1021,6 +1055,8 @@ function playAnswerLine() {
 
 // Drop any follow-up chat thread + hide the panel (called on each new/resumed puzzle).
 function puzzleChatReset() {
+  puzzleChatBusy = false;
+  $("pz-chat-send").disabled = false;
   puzzleChatSession = null;
   puzzleChatFen = null;
   const box = $("pz-chat-messages");
@@ -1043,6 +1079,7 @@ function pzChatMsg(cls, text) {
 }
 
 async function sendPuzzleChat(ev) {
+  const gen = puzzleGen;
   ev.preventDefault();
   if (puzzleChatBusy || !puzzleData) return;
   cancelAutoAdvance(); // engaging with the coach means stay on this puzzle
@@ -1069,6 +1106,7 @@ async function sendPuzzleChat(ev) {
         use_profile: personalizeHistory,
       }),
     }).then((r) => r.json());
+    if (gen !== puzzleGen) return;
     pending.remove();
     if (res.error) {
       pzChatMsg("bot err", res.error);
@@ -1077,9 +1115,11 @@ async function sendPuzzleChat(ev) {
       if (res.session_id) puzzleChatSession = res.session_id;
     }
   } catch (e) {
+    if (gen !== puzzleGen) return;
     pending.remove();
     pzChatMsg("bot err", "Request failed: " + e);
   } finally {
+    if (gen !== puzzleGen) return;
     puzzleChatBusy = false;
     $("pz-chat-send").disabled = false;
     input.focus();
@@ -1087,8 +1127,8 @@ async function sendPuzzleChat(ev) {
 }
 
 export async function onPuzzleMove(orig, dest) {
-  if (puzzleDone || puzzleBusy) {
-    renderPuzzleBoard(!puzzleDone); // snap the piece back; chessground already moved it visually
+  if (!puzzleData || puzzleDone || puzzleBusy) {
+    renderPuzzleBoard(false); // snap the piece back; chessground already moved it visually
     return;
   }
   const promo = isPromotion(orig, dest) ? "q" : undefined;
@@ -1105,11 +1145,11 @@ export async function onPuzzleMove(orig, dest) {
 
   let res;
   try {
-    res = await fetch("/api/puzzle/move", {
+    res = await cardRequest(async () => await fetch("/api/puzzle/move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: puzzleData.id, uci }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {
     if (myGen !== puzzleGen) return;
     chess.undo();
@@ -1204,8 +1244,6 @@ function setStormMode(on) {
   clearSolutionPlayback();
   $("pz-next").textContent = "Next puzzle →"; // undo the "‹ Back to results" repurposing
   stormShown = on;
-  $("pz-mode-solve").classList.toggle("active", !on);
-  $("pz-mode-storm").classList.toggle("active", on);
   $("pz-solve").hidden = on;
   $("pz-storm").hidden = !on;
   document.body.classList.toggle("puzzle-unrated", isUnratedSource());
@@ -1222,8 +1260,6 @@ function setStormMode(on) {
     stormShowStart(false);
   } else {
     endStormRun({ abandon: true });
-    // Back to the Solve trainer: reload a puzzle (we cleared puzzleData on entering storm).
-    if (puzzleMode) loadNextPuzzle();
   }
 }
 
@@ -1293,6 +1329,9 @@ function renderStormBests() {
 }
 
 async function startStorm() {
+  if (stormStarting || stormRunning || !stormShown) return;
+  stormStarting = true;
+  const gen = ++stormGen;
   const btn = $("pz-storm-start");
   btn.hidden = true;
   inStormReview = false; // a new run supersedes any previous run's review
@@ -1302,12 +1341,16 @@ async function startStorm() {
   pzStatus("");
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/start", { method: "POST" }).then((r) => r.json());
+    view = await stormRequest(async () => await fetch("/api/puzzle/storm/start", { method: "POST" }).then((r) => r.json()));
   } catch (_) {
+    if (gen !== stormGen) return;
+    stormStarting = false;
     pzStatus("Couldn't start storm.");
     btn.hidden = false;
     return;
   }
+  if (gen !== stormGen) return;
+  stormStarting = false;
   if (!view || view.error || !view.puzzle) {
     pzStatus((view && view.error) || "No puzzles available.");
     btn.hidden = false;
@@ -1344,14 +1387,15 @@ function stopStormClock() {
 
 // The client clock hit zero: ask the server for the final (it finishes a run whose time is up).
 async function stormTimeUp() {
+  const gen = stormGen;
   if (!stormRunning) return;
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/next").then((r) => r.json());
+    view = await stormRequest(async () => await fetch("/api/puzzle/storm/next").then((r) => r.json()));
   } catch (_) {
     view = { ended: true, score: stormScore };
   }
-  finishStorm(view);
+  if (gen === stormGen) finishStorm(view);
 }
 
 // Update the live scoreboard from a server view (authoritative remaining/score/combo).
@@ -1414,14 +1458,16 @@ function setStormSide(color) {
 }
 
 async function stormServeNext() {
+  const gen = stormGen;
   let view;
   try {
-    view = await fetch("/api/puzzle/storm/next").then((r) => r.json());
+    view = await stormRequest(async () => await fetch("/api/puzzle/storm/next").then((r) => r.json()));
   } catch (_) {
+    if (gen !== stormGen) return;
     pzStatus("Couldn't load the next puzzle.");
     return;
   }
-  if (!stormRunning) return;
+  if (gen !== stormGen || !stormRunning) return;
   if (view.ended || !view.puzzle) {
     finishStorm(view);
     return;
@@ -1449,11 +1495,11 @@ export async function onStormMove(orig, dest) {
 
   let res;
   try {
-    res = await fetch("/api/puzzle/storm/move", {
+    res = await stormRequest(async () => await fetch("/api/puzzle/storm/move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ uci }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {
     if (myGen !== stormGen) return;
     chess.undo();
@@ -1517,6 +1563,7 @@ function floatBonus(text) {
 
 // The run ended (time up or server-finished). Show the game-over card + refresh personal bests.
 function finishStorm(view) {
+  const gen = ++stormGen;
   stormRunning = false;
   stormBusy = false;
   stopStormClock();
@@ -1541,8 +1588,8 @@ function finishStorm(view) {
   } else {
     fetch("/api/puzzle/storm/review")
       .then((r) => r.json())
-      .then((d) => populateStormReview((d && d.log) || []))
-      .catch(() => populateStormReview([]));
+      .then((d) => gen === stormGen && populateStormReview((d && d.log) || []))
+      .catch(() => gen === stormGen && populateStormReview([]));
   }
 }
 
@@ -1587,6 +1634,8 @@ function populateStormReview(log) {
 // the existing "Explain why" + follow-up chat work unchanged (they ground on puzzleData.id + fen).
 function openStormReview(entry) {
   inStormReview = true;
+  $("pz-quiz-result").replaceChildren();
+  $("pz-quiz-result").hidden = true;
   ++puzzleGen; // become the current puzzle; supersede any in-flight Solve-trainer handler
   puzzleBusy = false;
   puzzleDone = true;
@@ -1692,7 +1741,7 @@ async function startSolutionPlayback({ id, yourMove = null, solved = true, anima
     fens, ucis: ucis.slice(0, fens.length - 1), sans, lastMoves,
     idx: 0, yourMove, solved,
   };
-  if (animate) {
+  if (animate && !reducedMotion.matches) {
     solutionGotoStep(0);
     for (let i = 1; i < fens.length; i++) {
       await sleep(650);
@@ -1765,7 +1814,9 @@ function clearSolutionPlayback() {
 }
 
 // Leave the single-puzzle review and return to the game-over card + review list.
-function closeStormReview() {
+export function closeStormReview() {
+  if (!inStormReview) return false;
+  ++puzzleGen;
   inStormReview = false;
   clearSolutionPlayback();
   puzzleChatReset();
@@ -1775,9 +1826,14 @@ function closeStormReview() {
   $("pz-explain-out").innerHTML = "";
   $("pz-solve").hidden = true;
   $("pz-storm").hidden = false;
+  pzStatus("");
+  stormResetBoard();
+  $("pz-storm-start").focus();
+  return true;
 }
 
 async function summarizeStormRun() {
+  const gen = stormGen;
   const btn = $("pz-storm-summary-btn");
   const out = $("pz-storm-summary-out");
   btn.disabled = true;
@@ -1787,10 +1843,12 @@ async function summarizeStormRun() {
   try {
     res = await fetch("/api/puzzle/storm/summary", { method: "POST" }).then((r) => r.json());
   } catch (_) {
+    if (gen !== stormGen) return;
     out.innerHTML = '<p class="muted">Summary failed — try again.</p>';
     btn.disabled = false;
     return;
   }
+  if (gen !== stormGen) return;
   out.innerHTML = renderMarkdown(res.error || res.answer || "");
   btn.disabled = false;
 }
@@ -1798,9 +1856,11 @@ async function summarizeStormRun() {
 // End the run when leaving storm mode entirely (tell the server so the highscore is banked).
 function endStormRun({ abandon } = {}) {
   stopStormClock();
-  if (stormRunning && abandon) {
-    fetch("/api/puzzle/storm/end", { method: "POST" }).catch(() => {});
+  stormGen++;
+  if ((stormStarting || stormRunning) && abandon) {
+    queueCard(() => fetch("/api/puzzle/storm/end", { method: "POST" })).catch(() => {});
   }
+  stormStarting = false;
   stormRunning = false;
   stormBusy = false;
   stormPuzzle = null;
@@ -1826,8 +1886,12 @@ function renderPuzzleBadge(p) {
 // "Replay in full game": leave puzzle mode and open the source game at the mistake position. Needs
 // the game's PGN, which the history list carries; falls back to the external game link if absent.
 async function replayMistake(p) {
+  cancelAutoAdvance();
+  const gen = puzzleGen;
   const opened = await openGameAt(p.game_id, p.reviewed_side, p.ply != null ? p.ply - 1 : null);
-  if (!opened && p.game_url) window.open(p.game_url, "_blank", "noopener");
+  if (gen !== puzzleGen || opened) return;
+  if (p.game_url) window.open(p.game_url, "_blank", "noopener");
+  else pzStatus("Could not open that game. Try replay again.");
 }
 
 // Cancel a pending auto-advance (manual nav, leaving puzzle mode, or the user chose to Explain/chat
@@ -1858,6 +1922,10 @@ function capturePrevPuzzle() {
   if (!puzzleDone || !puzzleData) return;
   prevPuzzleSnapshot = {
     data: puzzleData,
+    playback: solutionPlay,
+    next: $("pz-next").textContent,
+    day: $("pz-quiz-day").textContent,
+    dayHidden: $("pz-quiz-day").hidden,
     shapes: puzzleShapes,
     failed: puzzleFailed,
     hinted: puzzleHinted,
@@ -1896,6 +1964,12 @@ function restorePrevPuzzle() {
   puzzleBusy = false;
   puzzleDone = true;
   puzzleData = s.data;
+  solutionPlay = s.playback;
+  updateSolutionNav();
+  $("pz-next").textContent = s.next;
+  $("pz-quiz-day").textContent = s.day;
+  $("pz-quiz-day").hidden = s.dayHidden;
+  renderPuzzleBadge(puzzleData.badge ? puzzleData : null);
   puzzleShapes = s.shapes;
   puzzleFailed = s.failed;
   puzzleHinted = s.hinted;
@@ -2032,6 +2106,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
 
 // Weakest-theme stats card, from /api/puzzle/state (quiet; hidden when there's nothing to show).
 async function loadPuzzleStatCard() {
+  const gen = ++statGen;
   const card = $("pz-statcard");
   if (!card) return;
   let st;
@@ -2040,8 +2115,10 @@ async function loadPuzzleStatCard() {
   } catch (_) {
     return;
   }
+  if (gen !== statGen) return;
   // Daily streak + the discrete rating curve ride on the same state fetch.
   renderDailyStreak(st && st.daily_streak, st && st.best_daily_streak);
+  if (!puzzleMode || stormShown) return;
   renderRatingCurve(st && st.history);
   renderQuizStats(st);
   // The server already filters to trainable motifs (no metadata tags like master/oneMove) and
@@ -2078,11 +2155,11 @@ async function puzzleShowSolution() {
   renderPuzzleBoard(false);
   let res;
   try {
-    res = await fetch("/api/puzzle/giveup", {
+    res = await cardRequest(async () => await fetch("/api/puzzle/giveup", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -2090,7 +2167,7 @@ async function puzzleShowSolution() {
     return;
   }
   if (myGen !== puzzleGen) return;
-  if (isScan() && res && res.error) {
+  if (res?.error) {
     puzzleBusy = false;
     renderPuzzleBoard(true);
     pzStatus(res.error);
@@ -2115,6 +2192,7 @@ async function puzzleShowSolution() {
 }
 
 async function puzzleExplain() {
+  const gen = puzzleGen;
   cancelAutoAdvance(); // the user wants to study this one — don't yank them to the next puzzle
   const btn = $("pz-explain");
   const out = $("pz-explain-out");
@@ -2133,10 +2211,12 @@ async function puzzleExplain() {
       }),
     }).then((r) => r.json());
   } catch (_) {
+    if (gen !== puzzleGen) return;
     out.innerHTML = '<p class="muted">Explanation failed — try again.</p>';
     btn.disabled = false;
     return;
   }
+  if (gen !== puzzleGen) return;
   if (res.error) {
     out.innerHTML = renderMarkdown(res.error);
   } else {
@@ -2150,17 +2230,19 @@ async function puzzleExplain() {
 }
 
 async function puzzleHint() {
-  if (!puzzleData || puzzleDone) return;
+  if (!puzzleData || puzzleDone || puzzleBusy) return;
+  const gen = puzzleGen;
   let res;
   try {
-    res = await fetch("/api/puzzle/hint", {
+    res = await cardRequest(async () => await fetch("/api/puzzle/hint", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {
     return;
   }
+  if (gen !== puzzleGen || puzzleDone || puzzleBusy) return;
   if (res && res.from_square) {
     puzzleHinted = true;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
@@ -2199,18 +2281,40 @@ function renderDeckStatus(deck) {
 }
 
 async function refreshDeckStatus() {
+  const gen = puzzleGen;
   const cfg = await fetch("/api/puzzle/config").then((r) => r.json()).catch(() => null);
-  if (cfg && cfg.deck) renderDeckStatus(cfg.deck);
+  if (gen === puzzleGen && cfg && cfg.deck) renderDeckStatus(cfg.deck);
 }
 
-function setPuzzleSource(src) {
-  if (src === puzzleSource) return;
-  if (src === "your_games" && !(puzzleConfigCache && puzzleConfigCache.has_engine)) return;
+async function setPuzzleSource(src, entry) {
+  if (!puzzleMode || stormShown || (!entry && src === puzzleSource)) return;
+  const opts = entry || {};
+  const choice = trainingChoice(src);
+  if (!src || (choice.reason && !opts.snapshot?.result)) return false;
+  if (!entry) {
+    updateTrainingRoute(src);
+    clearPrevPuzzle();
+    clearCard();
+  }
   puzzleSource = src;
   lsSet(PZ_SOURCE_KEY, src); // remember the sub-tab across reloads + full app restarts
   syncSourceUI();
+  updatePuzzleStats(puzzleConfigCache.your_rating, puzzleConfigCache.streak);
+  renderDailyStreak(puzzleConfigCache.daily_streak, puzzleConfigCache.best_daily_streak);
   loadPuzzleStatCard();
-  loadNextPuzzle();
+  if (opts.snapshot?.result) {
+    prevPuzzleSnapshot = opts.snapshot.result;
+    restorePrevPuzzle();
+    prevPuzzleSnapshot = opts.snapshot.previous;
+    updatePrevPuzzleButton();
+    return;
+  }
+  if (opts.resume) {
+    if (opts.traverse && opts.snapshot?.id == null) return false;
+    if (!isQuizSource() && (await resumeCurrentPuzzle(opts.snapshot?.id))) return;
+    if (opts.traverse || !puzzleMode) return false;
+  }
+  await loadNextPuzzle();
 }
 
 function setPuzzleDifficulty(which) {
@@ -2266,8 +2370,7 @@ export function initTraining() {
   $("pz-weakness").addEventListener("change", (e) => { puzzleWeakness = e.target.checked; loadNextPuzzle(); });
   $("pz-easier").addEventListener("click", () => setPuzzleDifficulty("easier"));
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));
-  $("pz-mode-solve").addEventListener("click", () => setStormMode(false));
-  $("pz-mode-storm").addEventListener("click", () => setStormMode(true));
+  $("pz-retry").addEventListener("click", () => loadNextPuzzle());
   $("pz-storm-start").addEventListener("click", startStorm);
   $("pz-storm-summary-btn").addEventListener("click", summarizeStormRun);
   $("pz-review-prev").addEventListener("click", () => solutionStep(-1));
@@ -2281,5 +2384,9 @@ export function setPuzzleSettings(s) {
 
 export function setPuzzleConfig(cfg) {
   puzzleConfigCache = cfg;
+  $("pz-src-mine").disabled = !cfg.has_engine;
+  $("pz-src-mine").title = cfg.has_engine ? "Practice positions from your own analysed games" :
+    "Needs the chess engine (Stockfish) — unavailable";
+  renderDailyStreak(cfg.daily_streak, cfg.best_daily_streak);
   deckStatus = cfg.deck || null;
 }

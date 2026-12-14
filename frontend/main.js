@@ -1,6 +1,7 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
+import { reportState, restoreInsights } from "/insights.js";
 import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
   hiddenAnswerNode,
@@ -16,9 +17,13 @@ import {
 } from "/notes.js";
 import {
   initTraining,
+  closeStormReview,
+  trainingChoice,
+  trainingSnapshot,
   onPuzzleMove,
   onPuzzleSquare,
   onStormMove,
+  puzzleGen,
   puzzleMode,
   puzzleShapes,
   setPuzzleConfig,
@@ -164,7 +169,7 @@ const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
 export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 // Phone layout (the "Phone layout" block at the end of styles.css). Only for behaviour CSS can't
 // express; it's false at desktop widths, so every desktop code path stays exactly as it was.
-const PHONE_MQ = window.matchMedia("(max-width: 640px)");
+const PHONE_MQ = window.matchMedia("(width < 960px)");
 export const isPhone = () => PHONE_MQ.matches;
 
 // --- chess helpers -------------------------------------------------------
@@ -223,6 +228,7 @@ export function reviewedMoveNode() {
 }
 
 export function drawArrows() {
+  if (!$("board").offsetWidth || (!puzzleMode && !reviewReady && !openingsMode)) return;
   if (puzzleMode) {
     ground.setAutoShapes(puzzleShapes);
     return;
@@ -396,6 +402,8 @@ function mateWhiteFromEval(evalStr, sideToMove) {
 
 // --- navigation ----------------------------------------------------------
 export function gotoNode(n) {
+  if (route?.kind !== "review" || !timeline.length) return;
+  positionGen++;
   exploring = false;
   exploreUcis = [];
   cur = clamp(n, 0, timeline.length - 1);
@@ -480,12 +488,14 @@ function undoOne() {
 }
 
 async function syncExplore() {
+  const gen = navGen;
   try {
     const info = await fetch("/api/best-move", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fen: chess.fen() }),
     }).then((r) => r.json());
+    if (gen !== navGen) return;
     setEvalBar(
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
@@ -521,6 +531,8 @@ export function exploreLine(node, ucis) {
 async function onUserMove(orig, dest) {
   if (stormRunning) return onStormMove(orig, dest);
   if (puzzleMode) return onPuzzleMove(orig, dest);
+  if (route.kind !== "review" || $("workspace").inert || !timeline.length) return;
+  const gen = ++positionGen;
   const moverColor = turnColor();
   const fenBefore = chess.fen();
   const promo = isPromotion(orig, dest) ? "q" : undefined;
@@ -575,6 +587,7 @@ async function onUserMove(orig, dest) {
     if (!r.ok) throw new Error(`engine error (${r.status})`);
     res = await r.json();
   } catch (err) {
+    if (gen !== positionGen) return;
     // Never leave the verdict stuck on "Evaluating…": surface the failure so the user
     // can retry instead of thinking the board froze.
     exploreVerdict = { error: true };
@@ -582,10 +595,12 @@ async function onUserMove(orig, dest) {
     renderVerdict({ error: "Couldn't evaluate that move — the engine may be busy or restarting. Try again." });
     return;
   }
+  if (gen !== positionGen) return;
   exploreVerdict = res.move || (res.error ? { error: true } : null);
   updateStatus(); // surface good/mistake/blunder in the always-visible banner under the board
   renderVerdict(res, line);
   if (line.node === hiddenAnswerNode) revealAnswer();
+  stampCursor();
   if (res.move) {
     setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
     evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
@@ -780,6 +795,8 @@ function renderMistakeList(timeMoves = []) {
   mistakes.forEach((m, i) => {
     const li = document.createElement("li");
     li.dataset.index = i;
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
     const num = `${m.move_number}${m.color === "white" ? "." : "…"}`;
     li.innerHTML =
       `<span class="move"><span class="dot ${m.classification}"></span>` +
@@ -800,7 +817,9 @@ function renderMistakeList(timeMoves = []) {
 
 async function selectMistake(i) {
   const myGen = chatGen;
-  const pos = await fetch(`/api/position/${i}`).then((r) => r.json());
+  const gen = ++positionGen;
+  const pos = await fetch(`/api/position/${i}`).then((r) => r.json()).catch(() => ({ error: true }));
+  if (gen !== positionGen || !mistakes[i]) return;
   if (myGen !== chatGen) return; // a different game opened while we were fetching
   currentMistake = i;
   currentPrompt = pos.error ? "" : pos.prompt;
@@ -912,7 +931,9 @@ function highlightCurrentMove() {
   if (active && isPhone()) {
     // Phone: the move list is a horizontal strip; scroll just the strip, never the page.
     ol.scrollLeft = active.offsetLeft - (ol.clientWidth - active.offsetWidth) / 2;
-  } else if (active) active.scrollIntoView({ block: "nearest" });
+  } else if (active && !ol.classList.contains("expanded")) {
+    ol.scrollTop += active.getBoundingClientRect().top - ol.getBoundingClientRect().top - ol.clientHeight / 2;
+  }
 }
 
 // Compact (a few rows, scrollable) <-> expanded (whole game). Default is compact.
@@ -926,6 +947,7 @@ function toggleMoveList() {
 }
 
 function updateNav() {
+  stampCursor();
   $("back").disabled = !exploring && cur <= 0;
   $("fwd").disabled = exploring || cur >= timeline.length - 1;
   $("prev-mistake").disabled = currentMistake <= 0;
@@ -1015,6 +1037,7 @@ export function setChatSession(sessionId) {
 }
 
 async function sendChat(ev) {
+  const gen = chatGen;
   ev.preventDefault();
   const input = $("chat-input");
   // Empty box → context-aware default (the placeholder becomes a one-click question).
@@ -1041,6 +1064,7 @@ async function sendChat(ev) {
         use_profile: personalizeHistory, // personalize with cross-game history (Settings toggle)
       }),
     }).then((r) => r.json());
+    if (gen !== chatGen) return;
     pending.remove();
     if (res.error) {
       addChatMsg("bot err", res.error);
@@ -1049,9 +1073,11 @@ async function sendChat(ev) {
       if (res.session_id) chatSession = res.session_id;
     }
   } catch (e) {
+    if (gen !== chatGen) return;
     pending.remove();
     addChatMsg("bot err", "Request failed: " + e);
   } finally {
+    if (gen !== chatGen) return;
     $("chat-send").disabled = false;
     input.focus();
   }
@@ -1222,7 +1248,384 @@ function applyTimeline(tl) {
   updateFlipReviewButton();
 }
 
-async function loadAll() {
+const roots = { home: "today-view", train: "train-view", games: "history-col", openings: "openings-view" };
+const titles = { home: "Today", train: "Train", games: "Games", openings: "Openings", review: "Game review", storm: "Storm" };
+const entries = new Map();
+const lastRoot = new Map();
+let route;
+let navGen = 0;
+let positionGen = 0;
+let historyGen = 0;
+let providerGen = 0;
+let sessionQueue = Promise.resolve();
+let sessionGen = 0;
+let liveReview = null;
+let reviewReady = false;
+let trainingEnabled = false;
+let configGen = 0;
+let dateTimer;
+let userActions = 0;
+let focusKey = "";
+let pendingLanding = false;
+let restoring = false;
+
+function descriptor(kind, opts = {}) {
+  const task = !Object.hasOwn(roots, kind);
+  return {
+    version: 1, id: Date.now().toString(36) + Math.random().toString(36).slice(2),
+    parent: opts.replace ? null : route?.id || null,
+    root: task ? opts.root || route?.root || (kind === "review" ? "games" : "train") : kind,
+    kind, source: opts.source, game: opts.game, side: opts.side, node: opts.node,
+    practice: !!opts.practice, returnKey: focusKey,
+  };
+}
+
+function validRoute(value) {
+  return value?.version === 1 && typeof value.id === "string" && Object.hasOwn(roots, value.root) &&
+    (value.kind === value.root || ["solve", "drill", "storm", "review"].includes(value.kind));
+}
+
+function setRoute(changes) {
+  route = { ...route, ...changes };
+  history.replaceState(route, "", "/");
+}
+
+function reviewId(pgn, moves) {
+  if (!moves) {
+    try { moves = buildProvisionalTimeline(pgn); } catch {}
+  }
+  const key = moves ? moves.map(n => n.move_uci).join("") : pgn.trim();
+  let a = 2166136261, b = 5381;
+  for (const c of key) {
+    a = Math.imul(a ^ c.charCodeAt(0), 16777619);
+    b = Math.imul(b, 33) ^ c.charCodeAt(0);
+  }
+  return (a >>> 0).toString(36) + "-" + (b >>> 0).toString(36);
+}
+
+function stampCursor() {
+  if (route?.kind !== "review" || !reviewReady || history.state?.id !== route.id) return;
+  setRoute({ node: hiddenAnswerNode >= 0 ? hiddenAnswerNode : cur, practice: hiddenAnswerNode >= 0 });
+}
+
+function controlKey(target) {
+  const control = target?.closest?.("[data-key],button,a,input,textarea,select,summary,[tabindex]");
+  return control?.dataset.key || control?.id || "";
+}
+
+function captureOffsets() {
+  if (!route || restoring) return;
+  const state = entries.get(route.id);
+  state.y = window.scrollY;
+  const host = $(roots[route.kind] || "workspace");
+  state.offsets = [...host.querySelectorAll(".board-col, .chat-messages, #history-list, #movelist, #mistakes, #paste-pgn, #note-text")]
+    .map(el => [el.id, el.scrollLeft, el.scrollTop]);
+}
+
+function remember() {
+  if (!route) return;
+  captureOffsets();
+  const state = entries.get(route.id);
+  state.focus = focusKey || state.focus;
+  if (route.kind === route.root) lastRoot.set(route.root, state);
+  if (route.kind === "games") {
+    state.games = { mode: historyMode, count: historyCount, lichessCount, chesscomCount,
+      filters: [...$("history-col").querySelectorAll("form input:not([type=file]), form select")].map(el => [el.id, el.value]),
+      supabaseGames, supabaseTotal, remote: remoteRows, status: $("history-status").textContent };
+  }
+  if (route.kind === "openings" || route.kind === "games") state.report = reportState(route.kind);
+  if (puzzleMode && route.kind !== "storm") state.snapshot = trainingSnapshot();
+  if (route.kind === "review" && reviewReady) {
+    state.cursor = { cur, currentMistake, anchorNode, orient, hidden: hiddenAnswerNode, expanded: $("movelist").classList.contains("expanded") };
+    liveReview = { game: route.game, side: player, node: cur, practice: hiddenAnswerNode >= 0, cursor: state.cursor };
+    $("today-return").hidden = false;
+  }
+}
+
+function restoreGames(saved) {
+  if (!saved) return;
+  const changed = historyMode !== saved.mode;
+  if (changed) activateTab(saved.mode);
+  for (const [id, value] of saved.filters) $(id).value = value;
+  historyCount = saved.count;
+  lichessCount = saved.lichessCount;
+  chesscomCount = saved.chesscomCount;
+  if (historyMode === "normal") renderMyGames();
+  else if (historyMode === "supabase") {
+    supabaseGames = saved.supabaseGames;
+    supabaseTotal = saved.supabaseTotal;
+    renderSupabaseGames();
+  } else if (historyMode !== "paste" && saved.remote) {
+    renderRemote(saved.remote);
+  }
+  if (changed) $("history-status").textContent = saved.status;
+}
+
+function finishEntry(gen, state, actions = userActions) {
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (gen !== navGen) return;
+    if (actions !== userActions) {
+      restoring = false;
+      return;
+    }
+    for (const [id, left, top] of state.offsets || []) {
+      const el = id ? $(id) : document.querySelector(".board-col");
+      el?.scrollTo(left, top);
+    }
+    window.scrollTo(0, state.y || 0);
+    const target = [...document.querySelectorAll("[data-key]")].find(el => el.dataset.key === state.focus && el.getClientRects().length) ||
+      (state.focus && $(state.focus));
+    const heading = $(route.kind === route.root ? "root-title" : "task-title");
+    if (!modal() && $("phone-pop").hidden) {
+      (target && target.getClientRects().length && !target.disabled ? target : heading).focus({ preventScroll: true });
+    }
+    restoring = false;
+    applyBoardSize();
+    if ($("board").offsetWidth) {
+      ground.state.dom.bounds.clear();
+      if (puzzleMode || reviewReady) drawArrows();
+    }
+  }));
+}
+
+function showRoute() {
+  const { kind, root, source } = route;
+  const task = kind !== root;
+  document.body.dataset.view = kind;
+  const selected = task ? (kind === "review" ? "games" : "train") : root;
+  for (const tab of document.querySelectorAll(".tabs button")) {
+    if (tab.dataset.root === selected) tab.setAttribute("aria-current", "page");
+    else tab.removeAttribute("aria-current");
+  }
+  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key;
+  $("root-header").hidden = task;
+  $("today-date").hidden = kind !== "home";
+  $("task-header").hidden = !task;
+  $("workspace").hidden = !task;
+  $("puzzle-rail").hidden = kind === "review" || !task;
+  document.querySelector(".question").hidden = $("puzzle-rail").hidden || kind === "storm";
+  document.querySelector(".side-col").hidden = kind !== "review";
+  const title = titles[kind] || trainingChoice(source).title;
+  $(task ? "task-title" : "root-title").textContent = title;
+  document.title = title + " · Chess Coach Board";
+}
+
+export function updateTrainingRoute(source) {
+  const choice = trainingChoice(source);
+  if (!puzzleMode || route.kind === "storm") return;
+  setRoute({ source, kind: choice.kind });
+  showRoute();
+  entries.get(route.id).snapshot = null;
+}
+
+function goBack() {
+  if (closeStormReview()) return;
+  if (entries.has(route.parent)) history.back();
+  else navigate(route.root, { replace: true });
+}
+
+export function navigate(kind, opts = {}) {
+  if (!opts.entry && !opts.replace && kind === route?.kind && Object.hasOwn(roots, kind)) {
+    closePhonePop();
+    return;
+  }
+  const gen = ++navGen;
+  if (!opts.prepared) remember();
+  closePhonePop();
+  closeModal();
+  chatGen++;
+  coachAiToken++;
+  searchGen++;
+  positionGen++;
+  reviewReady = false;
+  ground.cancelMove();
+  ground.stop();
+  ground.setShapes([]);
+  ground.setAutoShapes([]);
+  const outgoing = route;
+  route = opts.entry || descriptor(kind, opts);
+  if (!opts.pop) history[opts.replace ? "replaceState" : "pushState"](route, "", "/");
+  const state = entries.get(route.id) || (kind === route.root && !opts.reset ? { ...lastRoot.get(kind) } : {});
+  const actions = userActions;
+  entries.set(route.id, state);
+  if (opts.pop && outgoing?.parent === route.id && outgoing.returnKey) state.focus = outgoing.returnKey;
+  focusKey = "";
+  restoring = true;
+  $("route-message").textContent = opts.message || "";
+  showRoute();
+  if (kind === "train") renderTrain();
+  if (kind === "games") restoreGames(state.games);
+  if (kind === "home") refreshDate();
+  if (kind === "review") {
+    $("workspace").inert = true;
+    $("workspace").style.visibility = "hidden";
+    $("game-meta").textContent = "Opening game…";
+  } else {
+    $("workspace").inert = false;
+    $("workspace").style.visibility = "";
+  }
+  const activity = kind === "openings" ? "openings" : ["solve", "drill", "storm"].includes(kind) ? "puzzles" : "analyze";
+  const ready = opts.prepared ? Promise.resolve() : setActivity(activity, {
+    kind, source: route.source, resume: opts.resume || opts.pop, traverse: opts.pop, snapshot: state.snapshot,
+    report: state.report,
+  });
+  applyBoardSize();
+  if (kind !== route.root) {
+    window.scrollTo(0, 0);
+    document.querySelector(".board-col").scrollTop = 0;
+    $("task-title").focus({ preventScroll: true });
+  } else if (!opts.pop) {
+    window.scrollTo(0, 0);
+    $("root-title").focus({ preventScroll: true });
+  }
+  if (kind !== route.root && !opts.pop && !opts.resume && (kind !== "review" || opts.open)) restoring = false;
+  if (kind === "review" && !opts.open) {
+    pendingGotoPly = route.node;
+    pendingPractice = route.practice;
+    batchInfo = null;
+    onAnalysisReady(gen, state.cursor || opts.cursor, true);
+  } else {
+    ready.then(ok => {
+      if (gen !== navGen) return;
+      if (ok === false) {
+        navigate("train", { replace: true, message: "This puzzle is no longer active. Start again below." });
+      } else if (restoring) finishEntry(gen, state, actions);
+    });
+  }
+  return gen;
+}
+
+function renderTrain() {
+  const choice = trainingChoice();
+  $("train-start").textContent = "Start · " + choice.title;
+  $("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
+  $("today-train").disabled = !trainingEnabled;
+  if (trainingEnabled) $("train-status").textContent = choice.reason;
+}
+
+async function configureTraining() {
+  const gen = ++configGen;
+  const cfg = await fetch("/api/puzzle/config").then(r => r.json()).catch(() => null);
+  if (gen !== configGen) return;
+  trainingEnabled = !!cfg?.enabled;
+  if (trainingEnabled) setPuzzleConfig(cfg);
+  $("today-train").textContent = trainingEnabled ? "Train" : "Training unavailable";
+  $("train-retry").hidden = !!cfg && !cfg.error;
+  $("train-status").textContent = cfg && !cfg.error ? "Training is disabled." : "Could not load training.";
+  renderTrain();
+}
+
+function refreshDate() {
+  const now = new Date();
+  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+  const pad = n => String(n).padStart(2, "0");
+  $("today-date").dateTime = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join("-");
+  $("today-date").textContent = now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
+  clearTimeout(dateTimer);
+  dateTimer = setTimeout(refreshDate, next - now + 100);
+}
+
+function renderRecent(failed = false) {
+  const box = $("recent-games");
+  const active = controlKey(document.activeElement);
+  box.replaceChildren();
+  const recent = historyGames.filter(g => g.speed === "rapid" && g.has_pgn && g.pgn).slice(0, 6);
+  $("today-retry").hidden = !failed;
+  $("today-import").hidden = failed || !!recent.length;
+  $("recent-status").textContent = failed ? "Could not load games." : recent.length ? "" : "No rapid games to reopen yet.";
+  for (const g of recent) {
+    const white = g.reviewed_side === "white";
+    const tc = g.pgn.match(/^\[TimeControl "(\d+)(?:\+(\d+))?"\]/m);
+    const meta = [white ? "White" : "Black"];
+    if (tc) meta.push(Number(tc[1]) / 60 + "+" + (tc[2] || "0"));
+    const date = new Date(String(g.date).replaceAll(".", "-") + "T12:00:00");
+    const day = Number.isNaN(+date) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    const result = resultClass(g.player_result);
+    const button = document.createElement("button");
+    button.className = "game";
+    button.dataset.key = "rapid-" + g.game_id + "-" + g.reviewed_side;
+    button.innerHTML = `<span aria-hidden="true" class="disk ${white ? "white" : "black"}"></span>
+      <span class="opponent"><strong>${escapeHtml((white ? g.black : g.white) || "Opponent")}</strong>
+      <span class="meta">${meta.join(" · ")}<span class="desktop">${day ? " · " + day : ""}</span></span></span>
+      ${result ? `<span class="result ${result}">${result[0].toUpperCase() + result.slice(1)}</span>` : ""}
+      <span class="chevron" aria-hidden="true">›</span>`;
+    button.addEventListener("click", () => openGame(g.pgn, g.reviewed_side));
+    box.append(button);
+    if (active === button.dataset.key) button.focus({ preventScroll: true });
+  }
+}
+
+function sessionRequest(gen, request) {
+  const job = sessionQueue.then(() => {
+    if (navGen !== gen) return;
+    sessionGen++;
+    stopPolling();
+    const version = sessionGen;
+    return request().then(result => {
+      if (gen !== navGen) {
+        if (result?.new_games || result?.total_games || result?.status) watchBackground(version);
+        else if (result?.analysed) refreshReturn(version);
+      }
+      return result;
+    });
+  });
+  sessionQueue = job.catch(() => {});
+  return job;
+}
+
+function sessionMatches(session, tl) {
+  if (!session?.pgn || !tl?.nodes?.length || tl.player !== session.player || tl.result !== session.result) return false;
+  if (route.side !== "auto" && route.side !== session.player) return false;
+  try {
+    const nodes = buildProvisionalTimeline(session.pgn);
+    return route.game === reviewId(session.pgn, nodes) && nodes.length === tl.nodes.length && nodes.every((n, i) => !n.move_uci || n.move_uci === tl.nodes[i].move_uci);
+  } catch {
+    return route.game === reviewId(session.pgn) && session.mistakes.every(m => tl.nodes[m.node_index]?.move_uci === m.move_uci);
+  }
+}
+
+async function loadAll(gen, restore) {
+  if (gen === undefined) return boot();
+  await sessionQueue;
+  if (gen !== navGen) return;
+  const session = await fetch("/api/session").then(r => r.json());
+  if (gen !== navGen) return;
+  const tl = await fetch("/api/timeline").then(r => r.json());
+  if (gen !== navGen) return;
+  if (session.error || tl.error) throw new Error("Review unavailable");
+  if (!sessionMatches(session, tl)) {
+    liveReview = session?.pgn ? { game: reviewId(session.pgn), side: session.player } : null;
+    $("today-return").hidden = !liveReview;
+    navigate("games", { replace: true, message: "This review is no longer active. Reopen the game below." });
+    return;
+  }
+  const prevCur = !restore && timeline.length ? cur : 0;
+  cur = clamp(prevCur, 0, tl.nodes.length - 1);
+  analyzing = false;
+  setAnalyzingUI(false);
+  revealAnswer();
+  practicing = false;
+  currentMistake = -1;
+  anchorNode = 0;
+  currentPrompt = "";
+  renderComment(null);
+  applySession(session);
+  applyTimeline(tl);
+  setRoute({ side: player });
+  liveReview = { game: route.game, side: player };
+  $("today-return").hidden = false;
+  reviewReady = true;
+  return { session, prevCur };
+}
+
+async function boot() {
+  const gen = navGen;
+  const saved = savedActivity();
+  const legacy = lsGet(ACTIVITY_KEY);
+  const entry = history.state;
+  history.replaceState(validRoute(entry) ? entry : route, "", "/");
+  const sessionVersion = sessionGen;
+  const config = configureTraining();
   // A fresh app session starts the Coach chat clean. The transcript lives server-side in memory,
   // so a server that actually restarts is already empty — but if the same long-lived board is reused
   // across app launches (e.g. an MCP-hosted board that didn't exit on tab-close), the old conversation
@@ -1249,48 +1652,38 @@ async function loadAll() {
   if (appUsername) $("lichess-user").placeholder = appUsername;
   if (chesscomUsername) $("chesscom-user").placeholder = chesscomUsername;
   if (appMode) startHeartbeat(); // so closing this tab quits the standalone app
-  try {
-    const cfg = await fetch("/api/puzzle/config").then((r) => r.json());
-    if (cfg && cfg.enabled) {
-      setPuzzleConfig(cfg);
-      $("mode-puzzles").hidden = false;
-    }
-  } catch (_) {}
-  const saved = savedActivity();
-  const activity = saved === "puzzles" && $("mode-puzzles").hidden ? "analyze" : saved;
   checkSetup(); // surface a banner if Stockfish / the claude CLI is missing (fire-and-forget)
   checkUpdates(); // surface an "update available" banner in app mode (fire-and-forget)
   checkOnline(); // surface a banner if there's no internet (network features unavailable)
 
-  // If the user opens a game while this startup load is still in flight (beginProvisional bumps
-  // chatGen), abandon it — otherwise the stale session/timeline would clobber the new game's state.
-  const myGen = chatGen;
-  const session = await fetch("/api/session").then((r) => r.json());
-  if (myGen !== chatGen) return;
-  if (session.empty) {
-    if (activity !== "analyze") {
-      await setActivity(activity, { resume: true });
-      return;
-    }
-    // App mode: try to auto-load the user's most recent Lichess game instead of an empty board.
-    if (appMode && (await maybeAutoload())) return;
-    $("game-meta").textContent =
-      "Waiting to open a game — pick one from the Games panel, or run analyze_game.";
+  await config;
+  const session = await fetch("/api/session").then(r => r.json()).catch(() => null);
+  if (sessionVersion === sessionGen && session?.pgn && !session.empty && !liveReview) {
+    liveReview = { game: reviewId(session.pgn), side: session.player };
+    $("today-return").hidden = false;
+  }
+  if (gen !== navGen || userActions) return;
+  if (entry && !validRoute(entry)) {
+    navigate("home", { replace: true, message: "Saved view unavailable. Choose a tab." });
     return;
   }
-  const tl = await fetch("/api/timeline").then((r) => r.json());
-  if (myGen !== chatGen) return;
-  applySession(session);
-  applyTimeline(tl);
-  // Skip the analysis board navigation when we're about to resume puzzle mode (it would clobber the
-  // puzzle position); the game data is still loaded for when the user switches back to Analyze.
-  if (activity !== "puzzles") {
-    if (mistakes.length) selectMistake(session.current_index ?? 0);
-    else gotoNode(0);
+  if (validRoute(entry)) {
+    if (["solve", "drill", "storm"].includes(entry.kind) && !trainingEnabled) {
+      navigate("train", { replace: true, message: "Training is unavailable." });
+    } else {
+      navigate(entry.kind, { entry, replace: true, resume: true });
+    }
+    return;
   }
-  restoreChat(); // restore any in-memory Q&A for the game already on the board (e.g. after a refresh)
-  prepareCoachAI(session); // show a saved AI summary outright, else offer the button
-  if (activity !== "analyze") await setActivity(activity, { resume: true });
+  if (saved === "puzzles") {
+    const choice = trainingChoice();
+    if (!trainingEnabled || choice.reason) navigate("train", { replace: true, message: "Choose an available activity." });
+    else navigate(choice.kind, { ...choice, root: "train", resume: true, replace: true });
+  } else if (saved === "openings") navigate("openings", { replace: true });
+  else if (legacy === "analyze" && liveReview) navigate("review", { ...liveReview, root: "games", replace: true });
+  else if (!session) $("route-message").textContent = "Could not check for a review. Reload to retry.";
+  else if (legacy && legacy !== "analyze") $("route-message").textContent = "Saved activity unavailable. Choose a tab.";
+  else if (appMode && session.empty) await maybeAutoload();
 }
 
 function savedActivity() {
@@ -1300,10 +1693,12 @@ function savedActivity() {
 }
 
 export async function setActivity(name, opts = {}) {
-  for (const activity of ACTIVITIES) $(`mode-${activity}`).classList.toggle("active", activity === name);
   lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name);
-  setOpeningsMode(name === "openings");
-  await setPuzzleMode(name === "puzzles", opts);
+  const report = setOpeningsMode(name === "openings", opts.report);
+  const puzzle = setPuzzleMode(name === "puzzles", opts);
+  if (opts.kind === "games" && opts.report) await restoreInsights(opts.report);
+  await report;
+  return puzzle;
 }
 
 // --- setup self-check banner ---------------------------------------------
@@ -1663,7 +2058,10 @@ function startHeartbeat() {
 // first of them while the rest analyze); else auto-load the configured user's latest game
 // (Lichess, then chess.com); otherwise prompt for a username.
 async function maybeAutoload() {
-  if (chesscomSync && (await syncChesscom(true))) return true;
+  const gen = ++navGen;
+  const actions = userActions;
+  if (chesscomSync && (await syncChesscom(true, gen))) return true;
+  if (gen !== navGen || actions !== userActions || modal()) return;
   if (appUsername) await autoOpenLatest(appUsername);
   else if (chesscomUsername) await autoOpenLatestChesscom(chesscomUsername);
   else showFirstRun("");
@@ -1693,18 +2091,25 @@ function clearChesscomHint() {
 
 // ones history hasn't seen. Returns true when a sync batch was started (the board shows its first
 // game). `quiet` suppresses the "nothing new" message (used on app launch).
-async function syncChesscom(quiet) {
+async function syncChesscom(quiet, gen = ++navGen) {
+  const actions = userActions;
   if (!chesscomUsername) return false;
   if (!quiet) $("history-status").textContent = "Syncing chess.com games…";
   let res;
   try {
-    res = await fetch("/api/sync/chesscom", {
+    res = await sessionRequest(gen, () => fetch("/api/sync/chesscom", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({}),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
+    if (gen !== navGen) return;
   } catch (_) {
+    if (gen !== navGen) return;
     if (!quiet) $("history-status").textContent = "Could not reach Chess.com.";
+    return false;
+  }
+  if (quiet && (modal() || actions !== userActions)) {
+    if (res?.new_games) watchBackground(sessionGen);
     return false;
   }
   if (!res || res.error || !res.new_games) {
@@ -1729,17 +2134,21 @@ async function syncChesscom(quiet) {
 
 // Open the configured chess.com user's most recent game (autoload for chess.com-only users).
 async function autoOpenLatestChesscom(username) {
-  $("game-meta").textContent = `Loading ${username}'s most recent chess.com game…`;
+  const gen = navGen;
+  const actions = userActions;
+  $("route-message").textContent = `Loading ${username}'s most recent chess.com game…`;
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
     data = await fetch("/api/chesscom/games?" + q.toString()).then((r) => r.json());
+    if (gen !== navGen || actions !== userActions || modal()) return;
   } catch (_) {
-    $("game-meta").textContent = "Could not reach Chess.com — pick a game from the Games panel.";
+    if (gen !== navGen || actions !== userActions || modal()) return;
+    $("route-message").textContent = "Could not reach Chess.com — pick a game from the Games panel.";
     return;
   }
   if (data.error || !(data.games || []).length) {
-    $("game-meta").textContent = data.error
+    $("route-message").textContent = data.error
       ? data.error
       : `No chess.com games found for ${username} — pick one from the Games panel.`;
     return;
@@ -1785,17 +2194,21 @@ function sideForUser(game, who) {
 }
 
 async function autoOpenLatest(username) {
-  $("game-meta").textContent = `Loading ${username}'s most recent Lichess game…`;
+  const gen = navGen;
+  const actions = userActions;
+  $("route-message").textContent = `Loading ${username}'s most recent Lichess game…`;
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
     data = await fetch("/api/lichess/games?" + q.toString()).then((r) => r.json());
+    if (gen !== navGen || actions !== userActions || modal()) return;
   } catch (_) {
-    $("game-meta").textContent = "Could not reach Lichess — pick a game from the Games panel.";
+    if (gen !== navGen || actions !== userActions || modal()) return;
+    $("route-message").textContent = "Could not reach Lichess — pick a game from the Games panel.";
     return;
   }
   if (data.error || !(data.games || []).length) {
-    $("game-meta").textContent = data.error
+    $("route-message").textContent = data.error
       ? data.error
       : `No Lichess games found for ${username} — pick one from the Games panel.`;
     return;
@@ -1809,7 +2222,7 @@ function showFirstRun(defaultUsername) {
   if (!overlay) return;
   $("firstrun-user").value = defaultUsername || "";
   $("firstrun-chesscom-user").value = chesscomUsername || "";
-  overlay.hidden = false;
+  showModal(overlay);
   $("firstrun-user").focus();
 }
 
@@ -1889,6 +2302,21 @@ function renderProgress(st) {
 // Set up the board to navigate a PGN immediately (provisional timeline, no engine yet) and reset
 // per-game UI state. Shared by single-game opens and the first game of a batch upload.
 function beginProvisional(pgn, side, metaText) {
+  const landing = pendingLanding;
+  pendingLanding = false;
+  if (!landing) {
+    pendingGotoPly = null;
+    pendingPractice = false;
+  }
+  navigate("review", { game: reviewId(pgn), side: side || "auto", node: pendingGotoPly,
+    practice: pendingPractice, open: true, prepared: !!landing });
+  $("workspace").style.visibility = "";
+  $("workspace").inert = false;
+  $("chat-send").disabled = false;
+  $("route-message").textContent = "";
+  $("note").hidden = true;
+  $("today-return").hidden = true;
+  liveReview = null;
   analyzing = true;
   practicing = false;
   revealAnswer();
@@ -1944,6 +2372,9 @@ function beginProvisional(pgn, side, metaText) {
     timeline = [];
     renderMoveList();
     $("game-meta").textContent = "Analyzing…";
+    $("workspace").inert = true;
+    $("workspace").style.visibility = "hidden";
+    $("route-message").textContent = "Analyzing…";
   }
   updateFlipReviewButton(); // side is known now; names fill in at phase-2
 }
@@ -1973,35 +2404,43 @@ function reviewOtherSide() {
 
 async function openGame(pgn, side) {
   batchInfo = null; // a single open is not a batch
-  closeHistoryDrawer(); // on small screens the drawer covers the board — get out of the way
   beginProvisional(pgn, side);
+  const gen = navGen;
   // AWAIT the POST: jobs.start switches the server's session/job synchronously, so by the time it
   // returns the status reflects THIS game. Polling before that could observe the *previous* game's
   // lingering "ready" and load the wrong session (showing its chat/board). On a cache hit the server
   // is already "ready", so we skip polling and render immediately.
   let st = null;
   try {
-    st = await fetch("/api/analyze", {
+    st = await sessionRequest(gen, () => fetch("/api/analyze", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pgn, player: side || "auto" }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
   } catch (_) {}
-  if (st && st.status === "ready") { onAnalysisReady(); return; }
-  if (st && st.status === "error") { onAnalysisError(st.error); return; }
+  if (gen !== navGen) return;
+  if (!st?.status) return onAnalysisError(st?.error || "Could not start analysis.");
+  if (st.status === "ready") { onAnalysisReady(); return; }
+  if (st.status === "error") { onAnalysisError(st.error); return; }
   startPolling();
 }
 
 export async function openGameAt(gameId, side, node, { practice = false } = {}) {
+  const gen = ++navGen;
+  const card = puzzleGen;
   let games = [];
   try {
     games = (await fetch("/api/history").then((r) => r.json())).games || [];
   } catch (_) {}
+  if (gen !== navGen || card !== puzzleGen) return true;
   const row = games.find((r) => r.game_id === gameId && r.reviewed_side === side && r.has_pgn && r.pgn);
   if (!row) return false;
+  remember();
   pendingGotoPly = node;
   pendingPractice = practice;
   await setActivity("analyze");
+  if (gen !== navGen) return true;
+  pendingLanding = true;
   openGame(row.pgn, row.reviewed_side);
   return true;
 }
@@ -2009,14 +2448,17 @@ export async function openGameAt(gameId, side, node, { practice = false } = {}) 
 // Analyze a multi-game PGN (e.g. a Chess.com export): the backend splits + analyzes each game in
 // the background and records them to "My games"; we show the first game while the rest run.
 async function openBatch(pgnText, side, username) {
+  const gen = ++navGen;
   let res;
   try {
-    res = await fetch("/api/analyze-batch", {
+    res = await sessionRequest(gen, () => fetch("/api/analyze-batch", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ pgn: pgnText, player: side || "auto", username: username || "" }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
+    if (gen !== navGen) return;
   } catch (_) {
+    if (gen !== navGen) return;
     $("history-status").textContent = "Could not start analysis.";
     return;
   }
@@ -2027,18 +2469,37 @@ async function openBatch(pgnText, side, username) {
   batchInfo = { total: res.total_games, self_handle: res.self_handle, lastDone: -1 };
   const who = res.self_handle ? ` as ${res.self_handle}` : "";
   $("history-status").textContent = `Analyzing ${res.total_games} games${who} → they'll appear in My games.`;
-  closeHistoryDrawer(); // on small screens the drawer covers the board — get out of the way
   beginProvisional(res.first_pgn, res.first_side, `Analyzing game 1 of ${res.total_games}…`);
   startPolling();
 }
 
-function startPolling() {
+function watchBackground(version) {
+  if (version !== sessionGen || pollTimer) return;
+  startPolling(-1);
+}
+
+function startPolling(gen = navGen) {
+  const version = sessionGen;
+  let fetching = false;
   stopPolling();
   pollTimer = setInterval(async () => {
+    if (fetching) return;
+    fetching = true;
     let st;
     try {
       st = await fetch("/api/analysis-status").then((r) => r.json());
     } catch (_) {
+      st = { status: "error", error: "Could not check analysis." };
+    }
+    fetching = false;
+    if (version !== sessionGen) return;
+    if (!st?.status || st.status === "idle") st = { status: "error", error: "Analysis is no longer active." };
+    if (gen !== navGen) {
+      if (st.status === "ready" || st.status === "error") {
+        stopPolling();
+        loadHistory();
+        refreshReturn(version);
+      }
       return;
     }
     // Batch: surface each finished game in "My games" as it lands.
@@ -2063,18 +2524,42 @@ function stopPolling() {
   pollTimer = null;
 }
 
-async function onAnalysisReady() {
-  // Where the user navigated during phase 1 — only meaningful if a provisional timeline existed
-  // for THIS game (when the PGN couldn't be replayed client-side, `cur` is a stale index from the
-  // previous game and honouring it would land on an arbitrary move with no mistake selected).
-  const prevCur = timeline.length ? cur : 0;
-  const session = await fetch("/api/session").then((r) => r.json());
-  const tl = await fetch("/api/timeline").then((r) => r.json());
-  if (session.empty) return; // superseded/cleared
-  analyzing = false;
-  setAnalyzingUI(false); // hides the progress bar
-  applySession(session);
-  applyTimeline(tl);
+async function refreshReturn(version) {
+  const session = await fetch("/api/session").then(r => r.json()).catch(() => null);
+  if (version !== sessionGen || !session?.pgn || route.kind === "review") return;
+  if (liveReview?.game === reviewId(session.pgn) && liveReview.side === session.player) return;
+  liveReview = { game: reviewId(session.pgn), side: session.player };
+  $("today-return").hidden = false;
+}
+
+async function onAnalysisReady(gen = navGen, cursor, restore = false) {
+  let loaded;
+  try {
+    loaded = await loadAll(gen, restore);
+  } catch {
+    if (gen === navGen) onAnalysisError("Could not load review.", () => onAnalysisReady(gen, cursor, restore));
+    return;
+  }
+  if (gen !== navGen || !loaded) {
+    if (gen !== navGen && !restore) {
+      loadHistory();
+      refreshReturn(sessionGen);
+    }
+    return;
+  }
+  const { session, prevCur } = loaded;
+  $("chat-send").disabled = false;
+  $("chat-messages").replaceChildren();
+  chatSession = null;
+  if (cursor) {
+    orient = cursor.orient;
+    applyEvalBarTheme();
+    currentMistake = cursor.currentMistake;
+    anchorNode = cursor.anchorNode;
+    pendingGotoPly = cursor.hidden >= 0 ? cursor.hidden : cursor.cur;
+    pendingPractice = cursor.hidden >= 0;
+    if ($("movelist").classList.contains("expanded") !== cursor.expanded) toggleMoveList();
+  }
   // "Replay in full game" from a mistake puzzle wins: land on the exact position of the mistake.
   if (pendingGotoPly != null) {
     const node = clamp(pendingGotoPly, 0, timeline.length - 1);
@@ -2089,14 +2574,27 @@ async function onAnalysisReady() {
       hideAnswerAt(node);
     }
     const at = mistakes.findIndex((m) => m.node_index === node);
-    if (at >= 0) selectMistake(at);
-    else gotoNode(node);
+    if (at >= 0) await selectMistake(at);
+    else {
+      gotoNode(node);
+      if (currentMistake >= 0) renderComment(mistakes[currentMistake]);
+    }
   }
   // Keep the user where they were navigating; if they hadn't moved, jump to the first mistake.
-  else if (prevCur === 0 && mistakes.length) selectMistake(session.current_index ?? 0);
+  else if (prevCur === 0 && mistakes.length) await selectMistake(session.current_index ?? 0);
   else gotoNode(clamp(prevCur, 0, timeline.length - 1));
+  if (gen !== navGen) return;
+  $("workspace").inert = false;
+  $("workspace").style.visibility = "";
+  $("route-message").textContent = "";
+  if (cursor && cursor.hidden >= 0 && cursor.cur !== cur) gotoNode(cursor.cur);
+  stampCursor();
   restoreChat(); // repopulate this game's in-memory Q&A (if we've chatted about it this session)
   prepareCoachAI(session); // timeline is set now → show saved summary, auto-generate, or offer button
+  if (restore) {
+    finishEntry(gen, entries.get(route.id));
+    return;
+  }
   if (batchInfo) {
     // Whole upload done: surface every game in "My games".
     const n = batchInfo.total;
@@ -2104,12 +2602,23 @@ async function onAnalysisReady() {
     batchInfo = null;
     activateTab("normal");
     loadHistory(`Analyzed ${n} game${n === 1 ? "" : "s"}${who}. Showing the first below.`);
-  } else if (historyMode === "normal") {
+  } else {
     loadHistory(); // the just-analyzed game now appears in the list
   }
 }
 
-function onAnalysisError(msg) {
+function onAnalysisError(msg, reload) {
+  restoring = false;
+  const message = $("route-message");
+  message.textContent = (msg || "Analysis failed.") + " ";
+  const retry = document.createElement("button");
+  retry.textContent = "Retry";
+  retry.onclick = () => {
+    message.replaceChildren();
+    if (reload) reload();
+    else if (currentPgn) openGame(currentPgn, route.side);
+  };
+  message.append(retry);
   analyzing = false;
   setAnalyzingUI(false);
   renderGraph();
@@ -2123,14 +2632,19 @@ function onAnalysisError(msg) {
 // the list after opening/analyzing a game doesn't force them to press "Show more" and re-scroll
 // to find an older game they were looking at.
 async function loadHistory(doneMsg, { resetPaging = false } = {}) {
-  $("history-status").textContent = "Loading…";
+  const seq = ++historyGen;
+  if (historyMode === "normal") $("history-status").textContent = "Loading…";
   let data;
   try {
     data = await fetch("/api/history").then((r) => r.json());
+    if (!Array.isArray(data?.games)) throw new Error("Invalid history");
   } catch (_) {
-    $("history-status").textContent = "Could not load history.";
+    if (seq !== historyGen) return;
+    renderRecent(true);
+    if (historyMode === "normal") $("history-status").textContent = "Could not load history.";
     return;
   }
+  if (seq !== historyGen) return;
   myPlayerId = data.player_id || myPlayerId;
   if (myPlayerId) $("lichess-user").placeholder = myPlayerId;
   historyGames = data.games || [];
@@ -2141,8 +2655,11 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
     // Keep the current page count (clamped to the list) so an expanded list stays expanded.
     historyCount = Math.min(Math.max(historyCount, HISTORY_PAGE), Math.max(historyGames.length, HISTORY_PAGE));
   }
-  renderMyGames();
-  $("history-status").textContent = historyGames.length ? doneMsg || "" : "No analyzed games yet.";
+  renderRecent();
+  if (historyMode === "normal") {
+    renderMyGames();
+    $("history-status").textContent = historyGames.length ? doneMsg || "" : "No analyzed games yet.";
+  }
   loadInsights(); // the aggregate reflects whatever just landed in history
 }
 
@@ -2150,12 +2667,15 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
 // "Show more" row when there are extra games beyond what's shown. No refetch — pages a cached list.
 function renderMyGames() {
   const box = $("history-list");
+  const active = controlKey(document.activeElement);
   const prevScroll = box.scrollTop; // rebuilding the list resets scroll; restore it below
   renderHistory(historyGames.slice(0, historyCount), "normal");
   const remaining = historyGames.length - historyCount;
   if (remaining > 0) {
     const li = document.createElement("li");
     li.className = "load-more";
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
     li.textContent = `Show more (${remaining})`;
     li.addEventListener("click", () => {
       historyCount += HISTORY_PAGE;
@@ -2164,9 +2684,37 @@ function renderMyGames() {
     box.appendChild(li);
   }
   box.scrollTop = prevScroll;
+  if (active) [...box.children].find(el => el.dataset.key === active)?.focus({ preventScroll: true });
+}
+
+let remoteRows;
+function renderRemote(data) {
+  remoteRows = data;
+  const { games, who, mode } = data;
+  if (mode === "lichess") lichessUser = who;
+  else chesscomUser = who;
+  renderHistory(games, mode, who);
+  $("history-status").textContent = games.length ? "" : "No games found.";
+  if (games.length < (mode === "lichess" ? lichessCount : chesscomCount)) return;
+  const li = document.createElement("li");
+  li.className = "load-more";
+  li.tabIndex = 0;
+  li.setAttribute("role", "button");
+  li.textContent = "Load more";
+  li.addEventListener("click", () => {
+    if (mode === "lichess") {
+      lichessCount += LICHESS_PAGE;
+      loadLichess(lichessUser);
+    } else {
+      chesscomCount += LICHESS_PAGE;
+      loadChesscom(chesscomUser);
+    }
+  });
+  $("history-list").appendChild(li);
 }
 
 async function loadLichess(username) {
+  const seq = ++providerGen;
   lichessUser = username;
   $("history-status").textContent = "Fetching from Lichess…";
   const q = new URLSearchParams();
@@ -2175,7 +2723,9 @@ async function loadLichess(username) {
   let data;
   try {
     data = await fetch("/api/lichess/games?" + q.toString()).then((r) => r.json());
+    if (seq !== providerGen) return;
   } catch (_) {
+    if (seq !== providerGen) return;
     $("history-status").textContent = "Could not reach Lichess.";
     return;
   }
@@ -2187,22 +2737,11 @@ async function loadLichess(username) {
   const games = data.games || [];
   const who = (username || myPlayerId || "").toLowerCase();
   reflectSetAsMe(who); // is the looked-up account already "me"?
-  renderHistory(games, "lichess", who);
-  $("history-status").textContent = games.length ? "" : "No games found.";
-  // While the server keeps returning a full page, there are probably more to fetch.
-  if (games.length >= lichessCount) {
-    const li = document.createElement("li");
-    li.className = "load-more";
-    li.textContent = "Load more";
-    li.addEventListener("click", () => {
-      lichessCount += LICHESS_PAGE;
-      loadLichess(lichessUser);
-    });
-    $("history-list").appendChild(li);
-  }
+  renderRemote({ games, who, mode: "lichess" });
 }
 
 async function loadChesscom(username) {
+  const seq = ++providerGen;
   chesscomUser = username;
   $("history-status").textContent = "Fetching from Chess.com…";
   const q = new URLSearchParams();
@@ -2211,7 +2750,9 @@ async function loadChesscom(username) {
   let data;
   try {
     data = await fetch("/api/chesscom/games?" + q.toString()).then((r) => r.json());
+    if (seq !== providerGen) return;
   } catch (_) {
+    if (seq !== providerGen) return;
     $("history-status").textContent = "Could not reach Chess.com.";
     return;
   }
@@ -2222,21 +2763,11 @@ async function loadChesscom(username) {
   }
   const games = data.games || [];
   const who = (username || chesscomUsername || "").toLowerCase();
-  renderHistory(games, "lichess", who); // same remote-games rendering as the Lichess tab
-  $("history-status").textContent = games.length ? "" : "No games found.";
-  if (games.length >= chesscomCount) {
-    const li = document.createElement("li");
-    li.className = "load-more";
-    li.textContent = "Load more";
-    li.addEventListener("click", () => {
-      chesscomCount += LICHESS_PAGE;
-      loadChesscom(chesscomUser);
-    });
-    $("history-list").appendChild(li);
-  }
+  renderRemote({ games, who, mode: "chesscom" });
 }
 
 async function loadSupabase(append = false) {
+  const seq = ++providerGen;
   $("history-status").textContent = "Loading from Supabase…";
   const q = new URLSearchParams();
   for (const [key, id] of SUPABASE_FILTERS) {
@@ -2248,7 +2779,9 @@ async function loadSupabase(append = false) {
   let data;
   try {
     data = await fetch("/api/supabase/games?" + q.toString()).then((r) => r.json());
+    if (seq !== providerGen) return;
   } catch (_) {
+    if (seq !== providerGen) return;
     if (historyMode === "supabase") $("history-status").textContent = "Could not reach Supabase.";
     return;
   }
@@ -2273,6 +2806,8 @@ function renderSupabaseGames() {
   if (remaining > 0) {
     const li = document.createElement("li");
     li.className = "load-more";
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
     li.textContent = `Show more (${remaining})`;
     li.addEventListener("click", () => loadSupabase(true));
     box.appendChild(li);
@@ -2281,15 +2816,18 @@ function renderSupabaseGames() {
 }
 
 async function openSupabaseGame(gameId) {
+  const gen = ++navGen;
   $("history-status").textContent = "Opening from Supabase…";
   let res;
   try {
-    res = await fetch("/api/supabase/open", {
+    res = await sessionRequest(gen, () => fetch("/api/supabase/open", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ game_id: gameId }),
-    }).then((r) => r.json());
+    }).then((r) => r.json()));
+    if (gen !== navGen) return;
   } catch (_) {
+    if (gen !== navGen) return;
     $("history-status").textContent = "Could not reach Supabase.";
     return;
   }
@@ -2341,7 +2879,7 @@ function renderHistory(games, mode, who) {
       title = `${resultWord(g.player_result) || "vs"} ${opp || "?"}`;
       sub = `${g.date || ""} · ${g.opening || "—"} · ${acc} · ${g.speed}`;
       blunders = (g.counts && g.counts.blunder) || 0;
-      disabled = !g.has_pgn;
+      disabled = !g.has_pgn || !g.pgn;
       // Tint games recorded under the configured user ("you") so they stand out from games
       // analysed for someone else (e.g. an opponent-side review, or another account's PGN).
       // The backend computes `is_me` against the CURRENT identity (so a chess.com game recorded
@@ -2381,6 +2919,11 @@ function renderHistory(games, mode, who) {
       li.addEventListener("click", () => openSupabaseGame(g.game_id));
     } else {
       li.addEventListener("click", () => openGame(g.pgn, side));
+    }
+    if (!disabled) {
+      li.tabIndex = 0;
+      li.setAttribute("role", "button");
+      li.dataset.key = mode + "-" + (g.game_id || reviewId(g.pgn || title)) + "-" + side;
     }
     ol.appendChild(li);
   }
@@ -2444,6 +2987,8 @@ function pgnHeaders(pgn) {
 
 // Just the tab chrome (active button + which form/list is shown), no data fetch.
 function activateTab(mode) {
+  providerGen++;
+  remoteRows = null;
   historyMode = mode;
   clearChesscomHint(); // leaving/returning to a tab resets the rapid-refresh detector
   $("mode-normal").classList.toggle("active", mode === "normal");
@@ -2595,16 +3140,42 @@ function updateSkillUI() {
   }
 }
 
+let dialogOpener;
+let dialogGen = 0;
+
+function modal() {
+  return document.querySelector(".firstrun-overlay:not([hidden])");
+}
+
+function showModal(dialog) {
+  dialogOpener = document.activeElement;
+  dialog.hidden = false;
+  for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = true;
+  dialog.querySelector("button, input").focus();
+}
+
+function closeModal() {
+  dialogGen++;
+  const dialog = modal();
+  if (!dialog) return;
+  dialog.hidden = true;
+  for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = false;
+  const opener = dialogOpener?.getClientRects().length ? dialogOpener : $("settings-toggle");
+  opener.focus({ preventScroll: true });
+}
+
 async function openSettings() {
+  const token = ++dialogGen;
   $("settings-status").textContent = "";
   let data;
   try {
     data = await fetch("/api/settings").then((r) => r.json());
   } catch (_) {
     $("settings-status").textContent = "Could not load settings.";
-    $("settings").hidden = false;
+    if (token === dialogGen) showModal($("settings"));
     return;
   }
+  if (token !== dialogGen) return;
   const s = data.settings || {};
   $("set-username").value = s.username || "";
   $("set-chesscom").value = s.chesscom_username || "";
@@ -2684,7 +3255,7 @@ async function openSettings() {
     : "Stockfish not found — analysis won't run until this points at the engine.";
   // Open on the tab most relevant to what the user is doing (Puzzles while solving, else Account).
   activateSettingsTab(puzzleMode ? "puzzles" : "account");
-  $("settings").hidden = false;
+  showModal($("settings"));
   if (!puzzleMode) $("set-username").focus();
 }
 
@@ -2742,6 +3313,7 @@ async function detectOllama() {
 }
 
 async function saveSettings(e) {
+  const token = dialogGen;
   e.preventDefault();
   $("settings-status").textContent = "Saving…";
   const patch = {
@@ -2797,9 +3369,9 @@ async function saveSettings(e) {
     // keep the panel open a beat with an explicit note instead of silently closing as usual.
     initialLanAccess = $("set-lan-access").checked;
     $("settings-status").textContent = "Saved. Restart the app for the network-access change to take effect.";
-    setTimeout(() => { $("settings").hidden = true; }, 2200);
+    setTimeout(() => { if (token === dialogGen) closeModal(); }, 2200);
   } else {
-    $("settings").hidden = true;
+    if (token === dialogGen) closeModal();
   }
   // Apply the auto-summary preference without clobbering a summary that's already shown/pending:
   // only act when nothing's there yet (turn-on -> generate now; turn-off -> offer the button).
@@ -2810,7 +3382,7 @@ async function saveSettings(e) {
   chesscomSyncMax = Number(res.settings && res.settings.chesscom_sync_max) || 5;
   const card = $("coach-ai");
   const busy = card && !card.hidden && !card.classList.contains("err");
-  if (timeline.length && !busy) {
+  if (reviewReady && timeline.length && !busy) {
     if (coachAiAuto) fetchCoachAI();
     else { setCoachAI("hidden"); showCoachButton(true); }
   } else if (!timeline.length) {
@@ -2866,7 +3438,7 @@ function updatePasteHint() {
 // Kick off analysis of a PGN typed/uploaded/dropped into the Paste panel. Shared by the Analyze
 // button, the file picker, and the drag-and-drop drop zone. Routes multi-game PGNs to openBatch.
 function startPasteAnalysis(pgn, side, username) {
-  $("firstrun").hidden = true; // in case the first-run prompt was still up
+  if (modal() === $("firstrun")) closeModal();
   $("history-status").textContent = "";
   if (countGames(pgn) > 1) openBatch(pgn, side, username);
   else openGame(pgn, side);
@@ -2877,8 +3449,10 @@ function startPasteAnalysis(pgn, side, username) {
 // anywhere on the Games panel uses analyze=true so people don't have to click Upload then Analyze.
 function loadPgnFile(file, analyze) {
   if (!file) return;
+  const gen = ++navGen;
   const reader = new FileReader();
   reader.onload = () => {
+    if (gen !== navGen) return;
     setMode("paste"); // reveal the Paste panel so the loaded PGN is visible/editable
     $("paste-pgn").value = reader.result || "";
     updatePasteHint();
@@ -2891,6 +3465,7 @@ function loadPgnFile(file, analyze) {
     startPasteAnalysis(pgn, $("paste-side").value || "auto", ($("paste-username").value || "").trim());
   };
   reader.onerror = () => {
+    if (gen !== navGen) return;
     $("history-status").textContent = "Could not read that file.";
   };
   reader.readAsText(file);
@@ -2953,32 +3528,9 @@ function initPgnDrop() {
   );
 }
 
-// Below this width the Games panel is an off-canvas drawer (see styles.css) rather than a third
-// column, so it must start closed and auto-close when a game is opened to reveal the board.
-const HISTORY_DRAWER_MAX = 1400;
-function historyIsDrawer() {
-  return window.innerWidth <= HISTORY_DRAWER_MAX;
-}
 export function closeHistoryDrawer() {
-  if (historyIsDrawer()) document.body.classList.add("history-hidden");
+  closePhonePop();
 }
-
-function toggleHistory() {
-  document.body.classList.toggle("history-hidden");
-}
-
-// Keep the drawer state sane when the window crosses the 1400px breakpoint. Without this, the
-// `history-hidden` class is whatever it was last set to (e.g. never set, if the page loaded wide),
-// so shrinking below 1400 can leave the panel stuck open as a fixed drawer overlaying the board —
-// and the open drawer covers the ☰ Games button, so toggling it looks like nothing happens.
-// Entering drawer mode → start closed (☰ Games opens it); back to wide → show the column.
-let wasDrawer = historyIsDrawer();
-window.addEventListener("resize", () => {
-  const now = historyIsDrawer();
-  if (now === wasDrawer) return;
-  wasDrawer = now;
-  document.body.classList.toggle("history-hidden", now);
-});
 
 // --- board resizing (the iPad-style drag handle, #col-resizer) ------------------------------
 // Everything board-sized derives from the CSS var --board-size, which falls back to the
@@ -2987,23 +3539,17 @@ window.addEventListener("resize", () => {
 const BOARD_SIZE_KEY = "chessBoardSize";
 export let boardSizeUser = null; // px override, or null = use the responsive default
 
-// Looser than the default's 660px / 48vw caps (the user asked for less restriction) but still
-// leaves the analysis column (and the Games column, when it's not a drawer) enough room.
 function boardSizeBounds() {
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
-  const PAD = 40; // main's left+right padding
-  const GAP = 24; // main's column gap
-  const puzzle = document.body.classList.contains("puzzle-mode");
-  const SIDE_MIN = 280; // keep the analysis column / puzzle rail usable
-  const EVALBAR = puzzle ? 0 : 28; // eval bar + its gap (col-width = board-size + 28); hidden in puzzle mode
-  // The Games column only exists in analysis mode above the drawer breakpoint.
-  const historyCol = !puzzle && vw > HISTORY_DRAWER_MAX ? 280 + GAP : 0;
-  const maxByWidth = vw - PAD - GAP - SIDE_MIN - historyCol - EVALBAR;
-  const maxByHeight = Math.round(vh * 0.92);
-  const min = 240;
-  const max = Math.max(min, Math.min(maxByWidth, maxByHeight));
-  return { min, max };
+  const workspace = $("workspace");
+  const width = workspace.clientWidth - parseFloat(getComputedStyle(workspace).columnGap) - 330;
+  const height = Math.max(400, window.innerHeight - 200);
+  const max = Math.min(width, height, 600) - boardExtras();
+  return { min: Math.min(240, max), max };
+}
+
+function boardExtras() {
+  const col = document.querySelector(".board-col");
+  return puzzleMode ? 0 : 28 + col.offsetWidth - col.clientWidth;
 }
 
 let boardRedrawPending = false;
@@ -3015,7 +3561,11 @@ function scheduleBoardRedraw() {
   boardRedrawPending = true;
   requestAnimationFrame(() => {
     boardRedrawPending = false;
-    if (ground) ground.redrawAll();
+    if (ground && $("board").offsetWidth) {
+      ground.state.dom.bounds.clear();
+      ground.redrawAll();
+      if (reviewReady) renderGraph();
+    }
   });
 }
 
@@ -3027,21 +3577,25 @@ const RESIZER_GAP = 6;
 export function positionResizer() {
   const rez = $("col-resizer");
   const col = document.querySelector(".board-col");
-  if (!rez || !col) return;
+  if (!rez || !col || !$("board").offsetWidth) return;
   // Hidden on narrow/stacked layouts (CSS display:none) — nothing to place.
   if (getComputedStyle(rez).display === "none") return;
-  const right = col.getBoundingClientRect().right; // viewport coords == fixed-position origin
+  const rect = col.getBoundingClientRect();
+  rez.style.top = rect.top + "px";
+  rez.style.height = rect.height + "px";
+  const right = rect.right; // viewport coords == fixed-position origin
   rez.style.left = Math.round(right + RESIZER_GAP) + "px";
 }
 
 export function applyBoardSize() {
   const root = document.documentElement;
+  if ($("workspace").hidden || isPhone()) return;
   if (boardSizeUser == null) {
     root.style.removeProperty("--board-user");
   } else {
     const { min, max } = boardSizeBounds();
     boardSizeUser = Math.round(Math.max(min, Math.min(max, boardSizeUser)));
-    root.style.setProperty("--board-user", boardSizeUser + "px");
+    root.style.setProperty("--board-user", (boardSizeUser + boardExtras()) + "px");
   }
   scheduleBoardRedraw();
   positionResizer();
@@ -3064,7 +3618,12 @@ function observeBoardLayout() {
   }
   // The panel's own width changes independently of the board when its scrollbar gutter appears or
   // the eval bar is hidden (puzzle mode) — reposition the handle for those too.
-  if (col) new ResizeObserver(() => positionResizer()).observe(col);
+  const layout = new ResizeObserver(() => {
+    if (!$("board").offsetWidth) return;
+    ground.state.dom.bounds.clear();
+    positionResizer();
+  });
+  for (const el of [col, $("task-header"), ...document.querySelectorAll(".setup-banner")]) layout.observe(el);
 }
 
 function restoreBoardSize() {
@@ -3137,8 +3696,7 @@ function initBoardResizer() {
   // With no override the responsive board still changes size, so always re-place the handle (and the
   // ResizeObserver redraws the pieces); with an override, re-clamp too.
   window.addEventListener("resize", () => {
-    if (boardSizeUser != null) applyBoardSize();
-    else positionResizer();
+    applyBoardSize();
   });
 }
 
@@ -3187,10 +3745,9 @@ function positionPhonePop() {
   const pop = $("phone-pop");
   const r = $("phone-toggle").getBoundingClientRect();
   const w = pop.offsetWidth || 320;
-  pop.style.top = Math.round(r.bottom + 8) + "px";
-  pop.style.left = Math.round(clamp(r.right - w, 8, window.innerWidth - w - 8)) + "px";
-  // Opening "Problems connecting?" makes it taller: scroll inside rather than run off a short window.
-  pop.style.maxHeight = Math.max(160, Math.round(window.innerHeight - r.bottom - 20)) + "px";
+  pop.style.maxHeight = Math.max(0, window.innerHeight - 16) + "px";
+  pop.style.top = Math.round(clamp(r.bottom - pop.offsetHeight, 8, window.innerHeight - pop.offsetHeight - 8)) + "px";
+  pop.style.left = Math.round(clamp(r.right + 20, 8, window.innerWidth - w - 8)) + "px";
 }
 
 async function openPhonePop() {
@@ -3205,10 +3762,14 @@ async function openPhonePop() {
   } catch (_) {}
   if (pop.hidden) return; // closed while we were checking
   await renderPhonePop(st);
+  if (pop.hidden) return;
   positionPhonePop();
+  pop.tabIndex = -1;
+  pop.focus({ preventScroll: true });
 }
 
 function closePhonePop() {
+  if ($("phone-pop").contains(document.activeElement)) $("phone-toggle").focus({ preventScroll: true });
   $("phone-pop").hidden = true;
   $("phone-toggle").setAttribute("aria-expanded", "false");
 }
@@ -3283,7 +3844,7 @@ async function renderPhonePop(st) {
   $("pp-settings").onclick = async () => {
     closePhonePop();
     await openSettings();
-    activateSettingsTab("system");
+    if (modal() === $("settings")) activateSettingsTab("system");
   };
 }
 
@@ -3324,9 +3885,99 @@ function newPairingKey() {
   );
 }
 
+function moveSettings() {
+  const button = $("settings-toggle");
+  const focused = button === document.activeElement;
+  $(isPhone() ? "mobile-settings" : "desktop-settings").append(button);
+  document.querySelector(isPhone() ? ".board-col" : ".task-tools").prepend($("game-meta"));
+  if (focused) (button.offsetWidth ? button : $("task-back")).focus({ preventScroll: true });
+}
+
+function initNavigation() {
+  route = descriptor("home");
+  entries.set(route.id, {});
+  moveSettings();
+  refreshDate();
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refreshDate();
+  });
+  document.addEventListener("focusin", e => {
+    if (!modal() && !e.target.closest("nav, #phone-pop")) focusKey = controlKey(e.target);
+  });
+  document.addEventListener("click", e => {
+    userActions++;
+    if (!modal() && !e.target.closest("nav, #phone-pop")) focusKey = controlKey(e.target);
+  }, true);
+  document.addEventListener("scroll", captureOffsets, true);
+  window.addEventListener("scroll", () => {
+    positionResizer();
+    ground.state.dom.bounds.clear();
+  }, { passive: true });
+  document.addEventListener("toggle", () => {
+    if (!$("phone-pop").hidden) positionPhonePop();
+    if (!$("workspace").hidden) scheduleBoardRedraw();
+  }, true);
+  document.querySelector("nav").addEventListener("scroll", () => {
+    if (!$("phone-pop").hidden) positionPhonePop();
+  });
+  for (const tab of document.querySelectorAll(".tabs button")) {
+    tab.addEventListener("click", () => navigate(tab.dataset.root));
+  }
+  document.querySelector(".brand").addEventListener("click", () => navigate("home"));
+  $("task-back").addEventListener("click", goBack);
+  $("today-train").addEventListener("click", () => navigate("train"));
+  $("today-import").addEventListener("click", () => {
+    navigate("games", { reset: true });
+    setMode("paste");
+  });
+  $("today-return").addEventListener("click", () => {
+    if (liveReview) navigate("review", liveReview);
+  });
+  $("today-retry").addEventListener("click", () => loadHistory());
+  $("train-retry").addEventListener("click", configureTraining);
+  $("train-start").addEventListener("click", () => {
+    if (!trainingEnabled || route.kind !== "train") return;
+    const choice = trainingChoice();
+    navigate(choice.kind, choice);
+  });
+  $("pz-mode-storm").addEventListener("click", () => {
+    if (trainingEnabled && route.kind === "train") navigate("storm");
+  });
+  let returningToStorm = false;
+  window.addEventListener("popstate", e => {
+    if (returningToStorm && e.state?.id === route.id) {
+      returningToStorm = false;
+      return;
+    }
+    if (e.state?.id === route.parent && closeStormReview()) {
+      returningToStorm = true;
+      history.forward();
+      return;
+    }
+    if (!validRoute(e.state)) return navigate("home", { replace: true });
+    navigate(e.state.kind, { entry: e.state, pop: true });
+  });
+  document.addEventListener("keydown", e => {
+    userActions++;
+    if (e.key === "Tab" && modal()) {
+      const list = [...modal().querySelectorAll("button, input, select, textarea, a[href], summary")]
+        .filter(el => !el.disabled && el.getClientRects().length);
+      if (e.target === (e.shiftKey ? list[0] : list.at(-1))) {
+        e.preventDefault();
+        (e.shiftKey ? list.at(-1) : list[0])?.focus();
+      }
+    } else if (e.key === "Escape" && modal()) {
+      e.preventDefault();
+      closeModal();
+    } else if ((e.key === "Enter" || e.key === " ") && e.target.matches("li[role=button]")) {
+      e.preventDefault();
+      e.target.click();
+    }
+  });
+}
+
 function init() {
-  // On small screens the Games panel is a drawer that overlays the board, so start it closed.
-  closeHistoryDrawer();
+  history.scrollRestoration = "manual";
   ground = Chessground($("board"), {
     animation: { enabled: !reducedMotion.matches },
     fen: chess.fen(),
@@ -3375,6 +4026,9 @@ function init() {
   });
   // Crossing the phone breakpoint (rotating a tablet, resizing a window) swaps layouts.
   PHONE_MQ.addEventListener("change", () => {
+    moveSettings();
+    closePhonePop();
+    if (!reviewReady) return;
     renderMoveBadge();
     highlightCurrentMove();
   });
@@ -3390,7 +4044,10 @@ function init() {
     if (!pop.hidden && !pop.contains(e.target)) closePhonePop();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("phone-pop").hidden) closePhonePop();
+    if (e.key === "Escape" && !$("phone-pop").hidden) {
+      closePhonePop();
+      $("phone-toggle").focus({ preventScroll: true });
+    }
   });
   window.addEventListener("resize", () => {
     if (!$("phone-pop").hidden) positionPhonePop();
@@ -3404,9 +4061,6 @@ function init() {
   });
   $("chat-form").addEventListener("submit", sendChat);
 
-  // Games panel: collapse toggle, mode slider, lichess lookup.
-  $("history-toggle").addEventListener("click", toggleHistory);
-  $("history-collapse").addEventListener("click", toggleHistory);
   $("mode-normal").addEventListener("click", () => setMode("normal"));
   $("mode-lichess").addEventListener("click", () => setMode("lichess"));
   $("mode-chesscom").addEventListener("click", () => setMode("chesscom"));
@@ -3471,18 +4125,21 @@ function init() {
     const lichess = $("firstrun-user").value.trim();
     const chesscom = $("firstrun-chesscom-user").value.trim();
     if (!lichess && !chesscom) return;
+    const gen = dialogGen;
     await saveIdentity(lichess, chesscom);
-    $("firstrun").hidden = true;
+    if (gen !== dialogGen) return;
+    closeModal();
     maybeAutoload();
   });
-  for (const activity of ACTIVITIES) $(`mode-${activity}`).addEventListener("click", () => setActivity(activity));
+  initNavigation();
   initInsights();
   initNotes();
+  $("show-answer").addEventListener("click", stampCursor);
   initTraining();
 
   // Settings panel.
   $("settings-toggle").addEventListener("click", openSettings);
-  $("settings-cancel").addEventListener("click", () => ($("settings").hidden = true));
+  $("settings-cancel").addEventListener("click", closeModal);
   $("settings-form").addEventListener("submit", saveSettings);
   document
     .querySelectorAll(".set-tab-btn")
@@ -3509,12 +4166,16 @@ function init() {
       return;
     }
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+    if (e.defaultPrevented || modal() || !$("phone-pop").hidden || e.ctrlKey || e.altKey || e.metaKey ||
+        e.target.closest?.("select, [contenteditable], #col-resizer") || !window.getSelection().isCollapsed ||
+        (e.key === " " && e.target.closest?.("button, a, summary, [role=button]"))) return;
     if (solutionPlay) {
       // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).
       if (e.key === "ArrowLeft") { e.preventDefault(); solutionStep(-1); return; }
       if (e.key === "ArrowRight") { e.preventDefault(); solutionStep(1); return; }
     }
     if (puzzleMode || openingsMode) return;
+    if (route.kind !== "review" || !timeline.length || $("workspace").inert) return;
     if (e.key === "ArrowLeft") {
       e.preventDefault();
       stepBack();
