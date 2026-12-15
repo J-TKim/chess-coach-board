@@ -1208,9 +1208,14 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     moves = _body(training_js, "async function scanMoveResult(")
     assert "res.opponent_reply_uci" in moves and 'res.verdict === "keeps"' in moves
     assert "puzzleShapes = refutationShapes(res.refutation_uci);" in moves
-    # The miss line comes from the server, and "One more try." sits inside the note box, not in the status line.
-    assert 'showScanNote(res.headline, res.refutation, "One more try.");' in moves
-    assert 'pzStatus("One more try.")' not in moves
+    # After a miss, the note offers another move or Show line and the board scrolls into view.
+    assert (
+        moves.index("if (res.can_retry) {")
+        < moves.index('showScanNote(res.headline, res.refutation, "One more try: play another move on the board, or tap Show line.");')
+        < moves.index('$("board").scrollIntoView({ block: "nearest" });')
+        < moves.index("\n  }", moves.index("if (res.can_retry) {"))
+    )
+    assert 'pzStatus("One more try' not in moves
     note = _body(training_js, "function showScanNote(")
     assert "refutation && refutation.why ?" in note
     assert '`<p class="pz-scan-retry">${escapeHtml(tail)}</p>`' in note

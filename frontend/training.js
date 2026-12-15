@@ -858,7 +858,8 @@ async function scanMoveResult(res, dest, myGen) {
   if (res.can_retry) {
     puzzleShapes = refutationShapes(res.refutation_uci);
     renderPuzzleBoard(true);
-    showScanNote(res.headline, res.refutation, "One more try.");
+    showScanNote(res.headline, res.refutation, "One more try: play another move on the board, or tap Show line.");
+    $("board").scrollIntoView({ block: "nearest" });
     pzStatus("");
     puzzleBusy = false;
     return;
