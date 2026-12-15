@@ -86,6 +86,10 @@ async function startProof() {
   assert.deepEqual(moves.sort(), [...prove.legal_moves].sort());
 }
 
+await api.loadNextPuzzle();
+await context.sendAnswer("safe");
+assert.deepEqual(posts.pop(), ["/api/puzzle/answer", "POST", { id: "saf-g2-6", call: "safe", square: null }]);
+
 await startProof();
 await api.onPuzzleMove("f6", "g8");
 assert.equal(posts.length, 0);

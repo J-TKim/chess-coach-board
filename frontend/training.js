@@ -70,9 +70,13 @@ function queueCard(request, fresh = () => true) {
   return result;
 }
 
-function cardRequest(request) {
+function cardRequest(url, data) {
   const gen = puzzleGen;
-  return queueCard(request, () => gen === puzzleGen);
+  return queueCard(async () => await fetch(url, data ? {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data()),
+  } : undefined).then((r) => r.json()), () => gen === puzzleGen);
 }
 
 function stormRequest(request) {
@@ -416,7 +420,7 @@ async function resumeCurrentPuzzle(expectedId) {
   pzStatus("Checking your puzzle…");
   let cur;
   try {
-    cur = await cardRequest(async () => await fetch("/api/puzzle/current").then((r) => r.json()));
+    cur = await cardRequest("/api/puzzle/current");
     if (typeof cur?.active !== "boolean") throw new Error();
   } catch (_) {
     if (myGen !== puzzleGen) return true;
@@ -521,7 +525,7 @@ async function loadNextPuzzle() {
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
   let p;
   try {
-    p = await cardRequest(async () => await fetch("/api/puzzle/next?" + q.toString()).then((r) => r.json()));
+    p = await cardRequest("/api/puzzle/next?" + q.toString());
     if (src === "lines" && p && !p.error && (
       !p.id || !validateFen(p.fen).ok || !["hanging", "reply"].includes(p.kind) ||
       !Array.isArray(p.words) || ![2, 3].includes(p.words.length) || !p.question
@@ -779,11 +783,7 @@ async function scanCall(call) {
   puzzleBusy = true;
   let res;
   try {
-    res = await cardRequest(async () => await fetch("/api/puzzle/answer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id, call, chips: [...scanPicks] }),
-    }).then((r) => r.json()));
+    res = await cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call, chips: [...scanPicks] }));
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -1127,12 +1127,9 @@ async function sendAnswer(call, square = null) {
   syncSafetyPick();
   let res;
   try {
-    res = await cardRequest(async () => await fetch("/api/puzzle/answer", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: call === "reply" ? JSON.stringify({ id: puzzleData.id, call, uci: puzzleData._from + square }) :
-        JSON.stringify(call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square }),
-    }).then((r) => r.json()));
+    res = await cardRequest("/api/puzzle/answer", () =>
+      call === "reply" ? { id: puzzleData.id, call, uci: puzzleData._from + square } :
+      call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square });
     if (myGen !== puzzleGen) return;
     if (res?.phase === "prove" && call === "unsafe" && !res.error) {
       if (!res.prompt || !Array.isArray(res.legal_moves) || !res.legal_moves.length) throw new Error("Incomplete reply position");
@@ -1380,11 +1377,7 @@ export async function onPuzzleMove(orig, dest) {
 
   let res;
   try {
-    res = await cardRequest(async () => await fetch("/api/puzzle/move", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id, uci, secs }),
-    }).then((r) => r.json()));
+    res = await cardRequest("/api/puzzle/move", () => ({ id: puzzleData.id, uci, secs }));
     if (myGen !== puzzleGen) return;
     if (endgame && !res.error) return await endgameMoveResult(res, before, myGen);
     if (isSafety() && !res?.error && (res?.phase !== "done" || typeof res.found !== "boolean")) {
@@ -2552,11 +2545,7 @@ async function puzzleShowSolution() {
   renderPuzzleBoard(false);
   let res;
   try {
-    res = await cardRequest(async () => await fetch("/api/puzzle/giveup", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json()));
+    res = await cardRequest("/api/puzzle/giveup", () => ({ id: puzzleData.id }));
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -2632,11 +2621,7 @@ async function puzzleHint() {
   const gen = puzzleGen;
   let res;
   try {
-    res = await cardRequest(async () => await fetch("/api/puzzle/hint", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: puzzleData.id }),
-    }).then((r) => r.json()));
+    res = await cardRequest("/api/puzzle/hint", () => ({ id: puzzleData.id }));
   } catch (_) {
     res = null;
   }

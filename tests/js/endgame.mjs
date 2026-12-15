@@ -76,12 +76,14 @@ const ctx = {
     if (url === "/api/puzzle/state") return Promise.resolve(json({}));
     if (url === "/api/puzzle/next?source=endgame") return Promise.resolve(json({ ...card }));
     assert.equal(url, "/api/puzzle/move");
+    assert.equal(options.method, "POST");
     return new Promise((resolve, reject) => pending.push({ body: JSON.parse(options.body), resolve, reject }));
   },
 };
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
   sources.set("scan", {});
+  sources.set("threats", {});
   ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
      maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
 `, ctx);
@@ -114,7 +116,7 @@ assert.equal($("pz-prompt-sub").textContent, "Move 1 of 10");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function submit(uci, secs) {
-  now += secs * 1000;
+  now += secs * 1000 + 40;
   const done = app.onPuzzleMove(uci.slice(0, 2), uci.slice(2));
   await tick();
   assert.equal(board.movable.color, undefined);
@@ -160,7 +162,7 @@ for (const failure of [null, { error: "Busy" }, { ...reply, move_index: 4 }, { .
   assert.equal(board.movable.color, "black");
   assert.notEqual($("pz-status").textContent, "Thinking…");
 }
-const old = await submit("h7h6", 2);
+const old = await submit("h7h6", 2.3);
 const fresh = app.setPuzzleMode(true, navigation);
 old.resolve(json(reply));
 await Promise.all([old.done, fresh]);
@@ -312,6 +314,40 @@ for (const [mode, g, result, reason] of [
     assert.deepEqual([span.tag, span.className, span.textContent], ["span", "reason", reason]);
   }
 }
+
+// Resume a puzzle, then check the server errors and the two kinds of drill calls.
+ctx.fetch = async (url, options) => {
+  if (url === "/api/puzzle/state") return json({});
+  requests.push([url, options?.method || "GET", options?.body]);
+  if (options) assert.equal(options.headers["Content-Type"], "application/json");
+  if (url === "/api/puzzle/current") return json({ ...card, source: "lichess", active: true });
+  if (url === "/api/puzzle/next?source=threats") return json({ id: card.id, fen: card.fen, source: "threats" });
+  if (url === "/api/puzzle/next?source=scan") return json({ id: card.id, fen: card.fen, source: "scan",
+    chips: [{ name: "open_king", label: "Open king" }, { name: "line", label: "On one line" }] });
+  if (url === "/api/puzzle/hint") return { ok: false, status: 400, ...json({ error: "Nothing to hint." }) };
+  return { ok: false, status: 409, ...json({ error: "No active puzzle." }) };
+};
+await app.setPuzzleMode(true, { ...app.trainingChoice("lichess"), resume: true });
+await $("pz-hint").onclick();
+assert.equal($("pz-status").textContent, "Nothing to hint.");
+await $("pz-solution").onclick();
+assert.equal($("pz-status").textContent, "No active puzzle.");
+await app.setPuzzleMode(true, app.trainingChoice("threats"));
+await $("pz-threats-none").onclick();
+await app.setPuzzleMode(true, app.trainingChoice("scan"));
+for (const chip of ["line", "open_king"]) {
+  $("pz-scan-chips").onclick({ target: { closest: () => ({ dataset: { chip } }) } });
+}
+await $("pz-scan-yes").onclick();
+assert.deepEqual(requests.splice(0), [
+  ["/api/puzzle/current", "GET", undefined],
+  ["/api/puzzle/hint", "POST", '{"id":"end-test"}'],
+  ["/api/puzzle/giveup", "POST", '{"id":"end-test"}'],
+  ["/api/puzzle/next?source=threats", "GET", undefined],
+  ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"none"}'],
+  ["/api/puzzle/next?source=scan", "GET", undefined],
+  ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"tactic","chips":["line","open_king"]}'],
+]);
 
 // Play a clean solve and a retry through both move handlers, then suppress animations independently.
 const overlay = [];
