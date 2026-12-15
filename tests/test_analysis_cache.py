@@ -8,8 +8,8 @@ from __future__ import annotations
 import pytest
 
 from server import config
-from server.core import analysis_cache
-from server.core.session import ReviewSession
+from server.core import analysis_cache, history
+from server.core.session import MoveReview, ReviewSession
 
 # "1. e4 e5 2. Nf3" — mainline UCIs the game_id keys on.
 PGN = "1. e4 e5 2. Nf3 *"
@@ -33,6 +33,19 @@ def _session(side: str = "white") -> ReviewSession:
         sweep_depth=16,
         timeline=[{"move_uci": u} for u in UCIS] + [{}],  # trailing node has no outgoing move
     )
+
+
+def test_history_and_cache_game_ids():
+    sess = _session()
+    reviewed = [MoveReview.model_construct(move_uci=uci) for uci in UCIS[::2]]
+    for timeline, moves, expected in (
+        (sess.timeline, reviewed, "c3f9fad232f36bef"),
+        ([{}], reviewed, "9e0687c8f54e81d9"),
+        ([], [], "da39a3ee5e6b4b0d"),
+    ):
+        sess.timeline, sess.all_moves = timeline, moves
+        assert history._game_id(sess) == expected
+        assert analysis_cache._game_id(analysis_cache._sess_ucis(sess)) == expected
 
 
 def test_store_then_load_round_trip(cache_dir):

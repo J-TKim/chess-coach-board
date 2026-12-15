@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
+from server.core import puzzle_rating, puzzle_session
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
 
@@ -142,6 +143,28 @@ def test_wrong_move_allows_retry_without_revealing_solution(client):
     assert r["can_retry"] is True
     # The solution is NOT handed over on a miss — the user keeps trying or presses Show solution.
     assert "expected_uci" not in r and "solution_uci" not in r
+
+
+def test_wrong_move_retry_then_giveup_scores_only_once(client, monkeypatch):
+    monkeypatch.setattr(config, "PUZZLE_MAX_RD", 9999)
+    prog = puzzle_session.set_current(puzzles_mod.get_puzzle("mHeaR"))
+    wrong = client.post("/api/puzzle/move", json={"id": prog.id, "uci": "g1f3"}).json()
+    assert wrong["can_retry"] and wrong["rating"]["rating_after"] == 1297.1
+    assert (prog.scored, prog.failed, prog.finished, prog.attempts) == (True, True, False, 1)
+    state = puzzle_rating.load_state()
+    assert state["rating"] == pytest.approx(1297.06244875015, abs=1e-10)
+    (entry,) = state["history"]
+    assert (entry["id"], entry["result"], entry["rated"], entry["rating_after"]) == ("mHeaR", 0, True, 1297.1)
+
+    retry = client.post("/api/puzzle/move", json={"id": prog.id, "uci": "c1e3"}).json()
+    assert retry["can_retry"] and retry["rating"] is None
+    assert (prog.scored, prog.failed, prog.finished, prog.attempts) == (True, True, False, 2)
+    assert puzzle_rating.load_state() == state
+
+    shown = client.post("/api/puzzle/giveup", json={"id": prog.id}).json()
+    assert shown["solution_uci"] == ["c4f7", "e8f7", "d1d8"]
+    assert (prog.scored, prog.failed, prog.finished, prog.attempts) == (True, True, True, 2)
+    assert puzzle_rating.load_state() == state
 
 
 def test_show_solution_reveals_line(client):

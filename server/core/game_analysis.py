@@ -72,20 +72,6 @@ def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
     )
 
 
-def _pv_to_san(board: chess.Board, pv_uci: list[str], *, max_plies: int = 12) -> list[str]:
-    """Convert a UCI principal variation to SAN by replaying on a copy of `board`."""
-    b = board.copy(stack=False)
-    sans: list[str] = []
-    for uci in pv_uci[:max_plies]:
-        try:
-            move = chess.Move.from_uci(uci)
-            sans.append(b.san(move))
-            b.push(move)
-        except (ValueError, AssertionError):
-            break
-    return sans
-
-
 def resolve_player(headers: dict[str, str], player: str, *, self_handle: str | None = None) -> str:
     """Resolve player='white'|'black'|'auto' to a concrete color."""
     if self_handle:
@@ -197,6 +183,8 @@ def analyze_game(
     of the sweep), so a caller can drive a progress bar. Best-effort: exceptions in the callback
     are swallowed so a misbehaving reporter can never break a review.
     """
+    from server.core import lines
+
     game = chess.pgn.read_game(io.StringIO(pgn))
     if game is None:
         raise ValueError("Could not parse a game from the provided PGN.")
@@ -279,7 +267,7 @@ def analyze_game(
         is_best = move.uci() == best_uci
         classification = classify(win_before, win_after, is_best=is_best, thresholds=thresholds)
 
-        best_line_san = _pv_to_san(before, eval_at.best_pv_uci)
+        best_line_san = lines.pv_to_san(before, eval_at.best_pv_uci)
         best_move_san = best_line_san[0] if best_line_san else before.san(move)
 
         # Engine-grounded explanation for flagged moves. Uses only data already computed
@@ -289,7 +277,7 @@ def analyze_game(
         if classification in ("inaccuracy", "mistake", "blunder"):
             after_board = before.copy(stack=False)
             after_board.push(move)
-            followup_san = _pv_to_san(after_board, eval_next.best_pv_uci, max_plies=6)
+            followup_san = lines.pv_to_san(after_board, eval_next.best_pv_uci, max_plies=6)
             comment = _mistake_comment(
                 round(win_before, 1),
                 round(win_after, 1),

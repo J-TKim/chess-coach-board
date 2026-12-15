@@ -26,6 +26,7 @@ import chess.pgn
 
 from server import config
 from server.insights.report import TOP
+from server.insights.tactic_cards import position_key
 
 from . import engine
 from . import history
@@ -68,7 +69,7 @@ def practice_key(game_id: str, side: str, ply: int) -> str:
 
 
 def merge_key(fen: str, played_uci: str) -> tuple[str, str]:
-    return " ".join(fen.split()[:4]), played_uci
+    return position_key(fen), played_uci
 
 
 def _iso_date(value: Optional[str]) -> str:
@@ -428,10 +429,6 @@ def external_cards(data_dir: Optional[str] = None) -> list[dict]:
         if card:
             cards.append(card)
     return cards
-
-
-def position_key(fen: str) -> str:
-    return " ".join(fen.split()[:4])
 
 
 def _verdict(move: dict) -> dict:
