@@ -1018,8 +1018,10 @@ def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
     import re
 
     train = index.split('id="train-view"', 1)[1].split('id="history-col"', 1)[0]
-    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 7
-    picker = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('id="pz-mode-storm"', 1)[0]
+    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 8
+    picker, extra = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('class="train-more"', 1)
+    assert picker.count(" data-source=") == 7
+    assert re.findall(r' data-source="([^"]+)"', extra) == ["lines"]
     groups = {}
     for name, body in re.findall(r"<h2[^>]*>(.*?)</h2>(.*?)</section>", picker, re.S):
         buttons = []

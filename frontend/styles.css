@@ -2359,6 +2359,17 @@ body[data-view="storm"] #pz-solve :is(.pz-stats, #pz-source, #pz-quiz-stats) { d
 body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) { display: none; }
 .puzzle-mode .exercise { --inset: var(--gutter); overflow-wrap: anywhere; }
 [data-view="drill"] .question { display: block; padding: 24px var(--inset) 20px; }
+#pz-lines .pz-scan-words {
+  margin: 12px 0 16px;
+  padding: 10px 14px;
+  list-style: none;
+  border-radius: var(--radius);
+  background: var(--wash);
+  color: var(--ink);
+  font: 600 var(--body);
+  font-variant-numeric: tabular-nums;
+}
+#pz-lines li + li { margin-top: var(--space); }
 [data-view="solve"] .question { display: block; padding: 18px var(--inset); }
 [data-view="solve"]:not(.puzzle-unrated) .question {
   position: absolute;

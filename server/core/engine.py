@@ -303,6 +303,10 @@ def identity() -> tuple[str, int, int] | None:
     return _POOL._identity
 
 
+def busy() -> bool:
+    return _POOL._lock.locked() or (_POOL._started and _POOL._pool.empty())
+
+
 def shutdown() -> None:
     """Quit all engine processes. Call on server shutdown."""
     _POOL.shutdown()
