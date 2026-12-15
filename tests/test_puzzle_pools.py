@@ -297,6 +297,9 @@ def test_answer_from_old_pool_matches_no_swap(mode, first, extra, answer, worker
         response = client.post("/api/puzzle/answer", json={"id": card_id, **answer})
         assert response.status_code == 200
         result = response.json()
+        if mode is puzzle_safety:
+            assert result["phase"] == "prove"
+            result = client.post("/api/puzzle/move", json={"id": card_id, "uci": "h5f7"}).json()
         assert result["phase"] == "done"
         del result["day"]
         state = puzzle_rating.load_state()
