@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import chess
 import pytest
@@ -9,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import engine, lines, puzzle_threats as threats
+from server.insights import __main__ as insights_cli
 from server.web.app import create_app
 from test_insights_sessions import synthetic_game
 
@@ -226,6 +228,46 @@ def test_judge_game_prefers_a_later_missed_threat_and_keeps_the_first_two_quiet_
     ]
 
 
+def test_judge_game_keeps_two_threats_and_two_quiet_picks_per_game_phase(monkeypatch):
+    played = synthetic_game(2, "white", ["Nf3", "Nf6", "Ng1", "Ng8"] * 12)
+    for review in played.session.all_moves:
+        if review.move_number >= 19:
+            review.fen_before = f"4k3/p7/8/8/8/8/P7/4K3 w - - 0 {review.move_number}"
+            played.session.timeline[review.ply - 1]["fen"] = review.fen_before
+
+    def verdict(fen):
+        if (chess.Board(fen).fullmove_number - 7) % 6 < 3:
+            return {"expected": "threat", "lines": [{"pv": ["a7a6"]}], "squares": ["a6"]}
+        return {"expected": "none"}
+
+    monkeypatch.setattr(threats, "verdict", verdict)
+    monkeypatch.setattr(threats, "missed_in_game", lambda board, pick, moves: board.fullmove_number in (9, 15, 21))
+    record = threats.judge_game(played)
+    assert record["candidates"] == 18
+    assert [(p["ply"], p["expected"], p["missed"]) for p in record["picks"]] == [
+        (13, "threat", False), (17, "threat", True), (19, "none", False), (21, "none", False),
+        (25, "threat", False), (29, "threat", True), (31, "none", False), (33, "none", False),
+        (37, "threat", False), (41, "threat", True), (43, "none", False), (45, "none", False),
+    ]
+
+
+def test_prepare_leaves_an_old_verdict_intact_and_judges_only_the_new_game(game, monkeypatch):
+    old = {"game_id": game.game_id, "side": "white", "picks": [{"ply": 13, "expected": "none"}]}
+    threats.append_verdicts(old)
+    path = Path(threats.verdicts_path())
+    before = path.read_bytes()
+    new = synthetic_game(2, "white", ["Nf3", "Nf6", "Ng1", "Ng8"] * 4)
+    monkeypatch.setattr(threats.dataset, "load_games", lambda: ([game, new], {}))
+    monkeypatch.setattr(insights_cli.power, "on_battery", lambda: False)
+    monkeypatch.setattr(threats, "verdict", lambda fen: {"expected": "none"})
+    assert insights_cli.prepare(SimpleNamespace(mode="threats", max=None, dry_run=False)) == 0
+    assert path.read_bytes().startswith(before)
+    assert len(path.read_bytes().splitlines()) == 2
+    records = threats.read_verdicts()
+    assert records[game.game_id, "white"] == old
+    assert [p["ply"] for p in records[new.game_id, "white"]["picks"]] == [13, 15]
+
+
 def test_judge_game_stores_other_lines_in_others_order(game, monkeypatch):
     fen = game.session.timeline[12]["fen"]
     found = {"expected": threats.THREAT, "squares": ["a3", "e4", "f2"], "lines": [
@@ -286,7 +328,7 @@ def test_only_positions_after_the_opening_with_a_matching_fen_and_no_check_are_s
     results[fen, 1] = [engine.EngineLine(cp=0, mate=None, pv_uci=["e1g1"])]
     results[null_fen(fen), 3] = [engine.EngineLine(cp=30, mate=None, pv_uci=["e8g8"])]
 
-    assert threats.candidates(game) == [{"ply": 15, "fen": fen}]
+    assert threats.candidates(game) == [{"ply": 15, "fen": fen, "move_number": 8}]
     assert [pick["ply"] for pick in threats.judge_game(game)["picks"]] == [15]
     assert calls == [(fen, config.PREPARE_DEPTH, 1, True), (null_fen(fen), config.PREPARE_DEPTH, 3, True)]
 
