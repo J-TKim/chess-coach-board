@@ -33,6 +33,7 @@ function picker(clone = false) {
   const buttons = [...solve.matchAll(/<button [^>]*id="([^"]+)" class="choice" data-source="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
     .map(([, id, source, textContent]) => Object.assign(clone ? element(id) : $(id), { dataset: { source }, textContent }));
   const note = element("train-engine");
+  note.textContent = solve.match(/<p id="train-engine"[^>]*>([^<]+)<\/p>/)[1];
   return {
     buttons, note, cloneNode: () => picker(true),
     querySelector: selector => selector === ".engine-note" ? note : null,
@@ -83,6 +84,9 @@ for (const enabled of [false, true]) {
   for (const [i, picker] of pickers().entries()) {
     ctx.route.kind = i ? "home" : "train";
     const button = picker.buttons.find(b => b.dataset.source === "endgame");
+    const mine = picker.buttons.find(b => b.dataset.source === "your_games");
+    assert.equal(button.title, enabled ? "Play out endings from your own games against the engine" : picker.note.textContent);
+    assert.equal(mine.title, enabled ? "Practice positions from your own analysed games" : picker.note.textContent);
     assert.equal(button.disabled, !enabled);
     assert.equal(picker.note.hidden, enabled);
     if (!enabled) assert.equal(button["aria-describedby"], picker.note.id);

@@ -363,10 +363,9 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         result = puzzle_scan.apply_move(prog, body.uci, engine_ok=_has_engine())
         return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
     if prog.puzzle.get("source") == puzzle_safety.SOURCE:
-        return JSONResponse(
-            {"correct": False, "is_complete": False, "error": "Answer with Safe or Unsafe; this card takes no moves."},
-            status_code=400,
-        )
+        engine_ok = _has_engine() and jobs.status()["status"] != "pending" and jobs.prepare_status()["status"] != "pending"
+        result = puzzle_safety.apply_move(prog, body.uci, engine_ok=engine_ok)
+        return JSONResponse(result, status_code=400 if result.get("error") else 200)
     if prog.puzzle.get("source") == puzzle_threats.SOURCE:
         return JSONResponse(
             {"correct": False, "is_complete": False, "error": "Answer by tapping a square or No threat; this card takes no moves."},

@@ -1041,6 +1041,7 @@ function applyThreats(p) {
 function applySafety(p) {
   answerPhase = "ask";
   $("pz-safety-safe").disabled = false;
+  $("pz-safety-unsafe").disabled = false;
   $("pz-safety-unsafe").setAttribute("aria-pressed", "false");
   setQuizPrompt(p.question, `Is ${p.move_san} safe?`);
   setGhosts("call");
@@ -1091,6 +1092,13 @@ async function sendAnswer(call, square = null) {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square }),
     }).then((r) => r.json()));
+    if (myGen !== puzzleGen) return;
+    if (res?.phase === "prove" && call === "unsafe" && !res.error) {
+      if (!res.prompt || !Array.isArray(res.legal_moves) || !res.legal_moves.length) throw new Error("Incomplete reply position");
+      chess.load(res.fen);
+    } else if (!res?.error && res?.phase !== "done") {
+      throw new Error("Missing answer");
+    }
   } catch (_) {
     res = { error: "Couldn't send your answer. Try again." };
   }
@@ -1102,6 +1110,18 @@ async function sendAnswer(call, square = null) {
     return;
   }
   pzStatus("");
+  if (isSafety() && res.phase === "prove") {
+    answerPhase = "prove";
+    $("pz-safety-unsafe").disabled = true;
+    $("pz-skip").hidden = false;
+    setQuizPrompt(res.prompt);
+    puzzleData._legalReplies = res.legal_moves;
+    puzzleShapes = [];
+    puzzleLastMove = [puzzleData.move.slice(0, 2), puzzleData.move.slice(2, 4)];
+    renderPositionInfo({ side_to_move: turnColor(), setup_san: puzzleData.move_san, ply: puzzleData.ply + 1 });
+    renderPuzzleBoard(true);
+    return;
+  }
   finishAnswer(res);
 }
 
@@ -1132,7 +1152,8 @@ function finishAnswer(result) {
   $("pz-safety").hidden = true;
   $("pz-result").hidden = false;
   const verdict = $("pz-verdict");
-  verdict.className = "pz-verdict " + (result.ok ? "ok" : ["wrong_piece", "wrong_square"].includes(result.outcome) ? "part" : "bad");
+  const grade = result.ok ? "ok" : ["wrong_piece", "wrong_square"].includes(result.outcome) ? "part" : "bad";
+  verdict.className = "pz-verdict " + (result.found === false ? "part" : grade);
   verdict.textContent = result.headline;
   $("pz-theme").innerHTML = result.tags.length ? `<b>${escapeHtml(result.tags.join(" · "))}</b>` : "";
   renderAnswerResult(result);
@@ -1144,7 +1165,9 @@ function finishAnswer(result) {
   presentResult();
   loadPuzzleStatCard();
   clearSolutionPlayback();
-  puzzleShapes = answerShapes(result.marks);
+  if (result.found === false) puzzleShapes = refutationShapes([result.expected_uci]);
+  else if (result.found) puzzleShapes = [];
+  else puzzleShapes = answerShapes(result.marks);
   renderPuzzleBoard(false);
 }
 
@@ -1292,11 +1315,16 @@ export async function onPuzzleMove(orig, dest) {
   const before = endgame && chess.fen();
   const promo = isPromotion(orig, dest) ? "q" : undefined;
   const uci = orig + dest + (promo ?? "");
+  if (isSafety() && (answerPhase !== "prove" || !puzzleData._legalReplies.includes(uci))) {
+    renderPuzzleBoard(answerPhase === "prove");
+    return;
+  }
   const mv = chess.move({ from: orig, to: dest, promotion: promo });
   if (!mv) {
     renderPuzzleBoard(true);
     return;
   }
+  const previousMove = puzzleLastMove;
   puzzleLastMove = [orig, dest];
   puzzleBusy = true;
   const myGen = puzzleGen;
@@ -1312,6 +1340,9 @@ export async function onPuzzleMove(orig, dest) {
     }).then((r) => r.json()));
     if (myGen !== puzzleGen) return;
     if (endgame && !res.error) return await endgameMoveResult(res, before, myGen);
+    if (isSafety() && !res?.error && (res?.phase !== "done" || typeof res.found !== "boolean")) {
+      throw new Error();
+    }
   } catch (_) {
     res = { error: "Move check failed — try again." };
   }
@@ -1321,10 +1352,26 @@ export async function onPuzzleMove(orig, dest) {
     if (endgame) {
       chess.load(before);
       puzzleLastMove = null;
-    } else chess.undo();
+    } else {
+      chess.undo();
+      if (isSafety()) puzzleLastMove = previousMove;
+    }
     renderPuzzleBoard(true);
     puzzleBusy = false;
     pzStatus(res.error);
+    return;
+  }
+
+  if (isSafety()) {
+    if (res.found) {
+      renderPositionInfo({ side_to_move: turnColor(), setup_san: mv.san, ply: puzzleData.ply + 2 });
+    } else {
+      chess.undo();
+      puzzleLastMove = previousMove;
+    }
+    pzStatus("");
+    puzzleBusy = false;
+    finishAnswer(res);
     return;
   }
 
@@ -2735,7 +2782,10 @@ export function setPuzzleConfig(cfg) {
       mine.disabled = !available;
       if (available) mine.removeAttribute("aria-describedby");
       else mine.setAttribute("aria-describedby", note.id);
-      mine.title = available ? "Practice positions from your own analysed games" : note.textContent;
+      const title = mine.dataset.source === "endgame"
+        ? "Play out endings from your own games against the engine"
+        : "Practice positions from your own analysed games";
+      mine.title = available ? title : note.textContent;
     }
   }
   $("today-streak").hidden = !Number.isFinite(cfg.daily_streak);
