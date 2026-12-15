@@ -679,6 +679,15 @@ def quiz_docs(state: dict, mode: str, kind: str) -> dict:
     return docs
 
 
+def quiz_attempts(state: dict, mode: str, *, kind: str = "kind", expected: str = "expected") -> dict:
+    docs = quiz_docs(state, mode, kind)
+    records = {
+        card_id: {"id": card_id, "expected": doc["last"].get(expected), "kind": doc["kind"]}
+        for card_id, doc in docs.items()
+    }
+    return {"mode": mode, "docs": docs, "records": records, "queue": {}}
+
+
 def attempt_docs(state: dict) -> dict:
     docs = quiz_docs(state, SOURCE, "motif")
     records = {}

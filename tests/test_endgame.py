@@ -240,7 +240,7 @@ def test_ten_moves_no_drop_only_files_at_finish_and_no_daily_or_rating_effect(pl
     assert served["move_index"] == 1 and served["move_limit"] == 10 and served["move_number"] == 31
     assert served["badge"]["black"] == "test-black" and "slip" not in served and "day" not in served
     assert client.get("/api/puzzle/current").json() == {"active": False}
-    assert "endgame" not in client.get("/api/puzzle/day").json() and "endgame" not in ATTEMPT_MODES
+    assert "endgame" not in client.get("/api/puzzle/day").json() and "endgame" in ATTEMPT_MODES
     for route in ("hint", "giveup"):
         assert client.post("/api/puzzle/" + route, json={"id": served["id"]}).status_code == 400
 

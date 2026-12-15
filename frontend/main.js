@@ -1615,7 +1615,7 @@ async function configureTraining() {
 async function refreshDrillProgress() {
   const gen = ++drillProgressGen;
   const picker = $("today-train");
-  for (const badge of picker.querySelectorAll(".drill-progress")) badge.remove();
+  for (const el of picker.querySelectorAll(".drill-progress, .played-drill")) el.remove();
   if (!trainingEnabled) return;
   const days = await fetch("/api/puzzle/day").then(r => r.ok ? r.json() : null).catch(() => null);
   if (gen !== drillProgressGen || route.kind !== "home" || !days) return;
@@ -1627,6 +1627,27 @@ async function refreshDrillProgress() {
     badge.className = "drill-progress";
     badge.textContent = day.done >= target ? "✓ Done" : `${day.done}/${target}`;
     row.querySelector(".chevron").before(badge);
+  }
+  for (const source of ["endgame", "lines"]) {
+    const day = days[source];
+    const target = day?.goal ?? day?.total;
+    if (!(day?.done > 0 && target > 0)) continue;
+    const row = $("pz-src-lines").cloneNode(true);
+    row.id = "today-drill-" + source;
+    row.classList.add("played-drill");
+    if (source === "endgame") {
+      const button = $("today-pz-src-endgame");
+      row.dataset.source = source;
+      row.disabled = button.disabled;
+      if (row.disabled) row.setAttribute("aria-describedby", "today-train-engine");
+      row.querySelector(".piece").textContent = "♟︎";
+      row.querySelector("strong").textContent = button.textContent;
+    }
+    const progress = document.createElement("span");
+    progress.className = "drill-progress";
+    progress.textContent = day.text;
+    row.querySelector("strong").append(progress);
+    picker.querySelector(".drills").append(row);
   }
 }
 

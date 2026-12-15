@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
+from server.core import puzzle_endgame, puzzle_lines, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
 from server.web.app import create_app
 
 
@@ -41,6 +41,59 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     }
     assert puzzle_session.get_current() is current
     assert current.ply_index == 1 and not current.finished
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize("drill", [puzzle_endgame, puzzle_lines])
+@pytest.mark.parametrize("size, goal", [(0, 0), (3, 3), (12, 10)])
+def test_drill_goal_caps_at_pool_size(monkeypatch, drill, size, goal):
+    monkeypatch.setattr(drill, "pool", lambda: {"cards": [{}] * size})
+    assert drill.daily_goal() == goal
+
+
+def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    monkeypatch.setattr(config, "DAY_START_HOUR", 4)
+    monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 10)
+    monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
+    monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 10)
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{}, {}]})
+    monkeypatch.setattr(puzzle_lines, "pool", lambda: {"cards": [{}] * 12})
+    client = TestClient(create_app())
+    url = "/api/puzzle/day?day=2026-12-01"
+    original = client.get(url)
+    assert original.json() == {
+        "day": "2026-12-01",
+        "threats": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
+        "scan": {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"},
+        "safety": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
+    }
+    state = puzzle_rating.load_state()
+    yesterday = {"at": "2026-12-01T03:59:59", "ok": True}
+    for mode in ("endgame", "lines"):
+        puzzle_scan._file(state, mode, "a", yesterday)
+    puzzle_rating.save_state(state)
+    assert client.get(url).content == original.content
+
+    miss = {"at": "2026-12-01T04:00:00", "ok": False}
+    retry = {"at": "2026-12-01T04:01:00", "ok": True}
+    overnight = {"at": "2026-12-02T03:59:59", "ok": True}
+    puzzle_scan._file(state, "endgame", "a", retry)
+    puzzle_scan._file(state, "endgame", "a", miss)
+    puzzle_scan._file(state, "endgame", "b", overnight)
+    puzzle_rating.save_state(state)
+    endgame = {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"}
+    assert client.get(url).json() == {**original.json(), "endgame": endgame}
+
+    puzzle_scan._file(state, "lines", "a", overnight)
+    puzzle_scan._file(state, "lines", "a", miss)
+    puzzle_rating.save_state(state)
+    path = tmp_path / "puzzles" / "state.json"
+    before = path.read_bytes()
+    assert client.get(url).json() == {
+        **original.json(), "endgame": endgame,
+        "lines": {"done": 1, "goal": 10, "clean": 0, "text": "Today 1/10 · right first try 0/1"},
+    }
     assert path.read_bytes() == before
 
 
@@ -107,9 +160,15 @@ def test_default_day_matches_current_training_day(monkeypatch):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     today = datetime(2025, 4, 10).date()
     monkeypatch.setattr(config, "training_day", lambda moment: today)
+    state = puzzle_rating.load_state()
+    for drill in (puzzle_endgame, puzzle_lines):
+        monkeypatch.setattr(drill, "daily_goal", lambda: 10)
+        puzzle_scan._file(state, drill.SOURCE, "a", {"at": "2025-04-10T12:00:00", "ok": True})
+    puzzle_rating.save_state(state)
     client = TestClient(create_app())
     default = client.get("/api/puzzle/day")
     explicit = client.get("/api/puzzle/day", params={"day": today.isoformat()})
     assert default.status_code == explicit.status_code == 200
     assert default.json()["day"] == today.isoformat()
     assert default.json() == explicit.json()
+    assert default.json()["endgame"]["done"] == default.json()["lines"]["done"] == 1

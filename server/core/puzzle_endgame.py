@@ -75,6 +75,10 @@ def pool(*, refresh: bool = False) -> dict:
     return puzzle_scan.cached_pool(SOURCE, _POOL, _POOL_LOCK, history._history_path(), _build_pool, refresh)
 
 
+def daily_goal() -> int:
+    return min(puzzle_mistakes._NEW_PER_DAY, len(pool()["cards"]))
+
+
 def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
     today = today or config.training_day(puzzle_scan._now())
     cards = {card["id"]: card for card in pool()["cards"]}
@@ -213,3 +217,7 @@ def stats(state: dict) -> dict:
     median = puzzle_scan._median([move["secs"] for a in attempts for move in a["moves"]])
     line = f"Endgames: kept {kept}/{len(attempts)} · median {median:g} s/move"
     return {"n": len(attempts), "lines": [line]}
+
+
+def attempt_docs(state: dict) -> dict:
+    return puzzle_scan.quiz_attempts(state, SOURCE, kind="goal", expected="goal")
