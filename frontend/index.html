@@ -56,6 +56,7 @@
       </header>
       <div id="route-message" role="status"></div>
       <div id="today-view">
+        <button type="button" id="today-progress" class="secondary" hidden></button>
         <div>
           <div id="today-training-status" role="status">Checking training availability…</div>
           <div id="today-train" hidden></div>
@@ -247,6 +248,10 @@
               </select>
             </div>
           </div>
+          <details id="insights-progress" class="insights-more group" open>
+            <summary id="insights-progress-title">Progress</summary>
+            <div id="insights-progress-body" aria-live="polite"></div>
+          </details>
           <div id="insights-body" class="group">
             <div id="insights-record" role="status"></div>
             <div id="insights-themes"></div>

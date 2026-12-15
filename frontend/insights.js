@@ -1,3 +1,4 @@
+import { ratingCurveSvg } from "/training.js";
 import { Chessground } from "/vendor/chessground.min.js";
 import {
   $,
@@ -25,6 +26,7 @@ let insightsDays = 30;
 let insightsClass = "all";
 let insightsFactor = "tag";
 let insightsQuery = "";
+let progressQuery = "";
 let importance = null;
 let importanceQuery = "";
 export let openingsMode = false;
@@ -50,7 +52,7 @@ let treeObserver;
 let selectedNode = null;
 const treeRows = new Map();
 const forwardNodes = [];
-const loads = { summary: 0, importance: 0, openings: 0 };
+const loads = { summary: 0, progress: 0, importance: 0, openings: 0 };
 
 function query(days, timeClass) {
   return `days=${days}&time_class=${encodeURIComponent(timeClass)}`;
@@ -59,6 +61,7 @@ function query(days, timeClass) {
 export async function loadInsights() {
   const body = $("insights-body");
   if (!body) return;
+  if ($("insights-progress").open) loadProgress();
   if ($("insights-costs").open) loadImportance();
   const seq = ++loads.summary;
   const q = query(insightsDays, insightsClass);
@@ -80,6 +83,82 @@ export async function loadInsights() {
   if ($("insights-costs").open) await importanceReady;
 }
 
+const count = (n, name, plural = name + "s") => `${n || 0} ${n === 1 ? name : plural}`;
+
+function sessionRating(day) {
+  if (day.start == null) return `—\u00a0→\u00a0${day.end}`;
+  const sign = day.change < 0 ? "−" : day.change > 0 ? "+" : "";
+  return `${day.start}\u00a0→\u00a0${day.end}\u00a0(${sign}${Math.abs(day.change)})`;
+}
+
+function swingText(day) {
+  if (day.band == null) return "Not enough games for a noise band";
+  return `${day.verdict || "Starting rating unavailable"} (±${day.band})`;
+}
+
+export function renderTodayProgress(day) {
+  const card = $("today-progress");
+  card.hidden = !day;
+  card.textContent = day
+    ? `Last session · ${count(day.games, day.time_class + " game")} · ${sessionRating(day)} · ${swingText(day)}`
+    : "";
+}
+
+function progressRate(metric, unit = "") {
+  if (!metric.n) return "—";
+  return `<b>${metric.rate}${unit}</b> <span class="muted">(${metric.ci.join("–")})</span><br>n=${metric.n}`;
+}
+
+async function loadProgress() {
+  const box = $("insights-progress-body");
+  const q = query(insightsDays, insightsClass);
+  const seq = ++loads.progress;
+  if (q !== progressQuery) sectionNote(box, "Loading progress…");
+  progressQuery = q;
+  const data = await fetch(`/api/insights/progress?${q}`)
+    .then(r => r.json())
+    .catch(() => ({ error: "Could not load progress." }));
+  if (seq !== loads.progress) return;
+  if (!$("insights-progress").open) return;
+  if (!data || data.error) progressQuery = "";
+  renderProgress(data);
+}
+
+function renderProgress(progress) {
+  const box = $("insights-progress-body");
+  if (!progress || progress.error) return sectionNote(box, "Could not load progress.");
+  const { day, weeks } = progress;
+  renderTodayProgress(day);
+  if (!day) return sectionNote(box, "No rated games yet");
+  const { win, draw, loss } = day.results;
+  const spread = day.sigma == null ? "" : `σ = ${day.sigma.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} points per game · `;
+  const habits = (day.habits || []).map(h =>
+    `<li><span>${escapeHtml(h.label)}</span><b>${h.n ? `${h.rate}% (n=${h.n})` : "—"}</b></li>`
+  ).join("");
+  const ratings = weeks.map(w => w.rating);
+  const rows = weeks.slice().reverse().map(w =>
+    `<tr><th scope="row">${escapeHtml(w.week)}</th><td>${w.rating}</td><td>${w.games || "—"}</td>` +
+    `<td>${progressRate(w.errors)}</td><td>${progressRate(w.hung_mate)}</td>` +
+    `<td>${w.drills.answered ? `${w.drills.right}/${w.drills.answered}<br>n=${w.drills.answered}` : "—"}</td>` +
+    `<td>${progressRate(w.adherence, "%")}</td></tr>`
+  ).join("");
+  box.innerHTML =
+    `<div><p class="meta">${escapeHtml(day.date)} · ${escapeHtml(count(day.games, day.time_class + " game"))} · ${win}W–${draw}D–${loss}L</p>` +
+    `<p class="progress-rating">${sessionRating(day)}</p><strong>${escapeHtml(swingText(day))}</strong>` +
+    `<p class="meta">${spread}${count(day.changes, "rating change")}</p>` +
+    (habits ? `<h3>Habits kept</h3><ul class="ins-list" role="list">${habits}</ul>` : "") + "</div>" +
+    `<div class="progress-trend"><h3>Rating at the end of each week</h3>${ratingCurveSvg(ratings, true)}` +
+    `<p class="meta"><span>${escapeHtml(weeks[0].week)} · ${ratings[0]}</span>` +
+    (weeks.length > 1 ? `<span>${escapeHtml(weeks.at(-1).week)} · ${ratings.at(-1)}</span>` : "") +
+    "</p></div>" +
+    `<div class="progress-weeks"><h3>Last 12 weeks with rated games</h3>` +
+    `<p class="meta">Game counts and move rates use saved reviews. Parentheses show 95% confidence intervals.</p>` +
+    `<div class="progress-scroll" tabindex="0" role="region" aria-label="Weekly progress">` +
+    `<table aria-label="Weekly progress"><thead><tr><th>Week</th><th>Rating</th><th>Games</th>` +
+    `<th>Errors<br>per 100 moves</th><th>Hung pieces + mates allowed<br>per 100 moves</th>` +
+    `<th>Drill accuracy<br>right / answered</th><th>Study → game<br>adherence</th></tr></thead><tbody>${rows}</tbody></table></div></div>`;
+}
+
 function renderInsights(d) {
   const record = $("insights-record");
   if (!d?.games || d.error) {
@@ -88,7 +167,6 @@ function renderInsights(d) {
   }
   const r = d.results || {};
   const mt = d.mistake_totals || {};
-  const count = (n, name, plural = name + "s") => `${n || 0} ${n === 1 ? name : plural}`;
   record.innerHTML =
     `<div class="ins-stat"><strong>${count(d.games, "game")}</strong>` +
     `<span>${r.win || 0}W–${r.loss || 0}L–${r.draw || 0}D</span></div>` +
@@ -191,7 +269,7 @@ export function reportState(kind) {
   };
 }
 
-export async function restoreInsights(state) {
+export async function restoreInsights(state = reportState("games")) {
   insightsClass = $("insights-class").value = state.insightsClass;
   insightsDays = state.insightsDays;
   $("insights-period").value = String(insightsDays);
@@ -665,11 +743,21 @@ export function initInsights() {
     insightsFactor = e.target.value;
     if (importanceQuery === query(insightsDays, insightsClass)) renderImportance();
   });
+  $("insights-progress").addEventListener("toggle", (e) => {
+    if (!e.target.open) {
+      loads.progress++;
+      progressQuery = "";
+    } else if (!progressQuery && !$("history-col").hidden) loadProgress();
+  });
   $("insights-costs").addEventListener("toggle", (e) => {
     if (!e.target.open) {
       loads.importance++;
       importanceQuery = "";
     } else if (!importanceQuery) loadImportance();
+  });
+  $("today-progress").addEventListener("click", () => {
+    $("insights-progress").open = true;
+    navigate("games", { anchor: "insights-progress-title" });
   });
   $("insights-openings-link").addEventListener("click", () => navigate("openings"));
   openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {

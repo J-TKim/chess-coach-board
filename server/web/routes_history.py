@@ -22,6 +22,8 @@ from server.core import history
 from server.core import lichess
 from server.core import multipgn
 from server.core import supabase
+from server.insights import progress
+from server.insights.openings import ALL
 from server.web import jobs
 
 router = APIRouter()
@@ -48,7 +50,7 @@ class SupabaseOpenBody(BaseModel):
 
 
 @router.get("/history")
-def get_history() -> dict:
+def get_history(time_class: str = ALL) -> dict:
     """Newest-first list of EVERY previously-analysed game (for the "My games" panel).
 
     Intentionally unfiltered: we show all analysed games regardless of which account they were
@@ -56,10 +58,12 @@ def get_history() -> dict:
     Chess.com game, or a game reviewed from the opponent's side) are still reachable here.
     """
     try:
-        rows = history.history_rows()
+        records = history.load_records()
+        rows = history.history_rows(records=records)
+        games = progress.rated_games(history.my_records(records=records), time_class)
     except Exception as exc:  # pragma: no cover - history must never break the board
         return {"games": [], "error": str(exc)}
-    return {"player_id": history.my_player_id(), "games": rows}
+    return {"player_id": history.my_player_id(), "games": rows, "day": progress.day_block(games)}
 
 
 @router.get("/lichess/games")

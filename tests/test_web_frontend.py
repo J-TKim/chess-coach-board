@@ -414,7 +414,7 @@ def test_the_insights_panel_filters_by_time_class_and_ranks_only_while_a_section
     head = index[index.index('id="insights-class"') : index.index("</select>", index.index('id="insights-class"'))]
     assert [value for value in TIME_CLASSES if f'value="{value}"' in head] == list(TIME_CLASSES)
     assert "What costs you most" in index and 'id="insights-factor"' in index
-    order = ['id="insights-body"', 'id="insights-costs"', 'id="insights-openings"']
+    order = ['id="insights-progress"', 'id="insights-body"', 'id="insights-costs"', 'id="insights-openings"']
     assert [index.index(element) for element in order] == sorted(index.index(element) for element in order)
     assert 'id="insights-leaks"' not in index
     insights_js = _served_js("insights.js")
@@ -434,6 +434,38 @@ def test_the_insights_panel_filters_by_time_class_and_ranks_only_while_a_section
     assert "rankedHtml(factor.lines, [factor.unranked, factor.note])" in ranked and "f.title" in ranked
     for formatting in ("95% CI", "win%/game", "toFixed("):
         assert formatting not in insights_js, formatting
+
+
+def test_progress_loads_independently_only_while_open():
+    insights = _served_js("insights.js")
+    load = _body(insights, "export async function loadInsights(")
+    assert 'if ($("insights-progress").open) loadProgress();' in load
+    assert "await loadProgress" not in load and "renderProgress" not in _body(insights, "function renderInsights(")
+    progress = _body(insights, "async function loadProgress(")
+    assert "query(insightsDays, insightsClass)" in progress and "/api/insights/progress?" in progress
+    assert "q !== progressQuery" in progress and "Loading progress…" in progress
+    assert "const seq = ++loads.progress" in progress and "if (seq !== loads.progress) return;" in progress
+    assert progress.index('if (!$("insights-progress").open) return;') < progress.index("renderProgress(data)")
+    toggle = _body(insights, "function initInsights(").split('$("insights-progress").addEventListener("toggle"', 1)[1]
+    assert "loads.progress++" in toggle and 'progressQuery = ""' in toggle and "loadProgress()" in toggle
+
+
+def test_today_opens_progress_and_the_weekly_table_scrolls_inside_insights():
+    html, css = _served_js("index.html"), _served_js("styles.css")
+    main, insights = _served_main_js(), _served_js("insights.js")
+    assert _tag(html, "today-progress").startswith("<button") and "hidden" in _tag(html, "today-progress")
+    assert html.index('id="today-view"') < html.index('id="today-progress"') < html.index('id="today-train"')
+    assert _tag(html, "insights-progress").startswith("<details") and "open" in _tag(html, "insights-progress")
+    assert '<summary id="insights-progress-title">Progress</summary>' in html
+    assert 'aria-live="polite"' in _tag(html, "insights-progress-body")
+    history = _body(main, "async function loadHistory(")
+    assert "renderTodayProgress(data.day)" in history and "/api/history?time_class=" in history
+    assert 'if (route.kind === "games") loadInsights()' in history
+    assert 'navigate("games", { anchor: "insights-progress-title" })' in _body(insights, "function initInsights(")
+    assert "target.scrollIntoView" in _body(main, "function finishEntry(")
+    assert 'class="progress-scroll"' in insights and "ratingCurveSvg(ratings, true)" in insights
+    assert "overflow-x: auto" in css.split(".progress-scroll {", 1)[1].split("}")[0]
+    assert "min-width: 0" in css.split(".progress-weeks {", 1)[1].split("}")[0]
 
 
 def test_a_leak_row_opens_its_game_at_the_position():

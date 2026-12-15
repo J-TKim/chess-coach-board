@@ -263,6 +263,24 @@ function renderDailyStreak(streak, best) {
 // recent rated attempts — no colour-coding, just the trend line at the top of where the bars were.
 let ratingCurveExpanded = false;
 
+export function ratingCurveSvg(win, dots = false) {
+  const min = Math.min(...win), max = Math.max(...win);
+  const span = Math.max(1, max - min);
+  const W = 260, H = 48, PAD = 4;
+  const inset = dots ? PAD : 0;
+  const xAt = (i) => win.length === 1 ? W / 2 : inset + (i / (win.length - 1)) * (W - 2 * inset);
+  const yAt = (r) => H - PAD - ((r - min) / span) * (H - 2 * PAD);
+  const seq = win.map((r, i) => `${xAt(i).toFixed(1)},${yAt(r).toFixed(1)}`);
+  const line = seq.map((p, i) => `${i === 0 ? "M" : "L"}${p}`).join(" ");
+  const area = `M0,${H} L${seq.join(" L")} L${W},${H} Z`;
+  return `<svg class="pz-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
+    `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--surface)"/>` +
+    `<path d="${area}" fill="var(--wash)"/>` +
+    `<path d="${line}" fill="none" stroke="var(--action)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
+    (dots ? win.map((r, i) => `<circle cx="${xAt(i)}" cy="${yAt(r)}" r="2.5" fill="var(--action)"/>`).join("") : "") +
+    `</svg>`;
+}
+
 function renderRatingCurve(history) {
   const el = $("pz-progress");
   if (!el) return;
@@ -270,27 +288,11 @@ function renderRatingCurve(history) {
     .filter((h) => h && h.rated && typeof h.rating_after === "number")
     .map((h) => h.rating_after);
   if (pts.length < 2) { el.hidden = true; el.innerHTML = ""; return; }
-  const win = pts.slice(-24); // keep it compact
+  const win = pts.slice(-24);
   const current = Math.round(win[win.length - 1]);
-  const min = Math.min(...win), max = Math.max(...win);
-  const span = Math.max(1, max - min);
   const net = Math.round(win[win.length - 1] - win[0]);
   const netCls = net > 0 ? "up" : net < 0 ? "down" : "flat";
   const netStr = (net > 0 ? "+" : "") + net;
-
-  // White trend line (+ faint fill under it) over a dark panel — same visual language as renderGraph.
-  const W = 260, H = 48, PAD = 4;
-  const xAt = (i) => (i / (win.length - 1)) * W;
-  const yAt = (r) => H - PAD - ((r - min) / span) * (H - 2 * PAD);
-  const seq = win.map((r, i) => `${xAt(i).toFixed(1)},${yAt(r).toFixed(1)}`);
-  const line = seq.map((p, i) => `${i === 0 ? "M" : "L"}${p}`).join(" ");
-  const area = `M0,${H} L${seq.join(" L")} L${W},${H} Z`;
-  const svg =
-    `<svg class="pz-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-    `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--surface)"/>` +
-    `<path d="${area}" fill="var(--wash)"/>` +
-    `<path d="${line}" fill="none" stroke="var(--action)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
-    `</svg>`;
 
   el.classList.toggle("open", ratingCurveExpanded);
   el.innerHTML =
@@ -299,7 +301,7 @@ function renderRatingCurve(history) {
     `<span class="pz-progress-caret">▸</span></button>` +
     `<div class="pz-progress-body">` +
     `<div class="pz-progress-sub"><span class="pz-progress-net ${netCls}">${netStr} · last ${win.length}</span></div>` +
-    svg +
+    ratingCurveSvg(win) +
     `</div>`;
   el.hidden = false;
   const head = el.querySelector(".pz-progress-head");
