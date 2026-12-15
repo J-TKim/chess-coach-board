@@ -2065,7 +2065,7 @@ main {
   margin: auto;
   padding: 24px var(--gutter) calc(84px + env(safe-area-inset-bottom));
 }
-body:has(#workspace:not([hidden])) main { padding: 0 0 calc(24px + env(safe-area-inset-bottom)); }
+body:has(#workspace:not([hidden])) main { padding: 0 0 var(--board-bottom, calc(24px + env(safe-area-inset-bottom))); }
 nav[aria-label="Main"] {
   position: fixed;
   inset: auto 0 0;
@@ -2496,10 +2496,25 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   }
   html:has(#workspace:not([hidden])) { scroll-padding-block: calc(72px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-bottom)); }
   html:has(#pz-quiz-day.long:not([hidden])) { scroll-padding-top: calc(108px + env(safe-area-inset-top)); }
+  html:has(:is([data-view="drill"], [data-view="solve"]) #workspace) {
+    --board-bottom: calc(56px + env(safe-area-inset-bottom));
+    scroll-padding-bottom: var(--board-bottom);
+  }
+  :is([data-view="drill"], [data-view="solve"]) .board-wrap {
+    align-self: center;
+    width: 100%;
+    max-width: max(120px, 100dvh - var(--board-extras, 0px) - var(--board-bottom));
+  }
+  :is([data-view="drill"], [data-view="solve"]) .position-info { padding-block: 8px; }
+  :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { margin-top: 8px; }
+  [data-view="drill"] .question { padding-block: 8px; }
+  [data-view="drill"] .pz-prompt-line { font: 650 var(--label); }
+  [data-view="drill"] .pz-prompt-sub { font: var(--label); }
+  #pz-lines .pz-scan-words { margin-block: 8px; }
   body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
   .task-header h1 { max-width: min(434px, 100vw - 166px); }
   [data-view="solve"] :is(#pz-retry, #pz-import) { order: 1; }
-  #pz-quiz-day.long { grid-column: 1 / -1; justify-self: center; }
+  #pz-quiz-day.long { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
   [data-view="drill"] main:has(#board.safety-pick) .question { padding: 0; }
   main:has(#board.safety-pick) .pz-prompt-sub { display: none; }
   body:has(#workspace:not([hidden])) #route-message:not(:empty) { padding-inline: var(--gutter); }

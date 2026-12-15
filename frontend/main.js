@@ -3706,6 +3706,14 @@ function boardSizeBounds() {
 }
 
 function boardExtras() {
+  if (isPhone()) {
+    const board = $("board").getBoundingClientRect();
+    let bottom = board.bottom;
+    for (const el of document.querySelectorAll(".pz-scan-call, #pz-hint, #pz-solution, #pz-skip")) {
+      if (el.offsetHeight) bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
+    }
+    return Math.ceil(window.scrollY + bottom - board.height);
+  }
   const col = document.querySelector(".board-col");
   return puzzleMode ? 0 : 28 + col.offsetWidth - col.clientWidth;
 }
@@ -3747,7 +3755,14 @@ export function positionResizer() {
 
 export function applyBoardSize() {
   const root = document.documentElement;
-  if ($("workspace").hidden || isPhone()) return;
+  const workspace = $("workspace");
+  if (workspace.hidden) return;
+  if (isPhone()) {
+    if ((route.kind === "drill" || route.kind === "solve") && !$("pz-prompt").hidden && $("pz-result").hidden) {
+      workspace.style.setProperty("--board-extras", boardExtras() + "px");
+    }
+    return;
+  }
   if (boardSizeUser == null) {
     root.style.removeProperty("--board-user");
   } else {
@@ -3778,10 +3793,14 @@ function observeBoardLayout() {
   // the eval bar is hidden (puzzle mode) — reposition the handle for those too.
   const layout = new ResizeObserver(() => {
     if (!$("board").offsetWidth) return;
+    if (isPhone()) applyBoardSize();
     ground.state.dom.bounds.clear();
     positionResizer();
   });
-  for (const el of [col, $("task-header"), ...document.querySelectorAll(".setup-banner")]) layout.observe(el);
+  for (const el of [
+    col, $("task-header"), ...document.querySelectorAll(".setup-banner"),
+    document.querySelector(".question"), $("pz-position"), $("puzzle-rail"),
+  ]) layout.observe(el);
 }
 
 function restoreBoardSize() {
