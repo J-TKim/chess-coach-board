@@ -12,7 +12,7 @@ from server import config
 from server.core import puzzle_rating, puzzle_session, puzzle_threats as threats
 from server.insights import __main__ as insights_cli
 from server.web import app as app_module
-from test_threats_cards import games
+from test_threats_cards import games, phase_cards
 
 FREE, THREAT, QUIET = "thr-g0-5", "thr-g1-6", "thr-g1-2"
 
@@ -285,6 +285,24 @@ def test_export_reads_state_without_writing_and_includes_every_pool_card(board, 
     }
 
 
+def test_export_keeps_a_missed_threat_after_it_leaves_the_selection(board, monkeypatch):
+    threat = next(c for c in threats.pool()["cards"] if c["id"] == THREAT)
+    cards = [threat]
+    monkeypatch.setattr(threats.dataset, "history_key", lambda: (len(cards),))
+    monkeypatch.setattr(threats, "threats_pool", lambda games, verdicts: cards)
+    assert _next(board).json()["id"] == THREAT
+    assert _answer(board, THREAT, "none").json()["outcome"] == "missed"
+
+    cards.extend({**threat, **c, "missed": True} for c in phase_cards("threat", 4, 2, 1))
+    assert THREAT not in {c["id"] for c in threats.pool()["cards"]}
+    dump = threats.attempt_docs(puzzle_rating.load_state())
+    assert dump["docs"][THREAT]["first"]["ok"] is False
+    assert dump["records"][THREAT] == {
+        "id": THREAT, "expected": "threat", "kind": "hanging", "kind_label": "hanging piece",
+        "pv": ["f3d4", "g8f6", "d4b5"], "pv_san": ["Nxd4", "Nf6", "Nb5"], "missed": True, "tempt": 0,
+    }
+
+
 def test_export_handles_old_and_missing_state(board, tmp_path):
     _next(board)
     path = tmp_path / "puzzles" / "state.json"
@@ -307,6 +325,21 @@ def replay_pool(board, monkeypatch):
     ]
     ordered = threats.serving_order(cards)
     monkeypatch.setattr(threats, "pool", lambda: {"cards": ordered})
+
+
+def test_stratified_pool_alternates_and_caps_free_cards_at_two():
+    cards = phase_cards("threat", 6, 4, 2) + phase_cards("none", 8, 7, 5) + phase_cards("free", 3, 3, 2)
+    for card in cards:
+        card["missed"] = card["expected"] == "free"
+        card["tempt"] = 0
+    ordered = threats.serving_order(threats.stratified_pool(cards))
+    assert len(ordered) == 31
+    now = datetime(2026, 12, 4, 12).astimezone()
+    attempts = {}
+    for expected in ["free", "none"] * 2 + ["threat", "none"] * 3:
+        card = threats.pick_daily(ordered, attempts, now.date())
+        assert card["expected"] == expected
+        attempts[card["id"]] = [{"at": now.isoformat(), "expected": expected, "ok": True}]
 
 
 def test_threats_ten_day_replay(board, replay_pool, monkeypatch):

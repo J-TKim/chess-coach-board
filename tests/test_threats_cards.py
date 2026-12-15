@@ -1,3 +1,5 @@
+from collections import Counter
+
 import chess
 import pytest
 
@@ -194,6 +196,131 @@ def test_stale_ply_or_fen_drops_a_pick(games):
     judged.session.timeline[5]["fen"] = chess.STARTING_FEN
     threats.append_verdicts({"game_id": judged.game_id, "side": "black", "picks": [pick, {**pick, "ply": 8}]})
     assert threats.threats_pool([judged], threats.read_verdicts()) == []
+
+
+def phase_cards(expected, opening, middlegame, endgame):
+    return [
+        {"id": f"{expected}-{stage}-{i}", "expected": expected, "missed": False, "fen": fen, "move_number": move}
+        for stage, count, fen, move in [
+            ("opening", opening, chess.STARTING_FEN, 10),
+            ("middlegame", middlegame, chess.STARTING_FEN, 20),
+            ("endgame", endgame, "4k3/p7/8/8/8/8/P7/4K3 w - - 0 10", 10),
+        ]
+        for i in range(count)
+    ]
+
+
+def test_coprime_kind_counts_fit_94_cards_with_ten_quiet_middlegames():
+    cards = phase_cards("threat", 59, 23, 13) + phase_cards("none", 63, 10, 13) + phase_cards("free", 19, 28, 37)
+    selected = threats.stratified_pool(cards)
+    # At 95 cards the no-threat quota rises to 31 and needs an eleventh middlegame.
+    assert len(selected) == 94 < len(cards)
+    assert Counter(c["id"].rsplit("-", 1)[0] for c in selected) == {
+        "threat-opening": 14, "threat-middlegame": 11, "threat-endgame": 9,
+        "none-opening": 12, "none-middlegame": 10, "none-endgame": 8,
+        "free-opening": 12, "free-middlegame": 10, "free-endgame": 8,
+    }
+
+
+@pytest.mark.parametrize(("middlegame", "total", "changes"), [
+    (10, 94, {"none-opening": -2, "none-middlegame": 11, "none-endgame": -2}),
+    (16, 144, {"threat-opening": -2, "threat-middlegame": -2, "threat-endgame": 2}),
+])
+def test_one_more_card_in_any_group_keeps_the_pool_stratified(middlegame, total, changes):
+    cards = phase_cards("threat", 59, 23, 13) + phase_cards("none", 63, middlegame, 13) + phase_cards("free", 19, 28, 37)
+    groups = {c["id"].rsplit("-", 1)[0]: c for c in cards}
+    for key in [None, *groups]:
+        pool = cards if key is None else [*cards, dict(groups[key], id=f"{key}-extra")]
+        selected = threats.stratified_pool(pool)
+        assert len(selected) == total + changes.get(key, 0) < len(pool)
+        for kind, count in Counter(c["expected"] for c in pool).items():
+            stages = Counter(c["id"].split("-")[1] for c in selected if c["expected"] == kind)
+            size = sum(stages.values())
+            assert abs(size - len(selected) * count / len(pool)) < 1
+            assert stages == threats._largest_remainder_quotas(size, {"opening": 397, "middlegame": 334, "endgame": 269})
+
+
+@pytest.mark.parametrize(("quiet", "expected"), [
+    ((2, 2, 2), {"threat": 5, "none": 5, "free": 4}),
+    ((4, 1, 1), {"threat": 5, "none": 4, "free": 4}),
+])
+def test_largest_remainders_break_ties_in_kind_order(quiet, expected, monkeypatch):
+    monkeypatch.setattr(puzzle_safety, "shuffle_key", lambda card: card["id"])
+    cards = phase_cards("free", 4, 1, 1) + phase_cards("none", *quiet) + phase_cards("threat", 2, 2, 2)
+    assert Counter(c["expected"] for c in threats.stratified_pool(cards)) == expected
+
+
+@pytest.mark.parametrize(("size", "expected"), [
+    (1000, (397, 334, 269)),
+    (125, (50, 42, 33)),   # Opening and endgame tie for the last card.
+    (400, (159, 134, 107)),  # Middlegame and endgame tie for the last card.
+])
+def test_largest_remainders_break_ties_in_game_phase_order(size, expected):
+    parts = {stage: round(share * 1000) for stage, share in threats.GAME_PHASE_SHARES.items()}
+    assert threats._largest_remainder_quotas(size, parts) == dict(zip(("opening", "middlegame", "endgame"), expected))
+
+
+def test_a_single_kind_can_fit_47_cards_even_when_46_would_need_an_extra_endgame():
+    selected = threats.stratified_pool(phase_cards("none", 20, 16, 12))
+    assert Counter(c["id"].split("-")[1] for c in selected) == {"opening": 19, "middlegame": 16, "endgame": 12}
+
+
+def test_selection_prefers_missed_threats_then_shuffle_order_across_builds(monkeypatch):
+    cards = phase_cards("threat", 5, 2, 1)
+    opening = sorted(cards[:5], key=puzzle_safety.shuffle_key)
+    opening[-1]["missed"] = True
+    monkeypatch.setattr(dataset, "load_games", lambda: ([], {}))
+    monkeypatch.setattr(threats, "threats_pool", lambda games, verdicts: cards)
+    first = threats._build_pool()["cards"]
+    assert first == threats.serving_order([opening[-1], opening[0], *cards[5:]])
+    cards.reverse()
+    assert threats._build_pool()["cards"] == first
+
+
+def test_empty_and_tiny_pools_keep_available_cards_in_game_phase_order():
+    assert threats.stratified_pool([]) == []
+    opening, endgame = phase_cards("none", 1, 0, 1)
+    assert threats.stratified_pool([endgame]) == [endgame]
+    assert threats.stratified_pool([endgame, opening]) == [opening, endgame]
+
+
+@pytest.mark.parametrize(("middlegame", "expected"), [(0, ["opening"]), (8, ["opening", "middlegame"])])
+def test_a_pool_without_endgames_can_fit_fewer_than_three_cards(middlegame, expected):
+    selected = threats.stratified_pool(phase_cards("none", 10, middlegame, 0))
+    assert [c["id"].split("-")[1] for c in selected] == expected
+
+
+def test_selection_keeps_every_card_when_a_smaller_pool_would_drop_a_phase():
+    # Five threats need two middlegames, but four threats leave only two quiet cards.
+    cards = phase_cards("threat", 4, 1, 1) + phase_cards("none", 1, 1, 1)
+    selected = threats.stratified_pool(cards)
+    assert sorted(c["id"] for c in selected) == sorted(c["id"] for c in cards)
+    stages = [c["id"].split("-")[1] for c in selected]
+    assert stages == sorted(stages, key=["opening", "middlegame", "endgame"].index)
+
+
+@pytest.fixture
+def mixed_games(monkeypatch):
+    played = game(2, ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "d3", "d6",
+                      *(["Ng1", "Nb8", "Nf3", "Nc6"] * 4), "O-O", "Nf6", "c3"])
+    picks = [{"ply": ply, "expected": "none"} for ply in (1, 3, 5, 7, 25, 27)]
+    threats.append_verdicts({"game_id": played.game_id, "side": "white", "picks": picks})
+    games = [played]
+    for i, move in [(3, 10), (4, 11)]:
+        extra = game(i, ["a3"])
+        endgame = f"4k3/p7/8/8/8/8/P7/4K3 w - - 0 {move}"
+        extra.session.all_moves[0].move_number = move
+        extra.session.all_moves[0].fen_before = extra.session.timeline[0]["fen"] = endgame
+        threats.append_verdicts({"game_id": extra.game_id, "side": "white", "picks": [{"ply": 1, "expected": "none"}]})
+        games.append(extra)
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    return games
+
+
+def test_pool_deduplicates_before_counting_endgames(mixed_games):
+    cards = threats._build_pool()["cards"]
+    assert len(cards) == 5
+    assert [c["game_id"] for c in cards if c["game_id"] != mixed_games[0].game_id] == ["g3"]
 
 
 def test_serving_order_balances_misses_with_quiet_cards_before_the_rest():

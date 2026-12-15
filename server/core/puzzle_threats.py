@@ -25,6 +25,7 @@ QUEUE = "threat_queue"
 THREAT, NONE, FREE = "threat", "none", "free"
 DAILY_GOAL = 10
 DAILY_FREE_LIMIT = 2
+GAME_PHASE_SHARES = {"opening": 0.397, "middlegame": 0.334, "endgame": 0.269}
 KIND_LABELS = {
     "mate": "mate threat", "fork": "fork", "hanging": "hanging piece", "capture": "wins material",
     "attack": "two-move threat", "promotion": "promotion", "other": "other threat", FREE: "free piece",
@@ -147,7 +148,7 @@ def candidates(game: Game) -> list[dict]:
             continue
         fen = sess.timeline[node].get("fen")
         if fen and fen == review.fen_before and not chess.Board(fen).is_check():
-            found.append({"ply": review.ply, "fen": fen})
+            found.append({"ply": review.ply, "fen": fen, "move_number": review.move_number})
     return sorted(found, key=lambda cand: cand["ply"])
 
 
@@ -174,7 +175,7 @@ def judge_game(game: Game) -> dict:
     started = time.monotonic()
     positions = candidates(game)
     timeline = game.session.timeline
-    picks = []
+    groups = {}
     with ThreadPoolExecutor(max_workers=config.ENGINE_POOL_SIZE) as pool:
         for cand, found in zip(positions, pool.map(verdict, (cand["fen"] for cand in positions))):
             ply = cand["ply"]
@@ -190,19 +191,21 @@ def judge_game(game: Game) -> dict:
                 }
                 continuation = [node["move_uci"] for node in timeline[ply - 1 : ply + 3] if node.get("move_uci")]
                 pick["missed"] = missed_in_game(chess.Board(cand["fen"]), pick, continuation)
-                picks.append(pick)
             elif found["expected"] == NONE:
-                picks.append({
+                pick = {
                     "ply": ply,
                     "expected": NONE,
                     **{key: found[key] for key in ("gain", "pv") if key in found},
                     "missed": False,
-                })
+                }
+            else:
+                continue
+            stage = history._phase(cand["fen"], cand["move_number"])
+            groups.setdefault((stage, pick["expected"]), []).append(pick)
 
-    threats = sorted(
-        (pick for pick in picks if pick["expected"] == THREAT), key=lambda pick: (not pick["missed"], pick["ply"])
-    )[:2]
-    quiet = [pick for pick in picks if pick["expected"] == NONE][:2]
+    picks = []
+    for group in groups.values():
+        picks.extend(sorted(group, key=lambda pick: (not pick["missed"], pick["ply"]))[:2])
     return {
         "game_id": game.game_id,
         "side": game.session.player,
@@ -210,7 +213,7 @@ def judge_game(game: Game) -> dict:
         "depth": config.PREPARE_DEPTH,
         "candidates": len(positions),
         "seconds": round(time.monotonic() - started, 1),
-        "picks": sorted(threats + quiet, key=lambda pick: pick["ply"]),
+        "picks": sorted(picks, key=lambda pick: pick["ply"]),
     }
 
 
@@ -474,6 +477,40 @@ def threats_pool(games: list[Game], verdicts: dict[tuple[str, str], dict]) -> li
     return list(cards.values())
 
 
+def _largest_remainder_quotas(size: int, counts: dict[str, int]) -> dict[str, int]:
+    total = sum(counts.values())
+    parts = {key: divmod(size * count, total) for key, count in counts.items()}
+    quotas = {key: whole for key, (whole, _) in parts.items()}
+    order = sorted(parts, key=lambda key: -parts[key][1])
+    for key in order[:size - sum(quotas.values())]:
+        quotas[key] += 1
+    return quotas
+
+
+def stratified_pool(cards: list[dict]) -> list[dict]:
+    ordered = sorted(cards, key=lambda card: (
+        not (card["expected"] == THREAT and card["missed"]), puzzle_safety.shuffle_key(card),
+    ))
+    counts = Counter(card["expected"] for card in ordered)
+    kinds = {expected: counts[expected] for expected in (THREAT, NONE, FREE) if counts[expected]}
+    parts = {stage: round(share * 1000) for stage, share in GAME_PHASE_SHARES.items()}
+    groups = {(expected, stage): [] for stage in parts for expected in kinds}
+    for card in ordered:
+        stage = history._phase(card["fen"], card["move_number"])
+        groups[card["expected"], stage].append(card)
+
+    size = len(cards) if len(cards) >= len(GAME_PHASE_SHARES) else 0
+    for total in range(size, 0, -1):
+        quotas = {
+            (expected, stage): quota
+            for expected, count in _largest_remainder_quotas(total, kinds).items()
+            for stage, quota in _largest_remainder_quotas(count, parts).items()
+        }
+        if all((1 if group else 0) <= quotas[key] <= len(group) for key, group in groups.items()):
+            return [card for key, group in groups.items() for card in group[:quotas[key]]]
+    return [card for group in groups.values() for card in group]
+
+
 def serving_order(cards: list[dict]) -> list[dict]:
     quiet_left = sum(card["missed"] for card in cards)
     lead, rest = [], []
@@ -491,7 +528,8 @@ def serving_order(cards: list[dict]) -> list[dict]:
 def _build_pool() -> dict:
     games, _ = dataset.load_games()
     rapid = filters.select(games)
-    return {"cards": serving_order(threats_pool(rapid, read_verdicts()))}
+    cards = threats_pool(rapid, read_verdicts())
+    return {"cards": serving_order(stratified_pool(cards)), "all_cards": serving_order(cards)}
 
 
 def pool(*, refresh: bool = False) -> dict:
@@ -666,7 +704,7 @@ def stats(state: dict) -> dict:
 
 def attempt_docs(state: dict) -> dict:
     docs = puzzle_scan.quiz_docs(state, SOURCE, "kind")
-    cards = pool()["cards"] if state else []
+    cards = pool()["all_cards"] if state else []
     records = {
         card["id"]: {
             **{key: card[key] for key in ("id", "expected", "kind", "pv", "pv_san", "missed", "tempt")},
