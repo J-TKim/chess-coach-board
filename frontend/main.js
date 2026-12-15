@@ -1538,7 +1538,7 @@ export function navigate(kind, opts = {}) {
   if (kind === "games") restoreGames(state.games);
   if (kind === "home") {
     refreshDate();
-    refreshDrillProgress();
+    if (!opts.resume) refreshDrillProgress();
   }
   if (kind === "review") {
     $("workspace").inert = true;
@@ -1814,7 +1814,7 @@ async function boot() {
   const session = await refreshReturn(sessionVersion);
   if (gen !== navGen || userActions) return;
   if (entry && !validRoute(entry)) {
-    navigate("home", { replace: true, message: "Saved view unavailable. Choose a tab." });
+    navigate("home", { replace: true, resume: true, message: "Saved view unavailable. Choose a tab." });
     return;
   }
   if (validRoute(entry)) {

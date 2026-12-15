@@ -102,3 +102,40 @@ const failed = refreshProgress();
 pending.at(-1)({ ok: false });
 await failed;
 assert.deepEqual(labels(), [undefined, undefined, undefined]);
+
+const main = source.match(/const roots = [^]*?;\n\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot)\([^]*?\n\}/g).join("\n");
+const noop = () => {};
+for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home" }, {}]) {
+  const requests = [];
+  const app = runInNewContext([main, refresh, 'route = descriptor("home");', "({ boot, navigate })"].join("\n"), {
+    history: { state: entry, replaceState: noop, pushState: noop },
+    sessionStorage: { getItem: () => entry, setItem: noop },
+    savedActivity: () => "analyze", lsGet: noop, ACTIVITY_KEY: "pzLastMode",
+    setPuzzleSettings: noop, setPuzzleConfig: noop, renderTrain: noop, refreshReturn: noop,
+    checkSetup: noop, checkUpdates: noop, checkOnline: noop,
+    chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closePhonePop: noop, closeModal: noop,
+    invalidateNotes: noop, showRoute: noop, refreshDate: noop, setActivity: async () => {},
+    applyBoardSize: noop, finishEntry: noop, window: { scrollTo: noop },
+    ground: { cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop },
+    $: id => id === "today-train" ? picker : { style: {}, focus: noop },
+    document: { createElement: () => ({}) },
+    fetch(url, opts) {
+      if (url === "/api/puzzle/config") return Promise.resolve({ ok: true, json: () => ({ enabled: true }) });
+      if (url === "/api/chat-reset" || url === "/api/app-config") return Promise.resolve({ json: () => ({}) });
+      assert.equal(url, "/api/puzzle/day");
+      assert.equal(opts?.method ?? "GET", "GET");
+      requests.push(url);
+      return Promise.resolve({ ok: true, json: () => days });
+    },
+  });
+  await app.boot();
+  await new Promise(setImmediate);
+  assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+  assert.equal(requests.splice(0).length, 1, entry ? "Restored Today boot" : "Fresh Today boot");
+  app.navigate("train");
+  assert.equal(requests.length, 0);
+  app.navigate("home");
+  await new Promise(setImmediate);
+  assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+  assert.equal(requests.length, 1, "Train → Today");
+}
