@@ -104,6 +104,11 @@
             </section>
           </div>
           <div class="train-more">
+            <div class="group drills">
+              <button type="button" id="pz-src-lines" class="drill-row" data-source="lines">
+                <span class="piece" aria-hidden="true">♜︎</span><strong>Line vision</strong><span class="chevron" aria-hidden="true">›</span>
+              </button>
+            </div>
             <button type="button" id="pz-mode-storm" class="secondary" hidden
               title="Timed rush: solve as many as you can before the clock runs out">⚡ Storm<span id="train-bests" class="meta"></span></button>
             <details id="train-stats" class="group">
@@ -303,6 +308,7 @@
       <div class="question" hidden>
         <!-- "From your game" badge (mistake puzzles only); hidden for curated tactics. -->
         <div class="pz-source-badge" id="pz-source-badge" hidden></div>
+        <div id="pz-lines" hidden></div>
 
         <div class="pz-card" id="pz-prompt">
           <h2 class="pz-prompt-line" id="pz-prompt-line">Loading puzzle…</h2>

@@ -24,7 +24,7 @@ from server.core import analysis_cache
 from server.core import chesscom
 from server.core import history
 from server.core import power
-from server.core import puzzle_mistakes
+from server.core import puzzle_lines, puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_endgame, puzzle_safety, puzzle_scan, puzzle_threats
 from server.core import session as session_mod
@@ -364,7 +364,7 @@ def cancel_prepare() -> dict:
     return prepare_status()
 
 
-_pool_modes = {mode.SOURCE: mode for mode in (puzzle_scan, puzzle_threats, puzzle_safety, puzzle_endgame)}
+_pool_modes = {mode.SOURCE: mode for mode in (puzzle_scan, puzzle_threats, puzzle_safety, puzzle_endgame, puzzle_lines)}
 _pool_lock = threading.Lock()
 _refreshing: set[str] = set()
 
