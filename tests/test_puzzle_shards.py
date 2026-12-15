@@ -9,6 +9,7 @@ import os
 
 import pytest
 
+from scripts.build_puzzle_shards import band_of
 from server import config
 from server.core import puzzle_shards
 from server.core import puzzles
@@ -70,10 +71,22 @@ def _isolate(tmp_path, monkeypatch):
 
 # --- band geometry + RD-aware width -------------------------------------------------------------
 
-def test_band_bounds_clamps_to_range():
-    assert puzzle_shards.band_bounds(1234) == (1200, 1300)
-    assert puzzle_shards.band_bounds(100) == (600, 700)     # below the floor
-    assert puzzle_shards.band_bounds(9000) == (2800, 2900)  # above the ceiling
+def test_band_of_clamps_to_range():
+    assert band_of(100) == (600, 700)
+    assert band_of(599) == (600, 700)
+    assert band_of(600) == (600, 700)
+    assert band_of(699) == (600, 700)
+    assert band_of(700) == (700, 800)
+    assert band_of(1199) == (1100, 1200)
+    assert band_of(1200) == (1200, 1300)
+    assert band_of(1234) == (1200, 1300)
+    assert band_of(1299) == (1200, 1300)
+    assert band_of(1300) == (1300, 1400)
+    assert band_of(2799) == (2700, 2800)
+    assert band_of(2800) == (2800, 2900)
+    assert band_of(2899) == (2800, 2900)
+    assert band_of(2900) == (2800, 2900)
+    assert band_of(9000) == (2800, 2900)
 
 
 # --- manifest throttle --------------------------------------------------------------------------
