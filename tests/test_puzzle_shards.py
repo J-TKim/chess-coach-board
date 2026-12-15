@@ -62,11 +62,13 @@ def _isolate(tmp_path, monkeypatch):
     puzzle_shards._ALL_INFLIGHT = False
     puzzle_shards._ALL_COMPLETE = False
     puzzles._downloaded_pool.cache_clear()
+    puzzles.available_themes.cache_clear()
     yield
     puzzle_shards._MANIFEST_CACHE = None
     puzzle_shards._ALL_INFLIGHT = False
     puzzle_shards._ALL_COMPLETE = False
     puzzles._downloaded_pool.cache_clear()
+    puzzles.available_themes.cache_clear()
 
 
 # --- band geometry + RD-aware width -------------------------------------------------------------
@@ -127,16 +129,19 @@ def test_ensure_band_rejects_checksum_mismatch(monkeypatch):
 
 
 def test_ensure_band_downloads_verifies_and_invalidates_pool(monkeypatch):
+    monkeypatch.setattr(puzzles, "_baseline", lambda: [])
     monkeypatch.setattr(puzzle_shards.httpx, "get",
                         lambda *a, **k: _FakeResp(200, json_data=_manifest(GOOD_SHA)))
     monkeypatch.setattr(puzzle_shards.httpx, "stream",
                         lambda *a, **k: _FakeResp(200, content=BAND_BYTES))
     assert puzzles._downloaded_pool() == []  # nothing cached yet (also seeds the lru cache)
+    assert puzzles.available_themes() == []
     path = puzzle_shards.ensure_band(1200, 1300)
     assert path and os.path.exists(path)
     # The pool cache was invalidated, so the newly-downloaded puzzle is now visible.
     pool = puzzles._downloaded_pool()
     assert any(p["id"] == "z1" for p in pool)
+    assert puzzles.available_themes() == ["fork"]
 
 
 # --- full-set warm-up ---------------------------------------------------------------------------

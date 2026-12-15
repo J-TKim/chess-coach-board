@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import threading
 from collections import Counter
 from datetime import date, datetime, timedelta
 from itertools import islice, zip_longest
@@ -25,6 +26,7 @@ import chess
 import chess.pgn
 
 from server import config
+from server.insights import dataset
 from server.insights.report import TOP
 from server.insights.tactic_cards import position_key
 
@@ -43,6 +45,10 @@ EXTERNAL_FILE = "external.jsonl"
 DECK = "deck"
 QUEUE = "deck_queue"
 _PREPARE_WIDTH = 8
+_DECK_CARDS: dict = {}
+_RECURRING_TAGS: dict = {}
+_EXTERNAL_CARDS: dict = {}
+_DECK_LOCK = threading.Lock()
 # How many recently-served mistake keys to remember and skip, so pressing "Skip" (or interleave)
 # gives a genuinely different position instead of re-serving the single top-ranked one.
 _RECENT_MAX = 15
@@ -329,7 +335,7 @@ def _deck_candidates(data_dir: Optional[str]) -> list[dict]:
     ])
 
 
-def _canonical_cards(candidates: list[dict], state: dict) -> tuple[list[dict], dict[str, str]]:
+def _merged_cards(candidates: list[dict]) -> tuple[list[dict], dict[str, str]]:
     merged = merge_cards([_card_view(c) for c in candidates])
     canonical = merged["canonical"]
     by_key = {c["key"]: c for c in candidates}
@@ -341,9 +347,43 @@ def _canonical_cards(candidates: list[dict], state: dict) -> tuple[list[dict], d
             card["alias_keys"] = sorted(k for k, h in canonical.items() if h == key and k != key)
             card["dates"] = sorted({_iso_date(by_key[k].get("date")) for k, h in canonical.items() if h == key})
             cards.append(card)
+    return cards, canonical
+
+
+def _deck_aliases(state: dict, canonical: dict[str, str]) -> dict[str, str]:
     stored = state.setdefault("aliases", {})
     stored.update({key: head for key, head in canonical.items() if key != head})
-    return cards, {**stored, **canonical}
+    return {**stored, **canonical}
+
+
+def _canonical_cards(candidates: list[dict], state: dict) -> tuple[list[dict], dict[str, str]]:
+    cards, canonical = _merged_cards(candidates)
+    return cards, _deck_aliases(state, canonical)
+
+
+def _cached(cache, key, build):
+    with _DECK_LOCK:
+        found = cache.get(key)
+        if found is None:
+            found = build()
+            cache.clear()
+            cache[key] = found
+    return found
+
+
+def _deck_key(data_dir: Optional[str]) -> tuple:
+    games = history._history_path(data_dir)
+    identities = history._identities_path(data_dir)
+    return (
+        games, identities, config.USERNAME, tuple(config.USERNAME_ALIASES),
+        config.PROFILE_RECENT_WINDOW, config.PROFILE_LIFETIME,
+        dataset._file_key(games), dataset._file_key(identities),
+    )
+
+
+def _deck_cards(state: dict, data_dir: Optional[str]) -> tuple[list[dict], dict[str, str]]:
+    cards, canonical = _cached(_DECK_CARDS, _deck_key(data_dir), lambda: _merged_cards(_deck_candidates(data_dir)))
+    return cards, _deck_aliases(state, canonical)
 
 
 def _deck_histories(state: dict, canonical: dict[str, str]) -> dict[str, list]:
@@ -355,7 +395,7 @@ def _deck_histories(state: dict, canonical: dict[str, str]) -> dict[str, list]:
 def _serving_order(cards: list[dict], state: dict, data_dir: Optional[str]) -> list[dict]:
     skill = float(state.get("rating", 1500.0) or 1500.0)
     target = _percentile(sorted(c["win_drop"] for c in cards), _target_percentile(skill))
-    recurring = _recurring_tags(data_dir)
+    recurring = _cached(_RECURRING_TAGS, _deck_key(data_dir), lambda: _recurring_tags(data_dir))
 
     def sort_key(c: dict) -> tuple:
         return (
@@ -415,8 +455,13 @@ def _external_card(raw: object) -> Optional[dict]:
 
 
 def external_cards(data_dir: Optional[str] = None) -> list[dict]:
+    path = _external_path(data_dir)
+    return _cached(_EXTERNAL_CARDS, (path, dataset._file_key(path)), lambda: _external_cards(path))
+
+
+def _external_cards(path: str) -> list[dict]:
     try:
-        with open(_external_path(data_dir), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             lines = fh.read().splitlines()
     except OSError:
         return []
@@ -501,7 +546,7 @@ def is_solved(card: dict, verdict: dict) -> bool:
 
 def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
     today = today or config.training_day(_now()).isoformat()
-    cards, canonical = _canonical_cards(_deck_candidates(data_dir), state)
+    cards, canonical = _deck_cards(state, data_dir)
     external = external_cards(data_dir)
     games = _serving_order(cards, state, data_dir)
     ordered = external + games
@@ -544,7 +589,7 @@ def deck_status(state: dict, data_dir: Optional[str] = None, today: Optional[str
 
 
 def attempt_docs(state: dict, data_dir: Optional[str] = None) -> dict:
-    cards, canonical = _canonical_cards(_deck_candidates(data_dir), state)
+    cards, canonical = _deck_cards(state, data_dir)
     docs = {}
     for key, attempts in sorted(_deck_histories(state, canonical).items()):
         ordered = _ordered_history(attempts)
