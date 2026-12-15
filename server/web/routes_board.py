@@ -248,27 +248,7 @@ def threats(body: BestMovesBody) -> JSONResponse:
     if null_fen is None:
         return JSONResponse({"moves": []})
 
-    depth, multipv = _search_args(body)
-    info = lines.engine_line(null_fen, depth=depth, multipv=multipv)
-    src = info.get("lines") or [
-        {
-            "line_uci": info["line_uci"],
-            "line_san": info["line_san"],
-            "win_percent": info["win_percent"],
-            "eval": info["eval"],
-        }
-    ]
-    moves = [
-        {
-            "uci": ln["line_uci"][0],
-            "san": ln["line_san"][0] if ln.get("line_san") else None,
-            "win_percent": ln["win_percent"],
-            "eval": ln["eval"],
-        }
-        for ln in src
-        if ln.get("line_uci")
-    ]
-    return JSONResponse({"side_to_move": info["side_to_move"], "depth": depth, "moves": moves})
+    return best_moves(body.model_copy(update={"fen": null_fen}))
 
 
 @router.get("/position/{index}")

@@ -159,8 +159,10 @@ def test_threats_route_preserves_search_and_response(monkeypatch):
     def engine_line(fen, *, depth, multipv):
         calls.append((fen, depth, multipv))
         return {"side_to_move": "black", "lines": [
-            {"line_uci": ["a7a6"], "line_san": ["a6"], "win_percent": 55.0, "eval": "+0.60"},
+            {"line_uci": ["a7a6", "b1c3"], "line_san": ["a6", "Nc3"], "win_percent": 55.0, "eval": "+0.60"},
+            {"line_uci": []},
             {"line_uci": ["g8f6"], "line_san": ["Nf6"], "win_percent": 50.0, "eval": "+0.00"},
+            {"line_uci": ["d7d5"], "win_percent": 48.5, "eval": "-0.15"},
         ]}
 
     monkeypatch.setattr(lines, "engine_line", engine_line)
@@ -171,13 +173,25 @@ def test_threats_route_preserves_search_and_response(monkeypatch):
         assert response.json() == {"moves": []}
     assert calls == []
 
-    response = client.post("/api/threats", json={"fen": START, "depth": 12, "multipv": 2})
-    assert response.status_code == 200
-    assert response.json() == {"side_to_move": "black", "depth": 12, "moves": [
-        {"uci": "a7a6", "san": "a6", "win_percent": 55.0, "eval": "+0.60"},
-        {"uci": "g8f6", "san": "Nf6", "win_percent": 50.0, "eval": "+0.00"},
-    ]}
-    assert calls == [(null_fen(START), 12, 2)]
+    for path, expected_fen in (
+        ("/api/best-moves", START),
+        ("/api/threats", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 1"),
+    ):
+        calls.clear()
+        response = client.post(path, json={"fen": "bad"})
+        assert response.status_code == 400
+        assert response.json() == {"error": "Invalid FEN: expected 8 rows in position part of fen: 'bad'"}
+        assert calls == []
+
+        response = client.post(path, json={"fen": START, "depth": 12, "multipv": 4})
+        assert response.status_code == 200
+        assert calls == [(expected_fen, 12, 4)]
+        assert response.text == (
+            '{"side_to_move":"black","depth":12,"moves":['
+            '{"uci":"a7a6","san":"a6","win_percent":55.0,"eval":"+0.60"},'
+            '{"uci":"g8f6","san":"Nf6","win_percent":50.0,"eval":"+0.00"},'
+            '{"uci":"d7d5","san":null,"win_percent":48.5,"eval":"-0.15"}]}'
+        )
 
 
 @pytest.fixture
