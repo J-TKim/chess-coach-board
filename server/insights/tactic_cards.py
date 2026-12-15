@@ -37,7 +37,7 @@ def card_id(game_id, ply):
     return f"scn-{game_id}-{ply}"
 
 
-def position_key(fen):
+def position_key(fen: str) -> str:
     return " ".join(fen.split()[:4])
 
 
