@@ -230,7 +230,8 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     slots = [
         "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve", "pz-scan-chips",
         "pz-scan-call", "pz-scan-note", "pz-threats", "pz-safety-instruction", "pz-safety-safe",
-        "pz-safety-unsafe", "pz-ghosts", "pz-solution", "pz-result", "pz-review-nav", "pz-game-source",
+        "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm", "pz-prev",
+        "pz-result", "pz-review-nav", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
     ]
     positions = [task.index(f'id="{key}"') for key in slots]
@@ -262,13 +263,31 @@ def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
     assert '[data-view="drill"] .pz-prompt-line { font: 650 var(--label); }' in phone
     main = _served_main_js()
     extras = _body(main, "function boardExtras(")
-    assert ".pz-scan-call, #pz-hint, #pz-solution, #pz-skip" in extras
+    assert ".pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm" in extras
     assert "window.scrollY + bottom - board.height" in extras
-    assert 'setProperty("--board-extras", boardExtras()' in _body(main, "function applyBoardSize(")
+    size = _body(main, "function applyBoardSize(")
+    assert 'setProperty("--board-extras", boardExtras()' in size
+    assert '$("pz-result").hidden || !$("pz-confirm").hidden' in size
     layout = _body(main, "function observeBoardLayout(")
     assert ".question" in layout and '$("pz-position")' in layout and '$("puzzle-rail")' in layout
     assert "applyBoardSize()" in layout and "scheduleBoardRedraw()" in layout
     assert "scrollPaddingBottom" in _body(_served_js("training.js"), "function presentResult(")
+
+
+def test_coarse_pointer_confirmation_has_its_own_row_and_preserves_the_unsafe_toggle():
+    index = _served_js("index.html")
+    assert index.count('id="pz-confirm"') == 1
+    button = _tag(index, "pz-confirm")
+    assert 'class="pz-next"' in button and "hidden" in button and "disabled" in button
+    main = _served_main_js()
+    assert 'window.matchMedia("(pointer: coarse)")' in main
+    assert '$("pz-confirm").hidden = !isCoarsePointer()' in _body(_served_js("training.js"), "function setGhosts(")
+    css = _served_js("styles.css")
+    assert "#pz-confirm { flex-basis: 100%; }" in css
+    pressed = _body(css, '.difficulty [aria-pressed="true"]')
+    assert '.pz-scan-btn[aria-pressed="true"]:not(#pz-safety-unsafe)' in pressed
+    assert "background: var(--wash)" in pressed and "box-shadow: inset 0 0 0 1px var(--action)" in pressed
+    assert '#pz-safety-unsafe[aria-pressed="true"] { background: var(--danger)' in css
 
 
 def test_result_starts_with_verdict_and_full_width_next_before_secondary_actions():

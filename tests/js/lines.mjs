@@ -49,6 +49,7 @@ $("pz-replay").addEventListener = (event, fn) => { if (event === "click") replay
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const context = {
   $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
+  COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
     querySelector: () => ({}), querySelectorAll: () => [] },
   window: { scrollTo: noop }, requestAnimationFrame: noop,
