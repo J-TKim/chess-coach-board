@@ -3,7 +3,6 @@ consistency, batch failure status, Event-less multi-game PGNs, engine request bo
 the Stockfish path. No engine, no network."""
 from __future__ import annotations
 
-import json
 import os
 
 import pytest
@@ -198,16 +197,25 @@ def test_split_pgn_keeps_multiline_comments_in_one_game():
 def test_best_moves_clamps_depth_and_multipv(data_dir, monkeypatch):
     from server.web import routes_board
 
-    seen = {}
+    seen = []
 
     def fake_line(fen, depth, multipv, **k):
-        seen.update(depth=depth, multipv=multipv)
-        return {"side_to_move": "white", "line_uci": [], "line_san": [], "win_percent": 50,
-                "eval": "+0.00", "lines": []}
+        seen.append((fen, depth, multipv))
+        return {"side_to_move": "white", "line_uci": ["e2e4", "e7e5"], "line_san": ["e4", "e5"],
+                "win_percent": 50, "eval": "+0.00", "lines": []}
 
     monkeypatch.setattr(routes_board.lines, "engine_line", fake_line)
     fen = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
-    res = _client(True).post("/api/best-moves", json={"fen": fen, "depth": 99, "multipv": 500})
-    assert res.status_code == 200
-    assert seen == {"depth": routes_board._MAX_DEPTH, "multipv": routes_board._MAX_MULTIPV}
-    assert json.loads(res.text)["depth"] == routes_board._MAX_DEPTH
+    client = _client(True)
+    for path, expected_fen in (
+        ("/api/best-moves", fen),
+        ("/api/threats", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 1"),
+    ):
+        seen.clear()
+        res = client.post(path, json={"fen": fen, "depth": 99, "multipv": 500})
+        assert res.status_code == 200
+        assert seen == [(expected_fen, 24, 5)]
+        assert res.text == (
+            '{"side_to_move":"white","depth":24,"moves":['
+            '{"uci":"e2e4","san":"e4","win_percent":50,"eval":"+0.00"}]}'
+        )
