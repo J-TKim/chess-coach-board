@@ -1018,7 +1018,7 @@ def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
     import re
 
     train = index.split('id="train-view"', 1)[1].split('id="history-col"', 1)[0]
-    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 6
+    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 7
     picker = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('id="pz-mode-storm"', 1)[0]
     groups = {}
     for name, body in re.findall(r"<h2[^>]*>(.*?)</h2>(.*?)</section>", picker, re.S):
@@ -1040,6 +1040,7 @@ def test_defense_segment_sits_between_tactics_and_from_your_games():
         ("pz-src-tactics", "lichess", "Tactics"),
         ("pz-src-defense", "defense", "Defense"),
         ("pz-src-mine", "your_games", "From your games"),
+        ("pz-src-endgame", "endgame", "Endgames"),
     ]
 
 
@@ -1089,7 +1090,7 @@ def test_resuming_defense_keeps_the_segment_for_matching_curated_puzzles():
 def test_selecting_defense_activates_defense_and_deactivates_tactics():
     groups = _source_groups(_served_js("index.html"))
     sources = [source for buttons in groups.values() for _, source, _ in buttons]
-    assert sources.count("defense") == 1 and "lichess" in sources and len(set(sources)) == 6
+    assert sources.count("defense") == 1 and "lichess" in sources and len(set(sources)) == 7
     sync = _body(_served_js("training.js"), "function syncSourceUI(")
     assert 'const defense = puzzleSource === "defense";' in sync
     assert 'for (const button of document.querySelectorAll("[data-picker] button[data-source]"))' in sync
@@ -1113,7 +1114,7 @@ def test_defense_hides_the_train_my_weaknesses_label():
 def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     index = TestClient(app_module.create_app()).get("/").text
     groups = _source_groups(index)
-    assert [source for _, source, _ in groups["Solve"]] == ["lichess", "defense", "your_games"]
+    assert [source for _, source, _ in groups["Solve"]] == ["lichess", "defense", "your_games", "endgame"]
     assert ("pz-src-scan", "scan", "Tactic or not?") in groups["Drills"]
     result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
     assert result.index('id="pz-next"') < result.index('id="pz-quiz-result"')
@@ -1359,6 +1360,7 @@ def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
     ]
     assert [(src, label) for _, src, label in groups["Solve"]] == [
         ("lichess", "Tactics"), ("defense", "Defense"), ("your_games", "From your games"),
+        ("endgame", "Endgames"),
     ]
     assert _body(training, "export function initTraining(").count("mountTodayPicker();") == 1
     mount = _body(training, "function mountTodayPicker(")

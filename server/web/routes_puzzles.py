@@ -20,6 +20,7 @@ from server import config
 from server import claude_bridge
 from server.core import local_llm
 from server.core import power
+from server.core import puzzle_endgame
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
@@ -32,6 +33,8 @@ from server.core import puzzles as puzzles_mod
 from server.web import jobs
 
 router = APIRouter()
+_ANALYSIS_BUSY = "A game is being analysed. Try again when it finishes."
+_ENDGAME_ENGINE = "Endgames need the chess engine (Stockfish)."
 
 
 def _has_engine() -> bool:
@@ -182,6 +185,16 @@ def _threats_puzzle_response(state: dict) -> JSONResponse:
     return JSONResponse(puzzle_threats.served(puzzle, state))
 
 
+def _endgame_error(prog=None) -> str | None:
+    if prog is not None and prog is not puzzle_session.get_current():
+        return "No active puzzle (load one first)."
+    if jobs.status()["status"] == "pending":
+        return _ANALYSIS_BUSY
+    if not _has_engine():
+        return _ENDGAME_ENGINE
+    return None
+
+
 @router.get("/puzzle/next")
 def puzzle_next(
     theme: str | None = None,
@@ -198,6 +211,14 @@ def puzzle_next(
     """
     if not config.PUZZLES_ENABLED:
         return _disabled()
+    if source == puzzle_endgame.SOURCE:
+        if error := _endgame_error():
+            return JSONResponse({"error": error}, status_code=409)
+        puzzle = puzzle_endgame.next_card(puzzle_rating.load_state(read_only=True))
+        if puzzle is None:
+            return JSONResponse({"error": "No endgames due. Analyse more rapid games or try again later."}, status_code=404)
+        puzzle_session.set_current(puzzle)
+        return JSONResponse(puzzle_endgame.served(puzzle))
     state = puzzle_rating.load_state()
     if source == "your_games":
         return _mistake_puzzle_response(state)
@@ -280,7 +301,7 @@ def puzzle_prepare_start() -> JSONResponse:
             status_code=409,
         )
     if jobs.status()["status"] == "pending":
-        return JSONResponse({"error": "A game is being analysed. Try again when it finishes."}, status_code=409)
+        return JSONResponse({"error": _ANALYSIS_BUSY}, status_code=409)
     if jobs.prepare_status()["status"] == "pending":
         return JSONResponse(_prepare_response())
     state = puzzle_rating.load_state()
@@ -300,6 +321,7 @@ def puzzle_prepare_cancel() -> dict:
 class MoveBody(BaseModel):
     id: str
     uci: str
+    secs: float | None = None
 
 
 def _score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
@@ -328,6 +350,15 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
 
     if prog.puzzle.get("source") == "your_games":
         return _mistake_move(prog, body.uci)
+    if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
+        with prog.puzzle["lock"]:
+            if error := _endgame_error(prog):
+                return JSONResponse({"error": error}, status_code=409)
+            try:
+                result = puzzle_endgame.apply_move(prog, body.uci, body.secs, guard=_endgame_error)
+            except (OSError, RuntimeError):
+                return JSONResponse({"error": _ENDGAME_ENGINE}, status_code=409)
+            return JSONResponse(result, status_code=409 if result.get("conflict") else 200)
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         result = puzzle_scan.apply_move(prog, body.uci, engine_ok=_has_engine())
         return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
@@ -423,6 +454,8 @@ def puzzle_hint(body: PuzzleIdBody) -> JSONResponse:
     # (from the original analysis) instead. They're already unrated, so no rating consequence.
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         return JSONResponse({"error": "Tactic or not? has no hints."}, status_code=400)
+    if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
+        return JSONResponse({"error": "Endgames have no hints."}, status_code=400)
     if prog.puzzle.get("source") == puzzle_safety.SOURCE:
         return JSONResponse({"error": "Safety has no hints."}, status_code=400)
     if prog.puzzle.get("source") == puzzle_threats.SOURCE:
@@ -452,6 +485,8 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
 
     if prog.puzzle.get("source") == "your_games":
         return JSONResponse(puzzle_flow.reveal_mistake(prog))
+    if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
+        return JSONResponse({"error": "Endgames have no fixed solution."}, status_code=400)
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         shown = puzzle_scan.reveal(prog)
         return JSONResponse(shown, status_code=400 if shown.get("error") else 200)
@@ -509,6 +544,7 @@ def puzzle_state() -> dict:
         "weak_themes": puzzles_mod.weak_theme_stats(state.get("by_theme", {})),
         "history": state.get("history", [])[-50:],
         "deck": puzzle_mistakes.stats(state),
+        "endgame": puzzle_endgame.stats(state),
         "scan": puzzle_scan.stats(state),
         "safety": puzzle_safety.stats(state),
         "threats": puzzle_threats.stats(state),
@@ -529,7 +565,7 @@ def puzzle_current() -> JSONResponse:
     if prog is None:
         return JSONResponse({"active": False})
     p = prog.puzzle
-    if p.get("source") in (puzzle_scan.SOURCE, puzzle_safety.SOURCE, puzzle_threats.SOURCE):
+    if p.get("source") in (puzzle_scan.SOURCE, puzzle_safety.SOURCE, puzzle_threats.SOURCE, puzzle_endgame.SOURCE):
         return JSONResponse({"active": False})
     state = puzzle_rating.load_state()
 

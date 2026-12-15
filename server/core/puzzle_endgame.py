@@ -1,0 +1,215 @@
+from __future__ import annotations
+
+import datetime
+import math
+import threading
+
+import chess
+
+from server import config
+from server.insights import dataset, filters, tactic_cards
+
+from . import engine, history, puzzle_mistakes, puzzle_rating, puzzle_scan, puzzles, tablebase
+
+SOURCE = "endgame"
+MOVE_LIMIT = 10
+CLASSES = ("loss", "draw", "win")
+_POOL: dict = {}
+_POOL_LOCK = threading.Condition()
+
+
+def result_class(win: float | None, verdict: dict | None = None) -> str | None:
+    category = (verdict or {}).get("category")
+    if category in CLASSES:
+        return category
+    if category in ("cursed-win", "blessed-loss"):
+        return "draw"
+    if win is None:
+        return None
+    low, high = tactic_cards.BALANCED
+    return "win" if win >= high else "loss" if win <= low else "draw"
+
+
+def _game_card(game: dataset.Game) -> dict | None:
+    first = None
+    color = game.session.player
+    us = color == "white"
+    cached = tablebase._cache if config.TABLEBASE_ENABLED else {}
+    for review in game.session.all_moves:
+        if review.move_number <= 30 or review.color != color:
+            continue
+        board = chess.Board(review.fen_before)
+        if board.turn != us or board.pieces(chess.KNIGHT, us) or board.pieces(chess.BISHOP, us):
+            continue
+        if len(board.pieces(chess.ROOK, us)) + len(board.pieces(chess.QUEEN, us)) > 1:
+            continue
+        goal = result_class(review.win_before, cached.get(review.fen_before))
+        if goal == "loss":
+            continue
+        after = result_class(review.win_after, tablebase.flip(cached.get(review.fen_after)))
+        slipped = CLASSES.index(after) < CLASSES.index(goal)
+        if first and not slipped:
+            continue
+        first = {
+            **tactic_cards.game_fields(game),
+            "id": f"end-{tactic_cards.game_ref(game)}-{review.ply}",
+            "date": game.played.date().isoformat(),
+            "ply": review.ply,
+            "move_number": review.move_number,
+            "fen": review.fen_before,
+            "color": color,
+            "goal": goal,
+        }
+        if slipped:
+            first["slip"] = {"san": review.move_san, "best_san": review.best_move_san}
+            break
+    return first
+
+
+def _build_pool() -> dict:
+    games, _ = dataset.load_games()
+    return {"cards": [card for game in filters.select(games) if (card := _game_card(game))]}
+
+
+def pool(*, refresh: bool = False) -> dict:
+    return puzzle_scan.cached_pool(SOURCE, _POOL, _POOL_LOCK, history._history_path(), _build_pool, refresh)
+
+
+def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
+    today = today or config.training_day(puzzle_scan._now())
+    cards = {card["id"]: card for card in pool()["cards"]}
+    ids = sorted(cards, key=lambda key: not cards[key].get("slip"))
+    plan = puzzle_mistakes.deck_plan(ids, puzzle_scan.histories(state, SOURCE), today.isoformat())
+    ready = plan["due"] or plan["fresh"]
+    if not ready:
+        return None
+    card = cards[ready[0]]
+    return {
+        **card, "source": SOURCE, "phase": "play", "board": chess.Board(card["fen"]),
+        "steps": [], "lock": threading.Lock(),
+    }
+
+
+def served(puzzle: dict) -> dict:
+    fields = ("id", "source", "fen", "goal", "move_number", "game_id", "reviewed_side", "ply", "game_url")
+    return {
+        **{key: puzzle[key] for key in fields},
+        "badge": {key: puzzle[key] for key in ("white", "black", "speed", "date")},
+        "side_to_move": puzzle["color"],
+        "move_index": 1,
+        "move_limit": MOVE_LIMIT,
+    }
+
+
+def _search(board: chess.Board) -> engine.EngineLine:
+    result = engine.analyse(board.fen(), multipv=1, seconds=0.3, threads=1)
+    if not result.lines:
+        raise RuntimeError("Missing engine evaluation")
+    return result.best
+
+
+def _engine_move(board: chess.Board, line: engine.EngineLine | None = None) -> chess.Move:
+    pv = (line or _search(board)).pv_uci
+    uci = puzzles.to_uci(board.fen(), pv[0]) if pv else None
+    if not uci:
+        raise RuntimeError("Missing engine move")
+    return chess.Move.from_uci(uci)
+
+
+def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
+    puzzle = prog.puzzle
+    invalid = {"correct": False, "is_complete": False}
+    if puzzle["phase"] != "play":
+        return {**invalid, "error": "This endgame is already finished."}
+    before = puzzle["board"]
+    uci = puzzles.to_uci(before.fen(), token)
+    if uci is None:
+        return {**invalid, "error": "Illegal or unparseable move."}
+    if secs is None or not math.isfinite(secs) or secs < 0:
+        return {**invalid, "error": "Invalid move time."}
+
+    if "baseline" not in puzzle:
+        opening = _search(before)
+        if guard and (error := guard(prog)):
+            return {"error": error, "conflict": True}
+        puzzle.update(baseline=opening.win_percent, best_uci=opening.pv_uci[0] if opening.pv_uci else None)
+
+    board = before.copy()
+    san = board.san_and_push(chess.Move.from_uci(uci))
+    moves = [*puzzle["steps"], {"uci": uci, "san": san, "secs": secs}]
+    goal = puzzle["goal"]
+    final = history._player_result(board.result(claim_draw=True), puzzle["color"])
+    after = final
+    if after is None and tablebase.count_men(board) <= tablebase.PIECE_LIMIT:
+        after = result_class(None, tablebase.flip(tablebase.probe(board.fen())))
+        if guard and (error := guard(prog)):
+            return {"error": error, "conflict": True}
+
+    line = None
+    within_margin = False
+    if after is None:
+        line = _search(board)
+        win = 100 - line.win_percent
+        after = result_class(win)
+        within_margin = puzzle_mistakes.is_solved(puzzle, {"win_swing": puzzle["baseline"] - win})
+
+    ok = CLASSES.index(after) >= CLASSES.index(goal) or within_margin
+    reply = {}
+    continuation = None
+    if ok and final is None and len(moves) < MOVE_LIMIT:
+        line = line or _search(board)
+        move = _engine_move(board, line)
+        reply = {"opponent_reply_uci": move.uci(), "opponent_reply_san": board.san_and_push(move)}
+        final = history._player_result(board.result(claim_draw=True), puzzle["color"])
+        if final is None:
+            continuation = line
+        else:
+            ok = CLASSES.index(final) >= CLASSES.index(goal)
+
+    better = None
+    if not ok:
+        best = puzzles.to_uci(before.fen(), puzzle["best_uci"] or "")
+        better = chess.Move.from_uci(best) if best else _engine_move(before)
+    if guard and (error := guard(prog)):
+        return {"error": error, "conflict": True}
+    response = {"correct": ok, "is_complete": continuation is None, "class_after": after, **reply}
+    if continuation is not None:
+        puzzle.update(
+            board=board, steps=moves, baseline=100 - continuation.win_percent,
+            best_uci=continuation.pv_uci[1] if len(continuation.pv_uci) > 1 else None,
+        )
+        return {**response, "move_index": len(moves) + 1}
+
+    attempt = {
+        "at": puzzle_scan._now().isoformat(timespec="seconds"),
+        "ok": ok,
+        "goal": goal,
+        "moves": moves,
+        "secs": math.fsum(move["secs"] for move in moves),
+    }
+    if better:
+        attempt["slip"] = {
+            "move_number": before.fullmove_number, "san": san,
+            "better_san": before.san(better), "better_uci": better.uci(),
+        }
+    puzzle_rating.update_state(lambda state: puzzle_scan._file(state, SOURCE, prog.id, attempt))
+    puzzle.update(phase="done", attempt=attempt)
+    prog.finished = prog.scored = True
+    prog.failed = not ok
+    return {
+        **response,
+        "result": {
+            **attempt, "phase": "done", "outcome": final or after,
+            "median_secs": puzzle_scan._median([move["secs"] for move in moves]),
+        },
+    }
+
+
+def stats(state: dict) -> dict:
+    attempts = [a for entries in puzzle_scan.histories(state, SOURCE).values() for a in entries]
+    if not attempts:
+        return {"n": 0, "lines": []}
+    kept = sum(a["ok"] for a in attempts)
+    median = puzzle_scan._median([move["secs"] for a in attempts for move in a["moves"]])
+    line = f"Endgames: kept {kept}/{len(attempts)} · median {median:g} s/move"
+    return {"n": len(attempts), "lines": [line]}

@@ -2170,9 +2170,14 @@ nav[aria-label="Main"] {
 .drill-row .chevron { margin-left: auto; }
 .drill-progress { margin-left: auto; color: var(--action); font: var(--label); white-space: nowrap; }
 .drill-progress + .chevron { margin-left: 0; }
-.choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }
-.choice + .choice { border-left: 1px solid var(--rule); }
+.choice:nth-child(even) { border-left: 1px solid var(--rule); }
+.choice:nth-child(n+3) { border-top: 1px solid var(--rule); }
+@media (min-width: 600px) {
+  .choices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .choice:nth-child(n+3) { border-top: 0; border-left: 1px solid var(--rule); }
+}
 .group > button:enabled:is(:hover, :active), #train-stats summary:hover { background-color: var(--wash); }
 [data-source].active { box-shadow: inset 0 -3px var(--action); }
 .engine-note { margin: 8px 0 0; }
@@ -2372,6 +2377,23 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 :is([data-view="drill"], [data-view="solve"]) .pz-prompt-sub { margin-top: 6px; color: var(--ink); }
 [data-view="solve"] .pz-prompt-line:empty { display: none; }
 [data-view="solve"] .pz-prompt-sub { font: 650 var(--body); }
+#pz-prompt.endgame {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+.endgame .pz-prompt-line {
+  background: var(--wash);
+  color: var(--action);
+  border-radius: var(--radius);
+  padding: 6px 12px;
+  font: 650 var(--body);
+}
+#pz-prompt.endgame .pz-prompt-sub { margin: 0; font: var(--label); font-variant-numeric: tabular-nums; }
+#pz-quiz-result:has(.endgame-times) { order: -2; font-variant-numeric: tabular-nums; }
 .position-info {
   background: var(--wash);
   padding: 16px var(--inset);
