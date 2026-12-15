@@ -20,23 +20,11 @@ from server.core import analysis_cache, game_analysis, history
 from server.insights import dataset, filters, openings, report, sessions, stats, tagger
 from server.web import app as app_module
 from server.web import routes_history, routes_insights
+from test_insights_cli import _fake_eval
 from test_insights_openings import synthetic_game
 
 PREFIX = ["e2e4", "e7e5", "g1f3", "b8c6"]
 TRANSPOSED = ["g1f3", "b8c6", "e2e4", "e7e5"]
-
-
-def _fake_eval(board, *, depth):
-    # Legal engine lines (captures first); every 4th ply hands the opponent a big edge.
-    line, replay = [], board.copy()
-    for _ in range(4):
-        moves = sorted(replay.legal_moves, key=lambda m: (not replay.is_capture(m), m.uci()))
-        if not moves:
-            break
-        line.append(moves[0].uci())
-        replay.push(moves[0])
-    win = 80.0 if board.ply() % 4 == 1 else 50.0
-    return game_analysis._PosEval(win_stm=win, cp_stm=0.0, best_pv_uci=line, is_terminal=False)
 
 
 def _pgn(seed: int, time_control: str, days_ago: int, prefix: list[str] = PREFIX) -> str:
