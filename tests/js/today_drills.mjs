@@ -103,7 +103,7 @@ pending.at(-1)({ ok: false });
 await failed;
 assert.deepEqual(labels(), [undefined, undefined, undefined]);
 
-const main = source.match(/const roots = [^]*?;\n\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot)\([^]*?\n\}/g).join("\n");
+const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot)\([^]*?\n\}/g).join("\n");
 const noop = () => {};
 for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home" }, {}]) {
   const requests = [];
