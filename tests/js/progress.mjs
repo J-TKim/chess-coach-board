@@ -6,7 +6,7 @@ const read = file => readFileSync(new URL("../../frontend/" + file, import.meta.
 const html = read("index.html");
 const insights = read("insights.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const curve = read("training.js").match(/function ratingCurveSvg\([\s\S]*?\n\}/)[0];
-const escape = read("main.js").match(/const escapeHtml = [\s\S]*?;\n\n/)[0];
+const escape = read("main.js").match(/const escapeHtml = [\s\S]*?;\r?\n\r?\n/)[0];
 const nodes = new Map();
 const element = () => ({
   options: [], textContent: "", innerHTML: "", hidden: true,
