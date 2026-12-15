@@ -16,7 +16,6 @@ from server.insights import tactic_cards
 from server.insights.tactic_cards import (
     NO_TACTIC,
     TACTIC,
-    ambiguous_ids,
     daily_mix,
     decoy_pool,
     game_ref,
@@ -265,8 +264,8 @@ def test_a_game_without_a_link_joins_its_decoy_by_position_when_only_it_has_that
 
 def test_old_scan_cards_without_a_forcing_win_are_left_out_of_the_mix(pool):
     cards, _ = pool
-    old = [{"id": "scn-g0-5", "best_san": "Nxd4"}, {"id": "scn-g7-9", "best_san": "exd5"}]
-    assert ambiguous_ids(old, cards) == ["scn-g7-9"]
+    assert "scn-g0-5" in ids(cards)
+    assert "scn-g7-9" not in ids(cards)
     assert "scn-g7-9" not in ids(daily_mix(cards, {}, TODAY))
 
 

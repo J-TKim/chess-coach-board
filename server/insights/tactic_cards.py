@@ -290,11 +290,6 @@ def decoy_pool(records, games):
     ]
 
 
-def ambiguous_ids(old_cards, cards):
-    kept = {card["id"] for card in cards}
-    return sorted(card["id"] for card in old_cards if card["id"] not in kept)
-
-
 def attempt_day(attempt, zone):
     return config.training_day(datetime.datetime.fromisoformat(str(attempt["at"]).replace("Z", "+00:00")).astimezone(zone))
 
