@@ -1,0 +1,476 @@
+import shutil
+import subprocess
+from datetime import date, datetime
+from pathlib import Path
+
+import chess
+import chess.engine
+import chess.pgn
+import pytest
+from fastapi.testclient import TestClient
+
+from server import config
+from server.core import analysis_cache, engine, game_analysis, history, puzzle_endgame as endgame
+from server.core import puzzle_rating, puzzle_scan, puzzle_session, tablebase
+from server.core.evaluation import win_percent
+from server.insights.__main__ import ATTEMPT_MODES
+from server.web import jobs, routes_puzzles
+from server.web.app import create_app
+
+
+ROOK = "6k1/5ppp/8/8/8/8/PPP5/1R4K1 w - - 0 31"
+SEVEN = "6k1/6pp/8/8/8/8/PP6/1R4K1 w - - 0 31"
+MATE = "7k/8/5KQ1/8/8/8/8/8 w - - 0 31"
+NOW = datetime(2026, 12, 4, 12).astimezone()
+
+
+@pytest.fixture(autouse=True)
+def isolated(monkeypatch):
+    monkeypatch.setattr(config, "USERNAME", "")
+    monkeypatch.setattr(config, "USERNAME_ALIASES", [])
+    monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
+    monkeypatch.setattr(config, "TABLEBASE_ENABLED", True)
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    monkeypatch.setattr(tablebase, "_cache", {})
+    monkeypatch.setattr(tablebase, "probe", lambda fen: pytest.fail("Unexpected probe"))
+    monkeypatch.setattr(endgame, "_POOL", {})
+    monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
+    monkeypatch.setattr(puzzle_scan, "_now", lambda: NOW)
+    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
+    monkeypatch.setattr(jobs, "status", lambda: {"status": "idle"})
+    monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: True)
+
+
+def _record(monkeypatch, fen=ROOK, line="a2a3", scores=(50, 50), clock="600"):
+    board = chess.Board(fen)
+    player = "white" if board.turn else "black"
+    for uci in line.split():
+        board.push_uci(uci)
+    game = chess.pgn.Game.from_board(board)
+    game.headers.update(White="test-white", Black="test-black", TimeControl=clock, Date="2026.12.01")
+    values = iter(scores)
+
+    def evaluate(board, *, depth):
+        best = min(board.legal_moves, key=lambda move: move.uci())
+        return game_analysis._PosEval(next(values), 0, [best.uci()], False)
+
+    monkeypatch.setattr(game_analysis, "_evaluate_position", evaluate)
+    session = game_analysis.analyze_game(str(game), player=player)
+    analysis_cache.store(session)
+    history.append_record(history.build_game_record(session))
+    return session
+
+
+@pytest.mark.parametrize("back, accepted", [
+    ("1R4K1", True), ("1Q4K1", True), ("6K1", True),
+    ("1B4K1", False), ("1N4K1", False), ("1RN3K1", False),
+    ("1RR3K1", False), ("1QR3K1", False), ("1QQ3K1", False),
+])
+def test_material_is_counted_on_players_side(monkeypatch, back, accepted):
+    _record(monkeypatch, ROOK.replace("1R4K1", back).replace("6k1", "rnb3k1"))
+    assert bool(endgame.pool()["cards"]) == accepted
+
+
+@pytest.mark.parametrize("number, clock, win, goal", [
+    (30, "600", 80, None), (31, "180", 80, None), (31, "600", 25, None),
+    (31, "600", 25.1, "draw"), (31, "600", 74.9, "draw"), (31, "600", 75, "win"),
+])
+def test_mines_only_rapid_moves_after_30_with_a_playable_goal(monkeypatch, number, clock, win, goal):
+    _record(monkeypatch, ROOK[:-2] + str(number), scores=(win, 50), clock=clock)
+    assert [card["goal"] for card in endgame.pool()["cards"]] == ([goal] if goal else [])
+
+
+def test_first_slip_beats_earlier_candidates_and_later_slips(monkeypatch):
+    sess = _record(monkeypatch, line="a2a3 h7h6 b2b3 g7g6 c2c3", scores=(50, 10, 75, 26, 60, 75))
+    card, = endgame.pool()["cards"]
+    review = sess.all_moves[1]
+    assert card["fen"] == review.fen_before
+    assert card["move_number"] == 32 and card["goal"] == "win"
+    assert card["slip"] == {"san": "b3", "best_san": review.best_move_san}
+    assert endgame.pool() is endgame.pool()
+    assert jobs._pool_modes["endgame"] is endgame
+
+
+def test_first_candidate_if_no_slip_and_black_to_move(monkeypatch):
+    fen = ROOK.replace(" w ", " b ")
+    _record(monkeypatch, fen, "h7h6 a2a3 g7g6", (50, 25, 75, 20))
+    card, = endgame.pool()["cards"]
+    assert card["fen"] == fen and card["goal"] == "draw" and "slip" not in card
+    assert card["color"] == card["reviewed_side"] == "black"
+    assert card["white"] == "test-white" and card["speed"] == "rapid"
+
+
+def test_available_tablebase_categories_override_both_mining_bands_without_warmup_io(monkeypatch):
+    sess = _record(monkeypatch, SEVEN, scores=(25, 25))
+    tablebase._cache[SEVEN] = {"category": "win"}
+    tablebase._cache[sess.all_moves[0].fen_after] = {"category": "blessed-loss"}
+    card, = endgame.pool()["cards"]
+    assert card["goal"] == "win" and card["slip"]["san"] == "a3"
+
+
+def _card(fen=ROOK, goal="draw", key="end-test", accept_swing=5.0):
+    board = chess.Board(fen)
+    side = "white" if board.turn else "black"
+    return {
+        "id": key, "color": side, "fen": fen, "goal": goal, "move_number": board.fullmove_number,
+        "accept_swing": accept_swing,
+        "game_id": "test-game", "reviewed_side": side, "game_url": None, "ply": board.ply() + 1,
+        "white": "test-white", "black": "test-black", "speed": "rapid", "date": "2026-12-01",
+    }
+
+
+def test_due_before_slips_before_other_new_cards_with_ten_new_per_day(monkeypatch):
+    cards = [_card(key=f"card-{i}") for i in range(14)]
+    cards[-1]["slip"] = {"san": "a3", "best_san": "b3"}
+    monkeypatch.setattr(endgame, "pool", lambda: {"cards": cards})
+    docs = {"card-1": {"history": [{"at": "2026-12-03T12:00:00", "ok": False}]}}
+    state = {"quizzes": {"endgame": docs}}
+    assert endgame.next_card(state)["id"] == "card-1"
+    docs["card-1"]["history"].append({"at": NOW.isoformat(), "ok": True})
+    assert endgame.next_card(state)["id"] == "card-13"
+    for _ in range(10):
+        docs[endgame.next_card(state)["id"]] = {"history": [{"at": NOW.isoformat(), "ok": True}]}
+    assert endgame.next_card(state) is None
+    assert endgame.next_card(state, date(2026, 12, 5))["id"] == "card-10"
+
+
+def test_review_gaps_reset_after_miss_and_third_success_retires(monkeypatch):
+    monkeypatch.setattr(endgame, "pool", lambda: {"cards": [_card()]})
+    attempts = []
+    state = {"quizzes": {"endgame": {"end-test": {"history": attempts}}}}
+    for day, ok, due in [(1, True, 4), (4, False, 5), (5, True, 8), (8, True, 15), (15, True, None)]:
+        assert endgame.next_card(state, date(2026, 12, day))
+        attempts.append({"at": datetime(2026, 12, day, 12).isoformat(), "ok": ok})
+        assert endgame.next_card(state, date(2026, 12, (due or 32) - 1)) is None
+
+
+@pytest.fixture
+def play(monkeypatch):
+    cards, searches, lines, probes = [], [], [], []
+
+    def analyse(fen, **options):
+        assert options == {"multipv": 1, "seconds": 0.3, "threads": 1}
+        searches.append(fen)
+        moves, score = lines.pop(0)
+        pv = moves.split() if moves else []
+        board = chess.Board(fen)
+        for uci in pv:
+            board.push_uci(uci)
+        return engine.AnalysisResult(fen, 1, [engine.EngineLine(score, None, pv)])
+
+    monkeypatch.setattr(engine, "analyse", analyse)
+    monkeypatch.setattr(endgame, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(tablebase, "probe", lambda fen: probes.append(fen))
+    with TestClient(create_app()) as client:
+        yield client, cards, searches, lines, probes
+
+
+def _next(client):
+    return client.get("/api/puzzle/next?source=endgame")
+
+
+def _move(client, uci, secs=4):
+    return client.post("/api/puzzle/move", json={"id": "end-test", "uci": uci, "secs": secs})
+
+
+def _attempts():
+    return puzzle_scan.histories(puzzle_rating.load_state(read_only=True), "endgame").get("end-test", [])
+
+
+@pytest.mark.parametrize("accept_swing, correct", [
+    pytest.param(5, True, id="borderline"),
+    pytest.param(win_percent(-260) - (100 - win_percent(310)), False, id="exact-threshold"),
+    pytest.param(3, False, id="above-threshold"),
+])
+def test_same_band_crossing_uses_the_cards_margin_and_opening_pv(play, accept_swing, correct):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(accept_swing=accept_swing))
+    served = _next(client).json()
+    assert "baseline" not in served and "best_uci" not in served
+    lines.extend([("b2b3 h7h6", -260), ("h7h6", 310)])
+    res = _move(client, "a2a3").json()
+    after = chess.Board(ROOK)
+    after.push_uci("a2a3")
+    assert searches == [ROOK, after.fen()]
+    assert res["class_after"] == "loss" and res["correct"] is correct
+    if correct:
+        assert not res["is_complete"] and res["opponent_reply_uci"] == "h7h6"
+        assert not _attempts()
+    else:
+        assert res["is_complete"] and "opponent_reply_uci" not in res
+        assert res["result"]["slip"] == {
+            "move_number": 31, "san": "a3", "better_san": "b3", "better_uci": "b2b3",
+        }
+        assert _attempts()[0]["slip"] == res["result"]["slip"]
+
+
+@pytest.mark.parametrize("exact_first", [False, True], ids=["eval", "tablebase"])
+def test_reply_search_sets_next_baseline_and_supplies_pv_second_move(play, monkeypatch, exact_first):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(SEVEN))
+    _next(client)
+    if exact_first:
+        verdicts = iter([{"category": "draw"}, None, None])
+        monkeypatch.setattr(tablebase, "probe", lambda fen: next(verdicts))
+    lines.extend([("b2b3", 1000), ("h7h6 a3a4", 260), ("g7g6 b3b4", 310), (None, 600)])
+    first = _move(client, "a2a3").json()
+    assert first["correct"] and first["class_after"] == "draw"
+    puzzle = puzzle_session.get_current().puzzle
+    assert puzzle["baseline"] == 100 - win_percent(260)
+    second = _move(client, "b2b3").json()
+    assert second["correct"] and second["class_after"] == "loss" and not _attempts()
+    assert puzzle["baseline"] == 100 - win_percent(310)
+    third = _move(client, "a3a4").json()
+    assert not third["correct"] and third["is_complete"] and len(searches) == 4
+    assert third["result"]["slip"] == {
+        "move_number": 33, "san": "a4", "better_san": "b4", "better_uci": "b3b4",
+    }
+
+
+@pytest.mark.parametrize("goal, opening_cp, reply_cp, outcome", [
+    pytest.param("win", 500, -500, "win", id="kept-win"),
+    pytest.param("draw", -260, 310, "loss", id="ten-moves-below-band"),
+])
+def test_ten_moves_no_drop_only_files_at_finish_and_no_daily_or_rating_effect(play, goal, opening_cp, reply_cp, outcome):
+    client, cards, searches, lines, probes = play
+    cards.append({**_card(goal=goal), "slip": {"san": "b3", "best_san": "a3"}})
+    initial = puzzle_rating.load_state()
+    served = _next(client).json()
+    assert served["fen"] == ROOK and served["goal"] == goal and served["side_to_move"] == "white"
+    assert served["move_index"] == 1 and served["move_limit"] == 10 and served["move_number"] == 31
+    assert served["badge"]["black"] == "test-black" and "slip" not in served and "day" not in served
+    assert client.get("/api/puzzle/current").json() == {"active": False}
+    assert "endgame" not in client.get("/api/puzzle/day").json() and "endgame" not in ATTEMPT_MODES
+    for route in ("hint", "giveup"):
+        assert client.post("/api/puzzle/" + route, json={"id": served["id"]}).status_code == 400
+
+    board = chess.Board(ROOK)
+    lines.append(("b2b3", opening_cp))
+    moves = []
+    for i, (user, reply) in enumerate(zip(
+        "a2a3 b2b3 c2c3 a3a4 b3b4 c3c4 a4a5 b4b5 c4c5 a5a6".split(),
+        "h7h6 g7g6 f7f6 h6h5 g6g5 f6f5 h5h4 g5g4 f5f4 h4h3".split(),
+    ), 1):
+        assert _attempts() == []
+        lines.append((reply if i < 10 else None, reply_cp))
+        secs = i + 0.5
+        moves.append({"uci": user, "san": board.san_and_push(board.parse_uci(user)), "secs": secs})
+        response = _move(client, user, secs).json()
+        assert searches[-1] == board.fen()
+        assert response["class_after"] == outcome and response["correct"]
+        if i < 10:
+            assert not response["is_complete"] and response["move_index"] == i + 1
+            assert response["opponent_reply_uci"] == reply
+            assert response["opponent_reply_san"] == board.san_and_push(board.parse_uci(reply))
+    assert searches[0] == ROOK and len(searches) == 11 and not probes
+    assert response["is_complete"] and "opponent_reply_uci" not in response
+    attempt = {"at": NOW.isoformat(), "goal": goal, "ok": True, "moves": moves, "secs": 60}
+    assert response["result"] == {**attempt, "outcome": outcome, "phase": "done", "median_secs": 6}
+    assert _move(client, "a5a6").json()["error"]
+    assert _attempts() == [attempt]
+    assert _next(client).status_code == 404
+    assert client.get("/api/puzzle/state").json()["endgame"] == {
+        "n": 1, "lines": ["Endgames: kept 1/1 · median 6 s/move"],
+    }
+    assert puzzle_rating.load_state() == {**initial, "quizzes": {"endgame": {"end-test": {"history": [attempt]}}}}
+
+
+def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(goal="win"))
+    _next(client)
+    lines.extend([("b2b3", 500), ("h7h6", -500), (None, 0), ("a3a4", 500)])
+    _move(client, "a2a3", 4)
+    before = puzzle_session.get_current().puzzle["board"].fen()
+    res = _move(client, "b2b3", 12).json()
+    assert len(searches) == 4 and searches[-1] == before
+    assert res["is_complete"] and not res["correct"] and res["class_after"] == "draw"
+    assert "opponent_reply_uci" not in res
+    attempt = {
+        "at": NOW.isoformat(), "ok": False, "goal": "win", "secs": 16,
+        "moves": [{"uci": "a2a3", "san": "a3", "secs": 4}, {"uci": "b2b3", "san": "b3", "secs": 12}],
+        "slip": {"move_number": 32, "san": "b3", "better_san": "a4", "better_uci": "a3a4"},
+    }
+    assert _attempts() == [attempt]
+    assert res["result"] == {**attempt, "phase": "done", "outcome": "draw", "median_secs": 8}
+
+
+@pytest.mark.parametrize("category, after", [
+    ("win", "loss"), ("loss", "win"), ("draw", "draw"), ("blessed-loss", "draw"), ("cursed-win", "draw"),
+])
+def test_seven_men_override_from_opponents_perspective(play, monkeypatch, category, after):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(SEVEN, accept_swing=100))
+    _next(client)
+    board = chess.Board(SEVEN)
+    board.push_uci("a2a3")
+    probes = []
+    monkeypatch.setattr(tablebase, "probe", lambda fen: probes.append(fen) or {"category": category})
+    lines.append(("b2b3", -500))
+    if after != "loss":
+        lines.append(("h7h6", 800))
+    response = _move(client, "a2a3").json()
+    assert probes == [board.fen()] and response["class_after"] == after
+    assert response["correct"] == (after != "loss")
+    assert searches == ([SEVEN] if after == "loss" else [SEVEN, board.fen()])
+    if after == "loss":
+        assert response["result"]["slip"]["better_uci"] == "b2b3"
+    assert bool(_attempts()) == (after == "loss")
+
+
+def test_probe_unavailable_uses_single_reply_search_for_black_and_abandonment_files_nothing(play):
+    client, cards, searches, lines, probes = play
+    fen = SEVEN.replace(" w ", " b ")
+    cards.append(_card(fen))
+    assert _next(client).json()["side_to_move"] == "black"
+    lines.extend([("g7g6", 0), ("a2a3", -500)])
+    response = _move(client, "h7h6").json()
+    assert searches == [fen, *probes] and len(probes) == 1
+    assert response["class_after"] == "win" and response["opponent_reply_san"] == "a3"
+    assert _next(client).json()["fen"] == fen
+    assert _attempts() == []
+
+
+@pytest.mark.parametrize("fen, goal, uci, outcome", [
+    (MATE, "win", "g6g7", "win"),
+    (MATE, "draw", "g6g7", "win"),
+    (MATE, "draw", "g6f7", "draw"),
+    (MATE, "win", "g6f7", "draw"),
+    ("7k/8/8/8/8/8/4r3/4K3 w - - 0 31", "draw", "e1e2", "draw"),
+])
+def test_terminal_user_move_needs_no_reply_or_probe(play, fen, goal, uci, outcome):
+    client, cards, searches, lines, probes = play
+    cards.append(_card(fen, goal))
+    _next(client)
+    lines.append(("g6g7" if fen == MATE else "e1e2", 0))
+    res = _move(client, uci).json()
+    assert res["is_complete"] and not probes and "opponent_reply_uci" not in res
+    assert res["result"]["outcome"] == outcome
+    assert res["correct"] == (goal == "draw" or outcome == "win")
+    assert searches == [fen]
+    assert _attempts()[0]["ok"] == res["correct"]
+
+
+@pytest.mark.parametrize("goal", ["draw", "win"])
+def test_insufficient_material_after_engine_reply_is_judged_against_goal(play, goal):
+    client, cards, _, lines, _ = play
+    cards.append(_card("7k/1R6/8/8/8/8/8/6K1 w - - 0 31", goal))
+    _next(client)
+    lines.extend([("b7b8", 0), ("h8h7", 0)])
+    res = _move(client, "b7h7").json()
+    assert res["is_complete"] and res["opponent_reply_san"] == "Kxh7"
+    assert res["result"]["outcome"] == "draw" and res["result"]["ok"] == (goal == "draw")
+
+
+def test_history_survives_replies_for_claimable_repetition(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card())
+    _next(client)
+    lines.append(("b1c1", 0))
+    for move, reply in [("b1c1", "g8f8"), ("c1b1", "f8g8")] * 2:
+        lines.append((reply, 0))
+        res = _move(client, move).json()
+    assert res["is_complete"] and res["result"]["outcome"] == "draw" and len(_attempts()[0]["moves"]) == 4
+
+
+def test_illegal_move_and_missing_or_invalid_time_leave_board_ready(play):
+    client, cards, searches, lines, probes = play
+    cards.append(_card(MATE))
+    _next(client)
+    for uci, secs in [("a1a7", 4), ("0000", 4), ("g6g7", -1), ("g6g7", None)]:
+        assert _move(client, uci, secs).json()["error"]
+    assert not _attempts() and not searches and not probes
+    lines.append(("g6g7", 500))
+    assert _move(client, "g6g7").json()["result"]["ok"]
+
+
+@pytest.mark.parametrize("busy, error", [
+    (False, "Endgames need the chess engine (Stockfish)."),
+    (True, "A game is being analysed. Try again when it finishes."),
+])
+def test_blocked_serve_and_move_do_not_file(play, monkeypatch, busy, error):
+    client, cards, searches, _, probes = play
+    cards.append(_card(MATE))
+    _next(client)
+    monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: busy)
+    monkeypatch.setattr(jobs, "status", lambda: {"status": "pending" if busy else "idle"})
+    for response in (_next(client), _move(client, "g6g7")):
+        assert response.status_code == 409 and response.json()["error"] == error
+    assert not _attempts() and not searches and not probes
+
+
+def test_analysis_starting_during_move_prevents_filing(play, monkeypatch):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(SEVEN))
+    _next(client)
+
+    def probe(fen):
+        monkeypatch.setattr(jobs, "status", lambda: {"status": "pending"})
+        return {"category": "win"}
+
+    monkeypatch.setattr(tablebase, "probe", probe)
+    lines.append(("b2b3", 0))
+    assert _move(client, "a2a3").status_code == 409
+    assert not _attempts() and searches == [SEVEN]
+
+
+def test_missing_reply_or_better_move_can_be_retried_without_recording(play):
+    client, cards, searches, lines, _ = play
+    cards.append(_card())
+    _next(client)
+    lines.extend([(None, 0), (None, 0), (None, 600), (None, 0), ("h7h6", 0)])
+    for _ in range(2):
+        assert _move(client, "a2a3").status_code == 409
+        assert not _attempts()
+    assert _move(client, "a2a3").json()["move_index"] == 2
+    assert searches.count(ROOK) == 2 and not lines
+
+
+def test_stats_pool_user_move_times_across_passes_and_misses():
+    docs = {
+        "test-a": {"history": [{"ok": True, "moves": [{"secs": 2}, {"secs": 3}, {"secs": 4}]}]},
+        "test-b": {"history": [{"ok": False, "moves": [{"secs": 15}]}]},
+    }
+    assert endgame.stats({"quizzes": {"endgame": docs}}) == {
+        "n": 2, "lines": ["Endgames: kept 1/2 · median 3.5 s/move"],
+    }
+
+
+def test_thread_override_is_restored_before_pool_reuse_and_cache_is_unchanged(monkeypatch):
+    calls = []
+
+    class FakeStockfish:
+        id = {"name": "test-engine"}
+
+        def configure(self, options):
+            calls.append(("configure", options))
+
+        def analyse(self, board, limit, multipv, **kwargs):
+            calls.append(("search", limit.time, multipv, kwargs))
+            if board.fen() == MATE:
+                raise TimeoutError
+            return {"score": chess.engine.PovScore(chess.engine.Cp(0), board.turn), "pv": [next(iter(board.legal_moves))]}
+
+    monkeypatch.setattr(config, "ENGINE_POOL_SIZE", 1)
+    monkeypatch.setattr(config, "ENGINE_THREADS", 2)
+    monkeypatch.setattr(engine, "_POOL", engine._EnginePool())
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda path: FakeStockfish())
+    first = engine.analyse(ROOK, seconds=0.3, threads=1)
+    assert engine.analyse(ROOK) is first
+    with pytest.raises(TimeoutError):
+        engine.analyse(MATE, seconds=0.3, threads=1)
+    assert engine._POOL._pool.qsize() == 1
+    engine.analyse(SEVEN)
+    assert calls == [
+        ("configure", {"Threads": 2, "Hash": config.ENGINE_HASH_MB}),
+        ("search", 0.3, 1, {"options": {"Threads": 1}}),
+        ("configure", {"Threads": 2}),
+        ("search", 0.3, 1, {"options": {"Threads": 1}}),
+        ("configure", {"Threads": 2}),
+        ("search", None, 1, {}),
+    ]
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_endgame_board():
+    subprocess.run(["node", Path(__file__).parent / "js/endgame.mjs"], check=True, timeout=30)

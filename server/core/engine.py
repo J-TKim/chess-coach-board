@@ -169,6 +169,7 @@ class _EnginePool:
         multipv: int = 1,
         persist: bool = False,
         seconds: float | None = None,
+        threads: int | None = None,
     ) -> AnalysisResult:
         multipv = max(1, multipv)
         # Normalise FEN for stable cache keys (en passant / move counters matter to
@@ -196,9 +197,14 @@ class _EnginePool:
         for attempt in range(max(1, config.ENGINE_POOL_SIZE) + 1):
             eng = self._pool.get()
             try:
-                infos = eng.analyse(
-                    board, chess.engine.Limit(depth=depth, time=seconds), multipv=multipv
-                )
+                limit = chess.engine.Limit(depth=depth, time=seconds)
+                if threads is None:
+                    infos = eng.analyse(board, limit, multipv=multipv)
+                else:
+                    try:
+                        infos = eng.analyse(board, limit, multipv=multipv, options={"Threads": threads})
+                    finally:
+                        eng.configure({"Threads": config.ENGINE_THREADS})
             except chess.engine.EngineError as exc:
                 last_exc = exc
                 try:
@@ -207,6 +213,9 @@ class _EnginePool:
                     pass
                 self._pool.put(self._spawn_one())  # replace, keep the pool size constant
                 continue
+            except Exception:
+                self._pool.put(eng)
+                raise
             try:
                 if isinstance(infos, dict):  # multipv=1 may return a single dict
                     infos = [infos]
@@ -276,9 +285,10 @@ def analyse(
     multipv: int = 1,
     persist: bool = False,
     seconds: float | None = None,
+    threads: int | None = None,
 ) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
-    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds)
+    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds, threads=threads)
 
 
 def store_path() -> str:
