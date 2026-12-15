@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
-const helpers = read("main.js").match(/export function (?:computeDests|turnColor|isPromotion)\([^]*?\n\}/g).join("\n");
+const helpers = read("main.js").match(/export function (?:computeDests|turnColor|isPromotion|addChatMsg)\([^]*?\n\}/g).join("\n");
 const training = read("training.js").split('from "/main.js";')[1];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const elements = new Map();

@@ -5,7 +5,9 @@ import { runInNewContext } from "node:vm";
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
 const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
-const start = read("main.js").match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const main = read("main.js");
+const start = main.match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const chat = main.match(/const escapeHtml = [^]*?;\n\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat)\([^]*?\n\}/g).join("\n");
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const noop = () => {};
@@ -56,12 +58,13 @@ let now = 1000, board, navigation;
 const ctx = {
   $, chess, URLSearchParams, performance: { now: () => now }, orient: "white",
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
-  escapeHtml: String, computeDests: () => new Map(), reducedMotion: { matches: false },
+  chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
+  computeDests: () => new Map(), reducedMotion: { matches: false },
   isPromotion: () => false, setOrient: color => { ctx.orient = color; },
   turnColor: () => chess.turn() === "w" ? "white" : "black",
   ground: { set(value) { board = value; }, stop: noop, cancelMove: noop, setShapes: noop, setAutoShapes: noop },
   document: {
-    body: element(), addEventListener: noop, querySelector: () => element(),
+    body: element(), createElement: element, addEventListener: noop, querySelector: () => element(),
     querySelectorAll: selector => selector === "[data-picker]" ? pickers() : pickers().flatMap(p => p.buttons),
   },
   setTimeout: fn => fn(), requestAnimationFrame: noop, sleep: async ms => { now += ms; },
@@ -74,9 +77,9 @@ const ctx = {
     return new Promise((resolve, reject) => pending.push({ body: JSON.parse(options.body), resolve, reject }));
   },
 };
-const app = runInNewContext(training + "\n" + start + `
+const app = runInNewContext(training + "\n" + chat + "\n" + start + `
   initTraining();
-  ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, shapes: () => puzzleShapes })
+  ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes })
 `, ctx);
 const click = (button, currentTarget) => app.startSource({ currentTarget, target: { closest: () => button } });
 for (const enabled of [false, true]) {
@@ -183,3 +186,56 @@ for (const [index, uci] of users.entries()) {
 }
 assert.equal($("pz-verdict").textContent, "Held the draw for 10 moves.");
 assert.match($("pz-quiz-result").innerHTML, /1s · 2s · 3s · 4s · 5s · 6s · 7s · 8s · 9s · 10s \(median 5.5s\)/);
+
+// Click through the rendered buttons and their stable parent cards.
+const writes = [];
+ctx.lsSet = (key, value) => writes.push([key, value]);
+ctx.fetch = async () => json({ endgame: { n: 1, lines: ["One game"] }, weak_themes: [{ theme: "fork", rate: 0.5 }] });
+for (const [id, bodyClass, key] of [
+  ["pz-quiz-stats", "pz-scan-stats-body", "pzQuizStatsOpen"],
+  ["pz-statcard", "pz-statcard-body", "pzWorkOnOpen"],
+]) {
+  const card = $(id), button = element(), caret = element(), body = element();
+  card.querySelector = selector => ({
+    ".pz-statcard-toggle": button, ".pz-statcard-caret": caret, ["." + bodyClass]: body,
+  })[selector];
+  button.querySelector = selector => selector === ".pz-statcard-caret" ? caret : null;
+  button.nextElementSibling = body;
+  button.closest = caret.closest = selector => selector === ".pz-statcard-toggle" ? button : null;
+  body.closest = () => null;
+  await app.loadPuzzleStatCard();
+  assert.equal(card.hidden, false);
+  assert.match(card.innerHTML, /aria-expanded="false".*▸/);
+  assert.ok(card.innerHTML.includes(`<div class="${bodyClass}" hidden>`));
+  for (const [target, open] of [[caret, true], [button, false]]) {
+    button.onclick?.({ target });
+    card.onclick?.({ target });
+    card.onclick?.({ target: body });
+    assert.equal(body.hidden, !open);
+    assert.equal(button["aria-expanded"], String(open));
+    assert.equal(caret.textContent, open ? "▾" : "▸");
+    assert.deepEqual(writes.splice(0), [[key, open ? "1" : "0"]]);
+  }
+}
+
+// Both submit handlers keep the user's text literal and replace the pending reply.
+ctx.fetch = async () => json({ answer: "**Best** <move>" });
+for (const [prefix, submit] of [["", app.sendChat], ["pz-", $("pz-chat-form").onsubmit]]) {
+  const input = $(prefix + "chat-input"), box = $(prefix + "chat-messages");
+  input.value = "**Why** <here>";
+  input.focus = noop;
+  const messages = [];
+  box.scrollHeight = 120;
+  box.appendChild = node => {
+    messages.push(node);
+    node.remove = () => messages.splice(messages.indexOf(node), 1);
+  };
+  const sent = submit({ preventDefault: noop });
+  assert.equal(messages[1].className, "chat-msg bot pending");
+  assert.ok(messages[1].textContent);
+  await sent;
+  assert.deepEqual(messages.map(m => m.className), ["chat-msg user", "chat-msg bot"]);
+  assert.equal(messages[0].textContent, "**Why** <here>");
+  assert.equal(messages[1].innerHTML, "<p><strong>Best</strong> &lt;move&gt;</p>");
+  assert.equal(box.scrollTop, 120);
+}
