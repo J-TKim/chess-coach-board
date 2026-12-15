@@ -2782,7 +2782,10 @@ export function setPuzzleConfig(cfg) {
       mine.disabled = !available;
       if (available) mine.removeAttribute("aria-describedby");
       else mine.setAttribute("aria-describedby", note.id);
-      mine.title = available ? "Practice positions from your own analysed games" : note.textContent;
+      const title = mine.dataset.source === "endgame"
+        ? "Play out endings from your own games against the engine"
+        : "Practice positions from your own analysed games";
+      mine.title = available ? title : note.textContent;
     }
   }
   $("today-streak").hidden = !Number.isFinite(cfg.daily_streak);
