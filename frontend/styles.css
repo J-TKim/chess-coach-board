@@ -1043,6 +1043,33 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .insights .ins-rank > li { padding-left: 4px; }
 .insights .ins-rank > li::marker { color: var(--action); font-weight: 650; }
 .insights-more[open] { padding-bottom: 16px; }
+#today-progress, #insights-progress { grid-column: 1 / -1; }
+#today-progress { margin-bottom: 24px; text-align: left; text-wrap: balance; }
+#insights-progress-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: 20px var(--gutter);
+}
+#insights-progress-body h3 { margin: 0 0 6px; font: 650 var(--body); }
+#insights-progress-body p + h3 { margin-top: 16px; }
+#insights-progress-body .progress-rating { margin: 6px 0; font: var(--section); }
+#insights-progress-body strong { color: var(--action); }
+#insights-progress-body li, .progress-trend p {
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-block: 6px;
+  font: var(--label);
+}
+.progress-trend .pz-curve { height: auto; }
+.progress-weeks { grid-column: 1 / -1; min-width: 0; }
+.progress-scroll { margin-top: 12px; overflow-x: auto; }
+.progress-scroll table { border-spacing: 0; width: 100%; font: var(--label); text-align: right; white-space: nowrap; }
+.progress-scroll :is(th, td) { padding: 10px; border-top: 1px solid var(--rule); }
+.progress-scroll th:first-child { position: sticky; left: 0; text-align: left; padding-left: 0; background: var(--surface); }
+.progress-scroll thead { color: var(--muted); }
 #insights-factor { display: block; width: 100%; margin-bottom: 12px; }
 #insights-costs-body > .muted + .muted { margin-top: 8px; }
 .insights .ins-pointer { grid-column: -2 / -1; }
@@ -2565,6 +2592,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .task-header h1 { font: var(--display); letter-spacing: -.045em; }
   #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
   .library, .insights { align-items: start; column-gap: var(--gutter); }
+  #insights-progress-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-sources { grid-area: 1 / 2; }
   .game-library { grid-area: 1 / 1; }
   .library h2.desktop, .game-sources p.desktop { display: block; }

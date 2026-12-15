@@ -1,7 +1,7 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
-import { reportState, restoreInsights } from "/insights.js";
+import { renderTodayProgress, reportState, restoreInsights } from "/insights.js";
 import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
   hiddenAnswerNode,
@@ -1437,7 +1437,7 @@ function restoreGames(saved) {
   sourceFeedback(saved.status || ($("history-list").childElementCount ? "" : "Select Load to see matching games."));
 }
 
-function finishEntry(gen, state, actions = userActions) {
+function finishEntry(gen, state, actions = userActions, anchor) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (gen !== navGen) return;
     if (actions !== userActions) {
@@ -1449,8 +1449,10 @@ function finishEntry(gen, state, actions = userActions) {
       el?.scrollTo(left, top);
     }
     window.scrollTo(0, state.y || 0);
-    const target = [...document.querySelectorAll("[data-key]")].find(el => el.dataset.key === state.focus && el.getClientRects().length) ||
+    const target = anchor ? $(anchor) :
+      [...document.querySelectorAll("[data-key]")].find(el => el.dataset.key === state.focus && el.getClientRects().length) ||
       (state.focus && $(state.focus));
+    if (anchor) target.scrollIntoView({ block: "start" });
     const heading = $(route.kind === route.root ? "root-title" : "task-title");
     if (!modal() && $("phone-pop").hidden) {
       (target && target.getClientRects().length && !target.disabled ? target : heading).focus({ preventScroll: true });
@@ -1564,8 +1566,9 @@ export function navigate(kind, opts = {}) {
     document.querySelector(".board-col").scrollTop = 0;
     $("task-title").focus({ preventScroll: true });
   } else if (!opts.pop) {
-    window.scrollTo(0, 0);
-    $("root-title").focus({ preventScroll: true });
+    if (opts.anchor) $(opts.anchor).scrollIntoView({ block: "start" });
+    else window.scrollTo(0, 0);
+    $(opts.anchor || "root-title").focus({ preventScroll: true });
   }
   if (kind !== route.root && !opts.pop && !opts.resume && (kind !== "review" || opts.open)) restoring = false;
   if (kind === "review" && !opts.open) {
@@ -1578,7 +1581,7 @@ export function navigate(kind, opts = {}) {
       if (gen !== navGen) return;
       if (ok === false) {
         navigate("train", { replace: true, message: "This puzzle is no longer active. Start again below." });
-      } else if (restoring) finishEntry(gen, state, actions);
+      } else if (restoring) finishEntry(gen, state, actions, opts.anchor);
     });
   }
   return gen;
@@ -1824,7 +1827,7 @@ export async function setActivity(name, opts = {}) {
   lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name);
   const report = setOpeningsMode(name === "openings", opts.report);
   const puzzle = setPuzzleMode(name === "puzzles", opts);
-  if (opts.kind === "games" && opts.report) await restoreInsights(opts.report);
+  if (opts.kind === "games") await restoreInsights(opts.report);
   await report;
   return puzzle;
 }
@@ -2781,13 +2784,15 @@ function onAnalysisError(msg, reload) {
 // to find an older game they were looking at.
 async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   const seq = ++historyGen;
+  const timeClass = $("insights-class").value;
   if (historyMode === "normal" && !historyGames.length) $("history-status").textContent = "Loading…";
   let data;
   try {
-    data = await fetch("/api/history").then(r => r.ok ? r.json() : null);
+    data = await fetch(`/api/history?time_class=${encodeURIComponent(timeClass)}`).then(r => r.ok ? r.json() : null);
     if (data?.error || !Array.isArray(data?.games)) throw new Error("Invalid history");
   } catch (_) {
     if (seq !== historyGen) return;
+    renderTodayProgress(null);
     renderRecent(true);
     historyMessage = "Could not load history. Select My games to retry.";
     if (historyMode === "normal") $("history-status").textContent = historyMessage;
@@ -2796,6 +2801,7 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   if (seq !== historyGen) return;
   myPlayerId = data.player_id || "";
   historyGames = data.games || [];
+  if (timeClass === $("insights-class").value) renderTodayProgress(data.day);
   refreshDrillSource();
   if (resetPaging) {
     historyCount = HISTORY_PAGE;
@@ -2806,7 +2812,7 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   renderRecent();
   historyMessage = historyGames.length ? doneMsg || "" : "No analyzed games yet. Choose a source or paste a PGN.";
   if (historyMode === "normal") renderMyGames();
-  loadInsights(); // the aggregate reflects whatever just landed in history
+  if (route.kind === "games") loadInsights();
 }
 
 function renderMyGames() {

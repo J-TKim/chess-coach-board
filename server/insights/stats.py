@@ -165,7 +165,7 @@ def planner_inputs(windows):
     }
 
 
-def window(label, rows, start, end):
+def window(label, rows, start, end, *, factors=FACTORS):
     games = {row["game_id"] for row in rows}
     total = sum(row["loss"] for row in rows)
     return {
@@ -177,5 +177,5 @@ def window(label, rows, start, end):
         "flagged": sum(1 for row in rows if row["flagged"]),
         "total_loss": round(total, 1),
         "loss_per_game": round(total / len(games), 2) if games else None,
-        "factors": cost_table(rows),
+        "factors": cost_table(rows, factors) if factors else {},
     }

@@ -155,9 +155,11 @@ def _file_key(path: str) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
-def history_key():
+def history_key(records=None):
     keys = []
-    for record in history.my_records():
+    if records is None:
+        records = history.my_records()
+    for record in records:
         game_id, side = record.get("game_id"), record.get("reviewed_side")
         path = analysis_cache._path(game_id or "", side or "")
         try:
@@ -169,10 +171,12 @@ def history_key():
     return tuple(keys)
 
 
-def load_games():
+def load_games(records=None):
     games = {}
     skipped = Counter()
-    for record in sorted(history.my_records(), key=lambda r: r.get("analyzed_at") or ""):
+    if records is None:
+        records = history.my_records()
+    for record in sorted(records, key=lambda r: r.get("analyzed_at") or ""):
         sess = analysis_cache.read(record.get("game_id") or "", record.get("reviewed_side") or "")
         if sess is None:
             skipped["not_cached"] += 1

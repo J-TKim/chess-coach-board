@@ -7,8 +7,9 @@ import chess
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
+from server import config
 from server.core import history
-from server.insights import dataset, explainer, filters, openings, report, sessions, stats
+from server.insights import dataset, explainer, filters, openings, principles, progress, report, sessions, stats
 from server.insights.openings import ALL, SIDES
 
 router = APIRouter()
@@ -199,14 +200,30 @@ def _report(time_class: str, days: int) -> dict:
     wanted = filters.conditions({"time_class": time_class, "days": days if days > 0 else None})
     as_of = datetime.date.today()
     key = (tuple(sorted(wanted.items())), as_of.isoformat(), dataset.history_key())
+    return _cached(key, lambda: _build(wanted, as_of))
+
+
+def _cached(key, build):
     with _REPORTS_LOCK:
         found = _REPORTS.get(key)
         if found is None:
-            found = _build(wanted, as_of)
+            found = build()
             if len(_REPORTS) >= _REPORTS_MAX:
                 _REPORTS.pop(next(iter(_REPORTS)))
             _REPORTS[key] = found
     return found
+
+
+def _progress(time_class: str) -> dict:
+    games = progress.rated_games(history.my_records(), time_class)
+    if not games:
+        return progress.game_progress(games)
+    paths = (history._history_path(), principles.catalog_path(), principles.aliases_path())
+    key = (
+        "progress", config.DATA_DIR, config.DAY_START_HOUR, games[-1]["time_class"],
+        dataset.history_key(games), tuple(map(dataset._file_key, paths)),
+    )
+    return progress.with_drills(_cached(key, lambda: progress.game_progress(games)))
 
 
 @router.get("/insights")
@@ -219,6 +236,17 @@ def get_insights(days: int = 0, time_class: str = ALL) -> JSONResponse:
     except Exception as exc:
         return JSONResponse({"games": 0, "error": str(exc)})
     return JSONResponse(found)
+
+
+@router.get("/insights/progress")
+def get_progress(time_class: str = ALL) -> JSONResponse:
+    refused = _refusal(time_class)
+    if refused is not None:
+        return refused
+    try:
+        return JSONResponse(_progress(time_class))
+    except Exception as exc:
+        return JSONResponse({"error": str(exc)})
 
 
 @router.get("/insights/importance")

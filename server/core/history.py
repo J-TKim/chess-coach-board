@@ -969,13 +969,14 @@ def is_my_record(record: dict, data_dir: Optional[str] = None) -> bool:
     return _me_matcher(data_dir)[1](record)
 
 
-def my_records(data_dir: Optional[str] = None) -> list[dict]:
+def my_records(data_dir: Optional[str] = None, *, records: list[dict] | None = None) -> list[dict]:
     """The user's games: those resolving to "me", or the whole history if no handle is configured.
 
     Without any configured handle nothing can be recognised as the user's, and a single-user
     install only holds games the user chose to review, so everything counts (issue #14).
     """
-    records = load_records(data_dir=data_dir)
+    if records is None:
+        records = load_records(data_dir=data_dir)
     if not identity_configured(data_dir):
         return records
     record_is_me = _me_matcher(data_dir)[1]
@@ -998,18 +999,18 @@ def my_handles(data_dir: Optional[str] = None) -> set[str]:
     return handles
 
 
-def history_rows(player_id: Optional[str] = None, data_dir: Optional[str] = None) -> list[dict]:
+def history_rows(
+    player_id: Optional[str] = None, data_dir: Optional[str] = None, *, records: list[dict] | None = None
+) -> list[dict]:
     """Compact, newest-first list of analysed games for the web history panel.
 
     Filtered to `player_id` when given (the panel passes `my_player_id()` for "just my games").
     Each row reuses fields already on the record — no recompute — plus `has_pgn` so the frontend
     knows whether the game can be reopened (records written before PGNs were stored can't be).
     """
-    records = sorted(
-        load_records(player_id=player_id, data_dir=data_dir),
-        key=lambda r: r.get("analyzed_at", ""),
-        reverse=True,
-    )
+    if records is None:
+        records = load_records(player_id=player_id, data_dir=data_dir)
+    records = sorted(records, key=lambda r: r.get("analyzed_at", ""), reverse=True)
     # "Is this me?" is computed at READ time against the CURRENT identity config, not from the
     # record's frozen player_id — so a game keyed by a raw handle (e.g. a chess.com game recorded
     # before that handle was folded into "me") still tints once the handle is added in Settings.
