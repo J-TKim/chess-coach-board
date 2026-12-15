@@ -138,7 +138,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .setup-banner .sb-fix { margin-left: 8px; }
 /* Expanded step-by-step install guide (the read-only .app channel): stack full-width. */
 .setup-banner.guide { display: block; position: relative; padding-right: calc(var(--tap) + 28px); }
-.setup-banner[hidden] { display: none; }
 .setup-banner.guide .sb-x { position: absolute; top: 8px; right: 20px; }
 .setup-banner .sb-steps { margin: 8px 0 0; padding-left: 20px; }
 .setup-banner .sb-steps li { margin: var(--space) 0; }
@@ -494,7 +493,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   gap: 12px;
   flex-wrap: wrap;
 }
-.scoreboard[hidden] { display: none; }
 .sb-opening {
   font-size: var(--label-size);
   line-height: 1.25rem;
@@ -586,7 +584,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .coach-toggle { margin-bottom: 8px; text-align: left; }
 .coach-toggle:hover, .movelist-expand:hover { color: var(--text); background: var(--panel2); }
-.coach-toggle[hidden] { display: none; }
 
 /* --- move list (clickable notation) ------------------------------------- */
 .movelist-panel { margin-bottom: 12px; }
@@ -784,14 +781,14 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 
 /* segmented My games | Lichess control */
-.seg {
-  padding: var(--space);
-  gap: var(--space);
+.seg, .lichess-form, .paste-form, .firstrun-card, .set-tabs, .set-panel {
   border-radius: var(--radius);
   background: var(--surface);
   box-shadow: inset 0 0 0 1px var(--rule);
 }
 .seg {
+  padding: var(--space);
+  gap: var(--space);
   display: grid;
   grid-template-columns: 1fr 0.8fr 1fr;
   margin-bottom: 12px;
@@ -822,9 +819,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   padding: 16px;
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px var(--rule);
 }
 .lichess-form { margin-top: 16px; }
 .library label { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; min-width: 0; font: 600 var(--label); }
@@ -836,7 +830,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .lichess-row label, .paste-row > * { flex: 1 1 8rem; }
 #supabase-form select { flex: 1 1 5.4rem; padding-inline: 6px; }
 #supabase-form label { flex-basis: 10rem; }
-.auto-open-toggle { font-size: var(--label-size); }
 
 /* Paste-PGN mode (so Chess.com users can analyze without the Lichess fetch). */
 .paste-form textarea { width: 100%; resize: vertical; font-family: var(--mono); }
@@ -852,11 +845,7 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   display: flex; align-items: center; justify-content: center;
   background: rgb(16 45 41 / 42%);
 }
-.firstrun-overlay[hidden] { display: none; }
 .firstrun-card {
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px var(--rule);
   padding: 24px; width: 420px; max-width: 100%; max-height: 100%;
   overflow-y: auto; overscroll-behavior: contain; overflow-wrap: anywhere;
   display: flex; flex-direction: column; gap: 16px;
@@ -884,8 +873,6 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 /* Category tabs across the top; one panel visible at a time. Pinned (never scroll). */
 .set-tabs {
   display: flex; flex-wrap: wrap; gap: var(--space); padding: var(--space);
-  background: var(--surface); border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px var(--rule);
 }
 /* The only scrolling region — so the tab bar above and Save/Cancel below hold their positions. */
 .set-body {
@@ -902,9 +889,6 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .set-panel {
   display: none;
   flex-direction: column;
-  background: var(--surface);
-  border-radius: var(--radius);
-  box-shadow: inset 0 0 0 1px var(--rule);
   padding-inline: 16px;
 }
 .set-panel.active { display: flex; }
@@ -919,7 +903,6 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   color: var(--muted);
 }
 .set-field input, .set-field select { width: 100%; }
-.set-field[hidden] { display: none; } /* beat .set-field's display:flex when toggled off */
 .set-field input[type="range"] {
   min-height: var(--tap);
   margin: 0; padding: 0; border: none; background: none; accent-color: var(--action); cursor: pointer;
@@ -934,7 +917,6 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .set-check:has(input:focus-visible) { border-radius: 10px; }
 .set-llm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .set-sub { display: flex; align-items: center; gap: 8px; }
-.set-sub[hidden] { display: none; }
 .set-sub-label { width: 5rem; flex: none; }
 .set-sub input, .set-sub select { flex: 1; }
 .set-actions {
@@ -1237,14 +1219,12 @@ body.puzzle-mode .board-overlay { display: block; }
   height: 12.5%;
   border-radius: 4px;
   pointer-events: none;
-  animation: sq-pulse 0.42s ease-in-out 3;
 }
 /* Solve fill: a soft highlight that eases in and away — no scale, so it sits flush on the square
    and reads as an integrated highlight rather than a floating tile. Colour tells green vs amber. */
 .sq-blink.ok   { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--accent) 50%, transparent); animation: sq-solve 0.7s ease-out 1; }
 .sq-blink.part { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--puzzle-partial) 50%, transparent); animation: sq-solve 0.7s ease-out 1; }
 .sq-blink.bad  { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--blunder) 55%, transparent); animation: sq-flash 0.5s ease-in-out 1; }
-@keyframes sq-pulse { 0%, 100% { opacity: 0; } 50% { opacity: 1; } }
 @keyframes sq-flash { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
 @keyframes sq-solve { 0% { opacity: 0; } 16% { opacity: 1; } 55% { opacity: 0.85; } 100% { opacity: 0; } }
 
@@ -1567,9 +1547,6 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 /* Storm review: step-through-the-solution nav, sits directly below the board. Matches the puzzle
    rail's calm "ghost" button idiom so it reads as part of the app, not raw OS controls. */
 .pz-review-nav { display: flex; align-items: center; justify-content: center; gap: 8px; max-width: 100%; }
-/* display:flex above would otherwise beat the UA [hidden] rule (like .puzzle-rail), so the
-   solution-step row must opt back in to the hidden attribute — it's only for puzzle review. */
-.pz-review-nav[hidden] { display: none; }
 .pz-review-nav button {
   display: inline-flex; align-items: center; justify-content: center;
   flex: none; width: var(--tap); min-height: var(--tap); padding: 0;
@@ -1778,7 +1755,6 @@ body.puzzle-unrated #pz-progress { display: none; }
 .pz-scan-cmp-text { grid-column: 1 / -1; color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 .pz-scan-try { border-left-color: var(--blunder); }
 .pz-scan-more { display: flex; flex-direction: column; gap: 8px; }
-.pz-scan-more[hidden] { display: none; }
 .pz-scan-time { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 #pz-quiz-stats .pz-scan-stats-body { font-size: var(--label-size); line-height: 1.25rem; }
 .pz-scan-stats-body p { margin: var(--space) 0 0; }
@@ -1832,7 +1808,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   gap: 8px;
   flex-wrap: wrap;
 }
-.pz-statcard-h { color: var(--muted); font-size: var(--label-size); text-transform: uppercase; letter-spacing: 0.04em; }
 .pz-weak-theme {
   background: var(--panel2);
   border-radius: 999px;
@@ -1855,7 +1830,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   border-radius: var(--radius);
   color: var(--ink);
 }
-.phone-pop[hidden] { display: none; }
 .pp-title { font: var(--section); letter-spacing: -.025em; margin-bottom: 12px; }
 .pp-row { display: flex; flex-wrap: wrap; gap: 16px; align-items: center; }
 .pp-row > :last-child { flex: 1 1 11rem; }
