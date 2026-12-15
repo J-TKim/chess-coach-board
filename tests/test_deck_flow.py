@@ -3,9 +3,12 @@ the accept cache (stored verdicts check a move without the engine) and the optio
 History is faked and the engine is a fake `lines.engine_line`: no network, no Stockfish."""
 from __future__ import annotations
 
+import copy
 import json
+import os
 from datetime import datetime
 from functools import partial
+from unittest.mock import Mock
 
 import chess
 import pytest
@@ -13,10 +16,13 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server import mcp_server
+from server.core import history
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes as pm
 from server.core import puzzle_rating
 from server.core import puzzle_session
+from server.core import puzzles
+from server.insights import dataset
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
 
@@ -226,6 +232,123 @@ def _write_external(tmp_path, *rows):
     puzzles = tmp_path / "puzzles"
     puzzles.mkdir(exist_ok=True)
     (puzzles / pm.EXTERNAL_FILE).write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+
+def test_deck_and_theme_consumers_leave_cached_objects_unchanged(board, tmp_path, monkeypatch):
+    client, _ = board
+    history.append_record(_record("g1", [_mistake(1, "a2a3")]))
+    _write_external(tmp_path, _external())
+    for name in ("_deck_candidates", "merge_cards", "_recurring_tags", "_external_card"):
+        monkeypatch.setattr(pm, name, Mock(wraps=getattr(pm, name)))
+
+    cards = pm.build_deck({})["cards"]
+    external = pm.external_cards()
+    themes = puzzles.available_themes()
+    snapshot = copy.deepcopy((cards, external, themes))
+    state = {}
+    assert pm.deck_status(state)["new"] == 2
+    assert pm.build_deck(state)["cards"]["g1:white:1"] is cards["g1:white:1"]
+    assert pm.next_mistake_puzzle(state)["id"] == "external:ck-1"
+    pm.mark_mistake_served(state, "external:ck-1")
+    assert pm.next_mistake_puzzle(state)["id"] == "g1:white:1"
+    assert pm.attempt_docs(state)["records"].keys() == cards.keys()
+    assert pm.prepare_targets(state) == [cards["g1:white:1"]]
+    assert client.get("/api/puzzle/config").json()["themes_available"] == themes
+    assert mcp_server.next_puzzle(source="your_games")["id"] == "external:ck-1"
+    assert puzzles.next_puzzle(1500, themes=themes)
+    assert "fork" in client.get("/api/puzzle/next?theme=fork").json()["themes"]
+    assert "fork" in mcp_server.next_puzzle(theme="fork")["themes"]
+    assert (cards, external, themes) == snapshot
+    assert pm.external_cards() is external and puzzles.available_themes() is themes
+    pm._deck_candidates.assert_called_once()
+    pm.merge_cards.assert_called_once()
+    pm._recurring_tags.assert_called_once()
+    pm._external_card.assert_called_once()
+
+
+def test_cached_deck_applies_aliases_to_each_state(board):
+    for game in ("g1", "g2"):
+        history.append_record(_record(game, [_mistake(1, "a2a3")]))
+    pm.build_deck({})
+    head = "g2:white:1"
+    for read, field in ((pm.build_deck, "states"), (pm.attempt_docs, "docs")):
+        attempt = {"at": "2026-12-10T10:00:00", "ok": True}
+        state = {"aliases": {"old": head}, "practiced": {"old": {"history": [attempt]}}}
+        assert read(state)[field][head]["n"] == 1
+        assert state["aliases"] == {"old": head, "g1:white:1": head}
+
+
+def test_deck_rebuilds_on_history_and_identity_changes(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USERNAME", "alice")
+    monkeypatch.setattr(config, "USERNAME_ALIASES", [])
+    ids = tmp_path / "identities.json"
+    ids.write_text("{}", encoding="utf-8")
+    history.append_record(dict(_record("g1", [_mistake(1, "a2a3")]), player_id="alice"))
+    history.append_record(dict(_record("g2", [_mistake(1, "b2b3")]), player_id="bob"))
+    assert pm.build_deck({})["cards"]["g1:white:1"]["played_uci"] == "a2a3"
+    history.append_record(dict(_record("g1", [_mistake(1, "c2c3")]), player_id="alice"))
+    assert pm.build_deck({})["cards"]["g1:white:1"]["played_uci"] == "c2c3"
+    ids.write_text(json.dumps({"alice": {"aliases": [{"name": "bob"}]}}), encoding="utf-8")
+    assert set(pm.build_deck({})["cards"]) == {"g1:white:1", "g2:white:1"}
+    monkeypatch.setattr(config, "USERNAME", "carol")
+    assert pm.build_deck({})["cards"] == {}
+    config.USERNAME_ALIASES.append((None, "bob"))
+    assert list(pm.build_deck({})["cards"]) == ["g2:white:1"]
+
+
+def test_external_write_rebuilds_only_external_cards(board, tmp_path):
+    history.append_record(_record("g1", [_mistake(1, "a2a3")]))
+    _write_external(tmp_path, _external())
+    first = pm.build_deck({})["cards"]
+    assert list(first) == ["external:ck-1", "g1:white:1"]
+    _write_external(tmp_path, _external(), _external(id="ck-2"))
+    second = pm.build_deck({})["cards"]
+    assert list(second) == ["external:ck-1", "external:ck-2", "g1:white:1"]
+    assert second["g1:white:1"] is first["g1:white:1"]
+
+
+def test_deck_paths_distinguish_equal_file_stamps(tmp_path, monkeypatch):
+    monkeypatch.setattr(config, "USERNAME", "owner")
+    monkeypatch.setattr(config, "USERNAME_ALIASES", [])
+    left, right = tmp_path / "aa", tmp_path / "bb"
+    for root in (left, right):
+        record = dict(_record(root.name, [_mistake(1, "a2a3")]), player_id="aa")
+        history.append_record(record, str(root))
+        ids = {"owner": {"aliases": [{"name": root.name}]}}
+        (root / "identities.json").write_text(json.dumps(ids), encoding="utf-8")
+        _write_external(root, _external(id=root.name))
+    for path in (history._history_path, history._identities_path, pm._external_path):
+        a, b = path(str(left)), path(str(right))
+        for file in (a, b):
+            os.utime(file, (1700000000, 1700000000))
+        assert dataset._file_key(a) == dataset._file_key(b)
+
+    assert list(pm.build_deck({}, str(left))["cards"]) == ["external:aa", "aa:white:1"]
+    # Switch the two history paths independently, so neither can mask the other.
+    with monkeypatch.context() as patch:
+        patch.setattr(history, "_identities_path", lambda data_dir: str(left / "identities.json"))
+        assert list(pm.build_deck({}, str(right))["cards"]) == ["external:bb", "bb:white:1"]
+    assert list(pm.build_deck({}, str(right))["cards"]) == ["external:bb"]
+
+
+def test_answer_and_training_day_change_status_without_history_writes(board, tmp_path, monkeypatch):
+    client, _ = board
+    history.append_record(_record("g1", [_mistake(1, "a2a3")]))
+    (tmp_path / "identities.json").write_text("{}", encoding="utf-8")
+    paths = history._history_path(), history._identities_path()
+    stamps = tuple(map(dataset._file_key, paths))
+    assert pm.deck_status(puzzle_rating.load_state())["new"] == 1
+    card = _next(client).json()
+    answer = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"})
+    assert answer.json()["correct"]
+    state = puzzle_rating.load_state()
+    assert pm.deck_status(state) == {"due": 0, "new": 0, "cards": 1, "retired": 0, "next_due": "2026-12-13"}
+    assert tuple(map(dataset._file_key, paths)) == stamps
+    saved = dataset._file_key(puzzle_rating._state_path())
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 13, 3, 0).astimezone())
+    assert pm.deck_status(state)["due"] == 1
+    assert dataset._file_key(puzzle_rating._state_path()) == saved
+    assert tuple(map(dataset._file_key, paths)) == stamps
 
 
 def test_the_external_file_is_validated_with_validate_step(board, monkeypatch, tmp_path):

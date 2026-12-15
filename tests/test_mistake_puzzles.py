@@ -88,7 +88,27 @@ def test_recurring_engine_tag_breaks_ties(monkeypatch):
     monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile("missed_tactic", "hung_piece"))
     assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 3
     monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile("positional"))
+    pm._RECURRING_TAGS.clear()
     assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 5
+
+
+@pytest.mark.parametrize("setting", ["PROFILE_RECENT_WINDOW", "PROFILE_LIFETIME"])
+def test_profile_setting_rebuilds_cards_and_tags(monkeypatch, setting):
+    _deck(monkeypatch, [_rec("g1", "white", [
+        _m(3, "a2a3", 20, tag="hung_piece"), _m(5, "b2b3", 20, tag="allowed_fork"),
+    ])])
+    # Only recent tags break ties. Make a profile refresh observable for either setting.
+    def profile(data_dir):
+        return _profile("hung_piece" if getattr(pm.config, setting) == 1 else "allowed_fork")
+
+    monkeypatch.setattr(pm.history, "get_my_profile", profile)
+    monkeypatch.setattr(pm.config, setting, 1)
+    first = pm.build_deck({})
+    assert first["plan"]["fresh"] == ["g1:white:3", "g1:white:5"]
+    monkeypatch.setattr(pm.config, setting, 2)
+    second = pm.build_deck({})
+    assert second["plan"]["fresh"] == ["g1:white:5", "g1:white:3"]
+    assert second["cards"]["g1:white:3"] is not first["cards"]["g1:white:3"]
 
 
 def test_a_theme_ranked_below_the_top_five_does_not_break_ties(monkeypatch):
@@ -273,6 +293,7 @@ def test_an_alias_whose_game_left_the_history_still_counts(monkeypatch):
     copy_key = pm.practice_key("g1", "black", 9)
     state["practiced"] = {copy_key: {"history": [_attempt(1, "2026-12-09")]}}
     _deck(monkeypatch, both[1:])
+    pm._DECK_CARDS.clear()
     assert pm.next_mistake_puzzle(state, today=TODAY) is None  # filed under the vanished copy: not due
 
 

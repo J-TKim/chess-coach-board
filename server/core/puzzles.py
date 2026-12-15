@@ -162,6 +162,7 @@ def _merged_pool() -> list[dict]:
     return merged
 
 
+@functools.lru_cache(maxsize=1)
 def available_themes() -> list[str]:
     """Sorted distinct theme tags present in the loaded pool (for the frontend theme picker)."""
     seen: set[str] = set()
