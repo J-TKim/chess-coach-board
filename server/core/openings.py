@@ -58,16 +58,14 @@ def classify_from_fens(fens: list[str]) -> tuple[Optional[str], Optional[str]]:
     `fens` are positions in play order — pass `ReviewSession.timeline` FENs straight in
     (no re-parse, no engine). Overwriting on every hit leaves the deepest match.
     """
+    from server.insights.tactic_cards import position_key
+
     book = _book()
     if not book:
         return (None, None)
     best: tuple[Optional[str], Optional[str]] = (None, None)
     for fen in fens:
-        try:
-            epd = chess.Board(fen).epd()
-        except ValueError:
-            continue
-        hit = book.get(epd)
+        hit = book.get(position_key(fen))
         if hit:
             best = hit
     return best
