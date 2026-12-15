@@ -19,18 +19,9 @@ from server.core import puzzle_rating
 from server.web import app as app_module
 from server.web import jobs
 from server.web import routes_puzzles as rp
+from test_deck_flow import _mistake, _record
 
 START = chess.STARTING_FEN
-
-
-def _mistake(ply, uci, fen=START):
-    return {"ply": ply, "fen_before": fen, "uci": uci, "san": uci, "best_uci": "e2e4", "best_san": "e4",
-            "win_drop": 30.0, "classification": "mistake", "color": "white", "motifs": [], "tag": None}
-
-
-def _record(game_id, mistakes, date="2026.11.20"):
-    return {"game_id": game_id, "reviewed_side": "white", "thresholds": [5, 10, 15], "white": "me",
-            "black": "opp", "speed": "blitz", "date": date, "game_url": None, "mistakes": mistakes}
 
 
 def _lines(fen, multipv, cps):

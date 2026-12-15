@@ -15,7 +15,6 @@ import json
 import os
 
 import chess
-import chess.pgn
 import pytest
 
 import server.insights.__main__ as cli
@@ -23,6 +22,7 @@ from server import config
 from server.core import analysis_cache, game_analysis, history
 from server.core.session import MoveReview, ReviewSession
 from server.insights import dataset, stats
+from test_insights_cli import _fake_eval, _pgn
 
 # Black to move; after ...h6 the knight's Nc7+ forks king and rook, and the engine's line cashes in.
 KNIGHT_FORK_DEFENDER = "r3k3/pp4pp/8/1N6/8/8/6PP/6K1 b - - 0 1"
@@ -198,33 +198,6 @@ def test_coach_summary_ignores_a_theme_ranked_below_the_top_five():
 
 
 # --- the profile reads the same table ---------------------------------------------------------------
-
-def _fake_eval(board, *, depth):
-    # Legal principal variations (captures first), and every 4th ply hands the opponent a big edge,
-    # so the reviewed side gets flagged moves with real engine lines to tag.
-    line, replay = [], board.copy()
-    for _ in range(4):
-        moves = sorted(replay.legal_moves, key=lambda m: (not replay.is_capture(m), m.uci()))
-        if not moves:
-            break
-        line.append(moves[0].uci())
-        replay.push(moves[0])
-    win = 80.0 if board.ply() % 4 == 1 else 50.0
-    return game_analysis._PosEval(win_stm=win, cp_stm=0.0, best_pv_uci=line, is_terminal=False)
-
-
-def _pgn(seed: int) -> str:
-    board = chess.Board()
-    for i in range(40):
-        moves = sorted(board.legal_moves, key=lambda m: m.uci())
-        if not moves:
-            break
-        board.push(moves[(seed * 7 + i * 13) % len(moves)])
-    game = chess.pgn.Game.from_board(board)
-    game.headers.update({"White": "alice", "Black": "bob", "TimeControl": "600", "UTCDate": f"2026.11.{seed + 1:02d}",
-                         "UTCTime": "12:00:00"})
-    return str(game)
-
 
 def test_recurring_themes_agree_with_the_importance_table(monkeypatch):
     monkeypatch.setattr(game_analysis, "_evaluate_position", _fake_eval)
