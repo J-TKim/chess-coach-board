@@ -252,6 +252,25 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     assert 'grid-template-areas: "board info" "board question" "board answers"' in css
 
 
+def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
+    css = _served_js("styles.css")
+    phone = _body(css, "@media (width < 960px)")
+    assert "--board-bottom: calc(56px + env(safe-area-inset-bottom));" in phone
+    assert "scroll-padding-bottom: var(--board-bottom);" in phone
+    wrap = phone.split(':is([data-view="drill"], [data-view="solve"]) .board-wrap {', 1)[1].split("}", 1)[0]
+    assert "width: 100%;" in wrap and "100dvh - var(--board-extras, 0px) - var(--board-bottom)" in wrap
+    assert '[data-view="drill"] .pz-prompt-line { font: 650 var(--label); }' in phone
+    main = _served_main_js()
+    extras = _body(main, "function boardExtras(")
+    assert ".pz-scan-call, #pz-hint, #pz-solution, #pz-skip" in extras
+    assert "window.scrollY + bottom - board.height" in extras
+    assert 'setProperty("--board-extras", boardExtras()' in _body(main, "function applyBoardSize(")
+    layout = _body(main, "function observeBoardLayout(")
+    assert ".question" in layout and '$("pz-position")' in layout and '$("puzzle-rail")' in layout
+    assert "applyBoardSize()" in layout and "scheduleBoardRedraw()" in layout
+    assert "scrollPaddingBottom" in _body(_served_js("training.js"), "function presentResult(")
+
+
 def test_result_starts_with_verdict_and_full_width_next_before_secondary_actions():
     index = _served_js("index.html")
     verdict, button = _tag(index, "pz-verdict"), _tag(index, "pz-next")

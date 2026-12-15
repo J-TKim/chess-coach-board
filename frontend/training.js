@@ -10,6 +10,7 @@ import {
   escapeHtml,
   ground,
   historyTimeControl,
+  isPhone,
   isPromotion,
   lsGet,
   lsSet,
@@ -2358,8 +2359,10 @@ function presentResult() {
     const top = $("pz-verdict").getBoundingClientRect().top;
     const bottom = next.getBoundingClientRect().bottom;
     const start = Math.max(0, $("task-header").getBoundingClientRect().bottom) + 8;
+    const end = window.innerHeight - (isPhone() && !stormShown
+      ? parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) : 12);
     if (top < start) window.scrollBy(0, top - start);
-    else if (bottom > window.innerHeight - 12) window.scrollBy(0, bottom - window.innerHeight + 12);
+    else if (bottom > end) window.scrollBy(0, bottom - end);
   });
 }
 
