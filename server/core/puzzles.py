@@ -31,6 +31,7 @@ from . import puzzle_shards
 from .lines import parse_move
 
 _BASELINE = Path(__file__).resolve().parent.parent / "data" / "puzzles" / "baseline.jsonl.gz"
+DAILY_GOAL = 10
 
 # Selection: start with a tight band around the user's rating and widen until we have enough.
 _BAND = 100
@@ -247,6 +248,10 @@ def _candidates(rating: float, themes: Optional[Iterable[str]]) -> list[dict]:
             return near
         band += _BAND
     return pool  # whole (theme-filtered) pool as a last resort
+
+
+def daily_goal() -> int:
+    return DAILY_GOAL
 
 
 def next_puzzle(

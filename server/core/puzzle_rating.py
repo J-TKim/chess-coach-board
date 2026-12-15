@@ -294,6 +294,7 @@ def record_result(
     themes: list[str],
     score: float,
     rated: bool,
+    theme: Optional[str] = None,
 ) -> dict:
     """Apply one puzzle outcome to the state in place and return a result summary.
 
@@ -324,21 +325,24 @@ def record_result(
         state["streak"] = 0
 
     # Per-theme tally (a puzzle-specific weakness view, kept separate from the game profile).
-    for theme in themes or []:
-        bucket = state["by_theme"].setdefault(theme, {"seen": 0, "solved": 0})
+    for t in themes or []:
+        bucket = state["by_theme"].setdefault(t, {"seen": 0, "solved": 0})
         bucket["seen"] += 1
         if solved:
             bucket["solved"] += 1
 
     rating_after = state["rating"]
-    state["history"].append({
+    entry = {
         "id": puzzle_id,
         "puzzle_rating": puzzle_rating,
         "result": 1 if solved else 0,
         "rated": rated,
         "rating_after": round(rating_after, 1),
         "date": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-    })
+    }
+    if theme:
+        entry["theme"] = theme
+    state["history"].append(entry)
 
     return {
         "rating_before": round(rating_before, 1),

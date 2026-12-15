@@ -11,6 +11,7 @@ import pytest
 from server import config
 from server import mcp_server
 from server.core import lines
+from server.core import puzzle_rating
 from server.core import puzzle_session
 from server.core import puzzles as puzzles_mod
 
@@ -63,6 +64,13 @@ def test_solve_puzzle_accepts_san():
     solver_san = " ".join(solution_san[i] for i in range(1, len(solution_san), 2))
     res = mcp_server.solve_puzzle(solver_san)
     assert res["correct"] and res["is_complete"]
+
+
+def test_solve_puzzle_saves_the_requested_theme():
+    nx = mcp_server.next_puzzle(theme="fork")
+    assert mcp_server.solve_puzzle(_solver_moves(nx["id"]), explain=False)["is_complete"]
+    (entry,) = puzzle_rating.load_state()["history"]
+    assert entry["id"] == nx["id"] and entry["theme"] == "fork"
 
 
 def test_wrong_move_fails_without_revealing_solution():
