@@ -5,7 +5,11 @@ import { runInNewContext } from "node:vm";
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
 const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
-const start = read("main.js").match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const main = read("main.js");
+const start = main.match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const chat = main.match(/const escapeHtml = [^]*?;\n\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat)\([^]*?\n\}/g).join("\n");
+const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
+const helpers = main.match(/const resultClass = .+|function (?:historyRow|remoteResult|timeControl|formatTimeControl|shortGameDate|squareXY)\([^]*?\n\}/g).join("\n");
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const noop = () => {};
@@ -56,12 +60,13 @@ let now = 1000, board, navigation;
 const ctx = {
   $, chess, URLSearchParams, performance: { now: () => now }, orient: "white",
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
-  escapeHtml: String, computeDests: () => new Map(), reducedMotion: { matches: false },
+  chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
+  computeDests: () => new Map(), reducedMotion: { matches: false },
   isPromotion: () => false, setOrient: color => { ctx.orient = color; },
   turnColor: () => chess.turn() === "w" ? "white" : "black",
   ground: { set(value) { board = value; }, stop: noop, cancelMove: noop, setShapes: noop, setAutoShapes: noop },
   document: {
-    body: element(), addEventListener: noop, querySelector: () => element(),
+    body: element(), createElement: element, addEventListener: noop, querySelector: () => element(),
     querySelectorAll: selector => selector === "[data-picker]" ? pickers() : pickers().flatMap(p => p.buttons),
   },
   setTimeout: fn => fn(), requestAnimationFrame: noop, sleep: async ms => { now += ms; },
@@ -74,9 +79,11 @@ const ctx = {
     return new Promise((resolve, reject) => pending.push({ body: JSON.parse(options.body), resolve, reject }));
   },
 };
-const app = runInNewContext(training + "\n" + start + `
+const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
-  ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, shapes: () => puzzleShapes })
+  sources.set("scan", {});
+  ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
+     maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
 `, ctx);
 const click = (button, currentTarget) => app.startSource({ currentTarget, target: { closest: () => button } });
 for (const enabled of [false, true]) {
@@ -183,3 +190,177 @@ for (const [index, uci] of users.entries()) {
 }
 assert.equal($("pz-verdict").textContent, "Held the draw for 10 moves.");
 assert.match($("pz-quiz-result").innerHTML, /1s · 2s · 3s · 4s · 5s · 6s · 7s · 8s · 9s · 10s \(median 5.5s\)/);
+
+// Click through the rendered buttons and their stable parent cards.
+const writes = [];
+ctx.lsSet = (key, value) => writes.push([key, value]);
+ctx.fetch = async () => json({ endgame: { n: 1, lines: ["One game"] }, weak_themes: [{ theme: "fork", rate: 0.5 }] });
+for (const [id, bodyClass, key] of [
+  ["pz-quiz-stats", "pz-scan-stats-body", "pzQuizStatsOpen"],
+  ["pz-statcard", "pz-statcard-body", "pzWorkOnOpen"],
+]) {
+  const card = $(id), button = element(), caret = element(), body = element();
+  card.querySelector = selector => ({
+    ".pz-statcard-toggle": button, ".pz-statcard-caret": caret, ["." + bodyClass]: body,
+  })[selector];
+  button.querySelector = selector => selector === ".pz-statcard-caret" ? caret : null;
+  button.nextElementSibling = body;
+  button.closest = caret.closest = selector => selector === ".pz-statcard-toggle" ? button : null;
+  body.closest = () => null;
+  await app.loadPuzzleStatCard();
+  assert.equal(card.hidden, false);
+  assert.match(card.innerHTML, /aria-expanded="false".*▸/);
+  assert.ok(card.innerHTML.includes(`<div class="${bodyClass}" hidden>`));
+  for (const [target, open] of [[caret, true], [button, false]]) {
+    button.onclick?.({ target });
+    card.onclick?.({ target });
+    card.onclick?.({ target: body });
+    assert.equal(body.hidden, !open);
+    assert.equal(button["aria-expanded"], String(open));
+    assert.equal(caret.textContent, open ? "▾" : "▸");
+    assert.deepEqual(writes.splice(0), [[key, open ? "1" : "0"]]);
+  }
+}
+
+// Both submit handlers keep the user's text literal and replace the pending reply.
+ctx.fetch = async () => json({ answer: "**Best** <move>" });
+for (const [prefix, submit] of [["", app.sendChat], ["pz-", $("pz-chat-form").onsubmit]]) {
+  const input = $(prefix + "chat-input"), box = $(prefix + "chat-messages");
+  input.value = "**Why** <here>";
+  input.focus = noop;
+  const messages = [];
+  box.scrollHeight = 120;
+  box.appendChild = node => {
+    messages.push(node);
+    node.remove = () => messages.splice(messages.indexOf(node), 1);
+  };
+  const sent = submit({ preventDefault: noop });
+  assert.equal(messages[1].className, "chat-msg bot pending");
+  assert.ok(messages[1].textContent);
+  await sent;
+  assert.deepEqual(messages.map(m => m.className), ["chat-msg user", "chat-msg bot"]);
+  assert.equal(messages[0].textContent, "**Why** <here>");
+  assert.equal(messages[1].innerHTML, "<p><strong>Best</strong> &lt;move&gt;</p>");
+  assert.equal(box.scrollTop, 120);
+}
+
+// Chess.com alone, then Lichess taking priority when both handles are set.
+const game = { game_id: "game-one", white: "test-white", black: "test-black", pgn: "1. e4 e5 2. Nf3 *", result: "1-0" };
+const opened = [], requests = [];
+Object.assign(ctx, {
+  navGen: 0, userActions: 0, modal: noop, chesscomSync: false, chesscomUsername: "Test-Black",
+  openGame: (...args) => opened.push(args),
+});
+for (const [username, url, loading, offline, empty, side] of [
+  ["", "/api/chesscom/games?username=Test-Black&max=1", "Loading Test-Black's most recent chess.com game…",
+    "Could not reach Chess.com — pick a game from the Games panel.",
+    "No chess.com games found for Test-Black — pick one from the Games panel.", "black"],
+  ["Test-White", "/api/lichess/games?username=Test-White&max=1", "Loading Test-White's most recent Lichess game…",
+    "Could not reach Lichess — pick a game from the Games panel.",
+    "No Lichess games found for Test-White — pick one from the Games panel.", "white"],
+]) {
+  ctx.appUsername = username;
+  for (const [data, message, calls] of [
+    [null, offline, []],
+    [{ games: [] }, empty, []],
+    [{ error: "Busy" }, "Busy", []],
+    [{ error: "Busy", games: [game] }, "Busy", []],
+    [{ games: [game, { pgn: "1. d4 d5 *" }] }, null, [["1. e4 e5 2. Nf3 *", side]]],
+    [{ games: [{ pgn: "1. d4 d5 *" }] }, null, [["1. d4 d5 *", "auto"]]],
+  ]) {
+    ctx.fetch = async path => {
+      requests.push([path, $("route-message").textContent]);
+      if (!data) throw new Error("offline");
+      return json(data);
+    };
+    await app.maybeAutoload();
+    assert.deepEqual(requests.splice(0), [[url, loading]]);
+    if (message) assert.equal($("route-message").textContent, message);
+    assert.deepEqual(opened.splice(0), calls);
+  }
+}
+
+// The result follows the opponent and precedes the chevron. Reasons stay inside the opponent.
+ctx.myPlayerId = null;
+ctx.document.createElement = tag => ({
+  ...element(), tag, children: [],
+  append(child) { this.children.push(child); },
+  querySelector(selector) {
+    assert.equal(selector, ".opponent");
+    assert.match(this.innerHTML, /<span class="opponent">/);
+    const opponent = ctx.document.createElement("span");
+    opponent.className = "opponent";
+    this.append(opponent);
+    return opponent;
+  },
+  insertAdjacentHTML(where, html) { assert.equal(where, "beforeend"); this.append(html); },
+});
+for (const [mode, g, result, reason] of [
+  ["lichess", game, ["span", "result win", "Win"]],
+  ["normal", { ...game, reviewed_side: "black", player_result: "loss", has_pgn: false },
+    ["span", "result loss", "Loss"], "No PGN was saved. Import the game again to review it."],
+  ["chesscom", { ...game, pgn: "", result: "1/2-1/2" },
+    ["span", "result draw", "Draw"], "No PGN available for this game."],
+]) {
+  const [row] = app.historyRow(g, mode, "Test-White").children;
+  const [opponent, badge, ...rest] = row.children;
+  assert.equal(opponent.className, "opponent");
+  assert.deepEqual([badge.tag, badge.className, badge.textContent], result);
+  assert.deepEqual(rest, reason ? [] : ['<span class="chevron" aria-hidden="true">›</span>']);
+  if (reason) {
+    const span = opponent.children.at(-1);
+    assert.deepEqual([span.tag, span.className, span.textContent], ["span", "reason", reason]);
+  }
+}
+
+// Play a clean solve and a retry through both move handlers, then suppress animations independently.
+const overlay = [];
+$("board-overlay").appendChild = node => overlay.push(node);
+ctx.document.createElement = tag => ({ ...element(tag), style: { setProperty: noop }, remove: noop });
+for (const source of ["lichess", "scan"]) {
+  let move;
+  ctx.fetch = async url => {
+    if (url.startsWith("/api/puzzle/next?")) return json({ id: card.id, fen: card.fen, side_to_move: card.side_to_move, source });
+    if (url === "/api/puzzle/answer") return json({ phase: "line", odds: "" });
+    if (url === "/api/puzzle/move") return json(move);
+    return json({});
+  };
+  for (const [kind, animations, reduced, count, colors] of [
+    ["ok", true, false, 18, ["var(--action)", "var(--wash)", "var(--surface)", "var(--ink)"]],
+    ["part", true, false, 10, ["var(--ink)", "var(--wash)", "var(--surface)"]],
+    ["ok", false, false, 0],
+    ["ok", true, true, 0],
+  ]) {
+    app.setPuzzleSettings({ puzzle_animations: animations });
+    ctx.reducedMotion.matches = reduced;
+    await app.setPuzzleMode(true, app.trainingChoice(source));
+    if (source === "scan") await $("pz-scan-yes").onclick();
+    assert.equal(board.movable.color, "black");
+    if (kind === "part") {
+      move = { correct: false, can_retry: true, headline: "Not quite." };
+      await app.onPuzzleMove("g7", "g6");
+      assert.deepEqual(overlay.splice(0).map(p => p.className), ["sq-blink bad"]);
+    }
+    move = { correct: true, is_complete: true };
+    if (source === "scan") move.result = {
+      ok: kind === "ok", outcome: "hit", headline: "Right.", tries: [], chips: [], odds: "",
+    };
+    await app.onPuzzleMove("h7", "h6");
+    assert.equal($("pz-verdict").className, "pz-verdict " + kind);
+    if (source === "scan") assert.equal($("pz-verdict").textContent, "Right.");
+    if (!count) {
+      assert.deepEqual(overlay, []);
+      continue;
+    }
+    const [cell, ring, ...pieces] = overlay.splice(0);
+    assert.equal(cell.className, "sq-blink " + kind);
+    assert.equal(ring.className, "sq-ring " + kind);
+    assert.equal(pieces.length, count);
+    for (const [i, piece] of pieces.entries()) {
+      assert.equal(piece.className, "confetti");
+      assert.equal(piece.style.background, colors[i % colors.length]);
+      assert.equal(piece.style.left, "6.25%");
+      assert.equal(piece.style.top, "68.75%");
+    }
+  }
+}

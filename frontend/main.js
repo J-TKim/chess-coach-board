@@ -123,9 +123,7 @@ let appMode = false;
 let appUsername = "";
 let chesscomUsername = "";
 // Auto-sync the configured chess.com user's newest games on launch (a Settings option, default on):
-// check the most recent `chesscomSyncMax` games and analyze any not already in history.
 let chesscomSync = true;
-let chesscomSyncMax = 5;
 // Rapid-refresh detection: if the user hammers Load/Sync on the Chess.com tab (a fresh game not
 // showing yet), surface a small "chess.com is slow to publish — upload the PGN instead" hint.
 let chesscomRefreshTimes = [];
@@ -1041,12 +1039,12 @@ export function renderMarkdown(text) {
   return html || "<p></p>";
 }
 
-function addChatMsg(cls, text) {
+export function addChatMsg(cls, text, id = "chat-messages") {
   const d = document.createElement("div");
   d.className = `chat-msg ${cls}`;
   if (cls === "bot") d.innerHTML = renderMarkdown(text); // only the final answer is markdown
   else d.textContent = text;
-  const box = $("chat-messages");
+  const box = $(id);
   box.appendChild(d);
   box.scrollTop = box.scrollHeight;
   return d;
@@ -1801,7 +1799,6 @@ async function boot() {
     appUsername = (cfg.lichess_username || "").trim();
     chesscomUsername = (cfg.chesscom_username || "").trim();
     chesscomSync = cfg.chesscom_sync !== false; // default on
-    chesscomSyncMax = Number(cfg.chesscom_sync_max) || 5;
     coachAiAuto = !!cfg.coach_ai_auto;
     personalizeHistory = cfg.personalize_history !== false; // default on
     setPuzzleSettings(cfg);
@@ -2215,7 +2212,7 @@ async function maybeAutoload() {
   if (chesscomSync && (await syncChesscom(true, gen))) return true;
   if (gen !== navGen || actions !== userActions || modal()) return;
   if (appUsername) await autoOpenLatest(appUsername);
-  else if (chesscomUsername) await autoOpenLatestChesscom(chesscomUsername);
+  else if (chesscomUsername) await autoOpenLatest(chesscomUsername, "chesscom");
   else showFirstRun("");
   return true;
 }
@@ -2281,31 +2278,6 @@ async function syncChesscom(quiet, gen = sourceIntent("Syncing Chess.com games�
   return true;
 }
 
-// Open the configured chess.com user's most recent game (autoload for chess.com-only users).
-async function autoOpenLatestChesscom(username) {
-  const gen = navGen;
-  const actions = userActions;
-  $("route-message").textContent = `Loading ${username}'s most recent chess.com game…`;
-  const q = new URLSearchParams({ username, max: "1" });
-  let data;
-  try {
-    data = await fetch("/api/chesscom/games?" + q.toString()).then((r) => r.json());
-    if (gen !== navGen || actions !== userActions || modal()) return;
-  } catch (_) {
-    if (gen !== navGen || actions !== userActions || modal()) return;
-    $("route-message").textContent = "Could not reach Chess.com — pick a game from the Games panel.";
-    return;
-  }
-  if (data.error || !(data.games || []).length) {
-    $("route-message").textContent = data.error
-      ? data.error
-      : `No chess.com games found for ${username} — pick one from the Games panel.`;
-    return;
-  }
-  const g = data.games[0];
-  openGame(g.pgn, sideForUser(g, username));
-}
-
 // Persist both handles server-side (Lichess + chess.com) in one write and reflect them locally.
 // Used by the first-run prompt, which offers both fields at once.
 async function saveIdentity(lichess, chesscom) {
@@ -2347,24 +2319,26 @@ function sideForUser(game, who) {
   return me && w === me ? "white" : me && b === me ? "black" : "auto";
 }
 
-async function autoOpenLatest(username) {
+async function autoOpenLatest(username, mode = "lichess") {
   const gen = navGen;
   const actions = userActions;
-  $("route-message").textContent = `Loading ${username}'s most recent Lichess game…`;
+  const lichess = mode === "lichess";
+  const label = lichess ? "Lichess" : "chess.com";
+  $("route-message").textContent = `Loading ${username}'s most recent ${label} game…`;
   const q = new URLSearchParams({ username, max: "1" });
   let data;
   try {
-    data = await fetch("/api/lichess/games?" + q.toString()).then((r) => r.json());
+    data = await fetch(`/api/${mode}/games?` + q.toString()).then((r) => r.json());
     if (gen !== navGen || actions !== userActions || modal()) return;
   } catch (_) {
     if (gen !== navGen || actions !== userActions || modal()) return;
-    $("route-message").textContent = "Could not reach Lichess — pick a game from the Games panel.";
+    $("route-message").textContent = `Could not reach ${lichess ? "Lichess" : "Chess.com"} — pick a game from the Games panel.`;
     return;
   }
   if (data.error || !(data.games || []).length) {
     $("route-message").textContent = data.error
       ? data.error
-      : `No Lichess games found for ${username} — pick one from the Games panel.`;
+      : `No ${label} games found for ${username} — pick one from the Games panel.`;
     return;
   }
   const g = data.games[0];
@@ -3059,20 +3033,12 @@ function historyRow(g, mode, who) {
     if (g.opening) addSpan(description, "opening", g.opening);
     if (details.length) addSpan(description, "summary", (g.opening ? " · " : "") + line(details));
   }
-  if (result) {
-    const badge = document.createElement("span");
-    badge.className = "result " + result;
-    badge.textContent = result[0].toUpperCase() + result.slice(1);
-    row.append(badge);
-  }
+  if (result) addSpan(row, "result " + result, result[0].toUpperCase() + result.slice(1));
   if (disabled) {
     row.classList.add("unavailable");
-    const reason = document.createElement("span");
-    reason.className = "reason";
-    reason.textContent = local
+    addSpan(opponent, "reason", local
       ? "No PGN was saved. Import the game again to review it."
-      : "No PGN available for this game.";
-    opponent.append(reason);
+      : "No PGN available for this game.");
   } else {
     row.type = "button";
     row.dataset.key = mode + "-" + (g.game_id || reviewId(g.pgn || title)) + "-" + side;
@@ -3571,7 +3537,6 @@ async function saveSettings(e) {
   personalizeHistory = !(res.settings && res.settings.personalize_history === false);
   setPuzzleSettings(res.settings || {});
   chesscomSync = !(res.settings && res.settings.chesscom_sync === false);
-  chesscomSyncMax = Number(res.settings && res.settings.chesscom_sync_max) || 5;
   const card = $("coach-ai");
   const busy = card && !card.hidden && !card.classList.contains("err");
   if (reviewReady && timeline.length && !busy) {

@@ -44,13 +44,15 @@ const board = {};
 const requests = [];
 const pending = [];
 const motion = { matches: false };
+const replayClicks = [];
+$("pz-replay").addEventListener = (event, fn) => { if (event === "click") replayClicks.push(fn); };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const context = {
   $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
     querySelector: () => ({}), querySelectorAll: () => [] },
   window: { scrollTo: noop }, requestAnimationFrame: noop,
-  lsGet: noop, lsSet: noop, escapeHtml: s => s, clearBoardShapes: noop, closeHistoryDrawer: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: s => s, addChatMsg: noop, clearBoardShapes: noop, closeHistoryDrawer: noop,
   setOrient: side => { context.orient = side; },
   ground: {
     set(settings) {
@@ -154,8 +156,9 @@ assert.equal($("pz-verdict").textContent, "Right.");
 assert.equal($("pz-result").hidden, false);
 assert.equal($("pz-review-nav").hidden, false);
 assert.equal(snapshot().done, true);
+assert.equal($("pz-replay").hidden, true);
 
-const hanging = { ...card, id: "second", kind: "hanging", question: "Which piece is now hanging?",
+const hanging = { ...card, id: "second", game_id: "game-two", ply: 17, kind: "hanging", question: "Which piece is now hanging?",
   words: ["You: 나이트 g1→f3", "They: 폰 d7→d6", "You: 나이트 f3→e5"] };
 const next = $("pz-next").click();
 await respond(hanging);
@@ -173,6 +176,17 @@ context.solutionStep(-1);
 context.solutionStep(1);
 assert.deepEqual(board.shapes.map(s => s.orig), ["e5"]);
 assert.match($("pz-verdict").textContent, /^Not quite/);
+
+// A single click after the second result must open only the current game.
+const opened = [];
+context.openGameAt = (...args) => { opened.push(args); return true; };
+assert.equal($("pz-replay").hidden, false);
+let prevented = false;
+const event = { preventDefault() { prevented = true; } };
+$("pz-replay").onclick?.(event);
+for (const listener of replayClicks) listener(event);
+assert.equal(prevented, true);
+assert.deepEqual(opened, [["game-two", "white", 16]]);
 
 for (const failure of [new Error("offline"), { ...card, fen: "invalid" }, { ...card, words: [] }]) {
   await enter(failure);
