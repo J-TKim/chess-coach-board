@@ -16,7 +16,6 @@ so history is essentially free to record and trivial to backfill when the heuris
 from __future__ import annotations
 
 import copy
-import hashlib
 import json
 import os
 import re
@@ -37,6 +36,7 @@ from server.core.evaluation import (
     RUSHED_SECONDS,
     classify_speed,
     is_rushed,
+    time_control_clock,
 )
 from server.core.session import ReviewSession
 
@@ -268,17 +268,8 @@ _MOTIF_LABELS = {
 
 def _time_control_base(time_control: str) -> Optional[float]:
     """Base seconds from a PGN TimeControl ("600+0", "300+5", "600"); None if unknown/correspondence."""
-    tc = (time_control or "").strip()
-    if not tc or tc in ("-", "?"):
-        return None
-    head = tc.split("+", 1)[0]
-    if "/" in head:  # correspondence ("1/259200" = days), not a sudden-death clock
-        return None
-    try:
-        base = float(head)
-    except ValueError:
-        return None
-    return base if base > 0 else None
+    clock = time_control_clock((time_control or "").partition("+")[0])
+    return clock[0] if clock else None
 
 
 def time_motifs(
@@ -708,16 +699,10 @@ def game_url_from_headers(headers: dict) -> Optional[str]:
 _game_url = game_url_from_headers
 
 
-def _full_move_ucis(sess: ReviewSession) -> list[str]:
-    ucis = [n["move_uci"] for n in sess.timeline if n.get("move_uci")]
-    if ucis:
-        return ucis
-    return [m.move_uci for m in sess.all_moves]  # fallback (reviewed side only)
-
-
 def _game_id(sess: ReviewSession) -> str:
-    blob = "".join(_full_move_ucis(sess))
-    return hashlib.sha1(blob.encode("utf-8")).hexdigest()[:16]
+    from server.core import analysis_cache
+
+    return analysis_cache._game_id(analysis_cache._sess_ucis(sess))
 
 
 def _engine_review(sess: ReviewSession) -> Optional[dict]:

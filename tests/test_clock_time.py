@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from server import config, mcp_server
 from server.core import analysis_cache, game_analysis, history
 from server.core import session as session_mod
-from server.core.evaluation import is_rushed
+from server.core.evaluation import is_rushed, time_control_clock
 from server.core.session import ReviewSession
 from server.web.app import create_app
 
@@ -90,6 +90,27 @@ def test_missing_clocks_leave_every_time_field_empty(monkeypatch):
     monkeypatch.setattr(session_mod, "_SESSION", sess)
     assert TestClient(create_app()).get("/api/session").json()["time_view"] is None
     assert "clock left" not in summary["coach_summary"]
+
+
+@pytest.mark.parametrize(
+    "tc, expected",
+    [
+        ("", None),
+        ("0", None),
+        ("2.5", 2.5),
+        ("1/86400", None),
+        ("-", None),
+        ("600+bad", 600.0),
+        ("600+5", 600.0),
+        ("600", 600.0),
+    ],
+)
+def test_history_time_control_base(tc, expected):
+    assert history._time_control_base(tc) == expected
+
+
+def test_full_clock_rejects_a_malformed_increment():
+    assert time_control_clock("600+bad") is None
 
 
 @pytest.mark.parametrize("tc", [None, "-", "?", "1/259200", "abc+5"])

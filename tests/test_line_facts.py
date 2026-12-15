@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import engine
+from server.core import game_analysis
 from server.core import lines
 from server.core import session as session_mod
 from server.core.session import MoveReview, ReviewSession
@@ -88,6 +89,27 @@ def test_game2_facts_python_chess_confirms_without_an_engine():
                 found.append(san)
             line.pop()
         assert found == mates
+
+
+@pytest.mark.parametrize("suffix", ["bad", "a5b6"])
+def test_pv_to_san_keeps_castling_before_a_bad_move(suffix):
+    board = chess.Board(GAME2)
+    pv = ["b1c3", "a5b6", "e1g1", suffix, "b6f2"]
+    assert lines.pv_to_san(board, pv) == ["Nc3", "Qb6", "O-O"]
+    assert board.fen() == GAME2 and not board.move_stack
+
+
+def test_analysis_limits_best_line_to_twelve_plies_and_reply_to_six(fake_engine, monkeypatch):
+    best = "e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 b5a4 g8f6 e1g1 f8e7 f1e1 b7b5 a4b3".split()
+    reply = "d7d5 c2c4 e7e6 b1c3 g8f6 c1g5 f8e7".split()
+    monkeypatch.setitem(ENGINE, chess.STARTING_FEN, (0, best))
+    monkeypatch.setitem(ENGINE, _after(chess.STARTING_FEN, "d2d4"), (400, reply))
+    move = game_analysis.analyze_game("1. d4 *", player="white").all_moves[0]
+    assert move.best_line_san == ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "Ba4", "Nf6", "O-O", "Be7", "Re1", "b5"]
+    assert move.comment == (
+        "Win chance 50.0% → 18.7%. Better was e4, then e5 Nf3 Nc6 Bb5. "
+        "Played line: d5 c4 e6 Nc3 Nf6 Bg5."
+    )
 
 
 def test_kf1_why_is_the_mate_threat_after_qb6(fake_engine):

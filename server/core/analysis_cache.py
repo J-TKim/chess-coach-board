@@ -57,8 +57,6 @@ def _game_id(ucis: list[str]) -> str:
 
 
 def _sess_ucis(sess: ReviewSession) -> list[str]:
-    """Every move (both sides) of the session, mirroring ``history._full_move_ucis`` so the
-    game_id computed here matches the one history records under."""
     ucis = [n["move_uci"] for n in sess.timeline if n.get("move_uci")]
     return ucis or [m.move_uci for m in sess.all_moves]
 

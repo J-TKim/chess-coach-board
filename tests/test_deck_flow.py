@@ -68,6 +68,13 @@ def _practiced(key):
     return puzzle_rating.load_state()["practiced"][key]["history"]
 
 
+def test_position_and_merge_keys_keep_castling_rights_and_en_passant():
+    fen = "r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq - 0 12"
+    for other in (fen.replace("KQkq", "KQk"), fen.replace(" - ", " d6 ")):
+        assert pm.position_key(fen) != pm.position_key(other)
+        assert pm.merge_key(fen, "e5e6") != pm.merge_key(other, "e5e6")
+
+
 def test_next_serves_a_canonical_card_with_games_dates_and_the_deck_counts(board, monkeypatch):
     client, _ = board
     _history(monkeypatch,

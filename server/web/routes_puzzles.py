@@ -333,15 +333,6 @@ class MoveBody(BaseModel):
     secs: float | None = None
 
 
-def _score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
-    """Apply one terminal outcome to the rating state at most once. Returns a rating summary.
-
-    Thin alias for the shared `puzzle_flow.score_attempt` so the board and the MCP tools rate an
-    attempt by exactly the same rule.
-    """
-    return puzzle_flow.score_attempt(prog, score=score, hinted_or_given=hinted_or_given)
-
-
 def _mistake_move(prog, uci: str) -> JSONResponse:
     """Validate a move for a 'from your games' deck card (multi-solution, unrated)."""
     result = puzzle_flow.apply_mistake_move(prog, uci, engine_ok=_has_engine())
@@ -400,7 +391,7 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         # the user can keep trying, or press "Show solution". So no expected/solution in the response.
         if not prog.scored:
             prog.failed = True
-            summary = _score_attempt(prog, score=0.0, hinted_or_given=False)
+            summary = puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=False)
         return JSONResponse({"correct": False, "is_complete": False, "can_retry": True, "rating": summary})
 
     if result["is_complete"]:
@@ -408,7 +399,7 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         summary = None
         if not prog.scored:
             solved_clean = not prog.failed and prog.hints_used == 0
-            summary = _score_attempt(
+            summary = puzzle_flow.score_attempt(
                 prog,
                 score=1.0 if solved_clean else 0.0,
                 hinted_or_given=prog.hints_used > 0,
@@ -521,7 +512,7 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
 
     if not prog.scored:
         prog.failed = True
-        _score_attempt(prog, score=0.0, hinted_or_given=True)
+        puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=True)
     prog.finished = True
     moves = prog.puzzle.get("moves", [])
     return JSONResponse({
