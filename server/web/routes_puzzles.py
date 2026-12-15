@@ -544,12 +544,17 @@ def puzzle_day(day: str | None = None):
         except ValueError:
             return JSONResponse({"error": "Expected day in YYYY-MM-DD format."}, status_code=400)
     state = puzzle_rating.load_state(read_only=True)
-    return {
+    result = {
         "day": training_day.isoformat(),
         "threats": puzzle_threats.day_status(state, training_day),
         "scan": puzzle_scan.day_status(state, training_day),
         "safety": puzzle_safety.day_status(state, training_day),
     }
+    for drill in (puzzle_endgame, puzzle_lines):
+        histories = puzzle_scan.histories(state, drill.SOURCE)
+        if any(puzzle_scan._first_today(history, training_day) for history in histories.values()):
+            result[drill.SOURCE] = puzzle_safety.goal_status(state, drill.SOURCE, drill.daily_goal(), training_day)
+    return result
 
 
 @router.get("/puzzle/state")

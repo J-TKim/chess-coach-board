@@ -2196,6 +2196,7 @@ nav[aria-label="Main"] {
 .drill-row .chevron, .recent .chevron { margin-top: -3px; color: var(--action); font-weight: 500; line-height: 1.25rem; }
 .drill-row .chevron { margin-left: auto; }
 .drill-progress { margin-left: auto; color: var(--action); font: var(--label); white-space: nowrap; }
+.played-drill .drill-progress { display: block; white-space: normal; }
 .drill-progress + .chevron { margin-left: 0; }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }

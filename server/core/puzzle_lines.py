@@ -12,6 +12,7 @@ from server.insights import dataset, explainer, tagger
 from . import analysis_cache, engine, lines, puzzle_flow, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles
 
 SOURCE = "lines"
+DAILY_GOAL = 10
 HANGING, REPLY = "hanging", "reply"
 PIECES = ("", "폰", "나이트", "비숍", "룩", "퀸", "킹")
 _POOL: dict = {}
@@ -109,6 +110,10 @@ def _build_pool() -> dict:
 
 def pool(*, refresh: bool = False) -> dict:
     return puzzle_scan.cached_pool(SOURCE, _POOL, _POOL_LOCK, puzzle_safety.replies_path(), _build_pool, refresh)
+
+
+def daily_goal() -> int:
+    return min(DAILY_GOAL, len(pool()["cards"]))
 
 
 def next_card(state: dict) -> dict | None:
@@ -228,3 +233,7 @@ def stats(state: dict) -> dict:
     split = " · ".join(f"{kind} {right[kind]}/{totals[kind]}" for kind in (HANGING, REPLY))
     line = f"Line vision: right {right.total()}/{len(attempts)} ({split})"
     return {"n": len(attempts), "lines": [line] if attempts else []}
+
+
+def attempt_docs(state: dict) -> dict:
+    return puzzle_scan.quiz_attempts(state, SOURCE)

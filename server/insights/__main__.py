@@ -23,6 +23,8 @@ from server.core import engine
 from server.core import history
 from server.core import multipgn
 from server.core import power
+from server.core import puzzle_endgame
+from server.core import puzzle_lines
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_safety
@@ -43,6 +45,8 @@ ATTEMPT_MODES = {
     puzzle_safety.SOURCE: puzzle_safety.attempt_docs,
     puzzle_threats.SOURCE: puzzle_threats.attempt_docs,
     puzzle_mistakes.DECK: puzzle_mistakes.attempt_docs,
+    puzzle_endgame.SOURCE: puzzle_endgame.attempt_docs,
+    puzzle_lines.SOURCE: puzzle_lines.attempt_docs,
 }
 INSIGHTS_DIR = "insights"
 LAST_DAYS = 14
@@ -168,11 +172,13 @@ def build_parser():
         help="print the board's puzzle attempt histories as JSON for the 03:00 auto-checks (read only)",
         description=(
             'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
-            '"records", "queue"} for the chosen mode. For scan, safety and threats, "docs" maps each answered card id to {"pid", "set", '
+            '"records", "queue"} for the chosen mode. For all modes except deck, "docs" maps each answered card id to {"pid", "set", '
             '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
             '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
             '(safety). For threats, "records" maps each pool card id to {"id", "expected", "kind", "kind_label", '
-            '"pv", "pv_san", "missed"}. For deck, "docs" maps each practiced card id, copies merged into their canonical card, to '
+            '"pv", "pv_san", "missed"}. For endgame and lines, "records" maps each answered card id to {"id", "expected", '
+            '"kind"} and "queue" is empty. Endgame uses the goal for both "expected" and "kind". For deck, "docs" maps '
+            'each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
             'card that has one. "queue" maps each training day the mode served on to that day\'s workload: the '
