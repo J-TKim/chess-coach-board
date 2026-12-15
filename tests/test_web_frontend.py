@@ -1177,8 +1177,8 @@ def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():
     assert "odds" not in _body(training_js, "function applyScan(")
     assert "odds" not in _body(training_js, "function toggleScanChip(")
     call = _body(training_js, "async function scanCall(")
-    assert 'fetch("/api/puzzle/answer"' in call and "chips: [...scanPicks]" in call
-    assert call.index('fetch("/api/puzzle/answer"') < call.index('const result = $("pz-quiz-result")') < call.index("escapeHtml(res.odds)")
+    assert 'cardRequest("/api/puzzle/answer"' in call and "chips: [...scanPicks]" in call
+    assert call.index('cardRequest("/api/puzzle/answer"') < call.index('const result = $("pz-quiz-result")') < call.index("escapeHtml(res.odds)")
     assert '$("pz-result").hidden = false;' in call and "renderPuzzleBoard(true);" in call
     assert "finishScan(res);" in call
 
@@ -1280,8 +1280,8 @@ def test_threats_posts_the_tapped_square_or_no_threat_on_every_card():
     assert '$("pz-threats-none").addEventListener("click", () => sendAnswer("none"));' in wiring
     answer = _body(training_js, "async function sendAnswer(")
     assert 'if (call === "threat" || call === "none")' in answer and 'if (!isThreats() || answerPhase !== "ask") return;' in answer
-    assert 'fetch("/api/puzzle/answer"' in answer and 'method: "POST"' in answer
-    assert 'JSON.stringify(call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square })' in answer
+    assert 'cardRequest("/api/puzzle/answer", () =>' in answer and 'method: "POST"' in _body(training_js, "function cardRequest(")
+    assert 'call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square }' in answer
 
 
 def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
@@ -1300,7 +1300,7 @@ def test_unsafe_then_a_tapped_square_posts_the_answer():
     assert 'if (answerPhase === "pick") sendAnswer("unsafe", square);' in tap
     assert '$("pz-safety-unsafe").setAttribute("aria-pressed", "true");' in _body(training_js, "function safetyUnsafe(")
     answer = _body(training_js, "async function sendAnswer(")
-    assert 'fetch("/api/puzzle/answer"' in answer and "{ id: puzzleData.id, call, square }" in answer
+    assert 'cardRequest("/api/puzzle/answer"' in answer and "{ id: puzzleData.id, call, square }" in answer
     assert "pzStatus(res.error);" in answer and "finishAnswer(res);" in answer
 
 
@@ -1324,7 +1324,7 @@ def test_phone_safety_pick_shows_the_board_instruction_only_while_waiting():
     assert 'isSafety() && answerPhase === "pick" && !puzzleBusy && !puzzleDone' in cue
     assert '$("board").classList.toggle("safety-pick", waiting)' in cue
     send = _body(js, "async function sendAnswer(")
-    assert send.index("puzzleBusy = true") < send.index("syncSafetyPick()") < send.index("await fetch(")
+    assert send.index("puzzleBusy = true") < send.index("syncSafetyPick()") < send.index("await cardRequest(")
     assert send.index("if (myGen !== puzzleGen) return") < send.index("if (res.error)") < send.rindex("syncSafetyPick()")
     for change in ("async function loadNextPuzzle(", "function setStormMode(", "async function setPuzzleMode("):
         assert "syncSafetyPick()" in _body(js, change)

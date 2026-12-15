@@ -242,6 +242,21 @@ await respond({ ...card, id: "current" });
 await currentLoad;
 ready();
 assert.equal(snapshot().id, "current");
+
+// Next waits for the rejected answer and skips the stale request behind it.
+tap("e4");
+const failed = tap("d5");
+await tick();
+const request = context.cardRequest("/api/puzzle/answer", () => requests.push("stale"));
+const load = $("pz-next").click();
+await respond(new Error("offline"));
+await failed;
+assert.equal(await request, null);
+await respond(card);
+await load;
+assert.deepEqual(requests.slice(-2), [{ id: "current", call: "reply", uci: "e4d5" }, "next"]);
+ready();
+
 motion.matches = true;
 frames.length = 0;
 tap("e4");
