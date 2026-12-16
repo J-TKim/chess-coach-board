@@ -137,7 +137,8 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
         _body(main, f"function {name}(")
         for name in (
             "init", "initNavigation", "moveSettings", "initTransport", "initPgnDrop",
-            "initBoardResizer", "observeBoardLayout", "positionResizer", "refreshDate",
+            "initBoardResizer", "observeBoardLayout", "positionResizer",
+            "setTodayDate", "nextDayHint", "refreshDayIfStale", "scheduleDayHint",
             "configureTraining", "loadAll", "loadHistory", "renderRecent", "checkSetup",
         )
     ]

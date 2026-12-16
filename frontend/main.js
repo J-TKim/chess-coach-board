@@ -1323,7 +1323,7 @@ let reviewReady = false;
 let trainingEnabled = false;
 let configGen = 0;
 let drillProgressGen = 0;
-let dateTimer;
+let dayStaleAt = 0;
 let userActions = 0;
 let focusKey = "";
 let pendingLanding = false;
@@ -1539,7 +1539,6 @@ export function navigate(kind, opts = {}) {
   showRoute();
   if (kind === "games") restoreGames(state.games);
   if (kind === "home") {
-    refreshDate();
     if (!opts.resume) refreshDrillProgress();
   }
   if (kind === "review") {
@@ -1607,7 +1606,10 @@ async function configureTraining() {
   if (trainingEnabled) setPuzzleConfig(cfg);
   else $("today-streak").hidden = true;
   $("train-retry").hidden = $("today-training-retry").hidden = !failed;
-  if (!trainingEnabled) $("train-status").textContent = failed ? "Could not load training." : "Training is disabled.";
+  if (!trainingEnabled) {
+    setTodayDate();
+    $("train-status").textContent = failed ? "Could not load training." : "Training is disabled.";
+  }
   renderTrain();
   if (route.kind === "home") refreshDrillProgress();
 }
@@ -1617,8 +1619,13 @@ async function refreshDrillProgress() {
   const picker = $("today-train");
   for (const el of picker.querySelectorAll(".drill-progress, .played-drill")) el.remove();
   if (!trainingEnabled) return;
+  const started = Date.now();
   const days = await fetch("/api/puzzle/day").then(r => r.ok ? r.json() : null).catch(() => null);
-  if (gen !== drillProgressGen || route.kind !== "home" || !days) return;
+  if (gen !== drillProgressGen || route.kind !== "home") return;
+  const valid = setTodayDate(days?.day);
+  $("today-training-retry").hidden = valid;
+  if (!valid) return;
+  dayStaleAt = nextDayHint(started);
   for (const row of picker.querySelectorAll(".drill-row")) {
     const day = days[row.dataset.source];
     const target = day?.goal ?? day?.total;
@@ -1651,14 +1658,37 @@ async function refreshDrillProgress() {
   }
 }
 
-function refreshDate() {
-  const now = new Date();
-  const next = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const pad = n => String(n).padStart(2, "0");
-  $("today-date").dateTime = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join("-");
-  $("today-date").textContent = now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" });
-  clearTimeout(dateTimer);
-  dateTimer = setTimeout(refreshDate, next - now + 100);
+function setTodayDate(day) {
+  const parts = typeof day === "string" && /^(\d{4})-(\d{2})-(\d{2})$/.exec(day);
+  const date = new Date(0);
+  if (parts) date.setUTCFullYear(+parts[1], parts[2] - 1, +parts[3]);
+  const valid = !!parts && parts[1] !== "0000" && date.toISOString().slice(0, 10) === day;
+  const time = $("today-date");
+  time.dateTime = valid ? day : "";
+  time.textContent = valid ? date.toLocaleDateString("en-US", {
+    timeZone: "UTC", weekday: "long", month: "long", day: "numeric",
+  }) : "";
+  return valid;
+}
+
+function nextDayHint(now) {
+  const hour = 60 * 60 * 1000;
+  const hint = now - now % hour + 5000;
+  return hint > now ? hint : hint + hour;
+}
+
+function refreshDayIfStale() {
+  if (!document.hidden && route.kind === "home" && trainingEnabled && Date.now() >= dayStaleAt) {
+    refreshDrillProgress();
+  }
+}
+
+function scheduleDayHint() {
+  const now = Date.now();
+  setTimeout(() => {
+    scheduleDayHint();
+    refreshDayIfStale();
+  }, nextDayHint(now) - now);
 }
 
 function formatTimeControl(value) {
@@ -4078,10 +4108,8 @@ function initNavigation() {
   route = descriptor("home");
   entries.set(route.id, {});
   moveSettings();
-  refreshDate();
-  document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) refreshDate();
-  });
+  scheduleDayHint();
+  document.addEventListener("visibilitychange", refreshDayIfStale);
   document.addEventListener("focusin", e => {
     if (!modal() && !e.target.closest("nav, #phone-pop")) focusKey = controlKey(e.target);
   });
