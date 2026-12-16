@@ -15,30 +15,30 @@ class Clock extends Date {
   static now() { return now; }
 }
 assert.equal(new Clock().getTimezoneOffset(), -540);
-const endgame = { textContent: html.match(/id="pz-src-endgame"[^>]*>([^<]+)</)[1], disabled: false };
-const lines = {
-  cloneNode(deep) {
-    assert.ok(deep);
-    const label = {
-      textContent: html.match(/id="pz-src-lines"[^>]*>[\s\S]*?<strong>([^<]+)</)[1],
-      append(progress) { this.progress = progress; },
-    };
-    return {
-      dataset: { source: "lines" }, label,
-      classList: { add: name => assert.equal(name, "played-drill") },
-      querySelector: selector => selector === "strong" ? label : {},
-      setAttribute(name, value) { this[name] = value; },
-      remove() { rows.splice(rows.indexOf(this), 1); },
-    };
-  },
-};
-const rows = ["threats", "scan", "safety"].map(source => ({
-  dataset: { source },
-  querySelector(selector) {
-    assert.equal(selector, ".chevron");
-    return { before: badge => { this.badge = badge; } };
-  },
-}));
+function launcher(source, content) {
+  const title = content.match(/<strong>([^<]+)<\/strong>/)?.[1];
+  const label = {
+    textContent: title || content, children: [],
+    append(node) {
+      this.children.push(node);
+      node.parentNode = this;
+      node.remove = () => this.children.splice(this.children.indexOf(node), 1);
+    },
+  };
+  return {
+    dataset: { source }, disabled: false, label,
+    querySelector(selector) {
+      assert.equal(selector, "strong");
+      return title ? label : null;
+    },
+    append: node => label.append(node),
+    cloneNode: () => launcher(source, content),
+  };
+}
+// Deliberately vary the order so that even the first drill must be found by source.
+const rows = [...html.matchAll(/<button [^>]*data-source="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)]
+  .map(([, source, content]) => launcher(source, content)).reverse();
+const bySource = Object.fromEntries(rows.map(row => [row.dataset.source, row]));
 const picker = {
   addEventListener: noop,
   querySelector(selector) {
@@ -46,12 +46,9 @@ const picker = {
     return { append: row => rows.push(row) };
   },
   querySelectorAll(selector) {
-    if (selector === ".drill-progress, .played-drill") {
-      const badges = rows.filter(row => row.badge).map(row => ({ remove() { delete row.badge; } }));
-      return [...badges, ...rows.slice(3)];
-    }
-    assert.equal(selector, ".drill-row");
-    return rows;
+    if (selector === "button[data-source]") return rows;
+    assert.equal(selector, ".drill-status, .drill-progress");
+    return rows.flatMap(row => row.label.children).filter(node => selector.split(", ").includes("." + node.className));
   },
 };
 const element = () => ({
@@ -59,7 +56,7 @@ const element = () => ({
   addEventListener(type, fn) { this["on" + type] = fn; },
 });
 function controls() {
-  const nodes = { "today-train": picker, "pz-src-lines": lines, "today-pz-src-endgame": endgame };
+  const nodes = { "today-train": picker };
   return id => nodes[id] ??= element();
 }
 const heading = $ => [$("today-date").textContent, $("today-date").dateTime];
@@ -81,26 +78,53 @@ const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
     return new Promise(resolve => pending.push(resolve));
   },
 });
-const days = { day: "2026-12-15", threats: { done: 10, goal: 10 }, scan: { done: 4, total: 10 }, safety: { done: 0, goal: 10 } };
+const days = {
+  day: "2026-12-15",
+  threats: { done: 10, goal: 10, clean: 8, text: "Today 10/10 done · right first try 8/10" },
+  scan: { done: 4, total: 10, clean: 3, text: "Today 4/10 · right first try 3/4" },
+  safety: { done: 0, goal: 10, clean: 0, text: "Today 0/10" },
+  goals: { endgame: 6, lines: 10, tactics: 9, defense: 8 },
+  your_games: { done: 0, goal: 32, clean: 0, text: "Today 0/32" },
+};
 const withStreak = { ...days, daily_streak: 4, best_daily_streak: 9 };
-const labels = () => rows.map(row => row.badge?.textContent);
+const summary = () => $("today-summary").textContent;
+function labels() {
+  assert.equal(rows.length, 8, "One launcher per source, even after play");
+  return Object.fromEntries(rows.filter(row => row.label.children.length).map(row => {
+    const children = row.label.children;
+    assert.equal(children.at(-1).className, "drill-status");
+    if (children.length > 1) assert.equal(children[0].className, "drill-progress");
+    return [row.dataset.source, children.map(node => node.textContent)];
+  }));
+}
+const initial = {
+  threats: ["✓ Done", days.threats.text], scan: [days.scan.text], safety: ["Today 0/10"],
+  lines: ["Today 0/10"], lichess: ["Today 0/9"], defense: ["Today 0/8"],
+  your_games: ["Today 0/32"], endgame: ["Today 0/6"],
+};
 const old = refreshProgress();
 const latest = refreshProgress();
 pending[1]({ ok: true, json: () => withStreak });
 await latest;
+assert.equal(summary(), "1 of 8 done");
 assert.deepEqual(streaks, [[4, 9]]);
-assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+assert.deepEqual(labels(), initial);
 assert.deepEqual(heading($), tuesday, "Seoul at 00:43 still shows the server's training day");
 pending[0]({ ok: true, json: () => ({
   day: "2026-12-14", threats: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 }, daily_streak: 3, best_daily_streak: 9,
 }) });
 await old;
+assert.equal(summary(), "1 of 8 done", "Older response cannot change the summary");
 assert.deepEqual(streaks, [[4, 9]], "Older response cannot change the streak");
-assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+assert.deepEqual(labels(), initial);
 assert.deepEqual(heading($), tuesday, "Older response cannot change the heading");
 
 const played = {
   ...days,
+  goals: {},
+  tactics: { done: 11, goal: 10, clean: 7, text: "Today 11/10 done · right first try 7/11" },
+  defense: { done: 9, goal: 10, clean: 6, text: "Today 9/10 · right first try 6/9" },
+  your_games: { done: 0, goal: 0, clean: 0, text: "Today 0/0" },
   endgame: { done: 2, goal: 2, clean: 1, text: "Today 2/2 done · right first try 1/2" },
   lines: { done: 1, goal: 10, clean: 0, text: "Today 1/10 · right first try 0/1" },
 };
@@ -110,34 +134,49 @@ async function show(payload) {
   await request;
 }
 await show(played);
-assert.deepEqual(rows.slice(3).map(row => [row.dataset.source, row.label.textContent, row.label.progress.textContent]), [
-  ["endgame", "Endgames", played.endgame.text],
-  ["lines", "Line vision", played.lines.text],
-]);
+assert.deepEqual(labels(), {
+  ...initial, lines: [played.lines.text], endgame: ["✓ Done", played.endgame.text],
+  lichess: ["✓ Done", played.tactics.text], defense: [played.defense.text], your_games: ["No cards due"],
+});
+assert.equal(summary(), "3 of 7 done");
+assert.equal(bySource.endgame.label.textContent, "Endgames");
+assert.equal(bySource.lines.label.textContent, "Line vision");
 const tap = row => startSource({ currentTarget: picker, target: { closest: () => row } });
-rows.slice(3).forEach(tap);
+tap(bySource.endgame);
+tap(bySource.lines);
 assert.deepEqual(opened, [["solve", "endgame"], ["drill", "lines"]]);
-await show({ ...days, lines: played.lines });
-assert.deepEqual(rows.slice(3).map(row => row.dataset.source), ["lines"]);
+await show({ ...days, goals: { ...days.goals, lines: 1 }, lines: played.lines });
+assert.deepEqual(labels(), { ...initial, lines: [played.lines.text] });
 await show({ ...days, endgame: { done: 1, goal: 0 }, lines: { done: 1, goal: 0 } });
-assert.equal(rows.length, 3);
+assert.deepEqual(labels(), { ...initial, endgame: ["No cards"], lines: ["No cards"] });
+await show({ day: days.day, goals: { lines: 0 }, endgame: { done: 1, goal: 0 }, your_games: played.your_games });
+assert.deepEqual(labels(), { endgame: ["No cards"], lines: ["No cards"], your_games: ["No cards due"] });
+assert.equal(summary(), "No goals due");
 await show(days);
-assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
-endgame.disabled = true;
-await show({ ...days, endgame: played.endgame });
-assert.equal(rows[3]["aria-describedby"], "today-train-engine");
-tap(rows[3]);
+assert.deepEqual(labels(), initial);
+
+bySource.endgame.disabled = bySource.your_games.disabled = true;
+await show({ ...played, your_games: { done: 32, goal: 32, text: "Today 32/32 done · right first try 19/32" } });
+assert.equal(summary(), "2 of 6 done");
+assert.equal(labels().endgame, undefined);
+assert.equal(labels().your_games, undefined);
+tap(bySource.endgame);
+tap(bySource.your_games);
 assert.equal(opened.length, 2);
+bySource.endgame.disabled = bySource.your_games.disabled = false;
 streaks.length = 0;
 const failed = refreshProgress();
+assert.equal(summary(), "Loading…");
 assert.deepEqual(heading($), tuesday, "Pending read keeps the previous date");
-assert.deepEqual(labels(), [undefined, undefined, undefined]);
+assert.deepEqual(labels(), {});
 pending.at(-1)({ ok: false });
 await failed;
 assert.deepEqual(streaks, [], "Failed read cannot change the streak");
-assert.deepEqual(labels(), [undefined, undefined, undefined]);
+assert.deepEqual(labels(), {});
 
 async function checkFailureAndRecovery(reason) {
+  assert.equal(summary(), "", reason + " clears the summary");
+  assert.deepEqual(labels(), {});
   assert.deepEqual(heading($), ["", ""], reason + " clears the date");
   assert.equal($("today-training-retry").hidden, false, reason + " shows Today retry");
   assert.equal($("train-retry").hidden, true);
@@ -156,7 +195,7 @@ for (const day of [undefined, "2026-02-29", "2026-4-20", "0000-01-01", ["2026-12
   streaks.length = 0;
   await show({ ...withStreak, day });
   assert.deepEqual(streaks, [], "Invalid day cannot change the streak");
-  assert.deepEqual(labels(), [undefined, undefined, undefined]);
+  assert.deepEqual(labels(), {});
   await checkFailureAndRecovery("Invalid day " + JSON.stringify(day));
 }
 await show({ day: "2024-02-29" });
@@ -173,6 +212,8 @@ const failOlder = pending.at(-1);
 await show(days);
 failOlder({ ok: false });
 await staleFailure;
+assert.deepEqual(labels(), initial);
+assert.equal(summary(), "1 of 8 done");
 assert.deepEqual(heading($), tuesday);
 assert.equal($("today-training-retry").hidden, true, "Older failure cannot show retry");
 const departed = refreshProgress();
@@ -188,6 +229,8 @@ route.kind = "train";
 pending.at(-1)({ ok: true, json: () => withStreak });
 await leftHome;
 assert.deepEqual(streaks, [], "Response after leaving Home cannot change the streak");
+assert.deepEqual(labels(), {});
+assert.equal(summary(), "Loading…", "A response after leaving Home cannot replace the pending summary");
 
 const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
 function makeApp(entry) {
@@ -235,14 +278,17 @@ for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home"
   const { app, requests } = makeApp(entry);
   await app.boot();
   await new Promise(setImmediate);
-  assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+  assert.deepEqual(labels(), initial);
   assert.equal(requests.splice(0).length, 1, entry ? "Restored Today boot" : "Fresh Today boot");
   app.navigate("train");
   assert.equal(requests.length, 0);
   app.navigate("home");
   await new Promise(setImmediate);
-  assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+  assert.deepEqual(labels(), initial);
   assert.equal(requests.length, 1, "Train → Today");
+  app.navigate("home");
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 2, "Today reselection makes one more default read");
 }
 
 now = Date.parse("2026-12-16T02:43:12.345+09:00");
@@ -251,14 +297,15 @@ await home.app.boot();
 await new Promise(setImmediate);
 assert.equal(home.requests.splice(0).length, 1);
 assert.deepEqual(heading(home.$), tuesday);
-assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+assert.deepEqual(labels(), initial);
 assert.equal(home.timers[0].at, Date.parse("2026-12-15T18:00:05Z"), "Hint is five seconds past the next UTC hour");
-home.replies.day = { day: "2026-12-16", safety: { done: 2, goal: 10 } };
+home.replies.day = { day: "2026-12-16", safety: { done: 2, goal: 10, text: "Today 2/10 · right first try 1/2" } };
 home.fireHint();
 await new Promise(setImmediate);
 assert.equal(home.requests.splice(0).length, 1, "Visible Home reads once on the hint");
 assert.deepEqual(heading(home.$), ["Wednesday, December 16", "2026-12-16"]);
-assert.deepEqual(labels(), [undefined, undefined, "2/10"]);
+assert.deepEqual(labels(), { safety: [home.replies.day.safety.text] });
+assert.equal(home.$("today-summary").textContent, "0 of 1 done");
 
 home.setHidden(true);
 home.fireHint();

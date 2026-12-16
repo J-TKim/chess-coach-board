@@ -20,7 +20,7 @@ function $(id) {
       id, hidden: tag[1].includes("hidden"), disabled: tag[1].includes("disabled"), textContent: tag[2],
       parentElement: {}, style: {}, classList: { add: noop, remove: noop, toggle: noop },
       querySelector() { return this; }, querySelectorAll: () => [], cloneNode() { return this; },
-      replaceChildren: noop, scrollIntoView: noop,
+      append: noop, replaceChildren: noop, scrollIntoView: noop,
       setAttribute(name, value) { this[name] = value; },
       removeAttribute(name) { delete this[name]; },
       addEventListener(type, handler) { this["on" + type] = handler; },

@@ -2783,6 +2783,7 @@ function setPuzzleDifficulty(which) {
 
 function mountTodayPicker() {
   const picker = $("train-start").querySelector("[data-picker]").cloneNode(true);
+  picker.querySelector(".drills").append($("pz-src-lines").cloneNode(true));
   for (const el of picker.querySelectorAll("[id]")) el.id = "today-" + el.id;
   for (const attr of ["aria-labelledby", "aria-describedby"]) {
     for (const el of picker.querySelectorAll(`[${attr}]`)) {
