@@ -42,6 +42,7 @@ let board, reply;
 const posts = [];
 const context = {
   $, Chess, chess: new Chess(), URLSearchParams, lsGet: () => "safety", escapeHtml: String,
+  isCoarsePointer: () => false,
   setOrient(side) { context.orient = side; }, reducedMotion: { matches: false },
   ground: { set(value) { board = value; }, stop() {}, cancelMove() {}, setShapes() {}, setAutoShapes() {} },
   setTimeout: callback => callback(), sleep: tick, requestAnimationFrame() {}, drawArrows() {},

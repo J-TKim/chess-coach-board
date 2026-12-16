@@ -169,6 +169,8 @@ export const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)
 // express; it's false at desktop widths, so every desktop code path stays exactly as it was.
 const PHONE_MQ = window.matchMedia("(width < 960px)");
 export const isPhone = () => PHONE_MQ.matches;
+export const COARSE_MQ = window.matchMedia("(pointer: coarse)");
+export const isCoarsePointer = () => COARSE_MQ.matches;
 
 // --- chess helpers -------------------------------------------------------
 export function computeDests() {
@@ -3709,7 +3711,7 @@ function boardExtras() {
   if (isPhone()) {
     const board = $("board").getBoundingClientRect();
     let bottom = board.bottom;
-    for (const el of document.querySelectorAll(".pz-scan-call, #pz-hint, #pz-solution, #pz-skip")) {
+    for (const el of document.querySelectorAll(".pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm")) {
       if (el.offsetHeight) bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
     }
     return Math.ceil(window.scrollY + bottom - board.height);
@@ -3758,7 +3760,8 @@ export function applyBoardSize() {
   const workspace = $("workspace");
   if (workspace.hidden) return;
   if (isPhone()) {
-    if ((route.kind === "drill" || route.kind === "solve") && !$("pz-prompt").hidden && $("pz-result").hidden) {
+    if ((route.kind === "drill" || route.kind === "solve") && !$("pz-prompt").hidden &&
+        ($("pz-result").hidden || !$("pz-confirm").hidden)) {
       workspace.style.setProperty("--board-extras", boardExtras() + "px");
     }
     return;

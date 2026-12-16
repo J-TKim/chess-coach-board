@@ -5,11 +5,13 @@ import {
   chess,
   clearBoardShapes,
   closeHistoryDrawer,
+  COARSE_MQ,
   computeDests,
   drawArrows,
   escapeHtml,
   ground,
   historyTimeControl,
+  isCoarsePointer,
   isPhone,
   isPromotion,
   lsGet,
@@ -104,6 +106,7 @@ let puzzleChatBusy = false;
 let scanPicks = new Set();
 let scanPhase = null;
 let answerPhase = null;
+let pendingAnswer = null;
 const QUIZ_TITLES = { scan: "Tactic or not? stats", threats: "Threats stats", safety: "Safety stats", lines: "Line vision stats" };
 
 // --- puzzle storm (timed rush) ---
@@ -356,7 +359,39 @@ function lockCardInput(locked) {
   $("solve-difficulty").inert = locked;
 }
 
+function waitForConfirm({ button, squares, san, cancel }) {
+  if (pendingAnswer) {
+    const same = button && pendingAnswer.button === button;
+    finishConfirmation();
+    if (same) return false;
+  }
+  const confirm = $("pz-confirm");
+  confirm.textContent = "Confirm " + (button ? button.textContent : san || squares.join(" → "));
+  confirm.disabled = false;
+  button?.setAttribute("aria-pressed", "true");
+  if (squares) ground.set({ lastMove: squares });
+  $("board").inert = true;
+  return new Promise(resolve => { pendingAnswer = { button, squares, cancel, resolve }; });
+}
+
+function finishConfirmation(send = false) {
+  if (!pendingAnswer) return;
+  const { button, squares, cancel, resolve } = pendingAnswer;
+  pendingAnswer = null;
+  $("pz-confirm").textContent = "Confirm";
+  $("pz-confirm").disabled = true;
+  $("board").inert = false;
+  button?.removeAttribute("aria-pressed");
+  if (squares) {
+    ground.set({ lastMove: puzzleLastMove || undefined });
+    if (!send && isLines()) setLineOrigin(null);
+  }
+  if (!send) cancel?.();
+  resolve(send);
+}
+
 function clearCard() {
+  finishConfirmation();
   cancelAutoAdvance();
   if (isLines()) {
     ground.set({ blockTouchScroll: false, drawable: { enabled: true }, animation: { enabled: !reducedMotion.matches } });
@@ -746,6 +781,7 @@ function renderQuizDay(day) {
 }
 
 function setGhosts(scanStep) {
+  $("pz-confirm").hidden = !isCoarsePointer();
   $("pz-hint").hidden = !!scanStep;
   $("pz-solution").hidden = !!scanStep && scanStep !== "line";
   $("pz-skip").hidden = !!scanStep || !trainingChoice(puzzleSource).available;
@@ -781,6 +817,10 @@ function toggleScanChip(name) {
 async function scanCall(call) {
   if (!isScan() || scanPhase !== "call" || puzzleBusy || puzzleDone) return;
   const myGen = puzzleGen;
+  if (isCoarsePointer()) {
+    const button = $(call === "tactic" ? "pz-scan-yes" : "pz-scan-no");
+    if (!await waitForConfirm({ button }) || myGen !== puzzleGen) return;
+  }
   puzzleBusy = true;
   let res;
   try {
@@ -1101,6 +1141,7 @@ function setLineOrigin(square) {
 }
 
 export function onPuzzleSquare(square) {
+  if (pendingAnswer) return finishConfirmation();
   if (!puzzleMode || stormShown || puzzleBusy || puzzleDone) return;
   if (isLines() && answerPhase === "ask") {
     $("pz-retry").hidden = true;
@@ -1125,6 +1166,12 @@ async function sendAnswer(call, square = null) {
     if (call !== puzzleData.kind || answerPhase !== "ask") return;
   } else if (!isSafety() || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
+  if (isCoarsePointer()) {
+    const choice = square
+      ? { squares: call === "reply" ? [puzzleData._from, square] : [square] }
+      : { button: $(call === "none" ? "pz-threats-none" : "pz-safety-safe") };
+    if (!await waitForConfirm(choice) || myGen !== puzzleGen) return;
+  }
   puzzleBusy = true;
   syncSafetyPick();
   let res;
@@ -1375,6 +1422,20 @@ export async function onPuzzleMove(orig, dest) {
   puzzleBusy = true;
   const myGen = puzzleGen;
   renderPuzzleBoard(false);
+  if (isCoarsePointer()) {
+    const movableAt = puzzleData.movableAt;
+    const confirmed = await waitForConfirm({
+      san: mv.san,
+      cancel() {
+        chess.undo();
+        puzzleLastMove = previousMove;
+        puzzleBusy = false;
+        renderPuzzleBoard(true, false);
+        if (endgame) puzzleData.movableAt = movableAt;
+      },
+    });
+    if (!confirmed || myGen !== puzzleGen) return;
+  }
   if (endgame) pzStatus("Thinking…");
 
   let res;
@@ -2278,6 +2339,7 @@ function capturePrevPuzzle() {
 function restorePrevPuzzle({ returning = false } = {}) {
   const s = prevPuzzleSnapshot;
   if (!s) return;
+  finishConfirmation();
   cancelAutoAdvance();
   clearSolutionPlayback(); // restored review shows the snapshot board, not a live step-through
   ++puzzleGen; // become the current puzzle; supersede any in-flight handler
@@ -2731,6 +2793,14 @@ function mountTodayPicker() {
 }
 
 export function initTraining() {
+  COARSE_MQ.addEventListener("change", e => {
+    finishConfirmation();
+    $("pz-confirm").hidden = !e.matches;
+  });
+  $("pz-confirm").addEventListener("click", () => finishConfirmation(true));
+  document.addEventListener("click", e => {
+    if (pendingAnswer && e.target !== $("pz-confirm") && e.target !== pendingAnswer.button) finishConfirmation();
+  }, true);
   $("pz-next").addEventListener("click", () => (stormShown ? closeStormReview() : loadNextPuzzle()));
   $("pz-replay").addEventListener("click", (e) => { e.preventDefault(); replayMistake(puzzleData); });
   $("pz-skip").addEventListener("click", () => loadNextPuzzle());

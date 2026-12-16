@@ -1,0 +1,278 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { runInNewContext } from "node:vm";
+
+const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
+const html = read("index.html");
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|export function (?:computeDests|turnColor|isPromotion)\([^]*?\n\}/g);
+const training = read("training.js").split('from "/main.js";')[1];
+const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+const chess = new Chess();
+const start = chess.fen();
+const noop = () => {};
+const tick = () => new Promise(resolve => setImmediate(resolve));
+const elements = new Map();
+function $(id) {
+  if (!elements.has(id)) {
+    const tag = html.match(new RegExp('id="' + id + '"([^>]*)>([^<]*)'));
+    assert.ok(tag, "missing #" + id);
+    elements.set(id, {
+      id, hidden: tag[1].includes("hidden"), disabled: tag[1].includes("disabled"), textContent: tag[2],
+      parentElement: {}, style: {}, classList: { add: noop, remove: noop, toggle: noop },
+      querySelector() { return this; }, querySelectorAll: () => [], cloneNode() { return this; },
+      replaceChildren: noop, scrollIntoView: noop,
+      setAttribute(name, value) { this[name] = value; },
+      removeAttribute(name) { delete this[name]; },
+      addEventListener(type, handler) { this["on" + type] = handler; },
+    });
+  }
+  return elements.get(id);
+}
+
+const coarse = {
+  matches: false,
+  addEventListener(type, fn) { this["on" + type] = fn; },
+  change(matches) { this.matches = matches; this.onchange(this); },
+};
+const board = {};
+const clicks = [], posts = [];
+let card, response, now = 0;
+const ctx = {
+  $, Chess, chess, validateFen, URLSearchParams, performance: { now: () => now },
+  window: { matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; }, scrollTo: noop },
+  document: {
+    body: { classList: { toggle: noop, remove: noop } }, createElement: () => ({}),
+    querySelector: () => ({}), querySelectorAll: () => [],
+    addEventListener(type, fn, capture) { if (type === "click") clicks.push({ fn, capture }); },
+  },
+  ground: { set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop },
+  setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
+  setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: noop, drawArrows: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop,
+  async fetch(url, options) {
+    if (url.startsWith("/api/puzzle/next?")) return { json: () => ({ ...card }) };
+    if (!options) return { json: () => ({}) };
+    posts.push([url, options.method, JSON.parse(options.body)]);
+    return { json: () => response };
+  },
+};
+runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "") + `
+  initTraining();
+  for (const source of ["lichess", "defense", "your_games", "threats", "scan", "safety", "lines", "endgame"]) sources.set(source, {});
+  setPuzzleConfig({ enabled: true, has_engine: true });
+`, ctx);
+
+const confirm = $("pz-confirm");
+const move = "/api/puzzle/move", answer = "/api/puzzle/answer";
+const reply = { correct: true, is_complete: false, opponent_reply_uci: "e7e5" };
+const solved = { correct: true, is_complete: true };
+const done = { phase: "done", ok: true, headline: "Right.", marks: { squares: [] }, line: { ucis: [] } };
+async function enter(source, fields = {}) {
+  card = { id: source, source, fen: start, side_to_move: "white", ...fields };
+  await ctx.setPuzzleMode(true, ctx.trainingChoice(source));
+  assert.equal($("pz-ghosts").hidden, false);
+  assert.equal(confirm.hidden, !coarse.matches);
+  assert.equal(confirm.disabled, true);
+  assert.equal(confirm.textContent, "Confirm");
+}
+function click(id, target = $(id)) {
+  const event = { target };
+  for (const listener of clicks) if (listener.capture) listener.fn(event);
+  $(id).onclick?.(event);
+  for (const listener of clicks) if (!listener.capture) listener.fn(event);
+}
+async function pending(label) {
+  await tick();
+  assert.deepEqual(posts, []);
+  assert.equal($("pz-ghosts").hidden, false);
+  assert.equal(confirm.hidden, false);
+  assert.equal(confirm.disabled, !label);
+  assert.equal(confirm.textContent, label ? "Confirm " + label : "Confirm");
+}
+async function submit(result, expected) {
+  response = result;
+  click("pz-confirm");
+  click("pz-confirm");
+  await tick();
+  assert.deepEqual(posts.splice(0), [expected]);
+  assert.equal(confirm.disabled, true);
+  assert.equal($("board").inert, false);
+}
+
+// A fine pointer posts directly. Keep the actual requests for comparison on touch.
+await enter("lichess");
+response = reply;
+await ctx.onPuzzleMove("e2", "e4");
+const desktopMove = posts[0];
+assert.deepEqual(posts.splice(0), [[move, "POST", { id: "lichess", uci: "e2e4" }]]);
+await enter("threats");
+response = done;
+click("pz-threats-none");
+await tick();
+const desktopButton = posts[0];
+assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "threats", call: "none" }]]);
+
+// The board stays moved and locked until a click cancels or confirms each user move.
+await enter("lichess");
+coarse.change(true);
+ctx.onPuzzleMove("e2", "e4");
+await pending("e4");
+coarse.change(false);
+assert.equal(confirm.hidden, true);
+assert.equal(board.fen, start);
+coarse.change(true);
+click("pz-confirm");
+await pending();
+for (const target of ["board", "task-title"]) {
+  ctx.onPuzzleMove("e2", "e4");
+  await pending("e4");
+  assert.notEqual(board.fen, start);
+  assert.equal(board.movable.color, undefined);
+  assert.deepEqual([...board.lastMove], ["e2", "e4"]);
+  click(target);
+  await pending();
+  assert.equal(board.fen, start);
+  assert.equal(board.lastMove, undefined);
+  assert.equal(board.movable.color, "white");
+}
+ctx.onPuzzleMove("e2", "e4");
+await pending("e4");
+await submit(reply, desktopMove);
+assert.equal(board.movable.color, "white");
+const afterReply = board.fen;
+ctx.onPuzzleMove("g1", "f3");
+await pending("Nf3");
+ctx.onPuzzleSquare("f3");
+await pending();
+assert.equal(board.fen, afterReply);
+assert.equal(board.lastMove.join(""), "e7e5");
+ctx.onPuzzleMove("g1", "f3");
+await pending("Nf3");
+await submit(solved, [move, "POST", { id: "lichess", uci: "g1f3" }]);
+assert.equal($("pz-ghosts").hidden, true);
+
+// A miss in Defense or From your games leaves a fresh confirmation for the retry.
+for (const source of ["defense", "your_games"]) {
+  await enter(source, source === "defense" ? { source: "lichess", themes: ["defensiveMove"] } : { solve_fen: start });
+  ctx.onPuzzleMove("d2", "d4");
+  await pending("d4");
+  await submit({ correct: false, source: card.source }, [move, "POST", { id: source, uci: "d2d4" }]);
+  assert.equal(board.fen, start);
+  ctx.onPuzzleMove("e2", "e4");
+  await pending("e4");
+  await submit(solved, [move, "POST", { id: source, uci: "e2e4" }]);
+  assert.equal($("pz-verdict").className, "pz-verdict part");
+}
+
+// Repeating a choice or clicking outside clears it. A target square is also an answer.
+await enter("threats");
+for (const target of ["pz-threats-none", "task-title", "board"]) {
+  click("pz-threats-none");
+  await pending("No threat");
+  assert.equal($("pz-threats-none")["aria-pressed"], "true");
+  click(target);
+  await pending();
+  assert.equal($("pz-threats-none")["aria-pressed"], undefined);
+}
+click("pz-threats-none");
+await pending("No threat");
+await submit(done, desktopButton);
+assert.equal($("pz-threats-none")["aria-pressed"], undefined);
+await enter("threats");
+ctx.onPuzzleSquare("e2");
+await pending("e2");
+await submit(done, [answer, "POST", { id: "threats", call: "threat", square: "e2" }]);
+
+// Switch calls, tick a chip while a call is pending, then play the line.
+await enter("scan");
+click("pz-scan-no");
+await pending("No tactic");
+await submit({ ok: true, tries: [], chips: [] }, [answer, "POST", { id: "scan", call: "no_tactic", chips: [] }]);
+await enter("scan", { chips: [{ name: "line", label: "On one line" }] });
+click("pz-scan-yes");
+click("pz-scan-no");
+await pending("No tactic");
+assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
+assert.equal($("pz-scan-no")["aria-pressed"], "true");
+click("pz-scan-chips", { closest: () => ({ dataset: { chip: "line" } }) });
+await pending();
+assert.equal($("pz-scan-no")["aria-pressed"], undefined);
+click("pz-scan-yes");
+await pending("Tactic");
+await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic", chips: ["line"] }]);
+ctx.onPuzzleMove("e2", "e4");
+await pending("e4");
+await submit({ ...solved, result: { ok: true, tries: [], chips: [] } }, [move, "POST", { id: "scan", uci: "e2e4" }]);
+
+// Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
+const safety = { fen: "7k/8/8/8/8/8/Rp6/7K w - - 0 1", move: "a2a1", move_san: "Ra1" };
+await enter("safety", safety);
+click("pz-safety-safe");
+await pending("Safe");
+await submit(done, [answer, "POST", { id: "safety", call: "safe", square: null }]);
+await enter("safety", safety);
+click("pz-safety-unsafe");
+await pending();
+ctx.onPuzzleSquare("a2");
+await pending("a2");
+const proof = new Chess(safety.fen);
+proof.move("Ra1");
+await submit({ phase: "prove", fen: proof.fen(), prompt: "Prove it", legal_moves: ["b2a1q"] },
+  [answer, "POST", { id: "safety", call: "unsafe", square: "a2" }]);
+ctx.onPuzzleMove("b2", "a1");
+await pending("bxa1=Q+");
+assert.equal(chess.get("a1").type, "q");
+await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
+
+// Line vision keeps the starting position visible even for an imagined reply.
+for (const kind of ["hanging", "reply"]) {
+  await enter("lines", { kind, words: ["e4", "d5"], question: "Which square?" });
+  if (kind === "reply") {
+    ctx.onPuzzleSquare("e4");
+    await pending();
+    ctx.onPuzzleSquare("d5");
+    await pending("e4 → d5");
+    click("board");
+    ctx.onPuzzleSquare("e4");
+    await pending();
+  }
+  ctx.onPuzzleSquare("d5");
+  await pending(kind === "reply" ? "e4 → d5" : "d5");
+  assert.equal(board.fen, start);
+  const pick = kind === "reply" ? { uci: "e4d5" } : { square: "d5" };
+  await submit({ ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } },
+    [answer, "POST", { id: "lines", call: kind, ...pick }]);
+}
+
+// Cancelling keeps the turn clock running, but waiting to confirm adds no move time.
+await enter("endgame", { goal: "win", move_index: 1, move_limit: 10 });
+now = 1000;
+ctx.onPuzzleMove("e2", "e4");
+click("board");
+now = 3200;
+ctx.onPuzzleMove("d2", "d4");
+await pending("d4");
+now = 5200;
+await submit({ error: "Try again" }, [move, "POST", { id: "endgame", uci: "d2d4", secs: 3.2 }]);
+assert.equal(board.fen, start);
+
+// Outside actions still work, and leaving without a click drops the choice too.
+await enter("lichess");
+ctx.onPuzzleMove("e2", "e4");
+response = { from_square: "d2" };
+click("pz-hint");
+await tick();
+assert.deepEqual(posts.splice(0), [["/api/puzzle/hint", "POST", { id: "lichess" }]]);
+assert.equal(board.fen, start);
+ctx.onPuzzleMove("d2", "d4");
+click("pz-skip");
+await pending();
+assert.equal(board.fen, start);
+await enter("threats");
+click("pz-threats-none");
+await ctx.setPuzzleMode(false);
+click("pz-confirm");
+await tick();
+assert.deepEqual(posts, []);
+assert.equal($("pz-threats-none")["aria-pressed"], undefined);
+assert.equal($("pz-ghosts").hidden, true);

@@ -63,6 +63,7 @@ const ctx = {
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
   computeDests: () => new Map(), reducedMotion: { matches: false },
+  COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
   isPromotion: () => false, setOrient: color => { ctx.orient = color; },
   turnColor: () => chess.turn() === "w" ? "white" : "black",
   ground: { set(value) { board = value; }, stop: noop, cancelMove: noop, setShapes: noop, setAutoShapes: noop },
