@@ -3,11 +3,25 @@ helpers they lean on: time buckets, ISO weeks, the opponent's line and opening f
 from __future__ import annotations
 
 import datetime
+import random
 
 import pytest
 
+from server.insights import critical, openings, sessions
 from server.insights.dataset import iso_week, opening_family, opponent_line, time_bucket, week_bounds
-from server.insights.stats import MIN_GAMES, MIN_MOVES, cost_table, interval, planner_inputs, resample, window
+from server.insights.stats import (
+    BOOTSTRAP_SAMPLES,
+    BOOTSTRAP_SEED,
+    MIN_GAMES,
+    MIN_MOVES,
+    _resample,
+    bootstrap,
+    cost_table,
+    interval,
+    planner_inputs,
+    resample,
+    window,
+)
 from server.insights.tagger import BELOW_THRESHOLD, PRIMARY_TAGS, SIMPLE_CAPTURE, SUB_TYPES
 
 AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
@@ -30,11 +44,72 @@ def _row(game, loss, tag="positional", seconds=3.0, miss=False, sub=None):
     }
 
 
+def _uncached_draws(n_games, samples, seed):
+    rng = random.Random(seed)
+    draws = []
+    for _ in range(samples):
+        counts = [0] * n_games
+        for _ in range(n_games):
+            counts[rng.randrange(n_games)] += 1
+        draws.append(counts)
+    return draws
+
+
 # --- cost table ----------------------------------------------------------------------------------
 
 def test_resampling_is_seeded_and_keeps_the_game_count():
     assert resample(6, samples=20, seed=7) == resample(6, samples=20, seed=7)
     assert all(sum(draw) == 6 for draw in resample(6, samples=20, seed=7))
+
+
+@pytest.mark.parametrize(("n_games", "samples", "seed"), [(1, 5, 0), (6, 10000, BOOTSTRAP_SEED), (37, 40, 7)])
+def test_resample_matches_uncached_draws(n_games, samples, seed):
+    draws = resample(n_games=n_games, samples=samples, seed=seed)
+    assert draws == _uncached_draws(n_games, samples, seed)
+    assert all(type(count) is int for row in draws for count in row)
+
+
+def test_resample_shares_one_entry_for_default_arguments():
+    _resample.cache_clear()
+    draws = resample(6)
+    assert resample(6, BOOTSTRAP_SAMPLES) is draws
+    assert resample(6, samples=BOOTSTRAP_SAMPLES, seed=BOOTSTRAP_SEED) is draws
+    assert _resample(6, BOOTSTRAP_SAMPLES, BOOTSTRAP_SEED) is draws
+
+
+@pytest.mark.parametrize(("samples", "seed"), [(20, 8), (21, 7)])
+def test_resample_distinguishes_samples_and_seed(samples, seed):
+    draws = resample(6, 20, 7)
+    other = resample(6, samples, seed)
+    assert draws != other
+    assert draws == _uncached_draws(6, 20, 7)
+    assert other == _uncached_draws(6, samples, seed)
+    assert resample(6, samples=samples, seed=seed) is other
+
+
+def test_resample_keeps_at_most_32_matrices():
+    _resample.cache_clear()
+    for n_games in range(1, 34):
+        resample(n_games, samples=2)
+    assert _resample.cache_info().currsize == 32
+
+
+def test_board_callers_leave_cached_draws_unchanged():
+    _resample.cache_clear()
+    records = [
+        {"cost": cost, "moves": 10, "score": score, "expected": 0.5, "rating_diff": 0,
+         "result": result, "win_after_opening": 50.0, "first_mistake_move": None}
+        for cost, score, result in [(2.0, 1.0, "win"), (12.0, 0.0, "loss"), (5.0, 0.5, "draw")]
+    ]
+    sessions.level_stats("all", records)
+    critical.fast_vs_slow([_row("g0", 2.0), _row("g1", 12.0, seconds=20.0, miss=True)])
+    bootstrap([2.0, 12.0])
+    openings.group_stats(records)
+
+    assert _resample.cache_info().currsize == 2
+    for n_games in (2, 3):
+        assert resample(n_games) == _uncached_draws(n_games, BOOTSTRAP_SAMPLES, BOOTSTRAP_SEED)
+    assert _resample.cache_info().misses == 2
 
 
 def test_interval_brackets_the_middle_95_percent():

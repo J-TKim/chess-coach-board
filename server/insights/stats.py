@@ -1,3 +1,4 @@
+import functools
 import random
 from collections import defaultdict
 
@@ -14,6 +15,11 @@ REAL_TACTIC = "real_tactic"
 
 
 def resample(n_games, samples=BOOTSTRAP_SAMPLES, seed=BOOTSTRAP_SEED):
+    return _resample(n_games, samples, seed)
+
+
+@functools.lru_cache(maxsize=32)
+def _resample(n_games, samples, seed):
     rng = random.Random(seed)
     draws = []
     for _ in range(samples):
