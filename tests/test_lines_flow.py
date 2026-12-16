@@ -247,6 +247,7 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch):
     assert client.get(url).json() == {
         **day, "lines": {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"},
         "goals": {"endgame": 0, "tactics": 10, "defense": 10},
+        "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
     assert client.get("/api/puzzle/next?source=lines").status_code == 404
 

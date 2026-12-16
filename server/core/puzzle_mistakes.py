@@ -611,6 +611,32 @@ def day_queue(state: dict, key: str) -> dict:
     return {day: queue[day] for day in sorted(queue)}
 
 
+def day_status(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
+    from . import puzzle_safety
+
+    today = today or config.training_day(_now()).isoformat()
+    deck = attempt_docs({**state, "aliases": state.get("aliases", {}).copy()}, data_dir)
+    queue = deck["queue"].get(today)
+    before: dict[str, list] = {}
+    done = clean = 0
+    for key, doc in deck["docs"].items():
+        for attempt in doc["history"]:
+            day = _day(attempt["at"])
+            if day == today:
+                done += 1
+                clean += attempt["ok"]
+                break
+            if queue is None and day < today:
+                before.setdefault(key, []).append(attempt)
+
+    if queue is None:
+        plan = deck_plan(list(deck["records"]), before, today)
+        goal = len(plan["due"]) + len(plan["fresh"])
+    else:
+        goal = queue["due"] + queue["new"]
+    return puzzle_safety.format_goal(done, goal, clean)
+
+
 def stats(state: dict, data_dir: Optional[str] = None) -> dict:
     if not state.get("practiced"):
         return {"n": 0, "lines": []}

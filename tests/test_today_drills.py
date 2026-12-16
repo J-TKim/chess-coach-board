@@ -1,7 +1,7 @@
 import json
 import shutil
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -42,6 +42,7 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
         "scan": {"done": 1, "total": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1"},
         "safety": {"done": 0, "goal": 8, "clean": 0, "text": "Today 0/8"},
         "goals": {"endgame": 0, "lines": 4, "tactics": 10, "defense": 10},
+        "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
     assert puzzle_session.get_current() is current
     assert current.ply_index == 1 and not current.finished
@@ -149,6 +150,28 @@ def test_curated_utc_dates_use_the_local_training_day(monkeypatch):
     assert "tactics" not in day and day["goals"]["tactics"] == 10
 
 
+def test_day_deck_mixed_offsets_at_the_training_boundary(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    monkeypatch.setattr(config, "DAY_START_HOUR", 3)
+    plus_nine = timezone(timedelta(hours=9))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {
+        "a": {"history": [
+            {"at": _utc("2025-04-10T02:59"), "ok": False},
+            {"at": datetime(2025, 4, 10, 3, 0).astimezone(plus_nine).isoformat(), "ok": True},
+        ]},
+        "b": {"history": [
+            {"at": datetime(2025, 4, 11, 2, 59).astimezone(plus_nine).isoformat(), "ok": False},
+            {"at": _utc("2025-04-11T03:00"), "ok": True},
+        ]},
+    }
+    puzzle_rating.save_state(state)
+    client = TestClient(create_app())
+    for day, done, clean in [("2025-04-09", 1, 0), ("2025-04-10", 2, 1), ("2025-04-11", 1, 1)]:
+        status = client.get("/api/puzzle/day", params={"day": day}).json()["your_games"]
+        assert (status["done"], status["clean"]) == (done, clean)
+
+
 @pytest.mark.parametrize("drill", [puzzle_endgame, puzzle_lines])
 @pytest.mark.parametrize("size, goal", [(0, 0), (3, 3), (12, 10)])
 def test_drill_goal_caps_at_pool_size(monkeypatch, drill, size, goal):
@@ -173,6 +196,7 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
         "scan": {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"},
         "safety": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
         "goals": {"endgame": 2, "lines": 10, "tactics": 10, "defense": 10},
+        "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
     state = puzzle_rating.load_state()
     yesterday = {"at": "2026-12-01T03:59:59", "ok": True}
