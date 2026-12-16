@@ -34,6 +34,7 @@ function $(id) {
 }
 
 const solve = html.split('id="train-solve"')[1].split("</section>")[0];
+$("pz-src-lines").cloneNode = () => Object.assign(element("pz-src-lines"), { dataset: { source: "lines" } });
 function picker(clone = false) {
   const buttons = [...solve.matchAll(/<button [^>]*id="([^"]+)" class="choice" data-source="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
     .map(([, id, source, textContent]) => Object.assign(clone ? element(id) : $(id), { dataset: { source }, textContent }));
@@ -41,7 +42,8 @@ function picker(clone = false) {
   note.textContent = solve.match(/<p id="train-engine"[^>]*>([^<]+)<\/p>/)[1];
   return {
     buttons, note, cloneNode: () => picker(true),
-    querySelector: selector => selector === ".engine-note" ? note : null,
+    querySelector: selector => selector === ".engine-note" ? note :
+      selector === ".drills" ? { append: button => buttons.push(button) } : null,
     querySelectorAll: selector => selector === "[id]" ? [...buttons, note] :
       selector.includes("data-source") ? buttons.filter(b => selector.includes(b.dataset.source)) : [],
   };
@@ -94,13 +96,17 @@ for (const enabled of [false, true]) {
   app.setPuzzleConfig({ enabled: true, has_engine: enabled });
   for (const [i, picker] of pickers().entries()) {
     ctx.route.kind = i ? "home" : "train";
+    assert.equal(picker.buttons.filter(b => b.dataset.source === "endgame").length, 1);
     const button = picker.buttons.find(b => b.dataset.source === "endgame");
     const mine = picker.buttons.find(b => b.dataset.source === "your_games");
     assert.equal(button.title, enabled ? "Play out endings from your own games against the engine" : picker.note.textContent);
     assert.equal(mine.title, enabled ? "Practice positions from your own analysed games" : picker.note.textContent);
     assert.equal(button.disabled, !enabled);
+    assert.equal(mine.disabled, !enabled);
     assert.equal(picker.note.hidden, enabled);
     if (!enabled) assert.equal(button["aria-describedby"], picker.note.id);
+    if (!enabled && i) assert.equal(button["aria-describedby"], "today-train-engine");
+    navigation = undefined;
     click(button, $(i ? "today-train" : "train-start"));
     assert.equal(navigation?.kind, enabled ? "solve" : undefined);
   }

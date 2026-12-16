@@ -1618,46 +1618,46 @@ async function configureTraining() {
 async function refreshDrillProgress() {
   const gen = ++drillProgressGen;
   const picker = $("today-train");
-  for (const el of picker.querySelectorAll(".drill-progress, .played-drill")) el.remove();
+  const summary = $("today-summary");
+  for (const el of picker.querySelectorAll(".drill-status, .drill-progress")) el.remove();
+  summary.textContent = trainingEnabled ? "Loading…" : "";
   if (!trainingEnabled) return;
   const started = Date.now();
   const days = await fetch("/api/puzzle/day").then(r => r.ok ? r.json() : null).catch(() => null);
   if (gen !== drillProgressGen || route.kind !== "home") return;
   const valid = setTodayDate(days?.day);
   $("today-training-retry").hidden = valid;
+  summary.textContent = "";
   if (!valid) return;
   renderDailyStreak(days.daily_streak, days.best_daily_streak);
   dayStaleAt = nextDayHint(started);
-  for (const row of picker.querySelectorAll(".drill-row")) {
-    const day = days[row.dataset.source];
-    const target = day?.goal ?? day?.total;
-    if (!(day?.done > 0 && target > 0)) continue;
-    const badge = document.createElement("span");
-    badge.className = "drill-progress";
-    badge.textContent = day.done >= target ? "✓ Done" : `${day.done}/${target}`;
-    row.querySelector(".chevron").before(badge);
-  }
-  for (const source of ["endgame", "lines"]) {
-    const day = days[source];
-    const target = day?.goal ?? day?.total;
-    if (!(day?.done > 0 && target > 0)) continue;
-    const row = $("pz-src-lines").cloneNode(true);
-    row.id = "today-drill-" + source;
-    row.classList.add("played-drill");
-    if (source === "endgame") {
-      const button = $("today-pz-src-endgame");
-      row.dataset.source = source;
-      row.disabled = button.disabled;
-      if (row.disabled) row.setAttribute("aria-describedby", "today-train-engine");
-      row.querySelector(".piece").textContent = "♟︎";
-      row.querySelector("strong").textContent = button.textContent;
+  let done = 0, total = 0;
+  for (const row of picker.querySelectorAll("button[data-source]")) {
+    if (row.disabled) continue;
+    const source = row.dataset.source;
+    const key = source === "lichess" ? "tactics" : source;
+    const day = days[key];
+    const target = day ? day.goal ?? day.total : days.goals?.[key];
+    if (target == null) continue;
+    const label = row.querySelector("strong") || row;
+    const line = document.createElement("span");
+    line.className = "drill-status";
+    if (target > 0) {
+      total++;
+      line.textContent = day ? day.text : `Today 0/${target}`;
+      if (day?.done >= target) {
+        done++;
+        const badge = document.createElement("span");
+        badge.className = "drill-progress";
+        badge.textContent = "✓ Done";
+        label.append(badge);
+      }
+    } else {
+      line.textContent = source === "your_games" ? "No cards due" : "No cards";
     }
-    const progress = document.createElement("span");
-    progress.className = "drill-progress";
-    progress.textContent = day.text;
-    row.querySelector("strong").append(progress);
-    picker.querySelector(".drills").append(row);
+    label.append(line);
   }
+  summary.textContent = total ? `${done} of ${total} done` : "No goals due";
 }
 
 function setTodayDate(day) {

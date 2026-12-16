@@ -493,7 +493,7 @@ def test_today_opens_progress_and_the_weekly_table_scrolls_inside_insights():
     html, css = _served_js("index.html"), _served_js("styles.css")
     main, insights = _served_main_js(), _served_js("insights.js")
     assert _tag(html, "today-progress").startswith("<button") and "hidden" in _tag(html, "today-progress")
-    assert html.index('id="today-view"') < html.index('id="today-progress"') < html.index('id="today-train"')
+    assert html.index('id="today-view"') < html.index('class="recent"') < html.index('id="today-progress"') < html.index('id="today-return"')
     assert _tag(html, "insights-progress").startswith("<details") and "open" in _tag(html, "insights-progress")
     assert '<summary id="insights-progress-title">Progress</summary>' in html
     assert 'aria-live="polite"' in _tag(html, "insights-progress-body")
@@ -1430,7 +1430,7 @@ def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
 
     index, training = _served_js("index.html"), _served_js("training.js")
     home = index.split('id="today-view"', 1)[1].split('id="train-view"', 1)[0]
-    assert home.index('id="today-train"') < home.index('id="today-streak"') < home.index('id="recent-games"')
+    assert home.index('id="today-streak"') < home.index('id="today-train"') < home.index('id="recent-games"')
     assert "hidden" in _tag(home, "today-train") and 'id="board"' not in home
     groups = _source_groups(index)
     assert [(src, label) for _, src, label in groups["Drills"]] == [
@@ -1443,10 +1443,13 @@ def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
     assert _body(training, "export function initTraining(").count("mountTodayPicker();") == 1
     mount = _body(training, "function mountTodayPicker(")
     assert '$("train-start").querySelector("[data-picker]").cloneNode(true)' in mount
+    append = 'picker.querySelector(".drills").append($("pz-src-lines").cloneNode(true))'
+    assert mount.count(append) == 1 and mount.index(append) < mount.index('picker.querySelectorAll("[id]")')
     assert 'picker.querySelectorAll("[id]")) el.id = "today-" + el.id' in mount
     assert '["aria-labelledby", "aria-describedby"]' in mount and 'el.setAttribute(attr, "today-" + el.getAttribute(attr))' in mount
     assert '$("today-train").replaceChildren(picker)' in mount and "data-source" not in mount
     picker = index.split(" data-picker>", 1)[1].split('class="train-more"', 1)[0]
+    picker += _tag(index, "pz-src-lines")
     ids = re.findall(r' id="([^"]+)"', picker)
     assert len(ids) == len(set(ids)) and all(f'id="today-{key}"' not in index for key in ids)
     assert set(re.findall(r'aria-(?:labelledby|describedby)="([^"]+)"', picker)) <= set(ids)

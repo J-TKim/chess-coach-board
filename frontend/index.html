@@ -56,14 +56,19 @@
       </header>
       <div id="route-message" role="status"></div>
       <div id="today-view">
-        <button type="button" id="today-progress" class="secondary" hidden></button>
+        <div class="streak">
+          <strong id="today-summary"></strong>
+          <span id="today-streak" hidden><span aria-hidden="true">🔥</span> <strong></strong></span>
+        </div>
         <div>
           <div id="today-training-status" role="status">Checking training availability…</div>
           <div id="today-train" hidden></div>
           <button id="today-training-retry" class="secondary" hidden>Retry</button>
-          <div class="streak" id="today-streak" hidden><span aria-hidden="true">🔥</span><strong></strong></div>
         </div>
         <div class="recent">
+          <button type="button" id="today-progress" class="secondary" hidden>
+            <span class="desktop"></span><span class="mobile"></span>
+          </button>
           <section>
             <h2><span class="mobile">Last rapid</span><span class="desktop">Recent rapid games</span></h2>
             <div id="recent-games" class="group"></div>

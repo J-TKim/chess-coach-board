@@ -29,13 +29,19 @@ const picker = train.split(" data-picker>")[1].split('<div class="train-more">')
 const buttons = [...train.matchAll(/<button [^>]*id="([^"]+)"[^>]*data-source="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)]
   .map(([, id, source, content]) => Object.assign($(id), {
     dataset: { source }, textContent: content, querySelector: () => ({ textContent: content.match(/<strong>(.+?)<\/strong>/)?.[1] || content }),
+    cloneNode(deep) { assert.ok(deep); return { ...this }; },
   }));
 $("train-start").querySelectorAll = () => buttons;
 $("train-start").querySelector = selector => {
   assert.equal(selector, "[data-picker]");
   return { cloneNode: deep => {
     assert.ok(deep);
-    return { html: picker, querySelectorAll: () => [] };
+    const cloned = buttons.filter(b => picker.includes(`id="${b.id}"`)).map(b => b.cloneNode(true));
+    return {
+      buttons: cloned,
+      querySelector: selector => selector === ".drills" ? { append: button => cloned.push(button) } : null,
+      querySelectorAll: selector => selector === "[id]" ? cloned : [],
+    };
   } };
 };
 
@@ -80,9 +86,11 @@ runInNewContext(training + `
 `, context);
 
 assert.match(train, /class="drill-row" data-source="lines"/);
-const today = $("today-train").children[0].html;
-assert.match(today, /data-source="safety"/);
-assert.doesNotMatch(today, /data-source="lines"|Line vision/);
+const today = $("today-train").children[0].buttons;
+const drills = today.filter(b => b.textContent.includes("<strong>"));
+assert.deepEqual(drills.map(b => b.dataset.source), ["threats", "scan", "safety", "lines"]);
+assert.deepEqual(today.filter(b => b.dataset.source === "lines").map(b => b.id), ["today-pz-src-lines"]);
+assert.equal($("pz-src-lines").id, "pz-src-lines");
 const choice = context.trainingChoice("lines");
 assert.equal(choice.title, "Line vision");
 assert.equal(choice.kind, "drill");

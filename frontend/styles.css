@@ -1025,8 +1025,7 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .insights .ins-rank > li { padding-left: 4px; }
 .insights .ins-rank > li::marker { color: var(--action); font-weight: 650; }
 .insights-more[open] { padding-bottom: 16px; }
-#today-progress, #insights-progress { grid-column: 1 / -1; }
-#today-progress { margin-bottom: 24px; text-align: left; text-wrap: balance; }
+#insights-progress { grid-column: 1 / -1; }
 #insights-progress-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -2175,9 +2174,6 @@ nav[aria-label="Main"] {
 }
 .drill-row .chevron, .recent .chevron { margin-top: -3px; color: var(--action); font-weight: 500; line-height: 1.25rem; }
 .drill-row .chevron { margin-left: auto; }
-.drill-progress { margin-left: auto; color: var(--action); font: var(--label); white-space: nowrap; }
-.played-drill .drill-progress { display: block; white-space: normal; }
-.drill-progress + .chevron { margin-left: 0; }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }
 .choice:nth-child(even) { border-left: 1px solid var(--rule); }
@@ -2200,23 +2196,47 @@ nav[aria-label="Main"] {
 #train-status:not(:empty), #today-training-status:not(:empty) { margin-bottom: 12px; }
 #route-message:not(:empty), #recent-status:not(:empty) { margin-bottom: 16px; color: var(--muted); }
 #train-status:empty, #today-training-status:empty { display: none; }
-.recent > .secondary { margin-top: 16px; }
-.streak {
+#today-train :is(.drill-row strong, .choice) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  align-content: center;
+  line-height: 1.25rem;
+}
+#today-train .drill-row strong { flex: 1; min-width: 0; }
+#today-train .drill-progress { margin-left: 4px; color: var(--action); font: 700 var(--label); white-space: nowrap; }
+#today-train .drill-status {
+  grid-column: 1 / -1;
+  font: var(--label);
+  color: var(--muted);
+  text-wrap: balance;
+}
+#today-train .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#today-train :is([data-source="your_games"], [data-source="endgame"]) {
+  grid-column: 1 / -1;
+  border-left: 0;
+  border-top: 1px solid var(--rule);
+  padding-inline: 16px;
+  text-align: left;
+}
+#today-view .streak {
+  grid-column: 1 / -1;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  margin-top: 16px;
-  min-height: 64px;
+  gap: 2px 16px;
+  min-height: calc(54px + var(--room) * 1.4);
   border-radius: var(--radius);
   background: var(--action);
-  padding: 12px 16px;
+  padding: 6px 13px;
   color: white;
   position: relative;
   overflow: hidden;
   isolation: isolate;
   letter-spacing: -.01em;
 }
-.streak::after {
+#today-view .streak:has(#today-summary:empty + #today-streak[hidden]), #today-summary:empty { display: none; }
+#today-view .streak::after {
   content: "";
   position: absolute;
   inset: 0 0 0 auto;
@@ -2225,9 +2245,10 @@ nav[aria-label="Main"] {
   background: repeating-conic-gradient(#DDF3DD40 0 25%, transparent 0 50%) right top / 32px 32px;
   mask-image: linear-gradient(90deg, transparent, black);
 }
-.streak > span { font-size: 1.375rem; }
-.recent { margin-top: 24px; min-width: 0; }
-.recent .game { gap: 14px; padding: 8px 18px; }
+#today-streak strong { font: 500 var(--label); }
+#today-view .recent { min-width: 0; }
+#today-view .recent .game { gap: 10px; padding: 3px 12px; }
+#today-view .game strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .recent .disk { width: 16px; height: 16px; }
 .game {
   position: relative;
@@ -2469,6 +2490,38 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 }
 .source strong { color: var(--ink); }
 @media (width < 960px) {
+  [data-view="home"] main {
+    --room: clamp(0px, (100dvh - 667px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 17, 12px);
+    padding-block: calc(5px + var(--room)) calc(64px + env(safe-area-inset-bottom));
+  }
+  [data-view="home"] .today { gap: 4px; margin-bottom: calc(5px + var(--room)); }
+  [data-view="home"] .today > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
+  [data-view="home"] .today h1 { font-size: 1.75rem; line-height: 2rem; }
+  [data-view="home"] #today-date { margin: 0; font: var(--label); }
+  #today-train h2 {
+    margin: 0;
+    padding: calc(3px + var(--room) * .72) 0 calc(2px + var(--room) * .48) 1px;
+    font-size: 1.0625rem;
+    line-height: 1.375rem;
+  }
+  #today-train section + section { margin: 0; }
+  #today-view :is(.choice, .drill-row, .game, .secondary) { min-height: calc(var(--tap) + var(--room)); }
+  #today-train :is(.choice, .drill-row) { padding-block: 2px; }
+  #today-train .drill-row { padding-inline: 10px; gap: 8px; }
+  #today-train .piece { width: 32px; height: 32px; border-radius: 9px; font-size: 1.375rem; }
+  #today-train .drill-row + .drill-row::before { left: 50px; right: 12px; }
+  #today-train .drill-status { line-height: 1.125rem; letter-spacing: -.015em; }
+  #today-view .recent {
+    margin-top: calc(7px + var(--room) * 1.25);
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(4px + var(--room) * .5) 6px;
+  }
+  #today-view .recent section { order: -1; width: 100%; }
+  #today-view .recent h2 { display: none; }
+  #today-view .opponent { gap: 0; line-height: 1.25rem; }
+  #today-view .recent .secondary { padding: 4px; font: 650 var(--label); }
+  #today-view .recent > .secondary { flex: 1; }
   .history .game {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto auto;
@@ -2652,16 +2705,27 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   [data-view="drill"] .source { margin-top: 14px; padding-top: 20px; gap: 4px; text-align: left; }
   .source > span:first-child { font: var(--body); }
   #board, #board cg-board { border-radius: 6px; }
-  .streak { margin-top: 24px; min-height: 80px; padding: 16px 22px; font-size: 1.25rem; gap: 14px; }
-  .streak::after { background-size: 40px 40px; }
-  .streak > span { font-size: 1.625rem; }
+  [data-view="home"] .today { min-height: 86px; margin-bottom: 18px; }
+  #today-view .streak { margin-bottom: 18px; min-height: 76px; padding: 12px 22px; font: var(--section); gap: 22px; }
+  #today-view .streak::after { background-size: 40px 40px; }
+  #today-streak strong { font: 500 var(--body); }
+  #today-view h2 { margin-bottom: 10px; }
+  #today-train section + section { margin-top: 16px; }
+  #today-train .drill-row { min-height: 64px; padding: 8px 20px 8px 16px; gap: 14px; }
+  #today-train .piece { width: 40px; height: 40px; font-size: 1.75rem; }
+  #today-train .drill-row + .drill-row::before { left: 70px; right: 16px; }
+  #today-train .choice { min-height: 60px; }
+  #today-train .drill-status { letter-spacing: normal; }
+  #today-view .recent .game { min-height: 60px; padding-inline: 16px; gap: 13px; }
+  #today-view .recent .secondary { min-height: 56px; }
+  #today-progress { margin-bottom: 16px; text-align: left; font: 650 var(--label); text-wrap: balance; }
+  #today-view .recent section ~ .secondary { margin-top: 16px; }
   .practice h2, .recent h2 { margin-bottom: 14px; }
   .practice section + section { margin-top: 34px; }
   .drill-row { padding: 14px 24px 14px 18px; min-height: 76px; gap: 16px; }
   .drill-row .piece { width: 44px; height: 44px; font-size: 1.875rem; }
   .drill-row + .drill-row::before { left: 78px; right: 22px; }
   .choice { min-height: 76px; }
-  .recent { margin: 0; }
   .game, .game + .game { display: flex; min-height: calc(482px / 6); }
 }
 @media (min-width: 960px) and (max-width: 1199px) {

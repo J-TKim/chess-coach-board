@@ -99,9 +99,13 @@ function swingText(day) {
 export function renderTodayProgress(day) {
   const card = $("today-progress");
   card.hidden = !day;
-  card.textContent = day
-    ? `Last session · ${count(day.games, day.time_class + " game")} · ${sessionRating(day)} · ${swingText(day)}`
+  const rating = day ? sessionRating(day) : "";
+  const label = day
+    ? `Last session · ${count(day.games, day.time_class + " game")} · ${rating} · ${swingText(day)}`
     : "";
+  card.querySelector(".desktop").textContent = label;
+  card.querySelector(".mobile").textContent = rating;
+  card.setAttribute("aria-label", label);
 }
 
 function progressRate(metric, unit = "") {
