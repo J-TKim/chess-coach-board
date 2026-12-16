@@ -146,8 +146,6 @@ def _default_state() -> dict:
         "solved_ids": [],
         "streak": 0,
         "best_streak": 0,
-        # Day-over-day practice streak: consecutive UTC days on which at least one puzzle was
-        # completed (any source, solved or failed). `last_active_date` is the last counted day.
         "daily_streak": 0,
         "best_daily_streak": 0,
         "last_active_date": "",
@@ -247,8 +245,12 @@ def update_state(change, data_dir: Optional[str] = None):
         return result
 
 
-def _utc_date() -> str:
-    return time.strftime("%Y-%m-%d", time.gmtime())
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _training_day() -> str:
+    return config.training_day(_now()).isoformat()
 
 
 def _days_between(earlier: str, later: str) -> Optional[int]:
@@ -262,12 +264,12 @@ def _days_between(earlier: str, later: str) -> Optional[int]:
 
 
 def touch_daily_streak(state: dict) -> None:
-    """Advance the day-over-day practice streak on the first completed puzzle of a new UTC day.
+    """Advance the practice streak on the first activity of a new training day.
 
     Idempotent within a day: repeat calls the same day are no-ops. A consecutive day extends the
     streak; any gap (or a first/unparseable date) restarts it at 1. Caller persists.
     """
-    today = _utc_date()
+    today = _training_day()
     last = state.get("last_active_date") or ""
     if last == today:
         return  # already counted today
@@ -277,6 +279,11 @@ def touch_daily_streak(state: dict) -> None:
         state["daily_streak"] = 1
     state["last_active_date"] = today
     state["best_daily_streak"] = max(state.get("best_daily_streak", 0), state["daily_streak"])
+
+
+def effective_daily_streak(state: dict, today: Optional[str] = None) -> int:
+    days = _days_between(state.get("last_active_date", ""), today or _training_day())
+    return state.get("daily_streak", 0) if days is not None and days <= 1 else 0
 
 
 def mark_seen(state: dict, puzzle_id: str) -> None:

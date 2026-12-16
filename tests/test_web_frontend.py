@@ -1484,6 +1484,17 @@ def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_star
     assert '$("today-training-retry").hidden = !failed' in config
     assert '$("today-train").hidden = !trainingEnabled' in _body(main, "function renderTrain(")
     assert "renderDailyStreak(cfg.daily_streak," in _body(training, "export function setPuzzleConfig(")
+    streak = _body(training, "export function renderDailyStreak(")
+    assert streak.index("if (Number.isFinite(streak))") < streak.index('streak + "-day training streak"')
+    head = main[: main.index('} from "/training.js"')]
+    assert "  renderDailyStreak," in head[head.rindex("import {") :]
+    progress = _body(main, "async function refreshDrillProgress(")
+    assert (
+        progress.index('if (gen !== drillProgressGen || route.kind !== "home") return;')
+        < progress.index("const valid = setTodayDate(days?.day)")
+        < progress.index("if (!valid) return;")
+        < progress.index("renderDailyStreak(days.daily_streak, days.best_daily_streak)")
+    )
     stats = _body(training, "async function loadPuzzleStatCard(")
     assert stats.index('fetch("/api/puzzle/state")') < stats.rindex("gen !== statGen") < stats.index("renderDailyStreak(st && st.daily_streak")
     for name in ("finishAnswer", "finishScan", "finishPuzzle"):

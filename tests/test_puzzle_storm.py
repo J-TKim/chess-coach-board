@@ -38,7 +38,8 @@ def _solve_current(state, *, now):
     return last
 
 
-def test_start_serves_a_puzzle_and_starts_the_clock():
+def test_start_serves_a_puzzle_and_starts_the_clock(streak_clock):
+    streak_clock("2026-12-16T02:59")
     state = puzzle_rating.load_state()
     view = puzzle_storm.start(state, now=1000.0)
     assert view["active"] is True and view["ended"] is False
@@ -46,6 +47,13 @@ def test_start_serves_a_puzzle_and_starts_the_clock():
     assert view["puzzle"]["id"] and view["puzzle"]["side_to_move"] in ("white", "black")
     # The shared session now holds the storm puzzle (board parity).
     assert puzzle_session.get_current().id == view["puzzle"]["id"]
+    assert state["daily_streak"] == 1 and state["last_active_date"] == "2026-12-15"
+    for at in ("03:00", "09:00"):
+        streak_clock(f"2026-12-16T{at}")
+        puzzle_storm.start(puzzle_rating.load_state(), now=1001.0)
+        saved = puzzle_rating.load_state()
+        assert saved["daily_streak"] == saved["best_daily_streak"] == 2
+        assert saved["last_active_date"] == "2026-12-16"
 
 
 def test_solving_scores_and_leaves_glicko_untouched():

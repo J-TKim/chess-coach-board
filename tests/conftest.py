@@ -13,11 +13,23 @@ from __future__ import annotations
 
 import os
 import subprocess
+from datetime import datetime, timedelta, timezone
 
 import chess.engine
 import pytest
 
 from server import config
+from server.core import puzzle_rating
+
+
+@pytest.fixture
+def streak_clock(monkeypatch):
+    def set_time(at):
+        now = datetime.fromisoformat(at).replace(tzinfo=timezone(timedelta(hours=9)))
+        monkeypatch.setattr(puzzle_rating, "_now", lambda: now)
+        return now
+
+    return set_time
 
 
 @pytest.fixture(autouse=True)

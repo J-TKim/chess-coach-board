@@ -68,9 +68,11 @@ const $ = controls();
 const route = { kind: "home" };
 const pending = [];
 const opened = [];
+const streaks = [];
+const renderDailyStreak = (...args) => streaks.push(args);
 const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
   refresh + "\n" + start + "\n({ refreshDrillProgress, startSource })", {
-  $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0,
+  $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0, renderDailyStreak,
   trainingChoice: source => ({ source, available: true, kind: source === "lines" ? "drill" : "solve" }),
   navigate: (kind, choice) => opened.push([kind, choice.source]),
   document: { createElement: tag => { assert.equal(tag, "span"); return {}; } },
@@ -80,15 +82,20 @@ const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
   },
 });
 const days = { day: "2026-12-15", threats: { done: 10, goal: 10 }, scan: { done: 4, total: 10 }, safety: { done: 0, goal: 10 } };
+const withStreak = { ...days, daily_streak: 4, best_daily_streak: 9 };
 const labels = () => rows.map(row => row.badge?.textContent);
 const old = refreshProgress();
 const latest = refreshProgress();
-pending[1]({ ok: true, json: () => days });
+pending[1]({ ok: true, json: () => withStreak });
 await latest;
+assert.deepEqual(streaks, [[4, 9]]);
 assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
 assert.deepEqual(heading($), tuesday, "Seoul at 00:43 still shows the server's training day");
-pending[0]({ ok: true, json: () => ({ day: "2026-12-14", threats: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 } }) });
+pending[0]({ ok: true, json: () => ({
+  day: "2026-12-14", threats: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 }, daily_streak: 3, best_daily_streak: 9,
+}) });
 await old;
+assert.deepEqual(streaks, [[4, 9]], "Older response cannot change the streak");
 assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
 assert.deepEqual(heading($), tuesday, "Older response cannot change the heading");
 
@@ -121,11 +128,13 @@ await show({ ...days, endgame: played.endgame });
 assert.equal(rows[3]["aria-describedby"], "today-train-engine");
 tap(rows[3]);
 assert.equal(opened.length, 2);
+streaks.length = 0;
 const failed = refreshProgress();
 assert.deepEqual(heading($), tuesday, "Pending read keeps the previous date");
 assert.deepEqual(labels(), [undefined, undefined, undefined]);
 pending.at(-1)({ ok: false });
 await failed;
+assert.deepEqual(streaks, [], "Failed read cannot change the streak");
 assert.deepEqual(labels(), [undefined, undefined, undefined]);
 
 async function checkFailureAndRecovery(reason) {
@@ -137,12 +146,16 @@ async function checkFailureAndRecovery(reason) {
   assert.equal($("today-training-retry").hidden, true);
 }
 await checkFailureAndRecovery("Non-OK response");
+streaks.length = 0;
 const rejected = refreshProgress();
 pending.at(-1)(Promise.reject(new Error("offline")));
 await rejected;
+assert.deepEqual(streaks, [], "Network error cannot change the streak");
 await checkFailureAndRecovery("Network error");
 for (const day of [undefined, "2026-02-29", "2026-4-20", "0000-01-01", ["2026-12-15"]]) {
-  await show({ ...days, day });
+  streaks.length = 0;
+  await show({ ...withStreak, day });
+  assert.deepEqual(streaks, [], "Invalid day cannot change the streak");
   assert.deepEqual(labels(), [undefined, undefined, undefined]);
   await checkFailureAndRecovery("Invalid day " + JSON.stringify(day));
 }
@@ -168,6 +181,13 @@ pending.at(-1)({ ok: false });
 await departed;
 assert.deepEqual(heading($), tuesday);
 assert.equal($("today-training-retry").hidden, true, "Failure after leaving Home cannot show retry");
+route.kind = "home";
+streaks.length = 0;
+const leftHome = refreshProgress();
+route.kind = "train";
+pending.at(-1)({ ok: true, json: () => withStreak });
+await leftHome;
+assert.deepEqual(streaks, [], "Response after leaving Home cannot change the streak");
 
 const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
 function makeApp(entry) {
@@ -182,7 +202,7 @@ function makeApp(entry) {
     history: { state: entry, replaceState: noop, pushState: noop },
     sessionStorage: { getItem: () => entry, setItem: noop },
     savedActivity: () => "analyze", lsGet: noop, ACTIVITY_KEY: "pzLastMode",
-    setPuzzleSettings: noop, setPuzzleConfig: noop, renderTrain: noop, refreshReturn: noop,
+    setPuzzleSettings: noop, setPuzzleConfig: noop, renderDailyStreak, renderTrain: noop, refreshReturn: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
     chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closePhonePop: noop, closeModal: noop,
     invalidateNotes: noop, showRoute: noop, setActivity: async () => {},

@@ -32,6 +32,18 @@ def test_config_enabled_on_baseline(client):
     assert isinstance(cfg["themes_available"], list) and cfg["themes_available"]
 
 
+@pytest.mark.parametrize("route", ["config", "state"])
+@pytest.mark.parametrize("last, expected", [("2026-12-14", 0), ("2026-12-15", 4)])
+def test_daily_streak_uses_the_training_day(client, streak_clock, route, last, expected):
+    streak_clock("2026-12-17T02:59")
+    state = puzzle_rating.load_state()
+    state.update(last_active_date=last, daily_streak=4, best_daily_streak=9)
+    puzzle_rating.save_state(state)
+    response = client.get(f"/api/puzzle/{route}").json()
+    assert response["daily_streak"] == expected and response["best_daily_streak"] == 9
+    assert puzzle_rating.load_state() == state
+
+
 def test_next_returns_a_solvable_puzzle_without_the_solution(client):
     nx = client.get("/api/puzzle/next").json()
     assert nx["id"] and nx["fen"] and nx["side_to_move"] in ("white", "black")

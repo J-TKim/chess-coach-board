@@ -38,6 +38,7 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     assert response.status_code == 200
     assert response.json() == {
         "day": config.training_day(datetime.fromisoformat(attempt["at"])).isoformat(),
+        "daily_streak": 0, "best_daily_streak": 0,
         "threats": {"done": 2, "goal": 10, "clean": 2, "text": "Today 2/10 · right first try 2/2"},
         "scan": {"done": 1, "total": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1"},
         "safety": {"done": 0, "goal": 8, "clean": 0, "text": "Today 0/8"},
@@ -131,7 +132,7 @@ def test_day_counts_the_full_history_and_drops_each_played_goal(monkeypatch):
     assert day["goals"] == {}
 
 
-def test_curated_utc_dates_use_the_local_training_day(monkeypatch):
+def test_curated_utc_timestamps_use_the_local_training_day(monkeypatch):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     monkeypatch.setattr(config, "DAY_START_HOUR", 3)
     client = TestClient(create_app())
@@ -289,21 +290,26 @@ def test_day_rejects_malformed_date(monkeypatch, day):
     assert response.json() == {"error": "Expected day in YYYY-MM-DD format."}
 
 
-def test_default_day_matches_current_training_day(monkeypatch):
+@pytest.mark.parametrize("last, expected", [("2025-04-08", 0), ("2025-04-09", 4)])
+def test_default_day_matches_current_training_day(monkeypatch, streak_clock, last, expected):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
-    today = datetime(2025, 4, 10).date()
-    monkeypatch.setattr(config, "training_day", lambda moment: today)
+    today = config.training_day(streak_clock("2025-04-11T02:59"))
     state = puzzle_rating.load_state()
     state["history"] = [{"id": "a", "date": _utc("2025-04-10T12:00"), "result": 1, "theme": "defensiveMove"}]
     for drill in (puzzle_endgame, puzzle_lines):
         monkeypatch.setattr(drill, "daily_goal", lambda: 10)
         puzzle_scan._file(state, drill.SOURCE, "a", {"at": "2025-04-10T12:00:00", "ok": True})
+    state.update(last_active_date=last, daily_streak=4, best_daily_streak=9)
     puzzle_rating.save_state(state)
+    # The request starts just before 03:00. A second clock read would see tomorrow.
+    tomorrow = streak_clock("2025-04-11T03:00")
+    monkeypatch.setattr(config, "training_day", lambda moment: tomorrow.date() if moment is tomorrow else today)
     client = TestClient(create_app())
     default = client.get("/api/puzzle/day")
     explicit = client.get("/api/puzzle/day", params={"day": today.isoformat()})
     assert default.status_code == explicit.status_code == 200
     assert default.json()["day"] == today.isoformat()
-    assert default.json() == explicit.json()
+    assert "daily_streak" not in explicit.json() and "best_daily_streak" not in explicit.json()
+    assert default.json() == {**explicit.json(), "daily_streak": expected, "best_daily_streak": 9}
     assert default.json()["endgame"]["done"] == default.json()["lines"]["done"] == 1
     assert default.json()["defense"]["done"] == 1 and default.json()["goals"] == {"tactics": 10}
