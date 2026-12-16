@@ -426,7 +426,8 @@ one clear prompt, and a slim rail.
 - **Storm (timed rush).** A **⚡ Storm** sub-mode: solve as many as you can before the clock runs
   out, with a combo counter, bonus time for streaks, and a saved high score. Unrated by design, so
   it never touches your Glicko rating.
-- **Flow-state extras.** A **daily streak** (consecutive days you've solved at least one), optional
+- **Flow-state extras.** A **daily streak** (any puzzle attempt, drill answer or Storm start counts,
+  with days starting at 3 AM local time), optional
   **auto-advance** to the next puzzle after a solve, and green/yellow/red square-blink feedback.
   All configurable under **⚙ Settings → Puzzles**.
 
@@ -555,7 +556,7 @@ the win graph, time spent per move, and the coach summary. The best-move and thr
 for any game; they use your local engine only when you turn them on.
 
 - Filter by speed, your color, result, a date range, and opening, and page through the list with
-  **Show more**. Dates are UTC days, as everywhere else on the board, and both ends of the range
+  **Show more**. Dates are UTC days, and both ends of the range
   are included. The opening filter is a case-insensitive "contains" match in which `%` matches any
   run of characters and `_` matches any single character.
 - A game stored without an analysis shows **Not analysed yet** and an **Analyze** button. The local

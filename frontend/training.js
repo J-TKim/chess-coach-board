@@ -245,11 +245,11 @@ function renderPuzzlePips() {
 }
 
 // Day-over-day practice streak, shown as a quiet flame chip (brightens past a day).
-function renderDailyStreak(streak, best) {
+export function renderDailyStreak(streak, best) {
   if (Number.isFinite(streak)) {
     puzzleDailyStreak = streak;
     $("today-streak").hidden = false;
-    $("today-streak").querySelector("strong").textContent = streak + "-day puzzle streak";
+    $("today-streak").querySelector("strong").textContent = streak + "-day training streak";
     if (puzzleConfigCache) puzzleConfigCache.daily_streak = streak;
   }
   if (best != null) puzzleBestDaily = best;

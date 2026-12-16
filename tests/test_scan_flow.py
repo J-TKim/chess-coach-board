@@ -149,9 +149,14 @@ def _serve(board, card):
 
 # --- serving and the call ------------------------------------------------------------------------
 
-def test_next_serves_the_card_without_its_answer(board):
+def test_next_serves_the_card_without_its_answer(board, streak_clock):
     client, _, _ = board
+    streak_clock("2026-12-11T02:59")
+    before = puzzle_rating.load_state()
     served = _serve(board, FORK)
+    after = puzzle_rating.load_state()
+    for key in ("daily_streak", "best_daily_streak", "last_active_date"):
+        assert after[key] == before[key]
     for hidden in ("expected", "line", "conditions", "count", "best", "best_san", "tries", "motif", "moves", "free", "odds", "tempt"):
         assert hidden not in served, hidden
     assert (served["source"], served["fen"], served["setup_move"], served["setup_san"]) == ("scan", FORK_BEFORE, "d8e8", "Ke8")
@@ -714,18 +719,24 @@ def test_your_own_try_is_left_out_of_the_list_and_the_count(board):
 
 # --- the rating -------------------------------------------------------------------------------------
 
-def test_a_scan_attempt_leaves_the_puzzle_rating_streaks_and_history_alone(board):
+def test_a_scan_attempt_advances_the_daily_streak_and_leaves_rating_and_history_alone(board, streak_clock):
     client, cards, _ = board
+    streak_clock("2026-12-11T02:59")
     before = puzzle_rating.load_state()
     rating = client.get("/api/puzzle/config").json()
     cards[:] = [FORK, DECOY]
     for _ in range(2):
         _play(client, _next(client).json()["id"])
+        assert puzzle_rating.load_state()["daily_streak"] == 1
     after = puzzle_rating.load_state()
-    assert {key: value for key, value in after.items() if key not in ("quizzes", ps.QUEUE)} == {
-        key: value for key, value in before.items() if key not in ("quizzes", ps.QUEUE)}
+    changed = ("quizzes", ps.QUEUE, "daily_streak", "best_daily_streak", "last_active_date")
+    assert {key: value for key, value in after.items() if key not in changed} == {
+        key: value for key, value in before.items() if key not in changed}
+    assert after["daily_streak"] == after["best_daily_streak"] == 1
+    assert after["last_active_date"] == "2026-12-10"
     assert sorted(after["quizzes"]["scan"]) == [FORK["id"], DECOY["id"]]
     again = client.get("/api/puzzle/config").json()
-    for key in ("your_rating", "rd", "streak", "best_streak", "daily_streak", "best_daily_streak"):
+    assert again["daily_streak"] == again["best_daily_streak"] == 1
+    for key in ("your_rating", "rd", "streak", "best_streak"):
         assert again[key] == rating[key], key
 

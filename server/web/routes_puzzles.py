@@ -70,7 +70,7 @@ def puzzle_config() -> dict:
         "rd": int(round(state["rd"])),
         "streak": state.get("streak", 0),
         "best_streak": state.get("best_streak", 0),
-        "daily_streak": state.get("daily_streak", 0),
+        "daily_streak": puzzle_rating.effective_daily_streak(state),
         "best_daily_streak": state.get("best_daily_streak", 0),
         "storm_high": state.get("storm_high", 0),
         "storm_best_combo": state.get("storm_best_combo", 0),
@@ -565,6 +565,9 @@ def puzzle_day(day: str | None = None):
             goals[mode] = goal
     result["goals"] = goals
     result["your_games"] = puzzle_mistakes.day_status(state, today=result["day"])
+    if day is None:
+        result["daily_streak"] = puzzle_rating.effective_daily_streak(state, today=result["day"])
+        result["best_daily_streak"] = state.get("best_daily_streak", 0)
     return result
 
 
@@ -577,7 +580,7 @@ def puzzle_state() -> dict:
         "rd": int(round(state["rd"])),
         "streak": state.get("streak", 0),
         "best_streak": state.get("best_streak", 0),
-        "daily_streak": state.get("daily_streak", 0),
+        "daily_streak": puzzle_rating.effective_daily_streak(state),
         "best_daily_streak": state.get("best_daily_streak", 0),
         "by_theme": state.get("by_theme", {}),
         # The "Work on" list: only trainable motifs (metadata tags like master/oneMove filtered out).

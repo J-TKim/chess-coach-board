@@ -211,7 +211,8 @@ def test_timeout_does_not_hold_the_answer_or_start_more_checks(client, monkeypat
     assert calls == [1]
 
 
-def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch):
+def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_clock):
+    streak_clock("2026-10-16T02:59")
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 0)
     monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 0)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
@@ -238,9 +239,12 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch):
         "at": NOW.isoformat(timespec="seconds"), "ok": True, "kind": "reply",
         "answer": "g1f3", "expected": "g1f3", "secs": 12.3,
     }]}}}
-    assert state == {k: v for k, v in before.items() if k != "quizzes"}
+    assert state == {k: v for k, v in before.items() if k != "quizzes"} | {
+        "daily_streak": 1, "best_daily_streak": 1, "last_active_date": "2026-10-15",
+    }
     hanging = serve(client, monkeypatch, *cards)
     assert not answer(client, hanging, "a1").json()["ok"]
+    assert puzzle_rating.load_state()["daily_streak"] == 1
     assert client.get("/api/puzzle/state").json()["lines"] == {
         "n": 2, "lines": ["Line vision: right 1/2 (hanging 0/1 · reply 1/1)"],
     }

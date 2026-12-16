@@ -122,12 +122,17 @@ def test_a_first_try_solve_is_filed_as_a_correct_attempt(board, monkeypatch):
     assert pm.deck_state(entry)["due"] == "2026-12-13"
 
 
-def test_a_retry_a_hint_and_a_reveal_each_file_a_miss(board, monkeypatch):
+def test_a_retry_a_hint_and_a_reveal_each_file_a_miss(board, monkeypatch, streak_clock):
     client, _ = board
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g2", [_mistake(1, "b2b3")]),
              _record("g3", [_mistake(1, "c2c3")]))
     seen = {}
-    for how in ("retry", "hint", "reveal"):
+    for how, at, day, count in [
+        ("retry", "02:59", "2026-12-10", 1),
+        ("hint", "03:00", "2026-12-11", 2),
+        ("reveal", "09:00", "2026-12-11", 2),
+    ]:
+        streak_clock(f"2026-12-11T{at}")
         card = _next(client).json()
         pid = card["id"]
         if how == "retry":
@@ -139,6 +144,9 @@ def test_a_retry_a_hint_and_a_reveal_each_file_a_miss(board, monkeypatch):
         else:
             client.post("/api/puzzle/giveup", json={"id": pid})
         seen[how] = [a["ok"] for a in _practiced(pid)]
+        state = puzzle_rating.load_state()
+        assert state["daily_streak"] == state["best_daily_streak"] == count
+        assert state["last_active_date"] == day
     assert seen == {"retry": [False], "hint": [False], "reveal": [False]}
 
 

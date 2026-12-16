@@ -6,6 +6,10 @@ r' ~= 1464.06, RD' ~= 151.52, vol' ~= 0.05999. No network, no engine.
 """
 from __future__ import annotations
 
+from copy import deepcopy
+
+import pytest
+
 from server.core import puzzle_rating as pr
 
 
@@ -73,36 +77,85 @@ def test_failure_resets_streak(tmp_path):
     assert state["best_streak"] == 2  # best is remembered
 
 
-def test_daily_streak_counts_once_per_day_and_extends_on_consecutive_days():
+def test_daily_streak_counts_once_per_day_and_extends_on_consecutive_days(streak_clock):
     state = pr._default_state()
-    # First completed puzzle of "day 1" starts the streak.
-    state["last_active_date"] = ""
+    streak_clock("2026-12-12T23:00")
     pr.touch_daily_streak(state)
-    day1 = state["last_active_date"]
+    assert state["last_active_date"] == "2026-12-12"
     assert state["daily_streak"] == 1 and state["best_daily_streak"] == 1
 
-    # A second puzzle the same day is a no-op (idempotent within a day).
+    before = deepcopy(state)
     pr.touch_daily_streak(state)
     assert state["daily_streak"] == 1
+    assert state == before
 
-    # Pretend the last active day was yesterday -> a consecutive day extends the streak.
-    from datetime import datetime, timedelta
-    d1 = datetime.strptime(day1, "%Y-%m-%d").date()
-    state["last_active_date"] = (d1 - timedelta(days=1)).strftime("%Y-%m-%d")
-    state["daily_streak"] = 4
+    for day in (13, 14, 15):
+        streak_clock(f"2026-12-{day}T23:00")
+        pr.touch_daily_streak(state)
+    assert state["daily_streak"] == 4 and state["last_active_date"] == "2026-12-15"
+    before = deepcopy(state)
+    streak_clock("2026-12-16T02:59")
     pr.touch_daily_streak(state)
-    assert state["daily_streak"] == 5 and state["best_daily_streak"] == 5
+    assert state == before
 
-    # A gap of more than one day resets the streak to 1 (best is remembered).
-    state["last_active_date"] = (d1 - timedelta(days=3)).strftime("%Y-%m-%d")
-    state["daily_streak"] = 5
+    streak_clock("2026-12-16T03:00")
+    pr.touch_daily_streak(state)
+    assert state["last_active_date"] == "2026-12-16"
+    assert state["daily_streak"] == 5 and state["best_daily_streak"] == 5
+    before = deepcopy(state)
+    for at in ("08:59", "09:00"):
+        streak_clock(f"2026-12-16T{at}")
+        pr.touch_daily_streak(state)
+        assert state == before
+
+    streak_clock("2026-12-18T03:00")
     pr.touch_daily_streak(state)
     assert state["daily_streak"] == 1 and state["best_daily_streak"] == 5
+    assert state["last_active_date"] == "2026-12-18"
 
 
-def test_record_result_advances_daily_streak(tmp_path):
+@pytest.mark.parametrize("last, expected, two_days_later", [
+    ("2026-12-16", 4, 0), ("2026-12-15", 4, 0), ("2026-12-17", 4, 4),
+    ("2026-12-14", 0, 0), ("", 0, 0), ("garbage", 0, 0),
+])
+def test_effective_daily_streak_never_changes_state(streak_clock, last, expected, two_days_later):
+    streak_clock("2026-12-17T02:59")
+    state = pr._default_state()
+    state.update(last_active_date=last, daily_streak=4, best_daily_streak=9)
+    before = deepcopy(state)
+    assert pr.effective_daily_streak(state) == expected
+    assert state == before
+    assert pr.effective_daily_streak(state, today="2026-12-18") == two_days_later
+    assert state == before
+
+
+@pytest.mark.parametrize("last, shown, touched", [
+    ("2026-12-15", 4, 5), ("2026-12-14", 0, 1),
+    ("2026-12-17", 4, 1), ("", 0, 1), ("garbage", 0, 1),
+])
+def test_daily_streak_carries_stored_dates_forward(streak_clock, last, shown, touched):
+    streak_clock("2026-12-16T16:00")
+    state = pr._default_state()
+    state.update(last_active_date=last, daily_streak=4, best_daily_streak=9)
+    assert pr.effective_daily_streak(state) == shown
+    pr.touch_daily_streak(state)
+    assert state["daily_streak"] == touched and state["best_daily_streak"] == 9
+    assert state["last_active_date"] == "2026-12-16"
+
+
+@pytest.mark.parametrize("theme", [None, "defensiveMove"])
+@pytest.mark.parametrize("rated", [True, False])
+@pytest.mark.parametrize("score", [0.0, 1.0])
+def test_record_result_advances_daily_streak(tmp_path, streak_clock, theme, rated, score):
     state = pr.load_state(data_dir=str(tmp_path))
     assert state["daily_streak"] == 0
-    # Even a failed attempt counts as a day of practice.
-    pr.record_result(state, puzzle_id="a", puzzle_rating=1200, puzzle_rd=40, themes=[], score=0.0, rated=True)
-    assert state["daily_streak"] == 1 and state["last_active_date"]
+    for pid, at, day, count in [
+        ("a", "02:59", "2026-12-15", 1),
+        ("b", "03:00", "2026-12-16", 2),
+        ("c", "09:00", "2026-12-16", 2),
+    ]:
+        streak_clock(f"2026-12-16T{at}")
+        pr.record_result(state, puzzle_id=pid, puzzle_rating=1200, puzzle_rd=40, themes=[],
+                         score=score, rated=rated, theme=theme)
+        assert state["daily_streak"] == state["best_daily_streak"] == count
+        assert state["last_active_date"] == day

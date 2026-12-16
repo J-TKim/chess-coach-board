@@ -227,14 +227,20 @@ def test_reply_search_sets_next_baseline_and_supplies_pv_second_move(play, monke
     }
 
 
+@pytest.mark.parametrize("last, expected", [("2026-12-03", 2), ("2026-12-04", 1)])
 @pytest.mark.parametrize("goal, opening_cp, reply_cp, outcome", [
     pytest.param("win", 500, -500, "win", id="kept-win"),
     pytest.param("draw", -260, 310, "loss", id="ten-moves-below-band"),
 ])
-def test_ten_moves_no_drop_only_files_at_finish_and_no_daily_or_rating_effect(play, goal, opening_cp, reply_cp, outcome):
+def test_ten_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
+    play, goal, opening_cp, reply_cp, outcome, streak_clock, last, expected,
+):
     client, cards, searches, lines, probes = play
+    streak_clock("2026-12-05T02:59")
     cards.append({**_card(goal=goal), "slip": {"san": "b3", "best_san": "a3"}})
     initial = puzzle_rating.load_state()
+    initial.update(last_active_date=last, daily_streak=1, best_daily_streak=1)
+    puzzle_rating.save_state(initial)
     served = _next(client).json()
     assert served["fen"] == ROOK and served["goal"] == goal and served["side_to_move"] == "white"
     assert served["move_index"] == 1 and served["move_limit"] == 10 and served["move_number"] == 31
@@ -252,6 +258,7 @@ def test_ten_moves_no_drop_only_files_at_finish_and_no_daily_or_rating_effect(pl
         "h7h6 g7g6 f7f6 h6h5 g6g5 f6f5 h5h4 g5g4 f5f4 h4h3".split(),
     ), 1):
         assert _attempts() == []
+        assert puzzle_rating.load_state() == initial
         lines.append((reply if i < 10 else None, reply_cp))
         secs = i + 0.5
         moves.append({"uci": user, "san": board.san_and_push(board.parse_uci(user)), "secs": secs})
@@ -272,7 +279,10 @@ def test_ten_moves_no_drop_only_files_at_finish_and_no_daily_or_rating_effect(pl
     assert client.get("/api/puzzle/state").json()["endgame"] == {
         "n": 1, "lines": ["Endgames: kept 1/1 · median 6 s/move"],
     }
-    assert puzzle_rating.load_state() == {**initial, "quizzes": {"endgame": {"end-test": {"history": [attempt]}}}}
+    assert puzzle_rating.load_state() == {
+        **initial, "quizzes": {"endgame": {"end-test": {"history": [attempt]}}},
+        "daily_streak": expected, "best_daily_streak": expected, "last_active_date": "2026-12-04",
+    }
 
 
 def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play):

@@ -422,6 +422,7 @@ def _attempt(prog, at: str) -> dict:
 def _file(state: dict, mode: str, card_id: str, attempt: dict) -> None:
     docs = state.setdefault("quizzes", {}).setdefault(mode, {})
     docs.setdefault(card_id, {"history": []})["history"].append(attempt)
+    puzzle_rating.touch_daily_streak(state)
 
 
 def _queue(state: dict, key: str, day: datetime.date, size: int) -> None:

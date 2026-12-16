@@ -141,11 +141,13 @@ def test_move_hint_giveup_and_resume_are_off_and_a_stale_answer_is_refused(board
     assert _answer(board, FREE, "threat", "d4").status_code == 200
 
 
-def test_only_the_threats_history_changes_on_answer(board, monkeypatch):
+def test_only_the_threats_history_and_daily_streak_change_on_answer(board, monkeypatch, streak_clock):
+    streak_clock("2026-12-05T02:59")
     before = puzzle_rating.load_state()
     rating = board.get("/api/puzzle/config").json()
     _next(board)
     _answer(board, FREE, "threat", "d4")
+    assert puzzle_rating.load_state()["daily_streak"] == 1
     _next(board)
     _answer(board, QUIET, "none")
     _next(board)
@@ -162,10 +164,14 @@ def test_only_the_threats_history_changes_on_answer(board, monkeypatch):
     }]}
     del after["quizzes"]["threats"][THREAT]
     assert after == served_state
-    assert {k: v for k, v in after.items() if k not in ("quizzes", threats.QUEUE)} == {
-        k: v for k, v in before.items() if k not in ("quizzes", threats.QUEUE)}
+    changed = ("quizzes", threats.QUEUE, "daily_streak", "best_daily_streak", "last_active_date")
+    assert {k: v for k, v in after.items() if k not in changed} == {
+        k: v for k, v in before.items() if k not in changed}
+    assert after["daily_streak"] == after["best_daily_streak"] == 1
+    assert after["last_active_date"] == "2026-12-04"
     again = board.get("/api/puzzle/config").json()
-    for key in ("your_rating", "rd", "streak", "best_streak", "daily_streak", "best_daily_streak"):
+    assert again["daily_streak"] == again["best_daily_streak"] == 1
+    for key in ("your_rating", "rd", "streak", "best_streak"):
         assert again[key] == rating[key]
 
 

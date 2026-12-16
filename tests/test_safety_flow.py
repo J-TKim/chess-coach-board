@@ -396,8 +396,9 @@ def test_prove_only_returns_the_opponents_position_moves_and_prompt(board):
 
 
 @pytest.mark.parametrize(("uci", "found"), [("h5f7", True), ("h5f3", False)])
-def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_path, monkeypatch, uci, found):
+def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_path, monkeypatch, uci, found, streak_clock):
     monkeypatch.setattr(rp, "_has_engine", lambda: False)
+    streak_clock("2026-12-11T02:59")
     _next(board)
     current = puzzle_session.get_current()
     clock = Mock()
@@ -415,7 +416,11 @@ def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_pat
     before = _attempts_output(str(tmp_path), "safety")
     assert before["docs"][MATED]["history"] == [call]
     clock.time.return_value += 2.64
+    streak_clock("2026-12-11T03:00")
     reveal = _proof(board, MATED, uci).json()
+    state = puzzle_rating.load_state()
+    assert state["daily_streak"] == state["best_daily_streak"] == 1
+    assert state["last_active_date"] == "2026-12-10"
     assert current.finished and reveal["phase"] == "done"
     assert reveal["ok"] is True and reveal["found"] is found
     assert reveal["headline"] == ("Found it." if found else "Their reply was Qxf7#.")
@@ -726,17 +731,23 @@ def test_the_attempts_command_reads_a_missing_state_as_empty(tmp_path, monkeypat
     assert not (tmp_path / "puzzles").exists()
 
 
-def test_a_safety_attempt_leaves_the_puzzle_rating_streaks_and_history_alone(board):
+def test_a_safety_attempt_advances_the_daily_streak_and_leaves_rating_and_history_alone(board, streak_clock):
     client = board
+    streak_clock("2026-12-11T02:59")
     before = puzzle_rating.load_state()
     rating = client.get("/api/puzzle/config").json()
     for card_id in (MATED, BEST):
         _next(client)
         _answer(client, card_id, "safe")
+        assert puzzle_rating.load_state()["daily_streak"] == 1
     after = puzzle_rating.load_state()
-    assert {key: value for key, value in after.items() if key not in ("quizzes", ps.QUEUE)} == {
-        key: value for key, value in before.items() if key not in ("quizzes", ps.QUEUE)}
+    changed = ("quizzes", ps.QUEUE, "daily_streak", "best_daily_streak", "last_active_date")
+    assert {key: value for key, value in after.items() if key not in changed} == {
+        key: value for key, value in before.items() if key not in changed}
+    assert after["daily_streak"] == after["best_daily_streak"] == 1
+    assert after["last_active_date"] == "2026-12-10"
     assert sorted(after["quizzes"]["safety"]) == [BEST, MATED]
     again = client.get("/api/puzzle/config").json()
-    for key in ("your_rating", "rd", "streak", "best_streak", "daily_streak", "best_daily_streak"):
+    assert again["daily_streak"] == again["best_daily_streak"] == 1
+    for key in ("your_rating", "rd", "streak", "best_streak"):
         assert again[key] == rating[key], key

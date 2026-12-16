@@ -29,6 +29,7 @@ import {
   puzzleGen,
   puzzleMode,
   puzzleShapes,
+  renderDailyStreak,
   setPuzzleConfig,
   setPuzzleMode,
   setPuzzleSettings,
@@ -1625,6 +1626,7 @@ async function refreshDrillProgress() {
   const valid = setTodayDate(days?.day);
   $("today-training-retry").hidden = valid;
   if (!valid) return;
+  renderDailyStreak(days.daily_streak, days.best_daily_streak);
   dayStaleAt = nextDayHint(started);
   for (const row of picker.querySelectorAll(".drill-row")) {
     const day = days[row.dataset.source];
