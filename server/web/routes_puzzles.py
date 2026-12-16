@@ -267,6 +267,8 @@ def puzzle_next(
 
     puzzle_rating.mark_seen(state, puzzle["id"])
     puzzle_rating.save_state(state)
+    if themes and not weakness:
+        puzzle["theme"] = theme
     puzzle_session.set_current(puzzle)
 
     return JSONResponse({
@@ -541,10 +543,27 @@ def puzzle_day(day: str | None = None):
         "scan": puzzle_scan.day_status(state, training_day),
         "safety": puzzle_safety.day_status(state, training_day),
     }
+    goals = {}
     for drill in (puzzle_endgame, puzzle_lines):
-        histories = puzzle_scan.histories(state, drill.SOURCE)
-        if any(puzzle_scan._first_today(history, training_day) for history in histories.values()):
-            result[drill.SOURCE] = puzzle_safety.goal_status(state, drill.SOURCE, drill.daily_goal(), training_day)
+        status = puzzle_safety.goal_status(state, drill.SOURCE, drill.daily_goal(), training_day)
+        if status["done"]:
+            result[drill.SOURCE] = status
+        else:
+            goals[drill.SOURCE] = status["goal"]
+
+    entries = [entry for entry in state["history"] if puzzle_mistakes._day(entry["date"]) == result["day"]]
+    firsts = {}
+    for entry in sorted(entries, key=lambda e: puzzle_mistakes._moment(e["date"])):
+        firsts.setdefault(entry["id"], entry)
+    goal = puzzles_mod.daily_goal()
+    for mode, theme in (("tactics", None), ("defense", "defensiveMove")):
+        answered = [first for first in firsts.values() if first.get("theme") == theme]
+        if answered:
+            clean = sum(1 for first in answered if first["result"] == 1)
+            result[mode] = puzzle_safety.format_goal(len(answered), goal, clean)
+        else:
+            goals[mode] = goal
+    result["goals"] = goals
     return result
 
 

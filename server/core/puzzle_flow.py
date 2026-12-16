@@ -43,6 +43,7 @@ def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
         puzzle_rating=float(puzzle.get("rating", 1500)),
         puzzle_rd=float(puzzle.get("rd", 60)),
         themes=puzzle.get("themes", []),
+        theme=puzzle.get("theme"),
         score=score,
         rated=rated,
     )

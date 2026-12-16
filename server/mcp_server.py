@@ -353,6 +353,8 @@ def next_puzzle(
         return {"error": "No puzzles available."}
     puzzle_rating.mark_seen(state, puzzle["id"])
     puzzle_rating.save_state(state)
+    if themes and not weakness:
+        puzzle["theme"] = theme
     puzzle_session.set_current(puzzle)
     return {
         "id": puzzle["id"],

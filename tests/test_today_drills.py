@@ -1,6 +1,7 @@
+import json
 import shutil
 import subprocess
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -15,6 +16,8 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 10)
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 8)
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": []})
+    monkeypatch.setattr(puzzle_lines, "pool", lambda: {"cards": [{}] * 4})
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": "a"}, {"id": "b"}])
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     current = puzzle_session.set_current({"id": "keep"})
@@ -38,10 +41,112 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
         "threats": {"done": 2, "goal": 10, "clean": 2, "text": "Today 2/10 · right first try 2/2"},
         "scan": {"done": 1, "total": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1"},
         "safety": {"done": 0, "goal": 8, "clean": 0, "text": "Today 0/8"},
+        "goals": {"endgame": 0, "lines": 4, "tactics": 10, "defense": 10},
     }
     assert puzzle_session.get_current() is current
     assert current.ply_index == 1 and not current.finished
     assert path.read_bytes() == before
+
+
+def _utc(at):
+    return datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_result_saved_without_theme_loads_and_counts_as_tactics(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    history = [
+        {
+            "id": "a", "puzzle_rating": 1500, "result": 0, "rated": True,
+            "rating_after": 1480.0, "date": _utc("2026-12-08T12:00"),
+        },
+        {
+            "id": "b", "puzzle_rating": 1500, "result": 1, "rated": True,
+            "rating_after": 1500.0, "date": _utc("2026-12-08T12:01"), "theme": "defensiveMove",
+        },
+    ]
+    state = puzzle_rating.load_state()
+    state["history"] = history
+    puzzle_rating.save_state(state)
+    path = Path(puzzle_rating._state_path())
+    before = path.read_bytes()
+    assert set(json.loads(before)["history"][0]) == {
+        "id", "puzzle_rating", "result", "rated", "rating_after", "date",
+    }
+    assert puzzle_rating.load_state()["history"] == history
+
+    day = TestClient(create_app()).get("/api/puzzle/day?day=2026-12-08").json()
+    assert day["tactics"] == {"done": 1, "goal": 10, "clean": 0, "text": "Today 1/10 · right first try 0/1"}
+    assert day["defense"] == {"done": 1, "goal": 10, "clean": 1, "text": "Today 1/10 · right first try 1/1"}
+    assert "tactics" not in day["goals"] and "defense" not in day["goals"]
+    assert path.read_bytes() == before
+
+
+def test_day_splits_tactics_and_defense_after_the_first_result_per_id(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    first = _utc("2026-12-08T12:00")
+    later = _utc("2026-12-08T12:01")
+    state = puzzle_rating.load_state()
+    state["history"] = [
+        {"id": "a", "date": later, "result": 1, "rated": True},
+        {"id": "a", "date": first, "result": 0, "rated": False},
+        {"id": "b", "date": first, "result": 1, "rated": False, "theme": "defensiveMove"},
+        {"id": "b", "date": first, "result": 0, "rated": True},
+        {"id": "c", "date": first, "result": 1, "rated": True, "theme": "fork"},
+        {"id": "c", "date": later, "result": 1, "rated": True, "theme": "defensiveMove"},
+    ]
+    puzzle_rating.save_state(state)
+    day = TestClient(create_app()).get("/api/puzzle/day?day=2026-12-08").json()
+    assert day["tactics"] == {"done": 1, "goal": 10, "clean": 0, "text": "Today 1/10 · right first try 0/1"}
+    assert day["defense"] == {"done": 1, "goal": 10, "clean": 1, "text": "Today 1/10 · right first try 1/1"}
+
+
+def test_day_counts_the_full_history_and_drops_each_played_goal(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    client = TestClient(create_app())
+    url = "/api/puzzle/day?day=2026-12-08"
+    state = puzzle_rating.load_state()
+    at = _utc("2026-12-08T12:00")
+    for drill in (puzzle_endgame, puzzle_lines):
+        monkeypatch.setattr(drill, "daily_goal", lambda: 10)
+        puzzle_scan._file(state, drill.SOURCE, "a", {"at": at, "ok": True})
+    state["history"] = [{"id": "other", "date": at, "result": 1, "theme": "pin"}]
+    puzzle_rating.save_state(state)
+    day = client.get(url).json()
+    assert "tactics" not in day and "defense" not in day
+    assert day["goals"] == {"tactics": 10, "defense": 10}
+
+    state["history"].extend({"id": str(i), "date": at, "result": 1} for i in range(51))
+    puzzle_rating.save_state(state)
+    day = client.get(url).json()
+    assert day["tactics"] == {"done": 51, "goal": 10, "clean": 51, "text": "Today 51/10 done · right first try 51/51"}
+    assert "defense" not in day and day["goals"] == {"defense": 10}
+
+    state["history"].extend(
+        {"id": f"d{i}", "date": at, "result": int(i < 8), "theme": "defensiveMove"} for i in range(10)
+    )
+    puzzle_rating.save_state(state)
+    day = client.get(url).json()
+    assert day["defense"] == {"done": 10, "goal": 10, "clean": 8, "text": "Today 10/10 done · right first try 8/10"}
+    assert day["goals"] == {}
+
+
+def test_curated_utc_dates_use_the_local_training_day(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    monkeypatch.setattr(config, "DAY_START_HOUR", 3)
+    client = TestClient(create_app())
+    state = puzzle_rating.load_state()
+    state["history"] = [
+        {"id": "a", "date": _utc("2025-04-10T02:59"), "result": 0},
+        {"id": "a", "date": _utc("2025-04-10T03:00"), "result": 1, "theme": "defensiveMove"},
+        {"id": "b", "date": _utc("2025-04-11T03:00"), "result": 1},
+    ]
+    puzzle_rating.save_state(state)
+    before = client.get("/api/puzzle/day?day=2025-04-09").json()
+    assert before["tactics"]["done"] == 1 and before["tactics"]["clean"] == 0
+    assert "defense" not in before and before["goals"]["defense"] == 10
+    day = client.get("/api/puzzle/day?day=2025-04-10").json()
+    assert day["defense"]["done"] == day["defense"]["clean"] == 1
+    assert "tactics" not in day and day["goals"]["tactics"] == 10
 
 
 @pytest.mark.parametrize("drill", [puzzle_endgame, puzzle_lines])
@@ -67,6 +172,7 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
         "threats": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
         "scan": {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"},
         "safety": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
+        "goals": {"endgame": 2, "lines": 10, "tactics": 10, "defense": 10},
     }
     state = puzzle_rating.load_state()
     yesterday = {"at": "2026-12-01T03:59:59", "ok": True}
@@ -83,7 +189,9 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
     puzzle_scan._file(state, "endgame", "b", overnight)
     puzzle_rating.save_state(state)
     endgame = {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"}
-    assert client.get(url).json() == {**original.json(), "endgame": endgame}
+    assert client.get(url).json() == {
+        **original.json(), "endgame": endgame, "goals": {"lines": 10, "tactics": 10, "defense": 10},
+    }
 
     puzzle_scan._file(state, "lines", "a", overnight)
     puzzle_scan._file(state, "lines", "a", miss)
@@ -93,6 +201,7 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
     assert client.get(url).json() == {
         **original.json(), "endgame": endgame,
         "lines": {"done": 1, "goal": 10, "clean": 0, "text": "Today 1/10 · right first try 0/1"},
+        "goals": {"tactics": 10, "defense": 10},
     }
     assert path.read_bytes() == before
 
@@ -161,6 +270,7 @@ def test_default_day_matches_current_training_day(monkeypatch):
     today = datetime(2025, 4, 10).date()
     monkeypatch.setattr(config, "training_day", lambda moment: today)
     state = puzzle_rating.load_state()
+    state["history"] = [{"id": "a", "date": _utc("2025-04-10T12:00"), "result": 1, "theme": "defensiveMove"}]
     for drill in (puzzle_endgame, puzzle_lines):
         monkeypatch.setattr(drill, "daily_goal", lambda: 10)
         puzzle_scan._file(state, drill.SOURCE, "a", {"at": "2025-04-10T12:00:00", "ok": True})
@@ -172,3 +282,4 @@ def test_default_day_matches_current_training_day(monkeypatch):
     assert default.json()["day"] == today.isoformat()
     assert default.json() == explicit.json()
     assert default.json()["endgame"]["done"] == default.json()["lines"]["done"] == 1
+    assert default.json()["defense"]["done"] == 1 and default.json()["goals"] == {"tactics": 10}

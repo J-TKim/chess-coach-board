@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config, mcp_server
-from server.core import analysis_cache, engine, puzzle_flow, puzzle_lines as pl, puzzle_mistakes as pm
+from server.core import analysis_cache, engine, puzzle_endgame, puzzle_flow, puzzle_lines as pl, puzzle_mistakes as pm
 from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
@@ -215,10 +215,13 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch):
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 0)
     monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 0)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": []})
+    monkeypatch.setattr(pl, "pool", lambda: {"cards": []})
     before = puzzle_rating.load_state()
     url = f"/api/puzzle/day?day={config.training_day(NOW)}"
     day = client.get(url).json()
     assert "lines" not in day and "lines" in ATTEMPT_MODES
+    assert day["goals"] == {"endgame": 0, "lines": 0, "tactics": 10, "defense": 10}
     monkeypatch.setattr(puzzle_session, "time", SimpleNamespace(time=lambda: 100.0))
     monkeypatch.setattr(pl, "time", SimpleNamespace(time=lambda: 112.34))
     cards = [deck_card(), pl.line_card(SAFETY)]
@@ -243,6 +246,7 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch):
     }
     assert client.get(url).json() == {
         **day, "lines": {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"},
+        "goals": {"endgame": 0, "tactics": 10, "defense": 10},
     }
     assert client.get("/api/puzzle/next?source=lines").status_code == 404
 

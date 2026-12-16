@@ -550,11 +550,15 @@ def goal_status(state: dict, mode: str, goal: int, today: datetime.date) -> dict
     firsts = [puzzle_scan._first_today(attempts, today) for attempts in puzzle_scan.histories(state, mode).values()]
     answered = [first for first in firsts if first]
     clean = sum(1 for first in answered if first.get("ok"))
+    return format_goal(len(answered), goal, clean)
+
+
+def format_goal(done: int, goal: int, clean: int) -> dict:
     text = (
-        f"Today {len(answered)}/{goal}" + (" done" if len(answered) >= goal > 0 else "")
-        + (f" · right first try {clean}/{len(answered)}" if answered else "")
+        f"Today {done}/{goal}" + (" done" if done >= goal > 0 else "")
+        + (f" · right first try {clean}/{done}" if done else "")
     )
-    return {"done": len(answered), "goal": goal, "clean": clean, "text": text}
+    return {"done": done, "goal": goal, "clean": clean, "text": text}
 
 
 def question(puzzle: dict) -> str:

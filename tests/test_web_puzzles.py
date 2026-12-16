@@ -5,6 +5,7 @@ FastAPI. State is redirected to a tmp DATA_DIR so the suite never touches the us
 """
 from __future__ import annotations
 
+import chess
 import pytest
 from fastapi.testclient import TestClient
 
@@ -101,6 +102,41 @@ def test_interleave_off_serves_curated_tactics(client, monkeypatch):
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
     nx = client.get("/api/puzzle/next").json()
     assert nx.get("source") != "your_games" and nx["id"]
+
+
+@pytest.mark.parametrize("outcome", ["solve", "hint", "miss", "reveal"])
+def test_curated_result_keeps_the_request_theme_after_resume(client, monkeypatch, outcome):
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
+    puzzle = {
+        "id": "both", "fen": chess.STARTING_FEN, "moves": ["e2e4", "e7e5", "g1f3", "b8c6"],
+        "rating": 1500, "rd": 50, "themes": ["defensiveMove", "fork"],
+    }
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [puzzle])
+    card = client.get("/api/puzzle/next?theme=defensiveMove").json()
+    body = {"id": card["id"]}
+    assert client.post("/api/puzzle/move", json={**body, "uci": "e7e5"}).json()["correct"]
+    if outcome == "hint":
+        assert client.post("/api/puzzle/hint", json=body).json()["from_square"] == "b8"
+    current = client.get("/api/puzzle/current").json()
+    assert current["active"] and current["id"] == card["id"] and current["hinted"] == (outcome == "hint")
+    assert not puzzle_rating.load_state()["history"]
+    if outcome == "reveal":
+        assert client.post("/api/puzzle/giveup", json=body).json()["solution_uci"] == ["b8c6"]
+    else:
+        uci = "g8f6" if outcome == "miss" else "b8c6"
+        assert client.post("/api/puzzle/move", json={**body, "uci": uci}).json()["correct"] == (outcome != "miss")
+    (entry,) = puzzle_rating.load_state()["history"]
+    assert entry["theme"] == "defensiveMove" and entry["result"] == int(outcome == "solve")
+
+    # The same defensive position can also come from Tactics, even with a weakness filter.
+    monkeypatch.setattr(puzzles_mod, "weakness_themes", lambda state: ["fork"])
+    for query in ("", "?weakness=1&theme=defensiveMove"):
+        assert client.get("/api/puzzle/next" + query).json()["id"] == card["id"]
+        assert client.post("/api/puzzle/giveup", json=body).status_code == 200
+        assert set(puzzle_rating.load_state()["history"][-1]) == {
+            "id", "puzzle_rating", "result", "rated", "rating_after", "date",
+        }
 
 
 def test_interleave_toggle_roundtrips_through_settings_route(client):
