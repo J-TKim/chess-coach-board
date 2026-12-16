@@ -504,6 +504,200 @@ def test_board_deck_stats_split_only_mixed_histories(board, monkeypatch, tmp_pat
     }
 
 
+def _deck_day(client, day="2026-12-10"):
+    return client.get("/api/puzzle/day", params={"day": day}).json()["your_games"]
+
+
+@pytest.mark.parametrize("size, goal", [(3, 3), (12, 10)])
+def test_day_new_cards_only(board, monkeypatch, size, goal):
+    client, _ = board
+    moves = list(chess.Board().legal_moves)[:size]
+    _history(monkeypatch, *(_record(f"g{i}", [_mistake(1, move.uci())]) for i, move in enumerate(moves, 1)))
+    assert _deck_day(client) == {"done": 0, "goal": goal, "clean": 0, "text": f"Today 0/{goal}"}
+
+
+def test_day_rebuild_matches_first_serve(board, monkeypatch):
+    client, calls = board
+    _history(monkeypatch, *(_record(f"g{i}", [_mistake(1, f"{f}2{f}3")]) for i, f in enumerate("abcde", 1)))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {
+        "g1:white:1": {"history": [{"at": "2026-12-07T10:00", "ok": False}]},  # overdue
+        "g2:white:1": {"history": [{"at": "2026-12-07T10:00", "ok": True}]},   # due today
+        "g3:white:1": {"history": [{"at": "2026-12-09T10:00", "ok": True}]},   # due later
+        "g4:white:1": {"history": [{"at": f"{d}T10:00", "ok": True}
+                                   for d in ("2026-11-20", "2026-11-23", "2026-11-30")]},  # retired
+    }
+    puzzle_rating.save_state(state)
+    before = _deck_day(client)
+    assert before == {"done": 0, "goal": 3, "clean": 0, "text": "Today 0/3"}
+    assert puzzle_rating.load_state() == state
+    first = _next(client).json()
+    assert first["id"] == "g1:white:1"
+    queue = puzzle_rating.load_state()[pm.QUEUE]["2026-12-10"]
+    assert first["deck"] == queue == {"due": 2, "new": 1}
+    assert before["goal"] == queue["due"] + queue["new"]
+    assert _deck_day(client) == before
+    assert calls == []
+
+
+def test_day_queue_wins_after_a_card_is_added(board):
+    client, _ = board
+    history.append_record(_record("g1", [_mistake(1, "a2a3")]))
+    assert _next(client).json()["deck"] == {"due": 0, "new": 1}
+    history.append_record(_record("g2", [_mistake(1, "b2b3")]))
+    assert pm.deck_status(puzzle_rating.load_state())["new"] == 2
+    assert _deck_day(client)["goal"] == 1
+
+
+def test_day_counts_only_the_first_attempt(board, monkeypatch):
+    client, _ = board
+    _history(monkeypatch, _record("g", [_mistake(1, "a2a3")]))
+    state = puzzle_rating.load_state()
+    state["practiced"]["g:white:1"] = {"history": [
+        {"at": "2026-12-10T10:01", "ok": True},
+        {"at": "2026-12-10T10:00", "ok": False},
+    ]}
+    puzzle_rating.save_state(state)
+    assert _deck_day(client) == {"done": 1, "goal": 1, "clean": 0, "text": "Today 1/1 done · right first try 0/1"}
+
+
+def test_day_ignores_a_skip_and_counts_a_reveal_as_a_miss(board, monkeypatch):
+    client, _ = board
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g2", [_mistake(1, "b2b3")]))
+    skipped = _next(client).json()
+    card = _next(client).json()
+    assert card["id"] != skipped["id"]
+    assert _deck_day(client)["done"] == 0
+    assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    assert _deck_day(client) == {"done": 1, "goal": 2, "clean": 0, "text": "Today 1/2 · right first try 0/1"}
+
+
+def test_day_merges_aliases_without_changing_state(board, monkeypatch):
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g2", [_mistake(1, "a2a3")]))
+    state = puzzle_rating.load_state()
+    state["aliases"] = {"old": "g2:white:1"}
+    state["practiced"] = {
+        "g2:white:1": {"history": [{"at": "2026-12-10T11:00", "ok": True}]},
+        "g1:white:1": {"history": [{"at": "2026-12-10T10:00", "ok": False}]},
+        "old": {"history": [{"at": "2026-12-10T12:00", "ok": True}]},
+    }
+    before = copy.deepcopy(state)
+    assert pm.day_status(state) == {"done": 1, "goal": 1, "clean": 0, "text": "Today 1/1 done · right first try 0/1"}
+    assert state == before
+
+
+def test_day_counts_an_interleaved_review_and_a_new_external_card(board, monkeypatch, tmp_path):
+    client, _ = board
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    _history(monkeypatch, _record("g", [_mistake(1, "a2a3")]))
+    _write_external(tmp_path, _external())
+    state = puzzle_rating.load_state()
+    state["practiced"]["g:white:1"] = {"history": [{"at": "2026-12-09T10:00", "ok": False}]}
+    puzzle_rating.save_state(state)
+    assert _deck_day(client)["goal"] == 2
+    review = client.get("/api/puzzle/next").json()
+    assert review["source"] == "your_games" and review["id"] == "g:white:1"
+    assert client.post("/api/puzzle/move", json={"id": review["id"], "uci": "e2e4"}).json()["correct"]
+    day = client.get("/api/puzzle/day?day=2026-12-10").json()
+    assert day["your_games"]["done"] == 1
+    assert "tactics" not in day and day["goals"]["tactics"] == 10
+    new = _next(client).json()
+    assert new["id"] == "external:ck-1"
+    assert client.post("/api/puzzle/move", json={"id": new["id"], "uci": "e7e5"}).json()["correct"]
+    assert _deck_day(client) == {"done": 2, "goal": 2, "clean": 2, "text": "Today 2/2 done · right first try 2/2"}
+
+
+def test_day_counts_a_card_without_a_record(board, monkeypatch):
+    client, _ = board
+    _history(monkeypatch)
+    state = puzzle_rating.load_state()
+    pm.record_practice_result(state, "gone:white:1", solved=True)
+    puzzle_rating.save_state(state)
+    assert _deck_day(client) == {"done": 1, "goal": 0, "clean": 1, "text": "Today 1/0 · right first try 1/1"}
+
+
+def _day_close(answer, day):
+    docs, records = answer["docs"], answer["records"]
+    aliases = {key: record["alias_of"] for key, record in records.items() if record.get("alias_of")}
+    groups = {}
+    for key in sorted(set(records) | set(docs)):
+        canonical = aliases.get(key, key)
+        members = groups.setdefault(canonical, [canonical])
+        if key != canonical:
+            members.append(key)
+    answers = {}
+    for canonical, members in groups.items():
+        firsts = []
+        for key in members:
+            attempts = docs.get(key, {}).get("history") or []
+            first = next((a for a in attempts if pm._day(a["at"]) == day), None)
+            if first:
+                firsts.append(first)
+        if firsts:
+            answers[canonical] = min(firsts, key=lambda a: a.get("at") or "")
+    queue = answer["queue"].get(day)
+    return answers, queue["due"] + queue["new"] if queue else None
+
+
+def test_day_matches_the_day_close_and_ignores_later_attempts(board, monkeypatch):
+    client, _ = board
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g2", [_mistake(1, "b2b3")]),
+             _record("g3", [_mistake(1, "c2c3")]), _record("copy", [_mistake(1, "b2b3")], date="2026.11.01"))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {
+        "g1:white:1": {"history": [{"at": "2026-12-07T10:00", "ok": True}, {"at": "2026-12-10T10:00", "ok": True}]},
+        "g2:white:1": {"history": [{"at": "2026-12-08T10:00", "ok": False}, {"at": "2026-12-09T10:00", "ok": True}]},
+        "copy:white:1": {"history": [{"at": "2026-12-08T10:01", "ok": True}]},
+        "g3:white:1": {"history": [{"at": "2026-12-10T10:01", "ok": True}]},
+    }
+    state[pm.QUEUE] = {"2026-12-07": {"due": 0, "new": 2}, "2026-12-09": {"due": 1, "new": 1}}
+    puzzle_rating.save_state(state)
+    deck = pm.attempt_docs(state)
+    days = {day: _deck_day(client, day) for day in ("2026-12-07", "2026-12-08", "2026-12-09", "2026-12-10")}
+    for day, status in days.items():
+        answers, wanted = _day_close(deck, day)
+        assert status["done"] == len(answers)
+        assert status["clean"] == sum(a["ok"] for a in answers.values())
+        if wanted is not None:
+            assert status["goal"] == wanted
+    # On the 8th g1 is still waiting, and g2 and g3 are both new at the opening.
+    assert days["2026-12-08"] == {
+        "done": 1, "goal": 2, "clean": 0, "text": "Today 1/2 · right first try 0/1",
+    }
+    assert days["2026-12-10"] == {
+        "done": 2, "goal": 2, "clean": 2, "text": "Today 2/2 done · right first try 2/2",
+    }
+
+
+def test_day_needs_all_30_reviews_and_10_new_cards_with_or_without_a_queue(board, tmp_path):
+    client, _ = board
+    day = "2026-12-10"
+    _write_external(tmp_path, *(_external(id=str(i)) for i in range(40)))
+    keys = [card["key"] for card in pm.external_cards()]
+    reviews, new = keys[:30], keys[30:]
+    unserved = puzzle_rating.load_state()
+    unserved["practiced"] = {key: {"history": [{"at": "2026-12-09T10:00", "ok": False}]} for key in reviews}
+    served = copy.deepcopy(unserved)
+    assert pm.next_mistake_puzzle(served)["id"] in reviews
+    assert served[pm.QUEUE][day] == {"due": 30, "new": 10}
+
+    for cards, count, complete in ((reviews, 30, False), (new, 40, True)):
+        for state in (served, unserved):
+            for key in cards:
+                pm.record_practice_result(state, key, solved=True)
+        answers, wanted = _day_close(pm.attempt_docs(served), day)
+        assert (len(answers), wanted) == (count, 40)
+        assert (len(answers) >= wanted) is complete
+        assert _day_close(pm.attempt_docs(unserved), day) == (answers, None)
+        puzzle_rating.save_state(served)
+        status = _deck_day(client, day)
+        puzzle_rating.save_state(unserved)
+        assert _deck_day(client, day) == status
+        assert (status["done"], status["goal"]) == (count, 40)
+        assert ("done" in status["text"]) is complete
+
+
 def test_the_deck_records_the_queue_it_first_showed_each_day(board, monkeypatch, tmp_path):
     # An older state file has no queue record; it still loads, and the first serve of the day adds one.
     client, _ = board

@@ -564,6 +564,7 @@ def puzzle_day(day: str | None = None):
         else:
             goals[mode] = goal
     result["goals"] = goals
+    result["your_games"] = puzzle_mistakes.day_status(state, today=result["day"])
     return result
 
 
