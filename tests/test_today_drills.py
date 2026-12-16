@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 from datetime import datetime, timezone
@@ -49,6 +50,35 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
 
 def _utc(at):
     return datetime.fromisoformat(at).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def test_a_result_saved_without_theme_loads_and_counts_as_tactics(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
+    history = [
+        {
+            "id": "a", "puzzle_rating": 1500, "result": 0, "rated": True,
+            "rating_after": 1480.0, "date": _utc("2026-12-08T12:00"),
+        },
+        {
+            "id": "b", "puzzle_rating": 1500, "result": 1, "rated": True,
+            "rating_after": 1500.0, "date": _utc("2026-12-08T12:01"), "theme": "defensiveMove",
+        },
+    ]
+    state = puzzle_rating.load_state()
+    state["history"] = history
+    puzzle_rating.save_state(state)
+    path = Path(puzzle_rating._state_path())
+    before = path.read_bytes()
+    assert set(json.loads(before)["history"][0]) == {
+        "id", "puzzle_rating", "result", "rated", "rating_after", "date",
+    }
+    assert puzzle_rating.load_state()["history"] == history
+
+    day = TestClient(create_app()).get("/api/puzzle/day?day=2026-12-08").json()
+    assert day["tactics"] == {"done": 1, "goal": 10, "clean": 0, "text": "Today 1/10 · right first try 0/1"}
+    assert day["defense"] == {"done": 1, "goal": 10, "clean": 1, "text": "Today 1/10 · right first try 1/1"}
+    assert "tactics" not in day["goals"] and "defense" not in day["goals"]
+    assert path.read_bytes() == before
 
 
 def test_day_splits_tactics_and_defense_after_the_first_result_per_id(monkeypatch):
