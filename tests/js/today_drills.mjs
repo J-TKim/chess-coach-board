@@ -87,7 +87,7 @@ const days = {
   your_games: { done: 0, goal: 32, clean: 0, text: "Today 0/32" },
 };
 const withStreak = { ...days, daily_streak: 4, best_daily_streak: 9 };
-const summary = () => $("today-summary").textContent;
+const summary = (get = $) => get("today-summary").textContent;
 function labels() {
   assert.equal(rows.length, 8, "One launcher per source, even after play");
   return Object.fromEntries(rows.filter(row => row.label.children.length).map(row => {
@@ -260,19 +260,28 @@ function makeApp(entry) {
       return Promise.resolve({ ok: true, json: () => replies.day });
     },
   });
-  function fireHint() {
+  function fireHint(at) {
     assert.equal(timers.length, 1);
     const timer = timers.shift();
-    now = timer.at;
+    now = at ?? timer.at;
     timer.fn();
     assert.equal(timers.length, 1, "Hint re-arms after firing");
-    assert.equal(timers[0].at, now + 3600000);
+    assert.equal(timers[0].at, now < timer.at ? timer.at : now + 3600000);
   }
   function setHidden(hidden) {
     document.hidden = hidden;
     document.onvisibilitychange();
   }
   return { $, app, requests, replies, timers, fireHint, setHidden };
+}
+async function bootPendingDay() {
+  const home = makeApp(null);
+  let finishRead;
+  home.replies.day = new Promise(resolve => { finishRead = resolve; });
+  await home.app.boot();
+  await new Promise(setImmediate);
+  assert.equal(home.requests.length, 1, "Home starts one day read");
+  return { ...home, finishRead };
 }
 for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home" }, {}]) {
   const { app, requests } = makeApp(entry);
@@ -290,6 +299,72 @@ for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home"
   await new Promise(setImmediate);
   assert.equal(requests.length, 2, "Today reselection makes one more default read");
 }
+
+// The training day starts at 03:00 in Seoul (18:00Z). Only the server supplies the day.
+const beforeStart = Date.parse("2026-12-15T17:59:58Z");
+const rolloverHint = Date.parse("2026-12-15T18:00:05Z");
+const untouched = {
+  ...days, day: "2026-12-16", daily_streak: 0, best_daily_streak: 10,
+  threats: { done: 0, goal: 10, clean: 0, text: "Today 0/10" },
+  scan: { done: 0, total: 10, clean: 0, text: "Today 0/10" },
+};
+function checkWednesday($, expectedStreaks) {
+  assert.deepEqual(heading($), ["Wednesday, December 16", "2026-12-16"]);
+  assert.equal(summary($), "0 of 8 done");
+  assert.deepEqual(labels(), { ...initial, threats: ["Today 0/10"], scan: ["Today 0/10"] });
+  assert.deepEqual(streaks, expectedStreaks);
+  assert.equal($("today-training-retry").hidden, true);
+}
+
+// B paints first. A's late Tuesday answer must leave all of Wednesday intact.
+now = beforeStart;
+streaks.length = 0;
+const late = await bootPendingDay();
+assert.equal(late.timers[0].at, rolloverHint, "The rollover hint is at 18:00:05Z");
+late.replies.day = untouched;
+late.fireHint(rolloverHint);
+assert.equal(late.requests.length, 2, "The hint reads again while Tuesday is pending");
+await new Promise(setImmediate);
+checkWednesday(late.$, [[0, 10]]);
+late.finishRead(withStreak);
+await new Promise(setImmediate);
+checkWednesday(late.$, [[0, 10]]);
+
+// In order, Tuesday's check stays until the hint and disappears on Wednesday.
+now = beforeStart;
+streaks.length = 0;
+const ordered = makeApp(null);
+ordered.replies.day = withStreak;
+await ordered.app.boot();
+await new Promise(setImmediate);
+assert.equal(ordered.requests.length, 1);
+assert.deepEqual(heading(ordered.$), tuesday);
+assert.deepEqual(labels(), initial);
+assert.equal(summary(ordered.$), "1 of 8 done");
+ordered.replies.day = untouched;
+ordered.fireHint(Date.parse("2026-12-15T18:00:04Z"));
+assert.equal(ordered.requests.length, 1, "One second before the hint the read is still fresh");
+assert.deepEqual(labels(), initial);
+ordered.fireHint(rolloverHint);
+assert.equal(ordered.requests.length, 2, "At 18:00:05Z Home reads exactly once");
+await new Promise(setImmediate);
+checkWednesday(ordered.$, [[4, 9], [0, 10]]);
+
+// With Home hidden, A can finish at the hint before any newer read starts.
+now = beforeStart;
+streaks.length = 0;
+const sleeping = await bootPendingDay();
+sleeping.setHidden(true);
+sleeping.fireHint(rolloverHint);
+sleeping.finishRead(withStreak);
+await new Promise(setImmediate);
+assert.equal(sleeping.requests.length, 1);
+assert.deepEqual(heading(sleeping.$), tuesday);
+sleeping.replies.day = untouched;
+sleeping.setHidden(false);
+assert.equal(sleeping.requests.length, 2, "Unlock must refresh a pre-rollover read that arrived at the hint");
+await new Promise(setImmediate);
+checkWednesday(sleeping.$, [[4, 9], [0, 10]]);
 
 now = Date.parse("2026-12-16T02:43:12.345+09:00");
 const home = makeApp(null);
@@ -332,13 +407,10 @@ assert.equal(home.requests.length, 0, "Unlock off Home skips the read");
 
 // A read started before the hint is already stale when it finishes after it.
 now = Date.parse("2026-12-15T21:59:59Z");
-const slow = makeApp(null);
-let finishRead;
-slow.replies.day = new Promise(resolve => { finishRead = resolve; });
-await slow.app.boot();
+const slow = await bootPendingDay();
 slow.setHidden(true);
 slow.fireHint();
-finishRead(days);
+slow.finishRead(days);
 await new Promise(setImmediate);
 assert.deepEqual(heading(slow.$), tuesday);
 assert.equal(slow.requests.splice(0).length, 1);
