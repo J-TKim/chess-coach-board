@@ -2100,6 +2100,7 @@ nav[aria-label="Main"] {
 .today { display: flex; justify-content: space-between; align-items: center; margin-bottom: 26px; }
 .today h1, .task-header h1 { margin: 0; font: var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
 .today time { display: block; margin-top: 4px; color: var(--muted); }
+#today-date { min-height: 1lh; }
 .meta { font: var(--label); color: var(--muted); }
 #mobile-settings button {
   width: 46px;

@@ -4,8 +4,17 @@ import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../../frontend/main.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
-const refresh = source.match(/async function refreshDrillProgress\(\) \{[\s\S]*?\n\}/)[0];
+const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
 const start = source.match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const noop = () => {};
+const originalZone = process.env.TZ;
+process.env.TZ = "Asia/Seoul";
+let now = Date.parse("2026-12-16T00:43:00+09:00");
+class Clock extends Date {
+  constructor(...args) { super(...(args.length ? args : [now])); }
+  static now() { return now; }
+}
+assert.equal(new Clock().getTimezoneOffset(), -540);
 const endgame = { textContent: html.match(/id="pz-src-endgame"[^>]*>([^<]+)</)[1], disabled: false };
 const lines = {
   cloneNode(deep) {
@@ -31,6 +40,7 @@ const rows = ["threats", "scan", "safety"].map(source => ({
   },
 }));
 const picker = {
+  addEventListener: noop,
   querySelector(selector) {
     assert.equal(selector, ".drills");
     return { append: row => rows.push(row) };
@@ -44,12 +54,23 @@ const picker = {
     return rows;
   },
 };
+const element = () => ({
+  style: {}, focus: noop, hidden: true, textContent: "", dateTime: "",
+  addEventListener(type, fn) { this["on" + type] = fn; },
+});
+function controls() {
+  const nodes = { "today-train": picker, "pz-src-lines": lines, "today-pz-src-endgame": endgame };
+  return id => nodes[id] ??= element();
+}
+const heading = $ => [$("today-date").textContent, $("today-date").dateTime];
+const tuesday = ["Tuesday, December 15", "2026-12-15"];
+const $ = controls();
+const route = { kind: "home" };
 const pending = [];
 const opened = [];
 const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
   refresh + "\n" + start + "\n({ refreshDrillProgress, startSource })", {
-  route: { kind: "home" }, trainingEnabled: true, drillProgressGen: 0,
-  $: id => ({ "today-train": picker, "pz-src-lines": lines, "today-pz-src-endgame": endgame })[id],
+  $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0,
   trainingChoice: source => ({ source, available: true, kind: source === "lines" ? "drill" : "solve" }),
   navigate: (kind, choice) => opened.push([kind, choice.source]),
   document: { createElement: tag => { assert.equal(tag, "span"); return {}; } },
@@ -58,16 +79,18 @@ const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
     return new Promise(resolve => pending.push(resolve));
   },
 });
-const days = { threats: { done: 10, goal: 10 }, scan: { done: 4, total: 10 }, safety: { done: 0, goal: 10 } };
+const days = { day: "2026-12-15", threats: { done: 10, goal: 10 }, scan: { done: 4, total: 10 }, safety: { done: 0, goal: 10 } };
 const labels = () => rows.map(row => row.badge?.textContent);
 const old = refreshProgress();
 const latest = refreshProgress();
 pending[1]({ ok: true, json: () => days });
 await latest;
 assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
-pending[0]({ ok: true, json: () => ({ threats: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 } }) });
+assert.deepEqual(heading($), tuesday, "Seoul at 00:43 still shows the server's training day");
+pending[0]({ ok: true, json: () => ({ day: "2026-12-14", threats: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 } }) });
 await old;
 assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+assert.deepEqual(heading($), tuesday, "Older response cannot change the heading");
 
 const played = {
   ...days,
@@ -99,35 +122,97 @@ assert.equal(rows[3]["aria-describedby"], "today-train-engine");
 tap(rows[3]);
 assert.equal(opened.length, 2);
 const failed = refreshProgress();
+assert.deepEqual(heading($), tuesday, "Pending read keeps the previous date");
+assert.deepEqual(labels(), [undefined, undefined, undefined]);
 pending.at(-1)({ ok: false });
 await failed;
 assert.deepEqual(labels(), [undefined, undefined, undefined]);
 
-const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot)\([^]*?\n\}/g).join("\n");
-const noop = () => {};
-for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home" }, {}]) {
+async function checkFailureAndRecovery(reason) {
+  assert.deepEqual(heading($), ["", ""], reason + " clears the date");
+  assert.equal($("today-training-retry").hidden, false, reason + " shows Today retry");
+  assert.equal($("train-retry").hidden, true);
+  await show(days);
+  assert.deepEqual(heading($), tuesday);
+  assert.equal($("today-training-retry").hidden, true);
+}
+await checkFailureAndRecovery("Non-OK response");
+const rejected = refreshProgress();
+pending.at(-1)(Promise.reject(new Error("offline")));
+await rejected;
+await checkFailureAndRecovery("Network error");
+for (const day of [undefined, "2026-02-29", "2026-4-20", "0000-01-01", ["2026-12-15"]]) {
+  await show({ ...days, day });
+  assert.deepEqual(labels(), [undefined, undefined, undefined]);
+  await checkFailureAndRecovery("Invalid day " + JSON.stringify(day));
+}
+await show({ day: "2024-02-29" });
+assert.deepEqual(heading($), ["Thursday, February 29", "2024-02-29"]);
+process.env.TZ = "America/Los_Angeles";
+assert.ok(new Clock().getTimezoneOffset() > 0, "The browser must be west of UTC");
+await show(days);
+assert.deepEqual(heading($), tuesday, "West of UTC keeps the server's calendar date");
+if (originalZone === undefined) delete process.env.TZ;
+else process.env.TZ = originalZone;
+
+const staleFailure = refreshProgress();
+const failOlder = pending.at(-1);
+await show(days);
+failOlder({ ok: false });
+await staleFailure;
+assert.deepEqual(heading($), tuesday);
+assert.equal($("today-training-retry").hidden, true, "Older failure cannot show retry");
+const departed = refreshProgress();
+route.kind = "train";
+pending.at(-1)({ ok: false });
+await departed;
+assert.deepEqual(heading($), tuesday);
+assert.equal($("today-training-retry").hidden, true, "Failure after leaving Home cannot show retry");
+
+const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
+function makeApp(entry) {
+  const $ = controls();
+  const document = { ...element(), hidden: false, createElement: element, querySelector: element, querySelectorAll: () => [] };
   const requests = [];
-  const app = runInNewContext([main, refresh, 'route = descriptor("home");', "({ boot, navigate })"].join("\n"), {
+  const replies = { config: { enabled: true }, day: days };
+  const timers = [];
+  const app = runInNewContext([main, refresh, "initNavigation();", "({ boot, navigate })"].join("\n"), {
+    $, document, Date: Clock, moveSettings: noop, captureOffsets: noop, goBack: noop,
+    setTimeout: (fn, delay) => timers.push({ fn, at: now + delay }),
     history: { state: entry, replaceState: noop, pushState: noop },
     sessionStorage: { getItem: () => entry, setItem: noop },
     savedActivity: () => "analyze", lsGet: noop, ACTIVITY_KEY: "pzLastMode",
     setPuzzleSettings: noop, setPuzzleConfig: noop, renderTrain: noop, refreshReturn: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
     chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closePhonePop: noop, closeModal: noop,
-    invalidateNotes: noop, showRoute: noop, refreshDate: noop, setActivity: async () => {},
-    applyBoardSize: noop, finishEntry: noop, window: { scrollTo: noop },
+    invalidateNotes: noop, showRoute: noop, setActivity: async () => {},
+    applyBoardSize: noop, finishEntry: noop, window: { scrollTo: noop, addEventListener: noop },
     ground: { cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop },
-    $: id => id === "today-train" ? picker : { style: {}, focus: noop },
-    document: { createElement: () => ({}) },
     fetch(url, opts) {
-      if (url === "/api/puzzle/config") return Promise.resolve({ ok: true, json: () => ({ enabled: true }) });
+      if (url === "/api/puzzle/config") return Promise.resolve({ ok: !!replies.config, json: () => replies.config });
       if (url === "/api/chat-reset" || url === "/api/app-config") return Promise.resolve({ json: () => ({}) });
       assert.equal(url, "/api/puzzle/day");
       assert.equal(opts?.method ?? "GET", "GET");
       requests.push(url);
-      return Promise.resolve({ ok: true, json: () => days });
+      return Promise.resolve({ ok: true, json: () => replies.day });
     },
   });
+  function fireHint() {
+    assert.equal(timers.length, 1);
+    const timer = timers.shift();
+    now = timer.at;
+    timer.fn();
+    assert.equal(timers.length, 1, "Hint re-arms after firing");
+    assert.equal(timers[0].at, now + 3600000);
+  }
+  function setHidden(hidden) {
+    document.hidden = hidden;
+    document.onvisibilitychange();
+  }
+  return { $, app, requests, replies, timers, fireHint, setHidden };
+}
+for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home" }, {}]) {
+  const { app, requests } = makeApp(entry);
   await app.boot();
   await new Promise(setImmediate);
   assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
@@ -138,4 +223,110 @@ for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home"
   await new Promise(setImmediate);
   assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
   assert.equal(requests.length, 1, "Train → Today");
+}
+
+now = Date.parse("2026-12-16T02:43:12.345+09:00");
+const home = makeApp(null);
+await home.app.boot();
+await new Promise(setImmediate);
+assert.equal(home.requests.splice(0).length, 1);
+assert.deepEqual(heading(home.$), tuesday);
+assert.deepEqual(labels(), ["✓ Done", "4/10", undefined]);
+assert.equal(home.timers[0].at, Date.parse("2026-12-15T18:00:05Z"), "Hint is five seconds past the next UTC hour");
+home.replies.day = { day: "2026-12-16", safety: { done: 2, goal: 10 } };
+home.fireHint();
+await new Promise(setImmediate);
+assert.equal(home.requests.splice(0).length, 1, "Visible Home reads once on the hint");
+assert.deepEqual(heading(home.$), ["Wednesday, December 16", "2026-12-16"]);
+assert.deepEqual(labels(), [undefined, undefined, "2/10"]);
+
+home.setHidden(true);
+home.fireHint();
+assert.equal(home.requests.length, 0, "Hidden hint skips the read");
+home.setHidden(false);
+await new Promise(setImmediate);
+assert.equal(home.requests.splice(0).length, 1, "Returning after the hint reads once");
+home.setHidden(true);
+now += 60000;
+home.setHidden(false);
+assert.equal(home.requests.length, 0, "Same-hour unlock skips the read");
+home.setHidden(true);
+now = home.timers[0].at;
+home.setHidden(false);
+await new Promise(setImmediate);
+home.fireHint();
+assert.equal(home.requests.splice(0).length, 1, "A hint after a successful unlock read skips the read");
+home.app.navigate("train");
+home.fireHint();
+assert.equal(home.requests.length, 0, "Hint off Home skips the read");
+home.setHidden(true);
+home.setHidden(false);
+assert.equal(home.requests.length, 0, "Unlock off Home skips the read");
+
+// A read started before the hint is already stale when it finishes after it.
+now = Date.parse("2026-12-15T21:59:59Z");
+const slow = makeApp(null);
+let finishRead;
+slow.replies.day = new Promise(resolve => { finishRead = resolve; });
+await slow.app.boot();
+slow.setHidden(true);
+slow.fireHint();
+finishRead(days);
+await new Promise(setImmediate);
+assert.deepEqual(heading(slow.$), tuesday);
+assert.equal(slow.requests.splice(0).length, 1);
+slow.setHidden(false);
+assert.equal(slow.requests.length, 1, "Staleness uses the read's start time");
+await new Promise(setImmediate);
+
+const retry = makeApp(null);
+retry.replies.day = {};
+await retry.app.boot();
+await new Promise(setImmediate);
+assert.equal(retry.$("today-training-retry").hidden, false);
+retry.replies.day = days;
+retry.setHidden(true);
+assert.equal(retry.requests.length, 1);
+retry.setHidden(false);
+await new Promise(setImmediate);
+assert.equal(retry.requests.length, 2, "Unlock retries when no read has succeeded");
+assert.deepEqual(heading(retry.$), tuesday);
+assert.equal(retry.$("today-training-retry").hidden, true);
+
+// A visibility refresh succeeds while the Retry config read is still pending.
+const race = makeApp(null);
+const retryButton = race.$("today-training-retry");
+race.replies.day = {};
+await race.app.boot();
+await new Promise(setImmediate);
+assert.deepEqual(heading(race.$), ["", ""]);
+assert.equal(retryButton.hidden, false);
+
+let finishConfig;
+race.replies.config = new Promise(resolve => { finishConfig = resolve; });
+const configuring = retryButton.onclick();
+race.replies.day = days;
+race.setHidden(true);
+race.setHidden(false);
+await new Promise(setImmediate);
+assert.equal(race.requests.length, 2);
+assert.deepEqual(heading(race.$), tuesday);
+assert.equal(retryButton.hidden, true);
+
+finishConfig(null);
+await configuring;
+assert.deepEqual(heading(race.$), ["", ""], "Failed Retry config clears the date shown on unlock");
+assert.equal(retryButton.hidden, false);
+assert.equal(race.requests.length, 2);
+
+for (const config of [{ enabled: false }, null]) {
+  const disabled = makeApp(null);
+  disabled.replies.config = config;
+  await disabled.app.boot();
+  disabled.fireHint();
+  disabled.setHidden(true);
+  disabled.setHidden(false);
+  assert.equal(disabled.requests.length, 0, "Disabled or unavailable training skips day reads");
+  assert.deepEqual(heading(disabled.$), ["", ""]);
+  assert.equal(disabled.$("today-training-retry").hidden, !!config);
 }
