@@ -44,7 +44,7 @@ ATTEMPT_MODES = {
     puzzle_scan.SOURCE: puzzle_scan.attempt_docs,
     puzzle_safety.SOURCE: puzzle_safety.attempt_docs,
     puzzle_threats.SOURCE: puzzle_threats.attempt_docs,
-    puzzle_mistakes.DECK: puzzle_mistakes.attempt_docs,
+    puzzle_mistakes.DECK: puzzle_mistakes.deck_attempts,
     puzzle_endgame.SOURCE: puzzle_endgame.attempt_docs,
     puzzle_lines.SOURCE: puzzle_lines.attempt_docs,
 }
@@ -181,9 +181,10 @@ def build_parser():
             'each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
-            'card that has one. "queue" maps each training day the mode served on to that day\'s workload: the '
-            'starting {"due", "new"} for deck, the "Today x/N" N of the latest serve for scan, safety and threats. Deck '
-            'also reads the history file and '
+            'card that has one. For deck, "queue" gives the starting {"due", "new"} for each training day served '
+            'and the planned counts for days without a serve or attempt from the first deck activity through today. '
+            'For scan, safety and threats, "queue" gives the "Today x/N" N of the latest serve each training day. '
+            'Deck also reads the history file and '
             f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),
     )

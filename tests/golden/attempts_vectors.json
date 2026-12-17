@@ -1,5 +1,5 @@
 {
- "comment": "Golden output of `python -m server.insights attempts` for safety, deck and threats. The 03:00 close_day check reads it as its board dump: docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
+ "comment": "Golden output of `python -m server.insights attempts` for safety, deck and threats. A reader of `attempts --mode deck` expects docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
  "state": {
   "deck_queue": {
    "2026-11-26": {

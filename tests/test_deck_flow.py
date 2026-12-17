@@ -22,6 +22,7 @@ from server.core import puzzle_mistakes as pm
 from server.core import puzzle_rating
 from server.core import puzzle_session
 from server.core import puzzles
+from server.insights import __main__ as insights_cli
 from server.insights import dataset
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
@@ -704,6 +705,84 @@ def test_day_needs_all_30_reviews_and_10_new_cards_with_or_without_a_queue(board
         assert _deck_day(client, day) == status
         assert (status["done"], status["goal"]) == (count, 40)
         assert ("done" in status["text"]) is complete
+
+
+def test_deck_attempts_fill_only_days_without_a_queue_or_an_attempt(board, monkeypatch, tmp_path, capsys):
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
+    state = puzzle_rating.load_state()
+    state["practiced"]["g1:white:1"] = {"history": [
+        {"at": "2026-12-07T02:59", "ok": True},
+        {"at": "2026-12-10T03:00", "ok": True},
+    ]}
+    state[pm.QUEUE] = {"2026-12-12": {"due": 0, "new": 3}, "2026-12-08": {"due": 2, "new": 1}}
+    puzzle_rating.save_state(state)
+
+    monkeypatch.setattr(pm, "deck_plan", Mock(wraps=pm.deck_plan))
+    deck = pm.attempt_docs(state)
+    assert deck["queue"] == state[pm.QUEUE]
+    assert pm.day_status(state, today="2026-12-08")["goal"] == 3
+    pm.deck_plan.assert_not_called()
+    goal = pm.day_status(state, today="2026-12-09")["goal"]
+    assert goal == 1
+    pm.deck_plan.assert_called_once()
+
+    assert insights_cli.main(["attempts", "--mode", "deck", "--data-dir", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    answer = json.loads(out)
+    assert _day_close(answer, "2026-12-07") == ({}, 0)
+    assert _day_close(answer, "2026-12-09") == ({}, goal)
+    deck["queue"] = {
+        "2026-12-07": {"due": 0, "new": 0},
+        "2026-12-08": {"due": 2, "new": 1},
+        "2026-12-09": {"due": 1, "new": 0},
+        "2026-12-12": {"due": 0, "new": 3},
+    }
+    assert out == json.dumps(deck, ensure_ascii=False, indent=1) + "\n"
+
+
+def test_deck_attempts_recompute_today_without_writing_state(board, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 11, 2, 59).astimezone())
+    _write_external(tmp_path, _external())
+    state = puzzle_rating.load_state()
+    assert insights_cli.ATTEMPT_MODES[pm.DECK](state)["queue"] == {}
+    state[pm.QUEUE] = {"2026-12-09": {"due": 3, "new": 0}}
+    puzzle_rating.save_state(state)
+    path = tmp_path / "puzzles" / "state.json"
+    before = path.read_bytes()
+    for new in (1, 2):
+        if new == 2:
+            _write_external(tmp_path, _external(), _external(id="ck-2"))
+        assert insights_cli.main(["attempts", "--mode", "deck", "--data-dir", str(tmp_path)]) == 0
+        assert path.read_bytes() == before
+        assert json.loads(capsys.readouterr().out)["queue"] == {
+            "2026-12-09": {"due": 3, "new": 0},
+            "2026-12-10": {"due": 0, "new": new},
+        }
+
+
+def test_deck_attempts_recompute_today_when_a_review_comes_due(board, monkeypatch, tmp_path, capsys):
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
+    state = puzzle_rating.load_state()
+    state["practiced"]["g1:white:1"] = {"history": [{"at": "2026-12-06T10:00", "ok": True}]}
+    puzzle_rating.save_state(state)
+    path = tmp_path / "puzzles" / "state.json"
+    before = path.read_bytes()
+
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 8, 10, 0).astimezone())
+    assert insights_cli.main(["attempts", "--mode", "deck", "--data-dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["queue"] == {
+        "2026-12-07": {"due": 0, "new": 0},
+        "2026-12-08": {"due": 0, "new": 0},
+    }
+
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 9, 10, 0).astimezone())
+    assert insights_cli.main(["attempts", "--mode", "deck", "--data-dir", str(tmp_path)]) == 0
+    assert json.loads(capsys.readouterr().out)["queue"] == {
+        "2026-12-07": {"due": 0, "new": 0},
+        "2026-12-08": {"due": 0, "new": 0},
+        "2026-12-09": {"due": 1, "new": 0},
+    }
+    assert path.read_bytes() == before
 
 
 def test_the_deck_records_the_queue_it_first_showed_each_day(board, monkeypatch, tmp_path):
