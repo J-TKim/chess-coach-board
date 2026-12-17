@@ -248,7 +248,7 @@ function renderPuzzlePips() {
 export function renderDailyStreak(streak, best) {
   if (Number.isFinite(streak)) {
     puzzleDailyStreak = streak;
-    $("today-streak").hidden = false;
+    $("today-streak").hidden = streak === 0;
     $("today-streak").querySelector("strong").textContent = streak + "-day training streak";
     if (puzzleConfigCache) puzzleConfigCache.daily_streak = streak;
   }

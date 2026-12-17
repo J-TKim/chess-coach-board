@@ -62,6 +62,12 @@ runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "")
   setPuzzleConfig({ enabled: true, has_engine: true });
 `, ctx);
 
+ctx.renderDailyStreak(1);
+assert.equal($("today-streak").hidden, false);
+assert.equal($("today-streak").querySelector("strong").textContent, "1-day training streak");
+ctx.renderDailyStreak(0);
+assert.equal($("today-streak").hidden, true);
+
 const confirm = $("pz-confirm");
 const move = "/api/puzzle/move", answer = "/api/puzzle/answer";
 const reply = { correct: true, is_complete: false, opponent_reply_uci: "e7e5" };
