@@ -180,6 +180,20 @@ def test_a_cached_reply_without_mate_is_judged_by_when_the_piece_is_lost(kind):
     assert [move.uci() for move in shown["moves"]] == ["d6e5"] and shown["final"] == -3
 
 
+@pytest.mark.parametrize("kind", ["hung_piece", "allowed_mate"])
+def test_max_plies_five_shows_a_knight_loss_on_ply_five(kind):
+    before = chess.Board()
+    for san in ("Nf3", "d6"):
+        before.push_san(san)
+    after = before.copy()
+    after.push_uci("f3e5")
+    reply = ["a7a6", "h2h3", "b7b6", "h3h4", "d6e5"]
+    assert ps.refutation(before, after, reply, kind) == {"held": "long"}
+    shown = ps.refutation(before, after, reply, kind, max_plies=5)
+    assert shown["kind"] == "hung_piece"
+    assert [move.uci() for move in shown["moves"]] == reply and shown["final"] == -3
+
+
 def test_a_rook_loss_on_ply_three_counts_after_winning_back_a_knight():
     game = synthetic_game(3, "white", ["Nc3", "e5", "d3", "Nf6", "Bd2", "Nc6", "a4", "h6", "Ra3", "Be7", "b3"],
                           drops={11: ("blunder", 30.0)})
@@ -235,6 +249,47 @@ def test_mate_on_ply_five_stays_long_even_when_a_rook_falls_on_ply_one():
     reply = ["a8a2", "f3f4", "a2a3", "f4f5", "a3a1"]
     assert ps.refutation(before, after, reply, "allowed_mate") == {"held": "long"}
     assert ps.refutation(before, after, reply, "hung_piece")["final"] == -5
+
+
+def test_max_plies_five_shows_mate_on_ply_five_even_when_a_rook_falls_first():
+    before = chess.Board("r7/8/1k6/8/8/8/R4PPP/7K w - - 0 1")
+    after = ps.play(before, [before.parse_uci("f2f3")])
+    reply = ["a8a2", "f3f4", "a2a3", "f4f5", "a3a1"]
+    assert ps.refutation(before, after, reply, "allowed_mate") == {"held": "long"}
+    shown = ps.refutation(before, after, reply, "allowed_mate", max_plies=5)
+    assert shown["kind"] == "allowed_mate"
+    assert [move.uci() for move in shown["moves"]] == reply
+    assert shown["boards"][-1].is_checkmate()
+
+
+@pytest.mark.parametrize("kind", ["hung_piece", "allowed_mate"])
+def test_max_plies_at_or_below_the_default_keeps_these_refutations_unchanged(kind):
+    before = chess.Board()
+    for san in ("Nf3", "d6"):
+        before.push_san(san)
+    after = before.copy()
+    after.push_uci("f3e5")
+    delayed = ["a7a6", "h2h3", "b7b6", "h3h4", "d6e5"]
+    held = ps.refutation(before, after, delayed, kind)
+    assert held == {"held": "long"}
+    shown = ps.refutation(before, after, ["d6e5"], kind)
+    assert shown["kind"] == "hung_piece"
+    assert [move.uci() for move in shown["moves"]] == ["d6e5"] and shown["final"] == -3
+    for k in (1, 2, explainer.LINE_PLIES):
+        assert ps.refutation(before, after, delayed, kind, max_plies=k) == held
+        assert ps.refutation(before, after, ["d6e5"], kind, max_plies=k) == shown
+
+    before = chess.Board("r7/8/1k6/8/8/8/R4PPP/7K w - - 0 1")
+    after = ps.play(before, [before.parse_uci("f2f3")])
+    reply = ["a8a2", "f3f4", "a2a3", "f4f5", "a3a1"]
+    default = ps.refutation(before, after, reply, kind)
+    if kind == "allowed_mate":
+        assert default == {"held": "long"}
+    else:
+        assert default["kind"] == "hung_piece"
+        assert [move.uci() for move in default["moves"]] == ["a8a2"] and default["final"] == -5
+    for k in (1, 2, explainer.LINE_PLIES):
+        assert ps.refutation(before, after, reply, kind, max_plies=k) == default
 
 
 @pytest.mark.parametrize(("fen", "played", "kind", "line", "origin"), [

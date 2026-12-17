@@ -111,14 +111,16 @@ def wins_piece(boards: list[chess.Board], moves: list[chess.Move], n: int) -> bo
     )
 
 
-def refutation(before: chess.Board, after: chess.Board, reply: list[str], kind: str) -> dict:
+def refutation(
+    before: chess.Board, after: chess.Board, reply: list[str], kind: str, max_plies: int = explainer.LINE_PLIES
+) -> dict:
     moves, boards = replay(after, reply)
     if kind == MATE_TAG:
         mated = next(
             (n for n in range(1, len(moves) + 1) if boards[n].is_checkmate() and boards[n].turn == before.turn), None
         )
         if mated is not None:
-            if mated > explainer.LINE_PLIES:
+            if mated > max_plies:
                 return {"held": LONG}
             return {"kind": MATE_TAG, "moves": moves[:mated], "boards": boards[: mated + 1], "final": None}
     us = before.turn
@@ -134,7 +136,7 @@ def refutation(before: chess.Board, after: chess.Board, reply: list[str], kind: 
     final = lines.material_balance(boards[points[-1]], us) - base
     if final > -NET_LOSS_MIN:
         return {"held": ENGINE}
-    if shown > explainer.LINE_PLIES:
+    if shown > max_plies:
         return {"held": LONG}
     return {"kind": "hung_piece", "moves": moves[:shown], "boards": boards[: shown + 1], "final": final}
 
