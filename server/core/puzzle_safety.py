@@ -38,6 +38,7 @@ ORIGIN_LABELS = {"already": "their threat was already there", "created": "your m
 WAS_WINNING = "was winning"
 SKIP_FIRST_MOVES = 6
 DAILY_GOAL = 10
+RECENT_DAYS = 7
 DECIDED_CP = 500
 SAFE_LOSS_MAX = 2.0
 ENGINE, LONG = "engine", "long"
@@ -502,41 +503,57 @@ def _build_pool() -> dict:
     games, _ = dataset.load_games()
     rapid = filters.select(games)
     cards, held = safety_pool(rapid, read_replies())
-    return {"cards": serving_order(cards), "held": dict(held)}
+    deciding = {
+        card_id(game, row["ply"]): config.training_day(game.played).isoformat()
+        for game in rapid
+        if (row := dataset.deciding_row(game)) is not None
+    }
+    return {"cards": serving_order(cards), "held": dict(held), "deciding": deciding}
 
 
 def pool(*, refresh: bool = False) -> dict:
     return puzzle_scan.cached_pool(SOURCE, _POOL, _POOL_LOCK, replies_path(), _build_pool, refresh)
 
 
-def serve_key(attempts: list[dict], index: int) -> tuple:
+def serve_key(attempts: list[dict], index: int, recent: bool = False) -> tuple:
     ordered = puzzle_mistakes._ordered_history(attempts)
     if not ordered:
-        return (0, 1, "", index)
+        return (0, 1, not recent, "", index)
     missed = not ordered[0].get("ok")
-    return (len(ordered), 0 if missed else 1, str(ordered[0]["at"]) if missed else "", index)
+    return (len(ordered), 0 if missed else 1, not recent, str(ordered[0]["at"]) if missed else "", index)
 
 
 def daily_goal() -> int:
     return min(DAILY_GOAL, len(pool()["cards"]))
 
 
-def pick_next(cards: list[dict], attempts: dict[str, list]) -> Optional[dict]:
+def pick_next(
+    cards: list[dict], attempts: dict[str, list], recent: set[str] | frozenset[str] = frozenset(),
+) -> Optional[dict]:
     if not cards:
         return None
     _, found = min(
-        ((serve_key(attempts.get(card["id"], []), index), card) for index, card in enumerate(cards)),
+        (
+            (serve_key(attempts.get(card["id"], []), index, (card.get("pair") or card["id"]) in recent), card)
+            for index, card in enumerate(cards)
+        ),
         key=lambda keyed: keyed[0],
     )
     return found
 
 
 def next_card(state: dict) -> Optional[dict]:
+    today = config.training_day(_now())
+    data = pool()
+    recent = {
+        card_id for card_id, day in data["deciding"].items()
+        if 0 <= (today - datetime.date.fromisoformat(day)).days < RECENT_DAYS
+    }
     attempts = puzzle_scan.histories(state, SOURCE)
-    found = pick_next(pool()["cards"], attempts)
+    found = pick_next(data["cards"], attempts, recent)
     if found is None:
         return None
-    today, goal = config.training_day(_now()), daily_goal()
+    goal = daily_goal()
     puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
     return {**found, "source": SOURCE, "phase": ASK, "answer": None}
 

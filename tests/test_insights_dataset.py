@@ -15,6 +15,7 @@ from server import config
 from server.core import analysis_cache, game_analysis, history, puzzle_scan
 from server.insights import dataset
 from server.web import routes_insights
+from test_insights_openings import ITALIAN, synthetic_game
 
 
 def _fake_eval(board, *, depth):
@@ -128,6 +129,23 @@ def test_without_date_headers_the_analysis_time_stands_in():
         2026, 11, 30, 10, 0, tzinfo=datetime.timezone.utc
     ).astimezone()
     assert dataset.played_at({}, None) is None
+
+
+@pytest.mark.parametrize(("loss", "ply"), [(12.0, 6), (17.0, 4)])
+def test_deciding_row_is_the_first_biggest_loss(loss, ply):
+    game = synthetic_game(1, "black", ITALIAN, outcome="loss", drops={4: ("mistake", loss), 6: ("mistake", 17.0)})
+    assert dataset.deciding_row(game) == next(row for row in dataset.move_rows(game) if row["ply"] == ply)
+
+
+@pytest.mark.parametrize("outcome", ["win", "draw"])
+def test_deciding_row_requires_a_loss(outcome):
+    game = synthetic_game(1, "white", ITALIAN, outcome=outcome, drops={5: ("blunder", 30.0)})
+    assert dataset.deciding_row(game) is None
+
+
+def test_deciding_row_without_player_moves():
+    game = synthetic_game(1, "black", ["e4"], outcome="loss")
+    assert dataset.deciding_row(game) is None
 
 
 def test_record_sums_hold_per_game_tag_clock_and_phase_costs():
