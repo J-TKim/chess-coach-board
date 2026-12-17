@@ -220,4 +220,4 @@ def stats(state: dict) -> dict:
 
 
 def attempt_docs(state: dict) -> dict:
-    return puzzle_scan.quiz_attempts(state, SOURCE, kind="goal", expected="goal")
+    return puzzle_scan.quiz_attempts(state, SOURCE, pool, daily_goal, kind="goal", expected="goal")

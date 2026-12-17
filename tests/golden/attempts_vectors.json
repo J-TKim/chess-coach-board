@@ -1,5 +1,5 @@
 {
- "comment": "Golden output of `python -m server.insights attempts` for safety, deck and threats. A reader of `attempts --mode deck` expects docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
+ "comment": "Golden output of `python -m server.insights attempts` for safety, deck, threats, endgame and lines. A reader of `attempts --mode deck` expects docs and records keyed by card id. Read by tests/test_attempts_golden.py. Times are local, so each attempt's day is its date part.",
  "state": {
   "deck_queue": {
    "2026-11-26": {
@@ -300,6 +300,28 @@
   }
  ],
  "expect": {
+  "endgame": {
+   "mode": "endgame",
+   "docs": {},
+   "records": {},
+   "queue": {
+    "2026-11-25": 0,
+    "2026-11-26": 0,
+    "2026-11-27": 0,
+    "2026-11-28": 0
+   }
+  },
+  "lines": {
+   "mode": "lines",
+   "docs": {},
+   "records": {},
+   "queue": {
+    "2026-11-25": 0,
+    "2026-11-26": 0,
+    "2026-11-27": 0,
+    "2026-11-28": 0
+   }
+  },
   "safety": {
    "mode": "safety",
    "docs": {
