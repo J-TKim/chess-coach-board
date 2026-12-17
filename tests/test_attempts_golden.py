@@ -1,4 +1,4 @@
-"""The `attempts` command's JSON for safety, deck and threats, pinned by `tests/golden/attempts_vectors.json`.
+"""The `attempts` command's JSON, pinned by `tests/golden/attempts_vectors.json`.
 A reader of `attempts --mode deck` expects docs and records keyed by card id, so a change to the shape shows
 up here first. The state, the history and the external file are synthetic: a deck copy whose
 attempts merge into its canonical card, a legacy deck entry, an external card with and one without a setup move,

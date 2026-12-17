@@ -177,13 +177,16 @@ def build_parser():
             '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
             '(safety). For threats, "records" maps each pool card id to {"id", "expected", "kind", "kind_label", '
             '"pv", "pv_san", "missed"}. For endgame and lines, "records" maps each answered card id to {"id", "expected", '
-            '"kind"} and "queue" is empty. Endgame uses the goal for both "expected" and "kind". For deck, "docs" maps '
+            '"kind"}. Endgame uses the position goal for both "expected" and "kind". For deck, "docs" maps '
             'each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
             'card that has one. For deck, "queue" gives the starting {"due", "new"} for each training day served '
             'and the planned counts for days without a serve or attempt from the first deck activity through today. '
             'For scan, safety and threats, "queue" gives the "Today x/N" N of the latest serve each training day. '
+            'For endgame and lines, "queue" covers every training day from the first attempt in that mode or deck '
+            'through today. It gives the daily goal if the current pool has any due or new cards at the start of '
+            'that day, otherwise 0. '
             'Deck also reads the history file and '
             f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),
@@ -1111,7 +1114,7 @@ def main(argv=None):
     refusal = None if args.command in READ_ONLY else write_refusal(args)
     if refusal:
         return refuse(args, *refusal)
-    if args.command not in ("prepare", "sync"):
+    if args.command not in ("attempts", "prepare", "sync"):
         config.move_legacy_data_dir()
     log(f"data folder: {config.DATA_DIR}")
     settings.apply_saved()

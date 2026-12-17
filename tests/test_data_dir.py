@@ -285,6 +285,15 @@ def test_the_engine_download_moves_the_old_folder_before_it_writes(app_data, mon
     assert _read(os.path.join(current, "data", "settings.json")) == "old"
 
 
+def test_attempts_leaves_the_legacy_folder_in_place(app_data):
+    legacy, current = app_data
+    path = os.path.join(legacy, "data", "puzzles", "state.json")
+    _write(path, "{}")
+    assert insights_cli.main(["attempts", "--mode", "endgame"]) == 0
+    assert _read(path) == "{}"
+    assert not os.path.exists(current)
+
+
 def test_an_insights_build_on_the_boards_folder_moves_the_old_folder_first(app_data, monkeypatch):
     legacy, current = app_data
     _write(os.path.join(legacy, "data", "history", "games.jsonl"), "old")

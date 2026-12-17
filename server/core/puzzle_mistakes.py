@@ -19,8 +19,9 @@ import os
 import threading
 from collections import Counter
 from datetime import date, datetime, timedelta
-from itertools import islice, zip_longest
-from typing import Optional
+from functools import cache
+from itertools import chain, islice, zip_longest
+from typing import Callable, Optional
 
 import chess
 import chess.pgn
@@ -128,10 +129,13 @@ def _ordered_history(history: list[dict]) -> list[dict]:
 
 
 def deck_state(history: list[dict]) -> dict:
-    ordered = _ordered_history(history)
+    return _ordered_state(_ordered_history(history), _day)
+
+
+def _ordered_state(ordered: list[dict], day_of: Callable[[str], str]) -> dict:
     streak, due, retired = 0, None, False
     for attempt in ordered:
-        day = _day(attempt["at"])
+        day = day_of(attempt["at"])
         if retired or (due is not None and day < due):
             continue
         if not attempt["ok"]:
@@ -149,19 +153,24 @@ def is_due(state: dict, today: str) -> bool:
     return not state["retired"] and (state["due"] is None or state["due"] <= today)
 
 
-def deck_plan(ids: list[str], histories: dict[str, list], today: str, cap: int = _NEW_PER_DAY) -> dict:
+def deck_plan(
+    ids: list[str], histories: dict[str, list], today: str, cap: int = _NEW_PER_DAY,
+    *, ordered: bool = False, day_of: Callable[[str], str] = _day,
+) -> dict:
     due: list[tuple[str, int, str]] = []
     introduced: list[str] = []
     unseen: list[str] = []
     retired = 0
     for index, card_id in enumerate(ids):
-        history = _ordered_history(histories.get(card_id, []))
+        history = histories.get(card_id)
         if not history:
             unseen.append(card_id)
             continue
-        state = deck_state(history)
+        if not ordered:
+            history = _ordered_history(history)
+        state = _ordered_state(history, day_of)
         retired += state["retired"]
-        if _day(history[0]["at"]) == today:
+        if day_of(history[0]["at"]) == today:
             introduced.append(card_id)
         elif is_due(state, today):
             due.append((state["due"] or "", index, card_id))
@@ -611,13 +620,31 @@ def day_queue(state: dict, key: str) -> dict:
     return {day: queue[day] for day in sorted(queue)}
 
 
-def _planned_queue(deck: dict, today: str) -> dict:
+def _planned_queue(deck: dict, today: str, *, day_of: Callable[[str], str] = _day) -> dict:
     before = {
-        key: [attempt for attempt in doc["history"] if _day(attempt["at"]) < today]
+        key: [attempt for attempt in doc["history"] if day_of(attempt["at"]) < today]
         for key, doc in deck["docs"].items()
     }
-    plan = deck_plan(list(deck["records"]), before, today)
+    plan = deck_plan(list(deck["records"]), before, today, ordered=True, day_of=day_of)
     return {"due": len(plan["due"]), "new": len(plan["fresh"])}
+
+
+def drill_queue(state: dict, docs: dict, pool: Callable[[], dict], daily_goal: Callable[[], int]) -> dict[str, int]:
+    day_of = cache(_day)
+    histories = chain(_deck_histories(state, {}).values(), (doc["history"] for doc in docs.values()))
+    day = min((day_of(attempt["at"]) for history in histories for attempt in history), default=None)
+    today = config.training_day(_now()).isoformat()
+    if day is None or day > today:
+        return {}
+
+    deck = {"docs": docs, "records": {card["id"]: card for card in pool()["cards"]}}
+    goal = daily_goal()
+    queue = {}
+    while day <= today:
+        plan = _planned_queue(deck, day, day_of=day_of)
+        queue[day] = goal if plan["due"] or plan["new"] else 0
+        day = _add_days(day, 1)
+    return queue
 
 
 def deck_attempts(state: dict) -> dict:
