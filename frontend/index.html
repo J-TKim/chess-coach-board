@@ -52,12 +52,16 @@
     <main>
       <header id="root-header" class="today">
         <div><h1 id="root-title" tabindex="-1">Today</h1><time id="today-date"></time></div>
+        <button id="week-back" hidden><span aria-hidden="true">‹</span> Back</button>
         <div id="mobile-settings"></div>
       </header>
       <div id="route-message" role="status"></div>
       <div id="today-view">
         <div class="streak">
-          <strong id="today-summary"></strong>
+          <button type="button" id="week-link" disabled>
+            <strong id="today-summary"></strong>
+            <span>7-day progress <span class="chevron" aria-hidden="true">›</span></span>
+          </button>
           <span id="today-streak" hidden><span aria-hidden="true">🔥</span> <strong></strong></span>
         </div>
         <div>
@@ -80,6 +84,16 @@
           <button id="today-review-retry" class="secondary" hidden>Could not check for a review. Retry</button>
         </div>
       </div>
+      <section id="week-view" aria-labelledby="week-heading" hidden>
+        <h2 id="week-heading">Last 7 training days</h2>
+        <p class="meta">Answered / goal · Bold means done. — No cards due</p>
+        <div class="group progress-scroll">
+          <table id="week-table" aria-labelledby="week-heading">
+            <thead><tr><td></td></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </section>
       <section id="train-view" hidden>
         <div id="train-status" role="status">Checking training availability…</div>
         <div id="train-start" hidden>

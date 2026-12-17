@@ -2080,7 +2080,7 @@ nav[aria-label="Main"] {
 }
 .brand, .utilities, .desktop, .game + .game { display: none; }
 .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.tabs button, .brand, .hist-toggle, #task-back {
+.tabs button, .brand, .hist-toggle, #task-back, #week-back {
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -2125,7 +2125,7 @@ nav[aria-label="Main"] {
 .primary:focus-visible { outline: 3px solid white; outline-offset: -5px; }
 .primary:is(:hover, :active) { background: var(--ink); }
 .secondary { background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule); color: var(--action); }
-:is(.secondary, button.game, #task-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
+:is(.secondary, button.game, #task-back, #week-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
 #train-start, .train-more { display: grid; gap: 24px; align-items: start; }
 #train-start > * { min-width: 0; }
 .practice h2, .recent h2 { margin: 0 0 10px 1px; font: var(--section); letter-spacing: -.025em; }
@@ -2235,7 +2235,26 @@ nav[aria-label="Main"] {
   isolation: isolate;
   letter-spacing: -.01em;
 }
-#today-view .streak:has(#today-summary:empty + #today-streak[hidden]), #today-summary:empty { display: none; }
+#today-view .streak:has(#today-summary:empty):has(#today-streak[hidden]), #today-summary:empty { display: none; }
+#week-link {
+  flex: 1 0 auto;
+  max-width: 100%;
+  display: grid;
+  align-content: center;
+  text-align: left;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  line-height: 1.25rem;
+  border-radius: 8px;
+}
+#week-link > span { display: flex; align-items: center; gap: 6px; font: 650 var(--label); }
+#week-link .chevron { color: inherit; font-weight: 500; line-height: 1.25rem; }
+#week-link:focus-visible { outline-color: var(--surface); outline-offset: 2px; }
+#week-link[aria-disabled] { opacity: .55; cursor: default; }
+#week-link:enabled:not([aria-disabled]):is(:hover, :active) > span { text-decoration: underline; }
 #today-view .streak::after {
   content: "";
   position: absolute;
@@ -2246,6 +2265,28 @@ nav[aria-label="Main"] {
   mask-image: linear-gradient(90deg, transparent, black);
 }
 #today-streak strong { font: 500 var(--label); }
+#week-back { order: -1; }
+#week-heading { margin: 0; font: var(--section); letter-spacing: -.025em; }
+#week-view .meta { margin: 0; }
+#week-view .progress-scroll { margin-top: 8px; overflow-x: auto; }
+#week-table { table-layout: fixed; color: var(--muted); font-variant-numeric: tabular-nums; }
+#week-table :is(th, td) { position: static; border: 0; padding: 0; text-align: center; }
+#week-table th[scope="row"] { text-align: left; color: var(--ink); background: transparent; font-weight: 650; }
+#week-table thead th { padding-block: 5px; font-weight: 500; }
+#week-table time { display: grid; line-height: 1.125rem; }
+#week-table time strong { font-size: var(--body-size); }
+#week-table thead th:last-child { background: var(--action); color: var(--surface); }
+#week-table td { line-height: 1.5rem; }
+#week-table td strong {
+  display: inline-block;
+  min-width: 92%;
+  border-radius: 6px;
+  background: var(--wash);
+  color: var(--action);
+  font-weight: 750;
+}
+#week-table button { padding: 0; color: var(--action); background: var(--surface); border: 1px solid var(--rule); border-radius: 8px; }
+#week-table button:is(:hover, :active) { background: var(--wash); }
 #today-view .recent { min-width: 0; }
 #today-view .recent .game { gap: 10px; padding: 3px 12px; }
 #today-view .game strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -2293,8 +2334,8 @@ nav[aria-label="Main"] {
 }
 body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
 .task-header h1 { font: var(--section); letter-spacing: -.03em; text-align: center; }
-#task-back { justify-self: start; color: var(--action); border-radius: 8px; font: 600 var(--body); }
-#task-back span { font-size: 1.25rem; }
+#task-back, #week-back { justify-self: start; color: var(--action); border-radius: 8px; font: 600 var(--body); }
+#task-back span, #week-back span { font-size: 1.25rem; }
 [data-view="review"] .board-col { gap: 0; }
 #review-meta:empty { display: none; }
 #flag-index {
@@ -2498,6 +2539,14 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   [data-view="home"] .today > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 10px; }
   [data-view="home"] .today h1 { font-size: 1.75rem; line-height: 2rem; }
   [data-view="home"] #today-date { margin: 0; font: var(--label); }
+  #week-table { min-width: 21rem; }
+  #week-table tr { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); align-items: center; }
+  #week-table thead td { display: none; }
+  #week-table thead th:last-child { align-self: stretch; display: grid; align-items: center; }
+  #week-table tbody tr { border-top: 1px solid var(--rule); padding-block: calc(1px + var(--room) * .38); }
+  #week-table th[scope="row"] { grid-column: 1 / -1; padding-inline: 10px; }
+  #week-table td { min-height: 1.5rem; letter-spacing: -.035em; }
+  #week-table td[aria-label="Loading…"] { font-size: .75rem; letter-spacing: -.075em; }
   #today-train h2 {
     margin: 0;
     padding: calc(3px + var(--room) * .72) 0 calc(2px + var(--room) * .48) 1px;
@@ -2639,7 +2688,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .today { margin-bottom: 32px; border-bottom: 1px solid var(--rule); }
   .today > div:first-child { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
   .task-header h1 { font: var(--display); letter-spacing: -.045em; }
-  #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
+  #week-back, #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
   .library, .insights { align-items: start; column-gap: var(--gutter); }
   #insights-progress-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-sources { grid-area: 1 / 2; }
@@ -2709,6 +2758,16 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   #today-view .streak { margin-bottom: 18px; min-height: 76px; padding: 12px 22px; font: var(--section); gap: 22px; }
   #today-view .streak::after { background-size: 40px 40px; }
   #today-streak strong { font: 500 var(--body); }
+  #week-link { display: flex; align-items: center; gap: 22px; flex-wrap: wrap; }
+  #week-link > span { font: 600 var(--body); }
+  .today:has(#week-back:not([hidden])) { justify-content: flex-start; }
+  #week-view .progress-scroll { margin-top: 14px; }
+  #week-table { min-width: 42rem; }
+  #week-table thead th { padding-block: 12px; }
+  #week-table time { gap: 4px; }
+  #week-table tr > :first-child { width: 28%; padding-inline: 18px; white-space: normal; }
+  #week-table tbody :is(th, td) { border-top: 1px solid var(--rule); height: 54px; font-size: var(--body-size); }
+  #week-table td strong { line-height: 2.25rem; min-width: 76%; border-radius: 9px; }
   #today-view h2 { margin-bottom: 10px; }
   #today-train section + section { margin-top: 16px; }
   #today-train .drill-row { min-height: 64px; padding: 8px 20px 8px 16px; gap: 14px; }

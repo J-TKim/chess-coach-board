@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../../frontend/main.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
-const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
+const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|drillProgress|validWeekDay|renderWeek|paintWeekDay|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
 const start = source.match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
 const noop = () => {};
 const originalZone = process.env.TZ;
@@ -51,13 +51,30 @@ const picker = {
     return rows.flatMap(row => row.label.children).filter(node => selector.split(", ").includes("." + node.className));
   },
 };
-const element = () => ({
-  style: {}, focus: noop, hidden: true, textContent: "", dateTime: "",
+const element = tag => ({
+  tag, style: {}, dataset: {}, hidden: true, dateTime: "", children: [], text: "",
+  set textContent(value) { this.text = String(value); this.children = []; },
+  get textContent() { return this.text + this.children.map(child => child.textContent).join(""); },
+  append(child) { this.children.push(child); },
+  replaceChildren(...nodes) { this.children = nodes; },
+  setAttribute(name, value) { this[name] = value; },
+  hasAttribute(name) { return Object.hasOwn(this, name); },
+  removeAttribute(name) { delete this[name]; },
+  getClientRects() { return this.hidden ? [] : [{}]; },
   addEventListener(type, fn) { this["on" + type] = fn; },
 });
-function controls() {
+function controls(document = {}) {
   const nodes = { "today-train": picker };
-  return id => nodes[id] ??= element();
+  return id => {
+    if (!nodes[id]) {
+      const node = nodes[id] = element();
+      node.focus = () => { if (!node.disabled) document.activeElement = node; };
+      const tag = html.match(new RegExp('<[^>]* id="' + id + '"[^>]*>'))?.[0];
+      node.hidden = !tag || /\shidden\b/.test(tag);
+      node.disabled = /\sdisabled\b/.test(tag);
+    }
+    return nodes[id];
+  };
 }
 const heading = $ => [$("today-date").textContent, $("today-date").dateTime];
 const tuesday = ["Tuesday, December 15", "2026-12-15"];
@@ -232,30 +249,73 @@ assert.deepEqual(streaks, [], "Response after leaving Home cannot change the str
 assert.deepEqual(labels(), {});
 assert.equal(summary(), "Loading…", "A response after leaving Home cannot replace the pending summary");
 
-const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
+const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|showRoute|goBack|finishEntry|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
 function makeApp(entry) {
-  const $ = controls();
-  const document = { ...element(), hidden: false, createElement: element, querySelector: element, querySelectorAll: () => [] };
+  const window = Object.assign(element(), { scrollTo: noop });
+  const document = Object.assign(element(), {
+    body: element(), hidden: false, createElement: element, querySelector: element,
+    querySelectorAll: selector => selector.startsWith(".tabs button") ? [$("tab-today")] : [],
+  });
+  const $ = controls(document);
+  $("tab-today").dataset.root = "home";
+  const table = $("week-table");
+  const header = element("tr");
+  table.tHead = { rows: [header] };
+  table.tBodies = [{
+    rows: [],
+    insertRow() {
+      const row = element("tr");
+      row.cells = row.children;
+      row.insertCell = () => row.append(element("td"));
+      this.rows.push(row);
+      return row;
+    },
+  }];
+  table.querySelector = selector => {
+    assert.equal(selector, "th:last-child time");
+    return header.children.at(-1).children[0];
+  };
+  const stack = [entry];
+  let index = 0;
+  const history = {
+    get state() { return stack[index]; },
+    get length() { return stack.length; },
+    replaceState(state) { stack[index] = state; },
+    pushState(state) { stack.splice(++index, Infinity, state); },
+    back() { assert.ok(index > 0); window.onpopstate({ state: stack[--index] }); },
+    forward() { assert.ok(index + 1 < stack.length); window.onpopstate({ state: stack[++index] }); },
+  };
   const requests = [];
+  const dated = [];
+  const activities = [];
   const replies = { config: { enabled: true }, day: days };
   const timers = [];
   const app = runInNewContext([main, refresh, "initNavigation();", "({ boot, navigate })"].join("\n"), {
-    $, document, Date: Clock, moveSettings: noop, captureOffsets: noop, goBack: noop,
+    $, document, window, history, Date: Clock, moveSettings: noop, captureOffsets: noop,
+    requestAnimationFrame: fn => fn(), closeStormReview: () => false, modal: noop,
+    trainingChoice: source => ({ title: bySource[source].label.textContent }),
     setTimeout: (fn, delay) => timers.push({ fn, at: now + delay }),
-    history: { state: entry, replaceState: noop, pushState: noop },
     sessionStorage: { getItem: () => entry, setItem: noop },
     savedActivity: () => "analyze", lsGet: noop, ACTIVITY_KEY: "pzLastMode",
     setPuzzleSettings: noop, setPuzzleConfig: noop, renderDailyStreak, renderTrain: noop, refreshReturn: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
     chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closePhonePop: noop, closeModal: noop,
-    invalidateNotes: noop, showRoute: noop, setActivity: async () => {},
-    applyBoardSize: noop, finishEntry: noop, window: { scrollTo: noop, addEventListener: noop },
-    ground: { cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop },
+    invalidateNotes: noop, setActivity: async name => { activities.push(name); },
+    applyBoardSize: noop,
+    ground: { cancelMove: () => activities.push("cancel"), stop: noop, setShapes: noop, setAutoShapes: noop },
     fetch(url, opts) {
       if (url === "/api/puzzle/config") return Promise.resolve({ ok: !!replies.config, json: () => replies.config });
       if (url === "/api/chat-reset" || url === "/api/app-config") return Promise.resolve({ json: () => ({}) });
-      assert.equal(url, "/api/puzzle/day");
       assert.equal(opts?.method ?? "GET", "GET");
+      if (url.startsWith("/api/puzzle/day?day=")) {
+        const day = url.split("=")[1];
+        assert.equal(url, "/api/puzzle/day?day=" + day);
+        return new Promise(resolve => dated.push({
+          day, reply: (data = days) => resolve({ ok: true, json: () => ({ ...data, day }) }),
+          respond: resolve,
+        }));
+      }
+      assert.equal(url, "/api/puzzle/day", "Home must never request a card");
       requests.push(url);
       return Promise.resolve({ ok: true, json: () => replies.day });
     },
@@ -272,7 +332,7 @@ function makeApp(entry) {
     document.hidden = hidden;
     document.onvisibilitychange();
   }
-  return { $, app, requests, replies, timers, fireHint, setHidden };
+  return { $, app, requests, replies, timers, fireHint, setHidden, dated, activities, history, document };
 }
 async function bootPendingDay() {
   const home = makeApp(null);
@@ -469,3 +529,329 @@ for (const config of [{ enabled: false }, null]) {
   assert.deepEqual(heading(disabled.$), ["", ""]);
   assert.equal(disabled.$("today-training-retry").hidden, !!config);
 }
+
+// Restore the picker order used on Home, where Line vision is appended to Drills.
+rows.reverse();
+rows.splice(3, 0, rows.pop());
+const tick = () => new Promise(setImmediate);
+const dates = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"];
+const rowNames = ["Threats", "Tactic or not?", "Safety", "Line vision", "Tactics", "Defense", "From your games", "Endgames", "Done"];
+const weekRows = env => env.$("week-table").tBodies[0].rows;
+const column = (env, i) => weekRows(env).map(row => row.cells[i + 1]);
+const scores = (env, i) => column(env, i).map(cell => cell.textContent);
+const bold = cell => cell.children.some(child => child.tag === "strong");
+const requested = reads => reads.map(read => read.day);
+const link = env => env.$("week-link");
+async function bootHome(data = days, entry = null) {
+  const env = makeApp(entry);
+  env.replies.day = data;
+  await env.app.boot();
+  await tick();
+  assert.equal(env.dated.length, 0, "Boot must not fetch the week");
+  return env;
+}
+function checkWeek(env, expected) {
+  assert.equal(env.$("week-view").hidden, false);
+  assert.equal(env.$("today-view").hidden, true);
+  assert.equal(env.$("workspace").hidden, true);
+  assert.equal(env.$("root-title").textContent, "Progress");
+  assert.equal(env.history.state.kind, "home");
+  const headers = env.$("week-table").tHead.rows[0].children.slice(1);
+  assert.deepEqual(headers.map(th => th.children[0].dateTime), expected, "UTC dates in header order");
+  assert.ok(headers.every(th => th.tag === "th" && th.scope === "col"));
+  assert.equal(headers.at(-1).textContent, "Today");
+  const labels = weekRows(env).map(row => row.cells[0]);
+  assert.deepEqual(labels.map(th => th.textContent), rowNames);
+  assert.ok(labels.every(th => th.tag === "th" && th.scope === "row"));
+}
+function openWeek(env, expected = dates) {
+  const start = env.dated.length;
+  const previous = env.history.state;
+  const visits = env.requests.length;
+  assert.equal(link(env).disabled, false);
+  link(env).onclick();
+  assert.equal(env.dated.length, start + 1, "Only one dated GET starts before the first reply");
+  assert.equal(env.requests.length, visits, "Opening does not repeat the default read");
+  assert.equal(env.history.state.parent, previous.id);
+  checkWeek(env, expected);
+  assert.equal(env.dated[start].day, expected.at(-1), "Today is the first date requested");
+  return env.dated[start];
+}
+function checkLoading(env, i) {
+  const cells = column(env, i);
+  assert.equal(cells.at(-1).textContent, "", "Pending Done must stay empty");
+  assert.ok(cells.slice(0, -1).every(cell => cell.textContent === "Loading…" && !bold(cell)), "Pending cells show only Loading…");
+  assert.ok(cells.every(cell => cell["aria-label"] === "Loading…"));
+}
+function checkFailed(env, i) {
+  const cells = column(env, i);
+  assert.ok(cells.every(cell => cell["aria-label"] === "Failed"));
+  assert.equal(cells.at(-1).textContent, "", "Failed Done must stay empty");
+  assert.deepEqual(scores(env, i), ["Retry", "", "", "", "", "", "", "", ""]);
+  const button = cells[0].children[0];
+  assert.equal(button.tag, "button");
+  return button;
+}
+function checkReturn(env) {
+  assert.equal(env.$("week-view").hidden, true);
+  assert.equal(env.$("today-view").hidden, false);
+  assert.equal(env.document.activeElement, link(env), "Back restores focus to the summary button");
+  assert.deepEqual(env.activities, [], "Sheet navigation cannot start, resume or cancel training");
+}
+
+assert.match(html, /<button [^>]*id="week-link" disabled>\s*<strong id="today-summary"><\/strong>\s*<span>7-day progress <span class="chevron" aria-hidden="true">›<\/span><\/span>\s*<\/button>\s*<span id="today-streak"/);
+assert.match(html, /Last 7 training days<\/h2>\s*<p class="meta">Answered \/ goal · Bold means done\. — No cards due<\/p>\s*<div class="group progress-scroll">\s*<table /);
+const waiting = await bootPendingDay();
+assert.equal(link(waiting).disabled, true, "Disabled until the default read succeeds");
+link(waiting).onclick();
+waiting.finishRead({ ...days, day: "2026-02-29" });
+await tick();
+assert.equal(link(waiting).disabled, true, "Invalid default day cannot anchor a week");
+link(waiting).onclick();
+assert.equal(waiting.dated.length, 0);
+const unopened = await bootHome();
+unopened.$("tab-today").onclick();
+await tick();
+unopened.app.navigate("train");
+unopened.app.navigate("home");
+await tick();
+unopened.fireHint();
+await tick();
+assert.equal(unopened.requests.length, 4);
+assert.equal(unopened.dated.length, 0, "No week reads on Today reselection, return or hint");
+unopened.replies.day = null;
+unopened.$("tab-today").onclick();
+assert.equal(link(unopened).disabled, true);
+await tick();
+assert.equal(link(unopened).disabled, true, "A failed refresh disables a previously valid entry");
+
+// Cross New Year and clock changes in both hemispheres.
+for (const zone of ["UTC", "Asia/Seoul", "America/St_Johns", "Asia/Kolkata", "Asia/Kathmandu",
+  "Pacific/Chatham", "Australia/Lord_Howe", "America/Los_Angeles"]) {
+  process.env.TZ = zone;
+  for (const expected of [
+    ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"],
+    ["2026-03-05", "2026-03-06", "2026-03-07", "2026-03-08", "2026-03-09", "2026-03-10", "2026-03-11"],
+    ["2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-06", "2026-04-07", "2026-04-08"],
+  ]) {
+    const env = await bootHome({ ...days, day: expected.at(-1) });
+    openWeek(env, expected);
+    const headers = env.$("week-table").tHead.rows[0].children.slice(1);
+    assert.deepEqual(headers.map(th => th.textContent), expected.map((iso, i) => i === 6 ? "Today" :
+      new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }) + Number(iso.slice(-2))), zone);
+    for (let i = 6; i >= 0; i--) {
+      assert.deepEqual(requested(env.dated), expected.slice(i).reverse(), zone);
+      env.dated.at(-1).reply();
+      await tick();
+    }
+    assert.equal(env.dated.length, 7);
+  }
+}
+if (originalZone === undefined) delete process.env.TZ;
+else process.env.TZ = originalZone;
+
+// D is fresh, and a slow earlier day must not borrow any of its numbers.
+const sheet = await bootHome();
+openWeek(sheet);
+assert.equal(sheet.history.length, 2, "One push for Progress");
+assert.deepEqual(sheet.activities, []);
+for (let i = 0; i < 7; i++) checkLoading(sheet, i);
+await tick();
+assert.deepEqual(requested(sheet.dated), [dates[6]], "Today is the only GET in flight");
+let finishRead;
+sheet.dated[0].respond({ ok: true, json: () => new Promise(resolve => { finishRead = resolve; }) });
+await tick();
+assert.equal(sheet.dated.length, 1, "The next GET waits for Today's JSON");
+checkLoading(sheet, 6);
+finishRead(played);
+await tick();
+assert.deepEqual(scores(sheet, 6), ["10/10", "4/10", "0/10", "1/10", "11/10", "9/10", "—", "2/2", "3/7"], "Fresh Today column arrives first");
+assert.equal(summary(sheet.$), "1 of 8 done");
+const current = column(sheet, 6);
+assert.ok(bold(current[0]), "Done at target");
+assert.ok(bold(current[4]), "Done above target");
+assert.ok(!bold(current[5]), "One short is not done");
+assert.ok(!bold(current[6]), "Zero target is not done");
+assert.equal(current[0]["aria-label"], "10/10 done");
+assert.equal(current[6]["aria-label"], "No cards due");
+for (let i = 0; i < 6; i++) checkLoading(sheet, i);
+for (let i = 5; i >= 0; i--) {
+  assert.deepEqual(requested(sheet.dated), dates.slice(i).reverse(), "Each reply starts just the next older date");
+  sheet.dated.at(-1).reply({ ...days, scan: { ...days.scan, done: i + 1, clean: 0, text: "Today must never appear here" },
+    goals: { lines: 0, tactics: 9, defense: 8 } });
+  await tick();
+  assert.deepEqual(scores(sheet, i), ["10/10", (i + 1) + "/10", "0/10", "—", "0/9", "0/8", "0/32", "—", "1/6"],
+    "Past day uses only numbers, including goals-only, zero and missing modes");
+}
+assert.equal(sheet.dated.length, 7, "The sequence ends at D−6");
+assert.deepEqual(dates.map((_, i) => scores(sheet, i)[1]), ["1/10", "2/10", "3/10", "4/10", "5/10", "6/10", "4/10"]);
+
+// Browser history, on-page Back and Today all leave the task workspace alone.
+const reloaded = await bootHome(days, sheet.history.state);
+assert.equal(reloaded.history.state.kind, "home");
+assert.equal(reloaded.history.state.source, undefined, "Reload removes the saved scoresheet entry");
+assert.equal(reloaded.$("week-view").hidden, true);
+assert.equal(reloaded.$("today-view").hidden, false);
+sheet.$("week-back").onclick();
+checkReturn(sheet);
+sheet.history.forward();
+assert.deepEqual(requested(sheet.dated.slice(7)), [dates[6]]);
+checkWeek(sheet, dates);
+for (let i = 0; i < 7; i++) checkLoading(sheet, i);
+sheet.dated[7].reply();
+await tick();
+assert.equal(sheet.dated[8].day, dates[5]);
+sheet.history.back();
+checkReturn(sheet);
+sheet.dated[8].reply(played);
+await tick();
+assert.equal(sheet.dated.length, 9, "Closing midweek stops the sequence after the pending reply");
+checkLoading(sheet, 5);
+sheet.history.forward();
+sheet.history.back();
+const latestWeek = openWeek(sheet);
+latestWeek.reply();
+await tick();
+sheet.dated[9].reply(played);
+await tick();
+assert.equal(scores(sheet, 6).at(-1), "1/8", "An earlier open cannot overwrite the new answer for the same day");
+assert.deepEqual(requested(sheet.dated.slice(9)), [dates[6], dates[6], dates[5]], "Only the reopened week continues");
+sheet.$("tab-today").onclick();
+checkReturn(sheet);
+
+// Failure, echo mismatch and malformed counts are isolated to their own dates.
+const partial = await bootHome();
+openWeek(partial);
+for (let i = 6; i >= 0; i--) {
+  if (i === 3) partial.dated.at(-1).respond({ ok: false });
+  else partial.dated.at(-1).reply();
+  await tick();
+  if (i === 3) {
+    checkFailed(partial, 3);
+    assert.equal(scores(partial, 6).at(-1), "1/8", "A failed read keeps Today's score");
+    assert.deepEqual(requested(partial.dated), dates.slice(2).reverse(), "A failed read still starts the next date");
+  }
+  if (i === 2) assert.equal(scores(partial, 2).at(-1), "1/8", "The next date paints after the failure");
+}
+const known = scores(partial, 0);
+assert.equal(known.at(-1), "1/8");
+for (const i of [0, 1, 2, 4, 5, 6]) assert.deepEqual(scores(partial, i), known, "Other dates survive a failed read");
+checkFailed(partial, 3).onclick();
+assert.deepEqual(requested(partial.dated.slice(7)), [dates[3]], "Retry reads only the failed date");
+checkLoading(partial, 3);
+partial.dated.at(-1).respond({ ok: true, json: () => ({ ...played, day: dates[2] }) });
+await tick();
+checkFailed(partial, 3).onclick();
+for (const malformed of [
+  { ...days, scan: undefined }, { ...days, goals: [] }, { ...days, goals: { lines: -1 } },
+  { ...days, safety: { ...days.safety, goal: "10" } }, { ...played, defense: { ...played.defense, done: 1.5 } },
+]) {
+  partial.dated.at(-1).reply(malformed);
+  await tick();
+  checkFailed(partial, 3).onclick();
+}
+partial.dated.at(-1).respond(Promise.reject(new Error("offline")));
+await tick();
+const retryDay = checkFailed(partial, 3);
+retryDay.onclick();
+const oldRetry = partial.dated.at(-1);
+retryDay.onclick();
+partial.dated.at(-1).reply(played);
+await tick();
+oldRetry.reply();
+await tick();
+assert.equal(scores(partial, 3).at(-1), "3/7", "Older retry cannot overwrite the newest retry");
+for (const i of [0, 1, 2, 4, 5, 6]) assert.deepEqual(scores(partial, i), known);
+
+// Retry while the next date is pending must not advance or restart the sequence.
+const batch = await bootHome();
+openWeek(batch).respond(Promise.reject(new Error("offline")));
+await tick();
+checkFailed(batch, 6);
+assert.deepEqual(requested(batch.dated), dates.slice(5).reverse(), "A network error still starts the next date");
+batch.dated[1].respond({ ok: true, json: () => days });
+await tick();
+checkFailed(batch, 5);
+assert.deepEqual(requested(batch.dated), dates.slice(4).reverse(), "A wrong day echo still starts the next date");
+batch.dated[2].reply({ ...days, goals: [] });
+await tick();
+checkFailed(batch, 4).onclick();
+assert.deepEqual(requested(batch.dated), [dates[6], dates[5], dates[4], dates[3], dates[4]], "Retry starts immediately");
+batch.dated[4].reply(played);
+await tick();
+assert.equal(scores(batch, 4).at(-1), "3/7");
+assert.equal(batch.dated.length, 5, "Retry does not start another date");
+batch.dated[3].reply();
+await tick();
+assert.equal(scores(batch, 3).at(-1), "1/8");
+assert.deepEqual(requested(batch.dated.slice(5)), [dates[2]], "The original sequence continues");
+
+bySource.your_games.disabled = bySource.endgame.disabled = true;
+const engineOff = { ...played, your_games: { done: 32, goal: 32, clean: 19, text: "Today 32/32" } };
+const noEngine = await bootHome(engineOff);
+openWeek(noEngine).reply(engineOff);
+await tick();
+assert.equal(summary(noEngine.$), "2 of 6 done");
+assert.deepEqual(scores(noEngine, 6).slice(6), ["32/32", "2/2", "2/6"], "Done excludes engine-disabled launchers");
+assert.ok(column(noEngine, 6).slice(6).every(cell => !bold(cell)));
+bySource.your_games.disabled = bySource.endgame.disabled = false;
+
+// A same-day hint keeps the week. A new server date invalidates every old column.
+now = beforeStart;
+const rolling = await bootHome();
+openWeek(rolling).reply(played);
+await tick();
+rolling.replies.day = untouched;
+rolling.fireHint(rolloverHint);
+await tick();
+const nextDates = [...dates.slice(1), untouched.day];
+assert.deepEqual(requested(rolling.dated), [dates[6], dates[5], untouched.day], "One fresh week on rollover");
+checkWeek(rolling, nextDates);
+for (let i = 0; i < 7; i++) checkLoading(rolling, i);
+rolling.dated[1].reply();
+await tick();
+assert.equal(rolling.dated.length, 3, "The old week cannot continue after rollover");
+checkLoading(rolling, 5);
+rolling.dated[2].reply(played);
+rolling.fireHint();
+await tick();
+assert.deepEqual(requested(rolling.dated.slice(2)), nextDates.slice(5).reverse(), "Same-day hint cannot restart the week");
+assert.equal(scores(rolling, 6).at(-1), "3/7");
+checkLoading(rolling, 5);
+rolling.app.navigate("train");
+rolling.dated[3].reply(played);
+await tick();
+checkLoading(rolling, 5);
+assert.equal(rolling.dated.length, 4, "Leaving Home stops the sequence");
+assert.equal(rolling.$("week-view").hidden, true);
+
+// A failed default read clears the anchor while the old sheet is in forward history.
+const lostAnchor = await bootHome();
+openWeek(lostAnchor);
+lostAnchor.history.back();
+lostAnchor.replies.day = null;
+lostAnchor.fireHint();
+await tick();
+lostAnchor.history.forward();
+await tick();
+assert.equal(lostAnchor.$("week-view").hidden, true);
+assert.equal(lostAnchor.dated.length, 1, "Forward after losing the anchor cannot request invalid dates");
+
+// Back during the hourly refresh must still focus the inactive button.
+const refreshing = await bootHome();
+openWeek(refreshing);
+let finishHint;
+refreshing.replies.day = new Promise(resolve => { finishHint = resolve; });
+refreshing.fireHint();
+refreshing.history.back();
+checkReturn(refreshing);
+assert.equal(link(refreshing)["aria-disabled"], "true");
+link(refreshing).onclick();
+finishHint(null);
+await tick();
+link(refreshing).onclick();
+assert.equal(refreshing.dated.length, 1, "Pending and failed refreshes keep the returned button inactive");
+refreshing.replies.day = days;
+refreshing.$("tab-today").onclick();
+await tick();
+openWeek(refreshing);

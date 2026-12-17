@@ -1324,6 +1324,7 @@ let reviewReady = false;
 let trainingEnabled = false;
 let configGen = 0;
 let drillProgressGen = 0;
+let weekGen = 0;
 let dayStaleAt = 0;
 let userActions = 0;
 let focusKey = "";
@@ -1392,7 +1393,7 @@ function remember() {
   captureOffsets();
   const state = entries.get(route.id);
   state.focus = focusKey || state.focus;
-  if (route.kind === route.root) lastRoot.set(route.root, state);
+  if (route.kind === route.root && $("week-view").hidden) lastRoot.set(route.root, state);
   if (route.kind === "train") state.statsOpen = $("train-stats").open;
   if (route.kind === "games") {
     state.games = { mode: historyMode, count: historyCount,
@@ -1470,22 +1471,24 @@ function finishEntry(gen, state, actions = userActions, anchor) {
 function showRoute() {
   const { kind, root, source } = route;
   const task = kind !== root;
+  const week = kind === "home" && source === "progress";
   document.body.dataset.view = kind;
   const selected = task ? (kind === "review" ? "games" : "train") : root;
   for (const tab of document.querySelectorAll(".tabs button")) {
     if (tab.dataset.root === selected) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
-  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key;
+  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key || week;
   $("root-header").hidden = task;
-  $("today-date").hidden = kind !== "home";
+  $("week-back").hidden = $("week-view").hidden = !week;
+  $("today-date").hidden = kind !== "home" || week;
   $("task-header").hidden = !task;
   $("workspace").hidden = !task;
   $("puzzle-rail").hidden = kind === "review" || !task;
   document.querySelector(".question").hidden = $("puzzle-rail").hidden || kind === "storm";
   document.querySelector(".side-col").hidden = kind !== "review";
   $("game-meta").hidden = kind !== "review";
-  const title = titles[kind] || trainingChoice(source).title;
+  const title = week ? "Progress" : titles[kind] || trainingChoice(source).title;
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
 }
@@ -1507,26 +1510,32 @@ function goBack() {
 export function navigate(kind, opts = {}) {
   if (!opts.entry && !opts.replace && kind === route?.kind && Object.hasOwn(roots, kind)) {
     closePhonePop();
-    if (kind === "home") refreshDrillProgress();
+    if (!$("week-view").hidden) goBack();
+    else if (kind === "home") refreshDrillProgress();
     return;
   }
   const gen = ++navGen;
   if (!opts.prepared) remember();
   closePhonePop();
   closeModal();
-  chatGen++;
-  coachAiToken++;
-  searchGen++;
-  positionGen++;
-  reviewReady = false;
-  invalidateNotes();
-  $("analysis-progress").hidden = true;
-  $("flag-index").textContent = "";
-  $("review-meta").textContent = "";
-  ground.cancelMove();
-  ground.stop();
-  ground.setShapes([]);
-  ground.setAutoShapes([]);
+  const leavingWeek = !$("week-view").hidden;
+  const withinHome = kind === "home" && route.kind === "home" && (leavingWeek || opts.entry?.source === "progress");
+  if (leavingWeek) weekGen++;
+  if (!withinHome) {
+    chatGen++;
+    coachAiToken++;
+    searchGen++;
+    positionGen++;
+    reviewReady = false;
+    invalidateNotes();
+    $("analysis-progress").hidden = true;
+    $("flag-index").textContent = "";
+    $("review-meta").textContent = "";
+    ground.cancelMove();
+    ground.stop();
+    ground.setShapes([]);
+    ground.setAutoShapes([]);
+  }
   const outgoing = route;
   route = opts.entry || descriptor(kind, opts);
   if (!opts.pop) history[opts.replace ? "replaceState" : "pushState"](route, "", "/");
@@ -1538,6 +1547,23 @@ export function navigate(kind, opts = {}) {
   restoring = true;
   $("route-message").textContent = opts.message || "";
   showRoute();
+  if (!$("week-view").hidden) {
+    state.focus = "root-title";
+    state.y = 0;
+    renderWeek($("today-date").dateTime);
+  }
+  if (withinHome) {
+    if (leavingWeek) {
+      state.focus = "week-link";
+      const link = $("week-link");
+      if (link.disabled) {
+        link.setAttribute("aria-disabled", "true");
+        link.disabled = false;
+      }
+    }
+    finishEntry(gen, state, actions);
+    return gen;
+  }
   if (kind === "games") restoreGames(state.games);
   if (kind === "home") {
     if (!opts.resume) refreshDrillProgress();
@@ -1619,6 +1645,7 @@ async function refreshDrillProgress() {
   const gen = ++drillProgressGen;
   const picker = $("today-train");
   const summary = $("today-summary");
+  $("week-link").disabled = true;
   for (const el of picker.querySelectorAll(".drill-status, .drill-progress")) el.remove();
   summary.textContent = trainingEnabled ? "Loading…" : "";
   if (!trainingEnabled) return;
@@ -1631,33 +1658,140 @@ async function refreshDrillProgress() {
   if (!valid) return;
   renderDailyStreak(days.daily_streak, days.best_daily_streak);
   dayStaleAt = nextDayHint(started);
-  let done = 0, total = 0;
-  for (const row of picker.querySelectorAll("button[data-source]")) {
-    if (row.disabled) continue;
-    const source = row.dataset.source;
-    const key = source === "lichess" ? "tactics" : source;
-    const day = days[key];
-    const target = day ? day.goal ?? day.total : days.goals?.[key];
-    if (target == null) continue;
+  const { done, total, modes } = drillProgress(days);
+  for (const { row, day, target, complete } of modes) {
+    if (row.disabled || target == null) continue;
     const label = row.querySelector("strong") || row;
     const line = document.createElement("span");
     line.className = "drill-status";
     if (target > 0) {
-      total++;
       line.textContent = day ? day.text : `Today 0/${target}`;
-      if (day?.done >= target) {
-        done++;
+      if (complete) {
         const badge = document.createElement("span");
         badge.className = "drill-progress";
         badge.textContent = "✓ Done";
         label.append(badge);
       }
     } else {
-      line.textContent = source === "your_games" ? "No cards due" : "No cards";
+      line.textContent = row.dataset.source === "your_games" ? "No cards due" : "No cards";
     }
     label.append(line);
   }
   summary.textContent = total ? `${done} of ${total} done` : "No goals due";
+  $("week-link").disabled = false;
+  $("week-link").removeAttribute("aria-disabled");
+  if (!$("week-view").hidden && days.day > $("week-table").querySelector("th:last-child time").dateTime) {
+    renderWeek(days.day);
+  }
+}
+
+function drillProgress(days) {
+  let done = 0, total = 0;
+  const modes = [];
+  for (const row of $("today-train").querySelectorAll("button[data-source]")) {
+    const source = row.dataset.source;
+    const key = source === "lichess" ? "tactics" : source;
+    const day = days[key];
+    const target = day ? day.goal ?? day.total : days.goals?.[key];
+    const enabled = !row.disabled && target > 0;
+    const complete = enabled && day?.done >= target;
+    if (enabled) total++;
+    if (complete) done++;
+    modes.push({ row, day, target, complete });
+  }
+  return { done, total, modes };
+}
+
+function validWeekDay(days) {
+  const count = n => Number.isSafeInteger(n) && n >= 0;
+  const valid = day => day && count(day.done) && count(day.goal ?? day.total) && count(day.clean) && typeof day.text === "string";
+  return days.goals && typeof days.goals === "object" && !Array.isArray(days.goals) &&
+    Object.values(days.goals).every(count) &&
+    ["threats", "scan", "safety", "your_games"].every(key => valid(days[key])) &&
+    ["lines", "tactics", "defense", "endgame"].every(key => !(key in days) || valid(days[key]));
+}
+
+async function renderWeek(day) {
+  const gen = ++weekGen;
+  const table = $("week-table");
+  const head = table.tHead.rows[0];
+  const body = table.tBodies[0];
+  if (!body.rows.length) {
+    const titles = [...$("today-train").querySelectorAll("button[data-source]")].map(row => trainingChoice(row.dataset.source).title);
+    for (const title of [...titles, "Done"]) {
+      const row = body.insertRow();
+      const label = document.createElement("th");
+      label.scope = "row";
+      label.textContent = title;
+      row.append(label);
+      for (let i = 0; i < 7; i++) row.insertCell();
+    }
+  }
+  head.replaceChildren(document.createElement("td"));
+  const reads = [];
+  for (let i = 1; i <= 7; i++) {
+    const date = new Date(day);
+    date.setUTCDate(date.getUTCDate() + i - 7);
+    const iso = date.toISOString().slice(0, 10);
+    const header = document.createElement("th");
+    header.scope = "col";
+    const time = document.createElement("time");
+    time.dateTime = iso;
+    if (i === 7) time.textContent = "Today";
+    else {
+      time.textContent = date.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" });
+      const number = document.createElement("strong");
+      number.textContent = date.getUTCDate();
+      time.append(number);
+    }
+    header.append(time);
+    head.append(header);
+    const cells = [...body.rows].map(row => row.cells[i]);
+    paintWeekDay(cells);
+    let attempt = 0;
+    async function read() {
+      const request = ++attempt;
+      if (request > 1) paintWeekDay(cells);
+      const days = await fetch("/api/puzzle/day?day=" + iso).then(r => r.ok ? r.json() : null).catch(() => null);
+      if (gen !== weekGen || $("week-view").hidden || request !== attempt) return;
+      if (days?.day !== iso || !validWeekDay(days)) paintWeekDay(cells, null, read);
+      else paintWeekDay(cells, drillProgress(days));
+    }
+    reads.push(read);
+  }
+  for (const read of reads.reverse()) {
+    if (gen !== weekGen) return;
+    await read();
+  }
+}
+
+function paintWeekDay(cells, progress, retry) {
+  const last = cells.length - 1;
+  for (const [i, cell] of cells.entries()) {
+    cell.textContent = "";
+    if (!progress) {
+      cell.setAttribute("aria-label", retry ? "Failed" : "Loading…");
+      if (i !== last && !retry) cell.textContent = "Loading…";
+      if (i === 0 && retry) {
+        const button = document.createElement("button");
+        button.textContent = "Retry";
+        button.addEventListener("click", retry);
+        cell.append(button);
+      }
+    } else if (i === last) {
+      cell.textContent = `${progress.done}/${progress.total}`;
+      cell.removeAttribute("aria-label");
+    } else {
+      const { day, target, complete } = progress.modes[i];
+      const score = target ? `${day?.done ?? 0}/${target}` : "—";
+      if (complete) {
+        const strong = document.createElement("strong");
+        strong.textContent = score;
+        cell.append(strong);
+      } else cell.textContent = score;
+      cell.setAttribute("aria-label", !target ? "No cards due" : complete ? score + " done" : score);
+    }
+  }
 }
 
 function setTodayDate(day) {
@@ -1811,7 +1945,7 @@ async function boot() {
   const gen = navGen;
   const saved = savedActivity();
   const legacy = lsGet(ACTIVITY_KEY);
-  const entry = history.state;
+  const entry = history.state?.kind === "home" && history.state.source === "progress" ? route : history.state;
   history.replaceState(validRoute(entry) ? entry : route, "", "/");
   const sessionVersion = sessionGen;
   const config = configureTraining();
@@ -4137,6 +4271,13 @@ function initNavigation() {
   $("tab-train").addEventListener("click", () => navigate("train"));
   document.querySelector(".brand").addEventListener("click", () => navigate("home"));
   $("task-back").addEventListener("click", goBack);
+  $("week-back").addEventListener("click", goBack);
+  const link = $("week-link");
+  link.addEventListener("click", () => {
+    if (!link.disabled && !link.hasAttribute("aria-disabled") && !$("today-view").hidden) {
+      navigate("home", { entry: descriptor("home", { source: "progress" }) });
+    }
+  });
   function importGame() {
     setMode("paste");
     navigate("games", { reset: true });
@@ -4180,7 +4321,9 @@ function initNavigation() {
       history.forward();
       return;
     }
-    if (!validRoute(e.state)) return navigate("home", { replace: true });
+    if (!validRoute(e.state) || (e.state.kind === "home" && e.state.source === "progress" && !$("today-date").dateTime)) {
+      return navigate("home", { replace: true });
+    }
     navigate(e.state.kind, { entry: e.state, pop: true });
   });
   document.addEventListener("keydown", e => {
