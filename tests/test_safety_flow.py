@@ -107,6 +107,16 @@ def test_each_unsafe_move_is_paired_with_one_safe_move_of_its_game_and_thrown_wi
     assert ps.pool()["held"] == {}
 
 
+def test_deciding_days_include_only_rapid_losses_and_use_the_local_cutoff(board):
+    games, _ = ps.dataset.load_games()
+    games[1].session.result = "1-0"
+    games[1].played = ps._now().replace(hour=2, minute=30)
+    games.append(synthetic_game(3, "white", ITALIAN, outcome="draw"))
+    games.append(synthetic_game(4, "white", ITALIAN, outcome="loss", speed="blitz"))
+    games.append(synthetic_game(5, "white", ["e4"], outcome="loss"))
+    assert ps.pool()["deciding"] == {MATED: "2026-12-09", "saf-g5-1": "2026-11-06"}
+
+
 def test_a_hung_piece_card_names_the_lost_piece_and_its_line(board):
     card = _card(HUNG)
     assert (card["move"], card["move_san"], card["kind"], card["tags"], card["thrown_win"]) == (
@@ -442,7 +452,7 @@ def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_pat
 
 def test_stored_capture_skips_the_engine_and_updates_the_matching_attempt(board, monkeypatch):
     card = _card(HUNG)
-    monkeypatch.setattr(ps, "pool", lambda: {"cards": [card]})
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [card], "deciding": {}})
     check = Mock(side_effect=AssertionError("The stored capture needs no engine verdict"))
     monkeypatch.setattr(ps.puzzle_flow, "_mistake_verdict", check)
     _next(board)
@@ -471,7 +481,7 @@ def test_an_alternative_mate_skips_the_engine_and_keeps_the_stored_line(board, m
     game.session.timeline[6].update(best_uci="h5f3", mate_white=1)
     line = ["h5f3", "f6g4", "f3g4"]
     cards, _, _ = ps.game_cards(game, {(game.game_id, "black", 6): line})
-    monkeypatch.setattr(ps, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": cards, "deciding": {}})
     _next(board)
     assert _answer(board, MATED, "unsafe", "g8").json()["phase"] == "prove"
     reveal = _proof(board, MATED, "h5f7").json()
@@ -572,6 +582,81 @@ def test_unanswered_cards_come_first_then_misses_then_the_rest(board, monkeypatc
     assert _next(client).json()["id"] == BEST
     _answer(client, BEST, "safe")
     assert _next(client).json()["id"] == MATED
+
+
+def test_recent_deciding_pair_leads_the_unseen_cards(board):
+    games, _ = ps.dataset.load_games()
+    games[0].session.result = "0-1"
+    games[0].played = ps._now()
+    assert [card["id"] for card in ps.pool()["cards"]] == [MATED, BEST, HUNG]
+    assert _next(board).json()["id"] == BEST
+    assert _answer(board, BEST, "safe").json()["ok"]
+    assert _next(board).json()["id"] == HUNG
+    assert not _answer(board, HUNG, "safe").json()["ok"]
+    assert _next(board).json()["id"] == MATED
+
+
+def test_recent_clean_solve_stays_behind_every_unseen_card_and_first_try_miss(board):
+    cards = ps.pool()["cards"]
+    right = {"at": ps._now().isoformat(), "ok": True}
+    attempts = {MATED: [right]}
+    assert ps.pick_next(cards, attempts, recent={MATED})["id"] == BEST
+    attempts[BEST] = [right]
+    assert ps.pick_next(cards, attempts, recent={MATED})["id"] == HUNG
+    attempts[HUNG] = [{**right, "ok": False}]
+    assert ps.pick_next(cards, attempts, recent={MATED})["id"] == HUNG
+
+
+def test_recent_deciding_miss_precedes_an_older_miss_only_at_equal_attempt_count(board):
+    cards = ps.pool()["cards"]
+    earlier = {"at": (ps._now() - timedelta(days=1)).isoformat(), "ok": False}
+    later = {"at": ps._now().isoformat(), "ok": False}
+    attempts = {MATED: [earlier], BEST: [{**later, "ok": True}], HUNG: [later]}
+    assert ps.pick_next(cards, attempts)["id"] == MATED
+    assert ps.pick_next(cards, attempts, recent={HUNG})["id"] == HUNG
+    attempts[HUNG].append({**later, "at": (ps._now() + timedelta(minutes=1)).isoformat()})
+    assert ps.pick_next(cards, attempts, recent={HUNG})["id"] == MATED
+
+
+def test_deciding_pair_rolls_off_on_the_eighth_training_day(board, monkeypatch):
+    games, _ = ps.dataset.load_games()
+    games[0].session.result = "0-1"
+    games[0].played = ps._now() - timedelta(days=6)
+    now = datetime(2026, 12, 11, 2, 30).astimezone()
+    monkeypatch.setattr(ps, "_now", lambda: now)
+    assert ps.next_card({})["id"] == BEST
+    now += timedelta(minutes=30)
+    assert ps.next_card({})["id"] == MATED
+
+
+def test_future_deciding_pair_waits_until_its_training_day(board, monkeypatch):
+    games, _ = ps.dataset.load_games()
+    games[0].session.result = "0-1"
+    games[0].played = ps._now() + timedelta(days=1)
+    assert ps.next_card({})["id"] == MATED
+    monkeypatch.setattr(ps, "_now", lambda: games[0].played)
+    assert ps.next_card({})["id"] == BEST
+
+
+def test_recent_flag_is_third_in_both_serve_keys():
+    missed = {"at": "2026-12-09T10:00:00", "ok": False}
+    assert ps.serve_key([], 2, recent=True) == (0, 1, False, "", 2)
+    assert ps.serve_key([missed], 3, recent=True) == (1, 0, False, missed["at"], 3)
+    assert ps.serve_key([{**missed, "ok": True}], 4) == (1, 1, True, "", 4)
+
+
+def test_default_pick_next_and_serve_key_keep_the_same_order():
+    cards = [{"id": i} for i in ("twice", "clean", "late", "first", "early", "second")]
+    missed = {"at": "2026-12-09T10:00:00", "ok": False}
+    later = {"at": "2026-12-10T10:00:00", "ok": False}
+    attempts = {"twice": [missed, later], "clean": [{**missed, "ok": True}], "late": [later], "early": [missed]}
+    order = ["first", "second", "early", "late", "clean", "twice"]
+    keys = {card["id"]: ps.serve_key(attempts.get(card["id"], []), index) for index, card in enumerate(cards)}
+    assert sorted(keys, key=keys.__getitem__) == order
+    for expected in order:
+        card = ps.pick_next(cards, attempts)
+        assert card["id"] == expected
+        cards.remove(card)
 
 
 def test_the_day_line_counts_toward_ten_and_says_done_at_ten(monkeypatch):

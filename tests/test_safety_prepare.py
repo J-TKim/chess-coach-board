@@ -95,6 +95,8 @@ def test_replies_round_trip_across_a_torn_line_and_the_latest_record_wins(held_g
 
 
 def test_pool_rebuilds_after_each_append_without_searching(held_game, tmp_path, monkeypatch):
+    held_game.session.result = "0-1"
+    deciding = {ps.card_id(held_game, 17): "2026-11-02"}
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(ps.dataset, "load_games", lambda: ([held_game], {}))
     monkeypatch.setattr(ps.dataset, "history_key", lambda: ("synthetic",))
@@ -102,10 +104,11 @@ def test_pool_rebuilds_after_each_append_without_searching(held_game, tmp_path, 
     monkeypatch.setattr(engine, "analyse", Mock(side_effect=AssertionError("Safety searched while building the pool")))
     target, = ps.prepare_targets([held_game], {})
 
-    assert ps.pool() == {"cards": [], "held": {"engine": 1}}
+    assert ps.pool() == {"cards": [], "held": {"engine": 1}, "deciding": deciding}
     ps.append_reply(target, ["h6g5"], 2.4)
     filled = ps.pool()
+    assert filled["deciding"] == deciding
     assert filled["held"] == {} and {c["expected"] for c in filled["cards"]} == {"safe", "unsafe"}
     assert ps.pool() is filled
     ps.append_reply(target, [], 1.0)
-    assert ps.pool() == {"cards": [], "held": {"dropped": 1}}
+    assert ps.pool() == {"cards": [], "held": {"dropped": 1}, "deciding": deciding}

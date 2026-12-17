@@ -305,6 +305,12 @@ def move_rows(game):
     return rows
 
 
+def deciding_row(game):
+    if history._player_result(game.session.result, game.session.player) != "loss":
+        return None
+    return max(move_rows(game), key=lambda row: row["loss"], default=None)
+
+
 def build_rows(games):
     return [row for game in games for row in move_rows(game)]
 
