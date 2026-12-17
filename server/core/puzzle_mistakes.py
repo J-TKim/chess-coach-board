@@ -611,30 +611,48 @@ def day_queue(state: dict, key: str) -> dict:
     return {day: queue[day] for day in sorted(queue)}
 
 
+def _planned_queue(deck: dict, today: str) -> dict:
+    before = {
+        key: [attempt for attempt in doc["history"] if _day(attempt["at"]) < today]
+        for key, doc in deck["docs"].items()
+    }
+    plan = deck_plan(list(deck["records"]), before, today)
+    return {"due": len(plan["due"]), "new": len(plan["fresh"])}
+
+
+def deck_attempts(state: dict) -> dict:
+    deck = attempt_docs(state)
+    touched = {_day(attempt["at"]) for doc in deck["docs"].values() for attempt in doc["history"]}
+    day = min(deck["queue"].keys() | touched, default=None)
+    today = config.training_day(_now()).isoformat()
+    queue = {}
+    while day is not None and day <= today:
+        if day in deck["queue"]:
+            queue[day] = deck["queue"][day]
+        elif day not in touched:
+            queue[day] = _planned_queue(deck, day)
+        day = _add_days(day, 1)
+    queue.update((day, entry) for day, entry in deck["queue"].items() if day > today)
+    deck["queue"] = queue
+    return deck
+
+
 def day_status(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
     from . import puzzle_safety
 
     today = today or config.training_day(_now()).isoformat()
     deck = attempt_docs({**state, "aliases": state.get("aliases", {}).copy()}, data_dir)
     queue = deck["queue"].get(today)
-    before: dict[str, list] = {}
+    if queue is None:
+        queue = _planned_queue(deck, today)
     done = clean = 0
-    for key, doc in deck["docs"].items():
+    for doc in deck["docs"].values():
         for attempt in doc["history"]:
-            day = _day(attempt["at"])
-            if day == today:
+            if _day(attempt["at"]) == today:
                 done += 1
                 clean += attempt["ok"]
                 break
-            if queue is None and day < today:
-                before.setdefault(key, []).append(attempt)
-
-    if queue is None:
-        plan = deck_plan(list(deck["records"]), before, today)
-        goal = len(plan["due"]) + len(plan["fresh"])
-    else:
-        goal = queue["due"] + queue["new"]
-    return puzzle_safety.format_goal(done, goal, clean)
+    return puzzle_safety.format_goal(done, queue["due"] + queue["new"], clean)
 
 
 def stats(state: dict, data_dir: Optional[str] = None) -> dict:

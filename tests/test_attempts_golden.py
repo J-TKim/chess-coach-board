@@ -1,6 +1,6 @@
 """The `attempts` command's JSON for safety, deck and threats, pinned by `tests/golden/attempts_vectors.json`.
-The 03:00 close_day check reads this output as its board dump (docs and records keyed by card id), so a change
-to the shape shows up here first. The state, the history and the external file are synthetic: a deck copy whose
+A reader of `attempts --mode deck` expects docs and records keyed by card id, so a change to the shape shows
+up here first. The state, the history and the external file are synthetic: a deck copy whose
 attempts merge into its canonical card, a legacy deck entry, an external card with and one without a setup move,
 and quiz answers filed out of order. No engine, no network."""
 from __future__ import annotations
@@ -9,6 +9,7 @@ import contextlib
 import hashlib
 import io
 import json
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,7 @@ def data_dir(tmp_path, monkeypatch, games):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "elsewhere"))
     monkeypatch.setattr(puzzle_threats.dataset, "load_games", lambda: (games, {}))
     monkeypatch.setattr(puzzle_threats, "_POOL", {})
+    monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 11, 28, 10, 0).astimezone())
     monkeypatch.setattr(pm.history, "load_records", lambda **k: [dict(record) for record in VECTORS["history"]])
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
@@ -43,13 +45,16 @@ def _files(folder):
             for path in folder.rglob("*") if path.is_file()}
 
 
-@pytest.mark.parametrize("mode", ["safety", "deck", "threats"])
+@pytest.mark.parametrize("mode", insights_cli.ATTEMPT_MODES)
 def test_the_attempts_output_matches_the_golden_json_and_writes_nothing(data_dir, mode):
     before = _files(data_dir)
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
         assert insights_cli.main(["attempts", "--mode", mode, "--data-dir", str(data_dir)]) == 0
-    assert json.loads(out.getvalue()) == VECTORS["expect"][mode]
+    assert json.loads(out.getvalue()) == VECTORS["expect"].get(mode, {"mode": mode, "docs": {}, "records": {}, "queue": {}})
+    if mode != pm.DECK:
+        expected = insights_cli.ATTEMPT_MODES[mode](VECTORS["state"])
+        assert out.getvalue() == json.dumps(expected, ensure_ascii=False, indent=1) + "\n"
     assert _files(data_dir) == before
 
 
