@@ -81,6 +81,13 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
 
 
+def end_time_iso(epoch):
+    if not epoch:
+        return _now_iso()
+    ended = datetime.fromtimestamp(epoch, timezone.utc)
+    return ended.isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
 # --------------------------------------------------------------------------------------
 # Identity resolution
 # --------------------------------------------------------------------------------------
@@ -995,7 +1002,14 @@ def history_rows(
     """
     if records is None:
         records = load_records(player_id=player_id, data_dir=data_dir)
-    records = sorted(records, key=lambda r: r.get("analyzed_at", ""), reverse=True)
+    records = sorted(
+        records,
+        key=lambda r: (
+            end_time_iso(int(r["end_time"]))
+            if r.get("end_time") else r.get("date") or r.get("analyzed_at") or ""
+        ),
+        reverse=True,
+    )
     # "Is this me?" is computed at READ time against the CURRENT identity config, not from the
     # record's frozen player_id — so a game keyed by a raw handle (e.g. a chess.com game recorded
     # before that handle was folded into "me") still tints once the handle is added in Settings.

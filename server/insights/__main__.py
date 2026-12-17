@@ -415,13 +415,6 @@ def retag(args):
     return 0
 
 
-def end_time_iso(epoch):
-    if not epoch:
-        return history._now_iso()
-    ended = datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc)
-    return ended.isoformat(timespec="seconds").replace("+00:00", "Z")
-
-
 def review_entries(games_dir):
     for path in sorted(glob.glob(os.path.join(games_dir, "*.json"))):
         try:
@@ -487,7 +480,7 @@ def import_review_cache(args):
             sess, metadata=history.chesscom_metadata(game),
             coach_summary=(entry.get("summary") or {}).get("coach_summary"),
         )
-        record["analyzed_at"] = end_time_iso(game.get("end_time") or multipgn.epoch_from_pgn_headers(sess.headers))
+        record["analyzed_at"] = history.end_time_iso(game.get("end_time") or multipgn.epoch_from_pgn_headers(sess.headers))
         counts["imported"] += 1
         counts["cache_added" if store else "cache_kept"] += 1
         counts[f"schema_{record['schema_version']}"] += 1
