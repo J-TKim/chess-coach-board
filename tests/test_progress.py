@@ -114,6 +114,27 @@ def test_class_uses_only_recent_games_then_latest_if_none_are_recent():
     assert len(progress.rated_games(records, "bullet")) == 15
 
 
+def test_history_orders_rapid_games_by_end_time_after_a_backfill(client):
+    history.append_record(_record(WHEN, 800, game_id="middle", pgn="1. e4 *"))
+    history.append_record(_record(WHEN + timedelta(minutes=10), 808, game_id="latest", pgn="1. d4 *"))
+    history.append_record(_record(WHEN - timedelta(minutes=10), 792, game_id="backfill", pgn="1. c4 *",
+                                  analyzed_at=(WHEN + timedelta(hours=1)).isoformat()))
+
+    games = client.get("/api/history").json()["games"]
+    assert [g["game_id"] for g in games] == ["latest", "middle", "backfill"]
+
+
+def test_history_uses_the_game_date_without_an_end_time_and_preserves_ties(client):
+    history.append_record(_record(WHEN, 800, game_id="rook"))
+    history.append_record(_record(WHEN - timedelta(days=2), 784, game_id="oldest"))
+    history.append_record(_record(WHEN, 800, game_id="bishop"))
+    history.append_record(_record(WHEN - timedelta(days=1), 792, game_id="dated", end_time=None,
+                                  analyzed_at=(WHEN + timedelta(days=1)).isoformat()))
+
+    games = client.get("/api/history").json()["games"]
+    assert [g["game_id"] for g in games] == ["rook", "bishop", "dated", "oldest"]
+
+
 def test_lichess_uses_rated_pgn_and_only_the_latest_review_of_a_game(client):
     pgn = '[Event "Rated blitz game"]\n[TimeControl "300"]\n'
     first = _record(WHEN, 901, speed="blitz", rated=None, platform="lichess", pgn=pgn, end_time=None)
