@@ -580,7 +580,7 @@ def day_status(state: dict, today: datetime.date | None = None) -> dict:
 
 
 def question(puzzle: dict) -> str:
-    return "What are they after? Tap the threatened square, or No threat."
+    return "Tap what their last move threatens, or the piece it left loose. Neither? Tap No threat."
 
 
 def served(puzzle: dict, state: dict) -> dict:

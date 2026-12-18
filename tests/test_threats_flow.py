@@ -15,6 +15,7 @@ from server.web import app as app_module
 from test_threats_cards import games, phase_cards
 
 FREE, THREAT, QUIET = "thr-g0-5", "thr-g1-6", "thr-g1-2"
+QUESTION = "Tap what their last move threatens, or the piece it left loose. Neither? Tap No threat."
 
 
 @pytest.fixture
@@ -39,6 +40,12 @@ def _answer(client, card_id, call, square=None):
     return client.post("/api/puzzle/answer", json=body)
 
 
+def test_question_is_identical_for_threat_none_and_free_cards(board):
+    cards = threats.pool()["cards"]
+    assert {card["expected"] for card in cards} == {threats.THREAT, threats.NONE, threats.FREE}
+    assert {threats.question(card) for card in cards} == {QUESTION}
+
+
 def test_serving_hides_the_solution_until_the_answer_and_reveals_the_correct_line(board):
     for i, card_id in enumerate((FREE, QUIET, THREAT)):
         card = next(card for card in threats.pool()["cards"] if card["id"] == card_id)
@@ -48,7 +55,7 @@ def test_serving_hides_the_solution_until_the_answer_and_reveals_the_correct_lin
         assert response.json() == {
             "id": card_id, "source": "threats", "fen": card["prev_fen"], "setup_move": card["setup"],
             "setup_san": card["setup_san"], "solve_fen": card["fen"], "side_to_move": card["color"],
-            "question": "What are they after? Tap the threatened square, or No threat.",
+            "question": QUESTION,
             "day": {"done": i, "goal": 3, "clean": i, "text": day_text},
             "game_id": card["game_id"], "reviewed_side": card["reviewed_side"], "ply": card["ply"], "game_url": None,
             "badge": {"white": None, "black": None, "speed": "rapid", "date": card["date"]},
@@ -129,7 +136,7 @@ def test_move_hint_giveup_and_resume_are_off_and_a_stale_answer_is_refused(board
     for route, extra, error in (
         ("move", {"uci": "f3d4"}, "Answer by tapping a square or No threat; this card takes no moves."),
         ("hint", {}, "Threats has no hints."),
-        ("giveup", {}, "What are they after? Tap the threatened square, or No threat."),
+        ("giveup", {}, QUESTION),
     ):
         res = board.post(f"/api/puzzle/{route}", json={"id": FREE, **extra})
         assert res.status_code == 400
