@@ -1,4 +1,4 @@
-"""The app ships in English except for the six piece names in Line vision.
+"""The app ships in English.
 A user's own notes may be in any language and live in the data folder."""
 from __future__ import annotations
 
@@ -23,14 +23,12 @@ def _hangul_lines(root: str) -> list[str]:
                 with open(path, encoding="utf-8") as fh:
                     lines = fh.read().splitlines()
             except (UnicodeDecodeError, OSError):
+                if name.endswith((".py", ".js", ".html", ".css")):
+                    raise
                 continue  # binary data (puzzle shards, icons) has no text to check
             for n, line in enumerate(lines, start=1):
-                if not HANGUL.search(line):
-                    continue
-                if (path == os.path.join(config.PROJECT_ROOT, "server", "core", "puzzle_lines.py")
-                        and line == 'PIECES = ("", "폰", "나이트", "비숍", "룩", "퀸", "킹")'):
-                    continue
-                hits.append(f"{path}:{n}")
+                if HANGUL.search(line):
+                    hits.append(f"{path}:{n}")
     return hits
 
 
