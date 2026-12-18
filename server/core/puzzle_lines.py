@@ -14,7 +14,6 @@ from . import analysis_cache, engine, lines, puzzle_flow, puzzle_mistakes, puzzl
 SOURCE = "lines"
 DAILY_GOAL = 10
 HANGING, REPLY = "hanging", "reply"
-PIECES = ("", "폰", "나이트", "비숍", "룩", "퀸", "킹")
 _POOL: dict = {}
 _POOL_LOCK = threading.Condition()
 _CHECK_LOCK = threading.Lock()
@@ -24,13 +23,13 @@ def move_text(board: chess.Board, move: chess.Move, us: chess.Color) -> str:
     who = "You" if board.turn == us else "They"
     piece = board.piece_type_at(move.from_square)
     assert piece is not None
-    text = f"{who}: {PIECES[piece]} {chess.square_name(move.from_square)}→{chess.square_name(move.to_square)}"
+    text = f"{who}: {explainer.piece_name(piece)} {chess.square_name(move.from_square)}→{chess.square_name(move.to_square)}"
     if board.is_capture(move):
         captured = board.piece_type_at(explainer.captured_square(board, move))
         assert captured is not None
-        text += " ×" + PIECES[captured]
+        text += " ×" + explainer.piece_name(captured)
     if move.promotion:
-        text += "=" + PIECES[move.promotion]
+        text += "=" + explainer.piece_name(move.promotion)
     suffix = board.san(move)[-1]
     return text + (suffix if suffix in "+#" else "")
 
@@ -217,7 +216,7 @@ def result(puzzle: dict) -> dict:
     else:
         piece = board.piece_type_at(chess.parse_square(expected))
         assert piece is not None
-        text = f"{PIECES[piece]} {expected}"
+        text = f"{explainer.piece_name(piece)} {expected}"
     return {
         "phase": puzzle["phase"], "ok": attempt["ok"], "answer": attempt["answer"], "expected": expected,
         "headline": "Right." if attempt["ok"] else f"Not quite: {text}.",
