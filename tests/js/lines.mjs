@@ -100,7 +100,7 @@ assert.equal(context.trainingChoice("your_games").available, false);
 const card = {
   id: "sample", source: "lines", kind: "reply", fen: start, ply: 1,
   side_to_move: "white", reviewed_side: "white", badge: { black: "Opponent" },
-  words: ["You: pawn e2→e4", "They: pawn d7→d5"],
+  words: ["You: e4", "They: d5"],
   question: "It's your move. Where does the best move go?",
 };
 const result = {
@@ -138,7 +138,7 @@ assert.equal(board.blockTouchScroll, true);
 assert.equal(board.animation.enabled, false);
 assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-source-badge").textContent, "From your game vs Opponent · move 1");
-assert.match($("pz-lines").innerHTML, /<li>You: pawn e2→e4<\/li><li>They: pawn d7→d5<\/li>/);
+assert.match($("pz-lines").innerHTML, /<li>You: e4<\/li><li>They: d5<\/li>/);
 assert.equal($("pz-prompt-line").textContent, card.question);
 await context.onPuzzleMove("e2", "e4");
 assert.equal(chess.fen(), start);
@@ -168,14 +168,14 @@ assert.equal(snapshot().done, true);
 assert.equal($("pz-replay").hidden, true);
 
 const hanging = { ...card, id: "second", game_id: "game-two", ply: 17, kind: "hanging", question: "Which piece is now hanging?",
-  words: ["You: knight g1→f3", "They: pawn d7→d6", "You: knight f3→e5"] };
+  words: ["You: Nf3", "They: d6", "You: Ne5"] };
 const next = $("pz-next").click();
 await respond(hanging);
 await next;
 ready();
 assert.equal(chess.fen(), start);
 const pick = tap("g1");
-await respond({ phase: "done", ok: false, headline: "Not quite: knight e5.",
+await respond({ phase: "done", ok: false, headline: "Not quite: Ne5.",
   line: { base: start, ucis: ["g1f3", "d7d6", "f3e5"], sans: ["Nf3", "d6", "Ne5"] },
   marks: { squares: ["e5"] } });
 await pick;
@@ -184,7 +184,7 @@ assert.deepEqual(board.shapes.map(s => s.orig), ["e5"]);
 context.solutionStep(-1);
 context.solutionStep(1);
 assert.deepEqual(board.shapes.map(s => s.orig), ["e5"]);
-assert.equal($("pz-verdict").textContent, "Not quite: knight e5.");
+assert.equal($("pz-verdict").textContent, "Not quite: Ne5.");
 
 // A single click after the second result must open only the current game.
 const opened = [];

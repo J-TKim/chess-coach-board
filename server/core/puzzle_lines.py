@@ -21,17 +21,7 @@ _CHECK_LOCK = threading.Lock()
 
 def move_text(board: chess.Board, move: chess.Move, us: chess.Color) -> str:
     who = "You" if board.turn == us else "They"
-    piece = board.piece_type_at(move.from_square)
-    assert piece is not None
-    text = f"{who}: {explainer.piece_name(piece)} {chess.square_name(move.from_square)}→{chess.square_name(move.to_square)}"
-    if board.is_capture(move):
-        captured = board.piece_type_at(explainer.captured_square(board, move))
-        assert captured is not None
-        text += " ×" + explainer.piece_name(captured)
-    if move.promotion:
-        text += "=" + explainer.piece_name(move.promotion)
-    suffix = board.san(move)[-1]
-    return text + (suffix if suffix in "+#" else "")
+    return f"{who}: {board.san(move)}"
 
 
 def _hanging(squares: list[str], moves: list[chess.Move], boards: list[chess.Board]) -> tuple[int, list[str]]:
@@ -212,11 +202,11 @@ def result(puzzle: dict) -> dict:
     if attempt["kind"] == REPLY:
         reply = attempt["answer"] if attempt["ok"] else expected
         ucis.append(reply)
-        text = move_text(board, chess.Move.from_uci(reply), puzzle["reviewed_side"] == "white")
+        text = board.san(chess.Move.from_uci(reply))
     else:
         piece = board.piece_type_at(chess.parse_square(expected))
         assert piece is not None
-        text = f"{explainer.piece_name(piece)} {expected}"
+        text = expected if piece == chess.PAWN else chess.piece_symbol(piece).upper() + expected
     return {
         "phase": puzzle["phase"], "ok": attempt["ok"], "answer": attempt["answer"], "expected": expected,
         "headline": "Right." if attempt["ok"] else f"Not quite: {text}.",
