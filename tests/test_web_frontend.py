@@ -8,8 +8,11 @@ tests guard both halves: the resolver locates a real directory, and `/` actually
 """
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 from server.web import app as app_module
@@ -232,7 +235,7 @@ def test_phone_puzzle_answers_precede_review_and_settings():
         "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve", "pz-scan-chips",
         "pz-scan-call", "pz-scan-note", "pz-threats", "pz-safety-instruction", "pz-safety-safe",
         "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm", "pz-prev",
-        "pz-result", "pz-review-nav", "pz-game-source",
+        "pz-threats-help", "pz-result", "pz-review-nav", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
     ]
     positions = [task.index(f'id="{key}"') for key in slots]
@@ -260,7 +263,7 @@ def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
     assert "--board-bottom: calc(56px + env(safe-area-inset-bottom));" in phone
     assert "scroll-padding-bottom: var(--board-bottom);" in phone
     wrap = phone.split(':is([data-view="drill"], [data-view="solve"]) .board-wrap {', 1)[1].split("}", 1)[0]
-    assert "width: 100%;" in wrap and "100dvh - var(--board-extras, 0px) - var(--board-bottom)" in wrap
+    assert "width: 100%;" in wrap and "100svh - var(--board-extras, 0px) - var(--board-bottom)" in wrap
     assert '[data-view="drill"] .pz-prompt-line { font: 650 var(--label); }' in phone
     main = _served_main_js()
     extras = _body(main, "function boardExtras(")
@@ -273,6 +276,63 @@ def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
     assert ".question" in layout and '$("pz-position")' in layout and '$("puzzle-rail")' in layout
     assert "applyBoardSize()" in layout and "scheduleBoardRedraw()" in layout
     assert "scrollPaddingBottom" in _body(_served_js("training.js"), "function presentResult(")
+
+
+def test_desktop_board_size_keeps_the_shared_height_cap():
+    css = _served_js("styles.css")
+    desktop = _body(css, "@media (min-width: 960px) {")
+    assert "grid-template-columns: minmax(0, var(--board-user, var(--default-track))) minmax(0, 1fr);" in desktop
+    assert "--default-track: min(60%, 600px, max(400px, 100vh - 200px));" in desktop
+    assert "--default-track: min(60%, 600px);" not in css
+    bounds = _body(_served_main_js(), "function boardSizeBounds(")
+    assert "const height = Math.max(400, window.innerHeight - 200);" in bounds
+    assert "const max = Math.min(width, height, 600) - boardExtras();" in bounds
+
+
+def test_phone_drill_board_fits_the_small_viewport_without_tracking_the_toolbar():
+    css = _served_js("styles.css")
+    phone = _body(css, "@media (width < 960px)")
+    wrap = phone.split(':is([data-view="drill"], [data-view="solve"]) .board-wrap {', 1)[1].split("}", 1)[0]
+    assert "max-width: max(120px, 100svh - var(--board-extras, 0px) - var(--board-bottom));" in wrap
+    for rule in css.split("}"):
+        selector, _, declarations = rule.rpartition("{")
+        if any(name in selector for name in (".board-wrap", ".board-col", "#board", "#workspace", ".cg-wrap")):
+            assert "dvh" not in declarations
+            assert "#pz-status" not in selector
+    main = _served_main_js()
+    extras = _body(main, "function boardExtras(")
+    size = _body(main, "function applyBoardSize(").split("if (boardSizeUser == null)", 1)[0]
+    assert "if (isPhone())" in size and 'setProperty("--board-extras", boardExtras()' in size
+    for sizing in (extras, size, _body(main, "function observeBoardLayout("), _body(main, "function initBoardResizer(")):
+        for dynamic in ("innerHeight", "visualViewport", '"scroll"', "pz-status"):
+            assert dynamic not in sizing
+
+
+def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
+    css = _served_js("styles.css")
+    phone = _body(css, "@media (width < 960px)")
+    assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
+    assert ".pz-safety-instruction { min-height: 2lh; }" in phone
+    assert "#pz-safety { gap: 16px; }" in phone
+    assert "#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }" in phone
+    assert "#pz-safety:not([hidden]) ~ .pz-ghosts { gap: inherit; }" in phone
+    assert "min-height: 52px;" in _body(css, ".pz-scan-btn {")
+    assert '[data-view="drill"] .pz-ghosts :is(#pz-solution, #pz-skip) { min-height: 52px; }' in phone
+    assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
+    assert "#pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }" in phone
+    assert "#pz-solve:has(#pz-scan-odds) :is(#pz-scan-chips, .pz-ghosts) { order: -1; }" in phone
+
+
+def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
+    css = _served_js("styles.css")
+    hint = css.split('[data-view="drill"] .puzzle-rail:has(#pz-result[hidden]) #pz-status {', 1)[1].split("}", 1)[0]
+    assert "display: block;" in hint and "min-height: 1lh;" in hint
+    assert 'pzStatus("Tap Safe or Unsafe first.")' in _body(_served_js("training.js"), "function onPuzzleSquare(")
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_one_tap_answers_and_coarse_pointer_confirmation():
+    subprocess.run(["node", Path(__file__).parent / "js/confirm.mjs"], check=True, timeout=30)
 
 
 def test_coarse_pointer_confirmation_has_its_own_row_and_preserves_the_unsafe_toggle():
@@ -809,7 +869,7 @@ def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
     assert "position: static;" not in figure and "top: env(safe-area-inset-top);" in figure
     assert "width: 100%;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
     board = phone.split(".op-board {", 1)[1].split("}", 1)[0]
-    assert "max-width: max(0px, 100dvh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)" in board
+    assert "max-width: max(0px, 100svh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)" in board
     assert "- var(--op-caption, 1lh) - 16px - var(--op-rows));" in board
     measure = _body(_served_js("insights.js"), "function measureTree(")
     assert "row.offsetHeight" in measure and "if (++rows === 3) break;" in measure
@@ -1300,13 +1360,23 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = !threats;' in apply and "else if (threats) applyThreats(p);" in apply
     assert apply.index("chess.move(") < apply.index('renderPuzzleBoard(!threats && !safety && (!scan || scanPhase === "line"));')
     card = _body(training_js, "function applyThreats(")
-    assert 'answerPhase = "ask";' in card and 'setQuizPrompt(p.question, "Tap their target or No threat");' in card
+    assert 'answerPhase = "ask";' in card and 'setQuizPrompt(p.question, "Tap a square or No threat");' in card
     assert 'setGhosts("call");' in card and "renderQuizDay(p.day);" in card
     assert "day.text" in _body(training_js, "function renderQuizDay(")
     finish = _body(training_js, "function finishAnswer(")
     assert 'result.ok ? "ok" : ["wrong_piece", "wrong_square"].includes(result.outcome) ? "part" : "bad"' in finish
     assert '$("pz-threats").hidden = true;' in finish
     assert '$("pz-threats").hidden = true;' in _body(training_js, "function restorePrevPuzzle(")
+
+
+def test_threats_help_starts_collapsed_and_describes_all_three_answers():
+    panel = _served_js("index.html").split('<details class="pp-help" id="pz-threats-help">', 1)[1].split("</details>", 1)[0]
+    assert "<summary>How it works</summary>" in panel
+    assert "<li>Their move threatens one of your pieces: tap that piece (your king if it's mate).</li>" in panel
+    assert "<li>Their move left one of their pieces loose: tap that piece.</li>" in panel
+    assert "<li>Neither: tap No threat.</li>" in panel
+    assert "#pz-threats[hidden] ~ #pz-threats-help { display: none; }" in _served_js("styles.css")
+    assert '$("pz-threats-help").open = false;' in _body(_served_js("training.js"), "function applyThreats(")
 
 
 def test_threats_posts_the_tapped_square_or_no_threat_on_every_card():
@@ -1378,6 +1448,8 @@ def test_phone_safety_pick_shows_the_board_instruction_only_while_waiting():
     assert "#board.safety-pick { outline:" in phone
     waiting = "main:has(#board.safety-pick)"
     assert f"{waiting} .pz-prompt-line {{ display: none; }}" in phone
+    assert f'[data-view="drill"] {waiting} .question {{ padding: 0; }}' in phone
+    assert f"{waiting} .pz-prompt-sub {{ display: none; }}" in phone
     assert f"{waiting} .pz-safety-instruction {{" in phone
 
 

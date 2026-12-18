@@ -1175,7 +1175,7 @@ button.op-line { padding: 0; text-align: left; font: inherit; border: 0; backgro
     padding-bottom: 8px;
   }
   .op-board {
-    max-width: max(0px, 100dvh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)
+    max-width: max(0px, 100svh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)
       - var(--op-caption, 1lh) - 16px - var(--op-rows));
   }
   .op-board-tree > figure.op-unpinned { position: static; }
@@ -1685,6 +1685,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   cursor: default;
 }
 #pz-threats .pz-scan-btn { grid-column: 1 / -1; }
+#pz-threats[hidden] ~ #pz-threats-help { display: none; }
 #pz-threats-none { background: var(--action); color: var(--surface); border: 0; }
 #pz-threats-none:enabled:is(:hover, :active) { background: var(--ink); }
 #pz-threats-none:focus-visible { outline-color: var(--surface); outline-offset: -5px; }
@@ -2499,6 +2500,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 [data-view="solve"] .position-info h2 { font: var(--section); letter-spacing: -.025em; }
 .puzzle-mode .puzzle-rail { margin: 20px var(--inset) 0; }
 .puzzle-mode .puzzle-rail:has(#pz-result[hidden]) #pz-status { order: -1; }
+[data-view="drill"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }
 [data-view="solve"] #pz-solve { gap: 20px; }
 [data-view="solve"] .pz-ghosts { gap: 10px; align-items: center; }
 [data-view="solve"] .outline { min-height: 52px; padding: 10px 16px; font: 650 var(--body); }
@@ -2611,13 +2613,22 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   :is([data-view="drill"], [data-view="solve"]) .board-wrap {
     align-self: center;
     width: 100%;
-    max-width: max(120px, 100dvh - var(--board-extras, 0px) - var(--board-bottom));
+    max-width: max(120px, 100svh - var(--board-extras, 0px) - var(--board-bottom));
   }
   :is([data-view="drill"], [data-view="solve"]) .position-info { padding-block: 8px; }
   :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { margin-top: 8px; }
   [data-view="drill"] .question { padding-block: 8px; }
   [data-view="drill"] .pz-prompt-line { font: 650 var(--label); }
   [data-view="drill"] .pz-prompt-sub { font: var(--label); }
+  #workspace:has(#pz-safety:not([hidden])) .pz-prompt-line,
+  .pz-safety-instruction { min-height: 2lh; }
+  #pz-safety { gap: 16px; }
+  #pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }
+  #pz-safety:not([hidden]) ~ .pz-ghosts { gap: inherit; }
+  [data-view="drill"] .pz-ghosts :is(#pz-solution, #pz-skip) { min-height: 52px; }
+  .puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }
+  #pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }
+  #pz-solve:has(#pz-scan-odds) :is(#pz-scan-chips, .pz-ghosts) { order: -1; }
   #pz-lines .pz-scan-words { margin-block: 8px; }
   body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
   .task-header h1 { max-width: min(434px, 100vw - 166px); }
@@ -2629,6 +2640,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 }
 @media (max-width: 359px) {
   :root { --gutter: 12px; }
+  #workspace:has(#pz-scan:not([hidden])) .pz-prompt-line { min-height: 2lh; }
   #task-header { padding-inline: 8px; }
   .difficulty summary { padding-inline: 8px; }
   [data-view="solve"] .outline { padding-inline: 10px; }

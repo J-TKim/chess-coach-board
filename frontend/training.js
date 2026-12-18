@@ -817,9 +817,8 @@ function toggleScanChip(name) {
 async function scanCall(call) {
   if (!isScan() || scanPhase !== "call" || puzzleBusy || puzzleDone) return;
   const myGen = puzzleGen;
-  if (isCoarsePointer()) {
-    const button = $(call === "tactic" ? "pz-scan-yes" : "pz-scan-no");
-    if (!await waitForConfirm({ button }) || myGen !== puzzleGen) return;
+  if (call === "tactic" && isCoarsePointer()) {
+    if (!await waitForConfirm({ button: $("pz-scan-yes") }) || myGen !== puzzleGen) return;
   }
   puzzleBusy = true;
   let res;
@@ -1097,7 +1096,8 @@ function answerShapes(marks) {
 
 function applyThreats(p) {
   answerPhase = "ask";
-  setQuizPrompt(p.question, "Tap their target or No threat");
+  $("pz-threats-help").open = false;
+  setQuizPrompt(p.question, "Tap a square or No threat");
   setGhosts("call");
   renderQuizDay(p.day);
 }
@@ -1166,11 +1166,9 @@ async function sendAnswer(call, square = null) {
     if (call !== puzzleData.kind || answerPhase !== "ask") return;
   } else if (!isSafety() || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
-  if (isCoarsePointer()) {
-    const choice = square
-      ? { squares: call === "reply" ? [puzzleData._from, square] : [square] }
-      : { button: $(call === "none" ? "pz-threats-none" : "pz-safety-safe") };
-    if (!await waitForConfirm(choice) || myGen !== puzzleGen) return;
+  if (square && isCoarsePointer()) {
+    const squares = call === "reply" ? [puzzleData._from, square] : [square];
+    if (!await waitForConfirm({ squares }) || myGen !== puzzleGen) return;
   }
   puzzleBusy = true;
   syncSafetyPick();

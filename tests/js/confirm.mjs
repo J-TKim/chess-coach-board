@@ -170,39 +170,76 @@ for (const source of ["defense", "your_games"]) {
   assert.equal($("pz-verdict").className, "pz-verdict part");
 }
 
-// Repeating a choice or clicking outside clears it. A target square is also an answer.
-await enter("threats");
-for (const target of ["pz-threats-none", "task-title", "board"]) {
-  click("pz-threats-none");
-  await pending("No threat");
-  assert.equal($("pz-threats-none")["aria-pressed"], "true");
-  click(target);
-  await pending();
-  assert.equal($("pz-threats-none")["aria-pressed"], undefined);
+// A complete answer posts on the first tap. Neither a second tap while waiting nor review posts again.
+const safety = { fen: "7k/8/8/8/8/8/Rp6/7K w - - 0 1", move: "a2a1", move_san: "Ra1" };
+for (const [id, expected, fields] of [
+  ["pz-threats-none", desktopButton, {}],
+  ["pz-safety-safe", [answer, "POST", { id: "safety", call: "safe", square: null }], safety],
+  ["pz-scan-no", [answer, "POST", { id: "scan", call: "no_tactic", chips: [] }], {}],
+]) {
+  await enter(expected[2].id, fields);
+  let release;
+  response = new Promise(resolve => { release = resolve; });
+  click(id);
+  await tick();
+  assert.deepEqual(posts, [expected]);
+  assert.equal($(id)["aria-pressed"], undefined);
+  assert.equal(confirm.disabled, true);
+  click(id);
+  const day = { text: "Today 3/10 · right first try 2/3" };
+  release({ ...done, tries: [], chips: [], day });
+  await tick();
+  assert.equal($("pz-verdict").textContent, done.headline);
+  assert.equal($("pz-quiz-day").textContent, day.text);
+  assert.equal($("pz-ghosts").hidden, true);
+  click(id);
+  card = { ...card, id: "next" };
+  click("pz-next");
+  await tick();
+  assert.equal($("pz-prev").hidden, false);
+  click("pz-prev");
+  await tick();
+  assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_first_try");
+  assert.equal($("pz-verdict").textContent, done.headline);
+  assert.equal($("pz-quiz-day").textContent, day.text);
+  assert.deepEqual(posts.splice(0), [expected]);
 }
+
+// A one-tap answer cancels a pending square instead of also sending the square.
+await enter("threats");
+ctx.onPuzzleSquare("e2");
+await pending("e2");
+response = { ...done, ok: false };
 click("pz-threats-none");
-await pending("No threat");
-await submit(done, desktopButton);
-assert.equal($("pz-threats-none")["aria-pressed"], undefined);
+click("pz-confirm");
+await tick();
+assert.deepEqual(posts.splice(0), [desktopButton]);
+assert.equal(ctx.trainingSnapshot().result.data._outcome, "failed");
+assert.equal($("board").inert, false);
 await enter("threats");
 ctx.onPuzzleSquare("e2");
 await pending("e2");
 await submit(done, [answer, "POST", { id: "threats", call: "threat", square: "e2" }]);
 
-// Switch calls, tick a chip while a call is pending, then play the line.
-await enter("scan");
+// No tactic submits the selected clues, even after selecting Tactic.
+await enter("scan", { chips: [{ name: "line", label: "On one line" }] });
+click("pz-scan-chips", { closest: () => ({ dataset: { chip: "line" } }) });
+click("pz-scan-yes");
+await pending("Tactic");
+response = { ok: true, tries: [], chips: [] };
 click("pz-scan-no");
-await pending("No tactic");
-await submit({ ok: true, tries: [], chips: [] }, [answer, "POST", { id: "scan", call: "no_tactic", chips: [] }]);
+await tick();
+assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic", chips: ["line"] }]]);
+assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
+
+// Tactic still waits for confirmation before line play.
 await enter("scan", { chips: [{ name: "line", label: "On one line" }] });
 click("pz-scan-yes");
-click("pz-scan-no");
-await pending("No tactic");
-assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
-assert.equal($("pz-scan-no")["aria-pressed"], "true");
+await pending("Tactic");
+assert.equal($("pz-scan-yes")["aria-pressed"], "true");
 click("pz-scan-chips", { closest: () => ({ dataset: { chip: "line" } }) });
 await pending();
-assert.equal($("pz-scan-no")["aria-pressed"], undefined);
+assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
 click("pz-scan-yes");
 await pending("Tactic");
 await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic", chips: ["line"] }]);
@@ -211,14 +248,12 @@ await pending("e4");
 await submit({ ...solved, result: { ok: true, tries: [], chips: [] } }, [move, "POST", { id: "scan", uci: "e2e4" }]);
 
 // Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
-const safety = { fen: "7k/8/8/8/8/8/Rp6/7K w - - 0 1", move: "a2a1", move_san: "Ra1" };
 await enter("safety", safety);
-click("pz-safety-safe");
-await pending("Safe");
-await submit(done, [answer, "POST", { id: "safety", call: "safe", square: null }]);
-await enter("safety", safety);
+ctx.onPuzzleSquare("e2");
+assert.equal($("pz-status").textContent, "Tap Safe or Unsafe first.");
 click("pz-safety-unsafe");
 await pending();
+assert.equal($("pz-status").textContent, "");
 ctx.onPuzzleSquare("a2");
 await pending("a2");
 const proof = new Chess(safety.fen);
@@ -275,10 +310,11 @@ click("pz-skip");
 await pending();
 assert.equal(board.fen, start);
 await enter("threats");
-click("pz-threats-none");
+ctx.onPuzzleSquare("e2");
+await pending("e2");
 await ctx.setPuzzleMode(false);
 click("pz-confirm");
 await tick();
 assert.deepEqual(posts, []);
-assert.equal($("pz-threats-none")["aria-pressed"], undefined);
+assert.equal(confirm.disabled, true);
 assert.equal($("pz-ghosts").hidden, true);
