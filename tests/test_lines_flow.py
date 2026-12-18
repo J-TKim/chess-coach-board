@@ -111,13 +111,13 @@ def test_only_legal_short_forcing_or_best_lines_with_a_question():
 
 
 @pytest.mark.parametrize("fen,uci,us,words", [
-    (SAFETY["fen"], "f3e5", chess.WHITE, "You: knight f3→e5 ×pawn"),
-    (SAFETY["fen"], "a1a8", chess.BLACK, "They: rook a1→a8 ×rook+"),
-    ("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6g7", chess.WHITE, "You: queen g6→g7#"),
-    ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", "e5d6", chess.BLACK, "They: pawn e5→d6 ×pawn"),
-    ("4k3/8/8/8/8/8/8/4K3 b - - 0 1", "e8d7", chess.BLACK, "You: king e8→d7"),
-    ("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1", "c1e3", chess.WHITE, "You: bishop c1→e3"),
-    ("8/P6k/8/8/8/8/8/4K3 w - - 0 1", "a7a8q", chess.WHITE, "You: pawn a7→a8=queen"),
+    (SAFETY["fen"], "f3e5", chess.WHITE, "You: Nxe5"),
+    (SAFETY["fen"], "a1a8", chess.BLACK, "They: Rxa8+"),
+    ("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6g7", chess.WHITE, "You: Qg7#"),
+    ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", "e5d6", chess.BLACK, "They: exd6"),
+    ("4k3/8/8/8/8/8/8/4K3 b - - 0 1", "e8d7", chess.BLACK, "You: Kd7"),
+    ("4k3/8/8/8/8/8/8/2B1K3 w - - 0 1", "c1e3", chess.WHITE, "You: Be3"),
+    ("8/P6k/8/8/8/8/8/4K3 w - - 0 1", "a7a8q", chess.WHITE, "You: a8=Q"),
 ])
 def test_move_text(fen, uci, us, words):
     board = chess.Board(fen)
@@ -128,13 +128,13 @@ def test_move_text(fen, uci, us, words):
 def test_hanging_accepts_all_and_prefers_named_loss(client, monkeypatch, pick, ok):
     card = serve(client, monkeypatch, pl.line_card(SAFETY))
     assert card["kind"] == "hanging" and card["question"] == "Which piece is now hanging?"
-    assert card["words"] == ["You: knight f3→e5 ×pawn", "They: rook h8→h2", "You: rook a1→a2"]
+    assert card["words"] == ["You: Nxe5", "They: Rh2", "You: Ra2"]
     assert card["fen"] == SAFETY["fen"]
     assert not card.keys() & {"day", "setup_move", "line", "expected", "squares", "final_fen", "moves"}
     assert answer(client, card, "h9").status_code == 400
     result = answer(client, card, pick).json()
     assert result["expected"] == "h1" and result["ok"] is ok
-    assert result["headline"] == ("Right." if ok else "Not quite: rook h1.")
+    assert result["headline"] == ("Right." if ok else "Not quite: Rh1.")
     assert result["line"]["ucis"] == ["f3e5", "h8h2", "a1a2"]
     assert result["marks"]["move"] is None
     assert set(result["marks"]["squares"]) == {"h1", "h2", "a2", "a8", "e5"}
@@ -149,7 +149,9 @@ def test_reply_without_engine_and_illegal_move(client, monkeypatch, uci, ok):
     assert result["ok"] is ok and result["expected"] == "g1f3"
     assert result["line"] == {"base": chess.STARTING_FEN, "ucis": LINE[:3], "sans": ["e4", "e5", "Nf3"]}
     assert result["marks"] == {"move": "g1f3", "squares": []}
-    assert result["headline"] == ("Right." if ok else "Not quite: You: knight g1→f3.")
+    assert result["headline"] == ("Right." if ok else "Not quite: Nf3.")
+    for text in [*card["words"], result["headline"]]:
+        assert not any(word in text.lower() for word in ("→", "×", *chess.PIECE_NAMES[1:]))
 
 
 def test_line_vision_payloads_have_no_hangul(client, monkeypatch):
