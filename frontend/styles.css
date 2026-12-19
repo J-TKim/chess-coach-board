@@ -2597,7 +2597,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     text-overflow: ellipsis;
   }
   .history .opening + span { flex-shrink: 0; max-width: 100%; white-space: pre; }
-  .history .reason {
+  .history .reason, .pz-source-badge:not(.expanded) {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;

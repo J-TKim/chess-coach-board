@@ -243,6 +243,47 @@ ctx.window.innerWidth = 375;
 ctx.window.onresize();
 assert.equal(size(), "336px");
 
+// A repeated mistake can push the board down while open, but its size stays fixed.
+const badge = $("pz-source-badge");
+const classes = new Set();
+badge.classList.remove = name => classes.delete(name);
+badge.classList.toggle = (name, on = !classes.has(name)) => {
+  if (on) classes.add(name);
+  else classes.delete(name);
+  return on;
+};
+badge.replaceChildren = title => { badge.textContent = title.textContent; };
+badge.append = text => { badge.textContent += text; };
+await enter("your_games", {
+  game_id: "game", reviewed_side: "white", badge: { black: "X", speed: "rapid", date: "2026-12-10" },
+  win_drop: 23, games: 4, dates: ["2026-11-20", "2026-11-27", "2026-12-03", "2026-12-10"],
+});
+assert.equal(badge.hidden, false);
+assert.equal(badge.textContent, "From your game vs X · rapid · 2026-12-10 · cost −23% win chance · " +
+  "same mistake in 4 games: 2026-11-20, 2026-11-27, 2026-12-03, 2026-12-10");
+assert.equal(classes.has("expanded"), false);
+assert.equal(badge["aria-expanded"], "false");
+const before = [size(), $("workspace").style["--board-extras"]];
+for (const expanded of [true, false, true]) {
+  click(badge.id);
+  top = expanded ? 244 : 204;
+  layout();
+  assert.equal(classes.has("expanded"), expanded);
+  assert.equal(badge["aria-expanded"], String(expanded));
+  assert.deepEqual([size(), $("workspace").style["--board-extras"]], before);
+}
+card = { ...card, id: "next", games: 1 };
+click("pz-skip");
+assert.equal(badge.hidden, true);
+assert.equal(classes.has("expanded"), false);
+assert.equal(badge["aria-expanded"], "false");
+await tick();
+paint();
+assert.equal(badge.hidden, false);
+assert.equal(badge.textContent, "From your game vs X · rapid · 2026-12-10 · cost −23% win chance");
+assert.equal(classes.has("expanded"), false);
+assert.equal(badge["aria-expanded"], "false");
+
 // A new visit uses the 80% floor until the board alone needs the entire remaining height.
 svh = 600;
 top = 124;
