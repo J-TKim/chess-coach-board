@@ -3873,14 +3873,13 @@ function boardSizeBounds() {
   return { min: Math.min(240, max), max };
 }
 
-function boardExtras() {
-  if (isPhone()) {
-    const board = $("board").getBoundingClientRect();
+function boardExtras(board) {
+  if (board) {
     let bottom = board.bottom;
-    for (const el of document.querySelectorAll(".pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm")) {
+    for (const el of document.querySelectorAll("#board coords.files, .pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm, #pz-next")) {
       if (el.offsetHeight) bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
     }
-    return Math.ceil(window.scrollY + bottom - board.height);
+    return bottom - board.bottom;
   }
   const col = document.querySelector(".board-col");
   return puzzleMode ? 0 : 28 + col.offsetWidth - col.clientWidth;
@@ -3926,9 +3925,16 @@ export function applyBoardSize() {
   const workspace = $("workspace");
   if (workspace.hidden) return;
   if (isPhone()) {
-    if ((route.kind === "drill" || route.kind === "solve") && !$("pz-prompt").hidden &&
-        ($("pz-result").hidden || !$("pz-confirm").hidden)) {
-      workspace.style.setProperty("--board-extras", boardExtras() + "px");
+    if ((route.kind === "drill" || route.kind === "solve") && (!$("pz-prompt").hidden || !$("pz-result").hidden)) {
+      const board = $("board").getBoundingClientRect();
+      const wrap = $("board").parentElement;
+      const controls = boardExtras(board);
+      workspace.style.setProperty("--board-extras", Math.ceil(window.scrollY + board.top) + "px");
+      wrap.style.removeProperty("--board-user");
+      const room = parseFloat(getComputedStyle(wrap).maxWidth);
+      const floor = Math.min(Math.ceil(window.innerWidth * 0.8), room);
+      const size = Math.min(wrap.clientWidth, Math.max(floor, room - controls - 8));
+      wrap.style.setProperty("--board-user", Math.max(1, Math.floor(size)) + "px");
     }
     return;
   }
@@ -4041,7 +4047,10 @@ function initBoardResizer() {
   // Re-clamp a fixed board size when the window changes (so it can't overflow a now-smaller window).
   // With no override the responsive board still changes size, so always re-place the handle (and the
   // ResizeObserver redraws the pieces); with an override, re-clamp too.
+  let width = window.innerWidth;
   window.addEventListener("resize", () => {
+    if (isPhone() && width === window.innerWidth) return;
+    width = window.innerWidth;
     applyBoardSize();
   });
 }
