@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|export function (?:computeDests|turnColor|isPromotion|applyBoardSize)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|boardExtras|applyBoardSize|initBoardResizer|observeBoardLayout)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -39,30 +39,62 @@ const frames = [];
 const paint = () => frames.splice(0).forEach(fn => fn());
 const surface = $("board");
 surface.offsetWidth = 375;
+let svh = 844, top = 124, controls = 222, layout;
+const size = () => surface.parentElement.style["--board-user"];
+surface.getBoundingClientRect = () => ({ top: top - ctx.window.scrollY, bottom: top - ctx.window.scrollY + surface.offsetWidth });
+const belowBoard = distance => ({ bottom: surface.getBoundingClientRect().bottom + distance });
+const files = { offsetHeight: 14, getBoundingClientRect: () => belowBoard(14) };
+surface.parentElement = {
+  get clientWidth() { return ctx.window.innerWidth - 12; },
+  style: {
+    setProperty(name, value) { this[name] = value; },
+    removeProperty(name) { delete this[name]; },
+  },
+};
 $("workspace").hidden = false;
 $("workspace").style.setProperty = (name, value) => { $("workspace").style[name] = value; };
 const clicks = [], posts = [];
 let card, response, now = 0;
 const ctx = {
   $, Chess, chess, validateFen, URLSearchParams, performance: { now: () => now },
-  window: { matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; }, scrollTo: noop },
+  window: {
+    innerWidth: 390, scrollY: 0, scrollTo: noop,
+    matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; },
+    addEventListener(type, handler) { this["on" + type] = handler; },
+  },
+  getComputedStyle(el) {
+    assert.equal(el, surface.parentElement);
+    const room = svh - parseFloat($("workspace").style["--board-extras"]);
+    return { maxWidth: size() || room + "px" };
+  },
+  ResizeObserver: class {
+    constructor(callback) { this.callback = callback; }
+    observe(el) { if (el === $("puzzle-rail")) layout = this.callback; }
+  },
+  positionResizer: noop, resetBoardSize: noop,
   document: {
     body: { classList: { toggle: noop, remove: noop } }, createElement: () => ({}),
-    querySelector: () => ({}), querySelectorAll: () => [],
+    querySelector: () => ({}),
+    querySelectorAll(selector) {
+      if (!selector.includes("#pz-confirm")) return [];
+      return selector.split(", ").map(s => s === "#board coords.files" ? files : $(s.slice(1)));
+    },
     addEventListener(type, fn, capture) { if (type === "click") clicks.push({ fn, capture }); },
   },
   ground: {
+    state: { dom: { bounds: { clear: noop } } },
     set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop,
     redrawAll() {
       assert.ok(surface.offsetWidth);
       assert.equal(surface.style.visibility, "hidden");
-      assert.equal($("workspace").style["--board-extras"], "300px");
+      assert.equal($("workspace").style["--board-extras"], top + "px");
+      assert.ok(size());
       assert.equal(board.fen, card.fen);
     },
   },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
   setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn), drawArrows: noop,
-  isPhone: () => true, boardExtras: () => 300,
+  isPhone: () => true,
   lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) return { json: () => ({ ...card }) };
@@ -73,6 +105,8 @@ const ctx = {
 };
 runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "") + `
   initTraining();
+  initBoardResizer();
+  observeBoardLayout();
   for (const source of ["lichess", "defense", "your_games", "threats", "scan", "safety", "lines", "endgame"]) sources.set(source, {});
   setPuzzleConfig({ enabled: true, has_engine: true });
 `, ctx);
@@ -84,6 +118,10 @@ ctx.renderDailyStreak(0);
 assert.equal($("today-streak").hidden, true);
 
 const confirm = $("pz-confirm");
+Object.defineProperty(confirm, "offsetHeight", { get: () => confirm.hidden || $("pz-ghosts").hidden ? 0 : 44 });
+confirm.getBoundingClientRect = () => belowBoard(controls);
+Object.defineProperty($("pz-next"), "offsetHeight", { get: () => $("pz-result").hidden ? 0 : 52 });
+$("pz-next").getBoundingClientRect = () => belowBoard(114);
 const move = "/api/puzzle/move", answer = "/api/puzzle/answer";
 const reply = { correct: true, is_complete: false, opponent_reply_uci: "e7e5" };
 const solved = { correct: true, is_complete: true };
@@ -133,6 +171,52 @@ surface.offsetWidth = 0;
 await enter("threats");
 assert.equal($("workspace").style["--board-extras"], undefined);
 surface.offsetWidth = 375;
+
+// The card fits the width, then a rotation makes height the limit. Toolbar movement alone does nothing.
+coarse.change(true);
+await enter("scan");
+assert.equal(size(), "378px");
+svh = 667;
+ctx.window.onresize();
+assert.equal(size(), "378px");
+ctx.window.scrollY = 60;
+ctx.window.innerWidth = 375;
+ctx.window.onresize();
+assert.equal(size(), "313px");
+ctx.window.scrollY = 0;
+
+// Status text, confirmation and the result change the rail height on the same card.
+controls += 20;
+ctx.pzStatus("Try again.");
+layout();
+assert.equal(size(), "313px");
+click("pz-scan-yes");
+layout();
+assert.equal(size(), "313px");
+await submit({ ok: true, tries: [], chips: [] }, [answer, "POST", { id: "scan", call: "tactic", chips: [] }]);
+controls = 0;
+layout();
+ctx.window.onresize();
+assert.equal(size(), "313px");
+svh = 600;
+ctx.window.innerWidth = 393;
+ctx.window.onresize();
+assert.equal(size(), "354px");
+
+// On a new card, use the 80% floor until even the board alone needs the entire remaining height.
+controls = 222;
+ctx.window.innerWidth = 375;
+await enter("scan");
+assert.equal(size(), "300px");
+svh = 350;
+await enter("scan");
+assert.equal(size(), "226px");
+svh = 770;
+top = 183;
+ctx.window.innerWidth = 393;
+await enter("scan");
+assert.equal(size(), "357px");
+coarse.change(false);
 
 // A fine pointer posts directly. Keep the actual requests for comparison on touch.
 await enter("lichess");

@@ -263,15 +263,16 @@ def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
     assert "--board-bottom: calc(56px + env(safe-area-inset-bottom));" in phone
     assert "scroll-padding-bottom: var(--board-bottom);" in phone
     wrap = phone.split(':is([data-view="drill"], [data-view="solve"]) .board-wrap {', 1)[1].split("}", 1)[0]
-    assert "width: 100%;" in wrap and "100svh - var(--board-extras, 0px) - var(--board-bottom)" in wrap
+    assert "--board-user: calc(100svh - var(--board-extras, 0px) - env(safe-area-inset-bottom));" in wrap
+    assert "max-width: var(--board-user);" in wrap and "var(--board-bottom)" not in wrap
     assert '[data-view="drill"] .pz-prompt-line { font: 650 var(--label); }' in phone
     main = _served_main_js()
     extras = _body(main, "function boardExtras(")
-    assert ".pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm" in extras
-    assert "window.scrollY + bottom - board.height" in extras
+    assert "#board coords.files, .pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm, #pz-next" in extras
+    assert "return bottom - board.bottom;" in extras
     size = _body(main, "function applyBoardSize(")
-    assert 'setProperty("--board-extras", boardExtras()' in size
-    assert '$("pz-result").hidden || !$("pz-confirm").hidden' in size
+    assert "window.scrollY + board.top" in size
+    assert "room - controls - 8" in size
     layout = _body(main, "function observeBoardLayout(")
     assert ".question" in layout and '$("pz-position")' in layout and '$("puzzle-rail")' in layout
     assert "applyBoardSize()" in layout and "scheduleBoardRedraw()" in layout
@@ -289,11 +290,18 @@ def test_desktop_board_size_keeps_the_shared_height_cap():
     assert "const max = Math.min(width, height, 600) - boardExtras();" in bounds
 
 
+def test_phone_drill_coordinates_have_room_outside_the_squares():
+    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
+    views = ':is([data-view="drill"], [data-view="solve"])'
+    wrap = phone.split(views + " .board-wrap {", 1)[1].split("}", 1)[0]
+    assert "width: calc(100% - 12px);" in wrap and "margin: 0 0 14px 12px;" in wrap
+    assert "left: -12px;" in phone.split(views + " #board coords.ranks {", 1)[1].split("}", 1)[0]
+    assert views + " #board coords.files { bottom: -14px; height: 14px; }" in phone
+    assert "color: var(--ink);" in phone.split(views + " #board coords coord {", 1)[1].split("}", 1)[0]
+
+
 def test_phone_drill_board_fits_the_small_viewport_without_tracking_the_toolbar():
     css = _served_js("styles.css")
-    phone = _body(css, "@media (width < 960px)")
-    wrap = phone.split(':is([data-view="drill"], [data-view="solve"]) .board-wrap {', 1)[1].split("}", 1)[0]
-    assert "max-width: max(120px, 100svh - var(--board-extras, 0px) - var(--board-bottom));" in wrap
     for rule in css.split("}"):
         selector, _, declarations = rule.rpartition("{")
         if any(name in selector for name in (".board-wrap", ".board-col", "#board", "#workspace", ".cg-wrap")):
@@ -302,7 +310,7 @@ def test_phone_drill_board_fits_the_small_viewport_without_tracking_the_toolbar(
     main = _served_main_js()
     extras = _body(main, "function boardExtras(")
     size = _body(main, "function applyBoardSize(").split("if (boardSizeUser == null)", 1)[0]
-    assert "if (isPhone())" in size and 'setProperty("--board-extras", boardExtras()' in size
+    assert "if (isPhone())" in size and 'setProperty("--board-user"' in size
     for sizing in (extras, size, _body(main, "function observeBoardLayout("), _body(main, "function initBoardResizer(")):
         for dynamic in ("innerHeight", "visualViewport", '"scroll"', "pz-status"):
             assert dynamic not in sizing
@@ -315,11 +323,9 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     phone = _body(css, "@media (width < 960px)")
     assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
     assert ".pz-safety-instruction { min-height: 2lh; }" in phone
-    assert "#pz-safety { gap: 16px; }" in phone
     assert "#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }" in phone
-    assert "#pz-safety:not([hidden]) ~ .pz-ghosts { gap: inherit; }" in phone
-    assert "min-height: 52px;" in _body(css, ".pz-scan-btn {")
-    assert '[data-view="drill"] .pz-ghosts :is(#pz-solution, #pz-skip) { min-height: 52px; }' in phone
+    assert ".pz-scan, .pz-scan-chips, #pz-ghosts { row-gap: var(--space); }" in phone
+    assert '.pz-scan-btn, #pz-confirm, [data-view="solve"] .outline { min-height: var(--tap);' in phone
     assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
     assert "#pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }" in phone
     assert "#pz-solve:has(#pz-scan-odds) :is(#pz-scan-chips, .pz-ghosts) { order: -1; }" in phone
