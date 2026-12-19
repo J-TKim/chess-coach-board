@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|export function (?:computeDests|turnColor|isPromotion)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|export function (?:computeDests|turnColor|isPromotion|applyBoardSize)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -35,6 +35,12 @@ const coarse = {
   change(matches) { this.matches = matches; this.onchange(this); },
 };
 const board = {};
+const frames = [];
+const paint = () => frames.splice(0).forEach(fn => fn());
+const surface = $("board");
+surface.offsetWidth = 375;
+$("workspace").hidden = false;
+$("workspace").style.setProperty = (name, value) => { $("workspace").style[name] = value; };
 const clicks = [], posts = [];
 let card, response, now = 0;
 const ctx = {
@@ -45,9 +51,18 @@ const ctx = {
     querySelector: () => ({}), querySelectorAll: () => [],
     addEventListener(type, fn, capture) { if (type === "click") clicks.push({ fn, capture }); },
   },
-  ground: { set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop },
+  ground: {
+    set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop,
+    redrawAll() {
+      assert.ok(surface.offsetWidth);
+      assert.equal(surface.style.visibility, "hidden");
+      assert.equal($("workspace").style["--board-extras"], "300px");
+      assert.equal(board.fen, card.fen);
+    },
+  },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
-  setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: noop, drawArrows: noop,
+  setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn), drawArrows: noop,
+  isPhone: () => true, boardExtras: () => 300,
   lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) return { json: () => ({ ...card }) };
@@ -75,7 +90,13 @@ const solved = { correct: true, is_complete: true };
 const done = { phase: "done", ok: true, headline: "Right.", marks: { squares: [] }, line: { ucis: [] } };
 async function enter(source, fields = {}) {
   card = { id: source, source, fen: start, side_to_move: "white", ...fields };
-  await ctx.setPuzzleMode(true, ctx.trainingChoice(source));
+  ctx.route = ctx.trainingChoice(source);
+  const loading = ctx.setPuzzleMode(true, ctx.route);
+  assert.equal(surface.style.visibility, "hidden");
+  await loading;
+  assert.equal(surface.style.visibility, "hidden");
+  paint();
+  assert.equal(surface.style.visibility, "");
   assert.equal($("pz-ghosts").hidden, false);
   assert.equal(confirm.hidden, !coarse.matches);
   assert.equal(confirm.disabled, true);
@@ -89,6 +110,7 @@ function click(id, target = $(id)) {
 }
 async function pending(label) {
   await tick();
+  assert.equal(surface.style.visibility, "");
   assert.deepEqual(posts, []);
   assert.equal($("pz-ghosts").hidden, false);
   assert.equal(confirm.hidden, false);
@@ -103,7 +125,14 @@ async function submit(result, expected) {
   assert.deepEqual(posts.splice(0), [expected]);
   assert.equal(confirm.disabled, true);
   assert.equal($("board").inert, false);
+  assert.equal(surface.style.visibility, "");
 }
+
+// A card finishes loading while the workspace has no width.
+surface.offsetWidth = 0;
+await enter("threats");
+assert.equal($("workspace").style["--board-extras"], undefined);
+surface.offsetWidth = 375;
 
 // A fine pointer posts directly. Keep the actual requests for comparison on touch.
 await enter("lichess");
@@ -195,7 +224,10 @@ for (const [id, expected, fields] of [
   click(id);
   card = { ...card, id: "next" };
   click("pz-next");
+  assert.equal(surface.style.visibility, "hidden");
   await tick();
+  paint();
+  assert.equal(surface.style.visibility, "");
   assert.equal($("pz-prev").hidden, false);
   click("pz-prev");
   await tick();
@@ -234,6 +266,7 @@ assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
 
 // Tactic still waits for confirmation before line play.
 await enter("scan", { chips: [{ name: "line", label: "On one line" }] });
+assert.equal($("pz-scan-yes")["aria-pressed"], "false");
 click("pz-scan-yes");
 await pending("Tactic");
 assert.equal($("pz-scan-yes")["aria-pressed"], "true");
@@ -242,7 +275,9 @@ await pending();
 assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
 click("pz-scan-yes");
 await pending("Tactic");
+assert.equal($("pz-scan-yes")["aria-pressed"], "true");
 await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic", chips: ["line"] }]);
+assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
 ctx.onPuzzleMove("e2", "e4");
 await pending("e4");
 await submit({ ...solved, result: { ok: true, tries: [], chips: [] } }, [move, "POST", { id: "scan", uci: "e2e4" }]);
@@ -307,6 +342,8 @@ assert.deepEqual(posts.splice(0), [["/api/puzzle/hint", "POST", { id: "lichess" 
 assert.equal(board.fen, start);
 ctx.onPuzzleMove("d2", "d4");
 click("pz-skip");
+await tick();
+paint();
 await pending();
 assert.equal(board.fen, start);
 await enter("threats");
@@ -318,3 +355,16 @@ await tick();
 assert.deepEqual(posts, []);
 assert.equal(confirm.disabled, true);
 assert.equal($("pz-ghosts").hidden, true);
+
+// A late Threats frame and a failed Safety load must both leave the board blank.
+card = { source: "threats", id: "old", fen: start };
+await ctx.setPuzzleMode(true, ctx.trainingChoice("threats"));
+card = { error: "Try again" };
+const failed = ctx.setPuzzleMode(true, ctx.trainingChoice("safety"));
+paint();
+assert.equal(surface.style.visibility, "hidden");
+await failed;
+paint();
+assert.equal(surface.style.visibility, "hidden");
+await ctx.setPuzzleMode(false);
+assert.equal(surface.style.visibility, "");
