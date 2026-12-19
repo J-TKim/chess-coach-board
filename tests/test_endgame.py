@@ -119,6 +119,46 @@ def _card(fen=ROOK, goal="draw", key="end-test", accept_swing=5.0):
     }
 
 
+def test_due_before_fresh_bands_with_slips_first_and_stable_ties(monkeypatch):
+    pawns = ROOK.replace("1R4K1", "6K1")
+    rooks = ROOK.replace("6k1", "r5k1")
+    mixed = ROOK.replace("6k1", "rn4k1")
+    cards = [
+        _card(mixed, key="due"), _card(mixed, key="mixed"), _card(rooks, key="rooks"),
+        _card(ROOK, key="rook"), _card(pawns, key="pawns"), _card(mixed, key="mixed-slip"),
+        _card(rooks, key="rooks-slip"), _card(ROOK.replace("R", "Q"), key="queen-slip"),
+        _card(pawns, key="pawns-slip"), _card(ROOK.replace("R", "Q"), key="queen"),
+    ]
+    for card in cards:
+        if card["id"].endswith("-slip"):
+            card["slip"] = {"san": "a3", "best_san": "b3"}
+    monkeypatch.setattr(endgame, "pool", lambda: {"cards": cards})
+    docs = {"due": {"history": [{"at": "2026-12-03T12:00:00", "ok": False}]}}
+    state = {"quizzes": {"endgame": docs}}
+    for key in (
+        "due", "pawns-slip", "pawns", "queen-slip", "rook", "queen",
+        "rooks-slip", "rooks", "mixed-slip", "mixed",
+    ):
+        assert endgame.next_card(state)["id"] == key
+        docs.setdefault(key, {"history": []})["history"].append({"at": NOW.isoformat(), "ok": True})
+    assert endgame.next_card(state) is None
+
+
+@pytest.mark.parametrize("fen, tip", [
+    (ROOK.replace("1R4K1", "6K1"), "pawns"),
+    (ROOK, "rook"),
+    (ROOK.replace("6k1", "rr4k1"), "rook"),
+    (ROOK.replace("6k1", "q5k1").replace(" w ", " b "), "queen"),
+    (ROOK.replace("6k1", "rn4k1"), "rook_minor"),
+    (ROOK.replace("6k1", "b5k1"), "rook_minor"),
+    (ROOK.replace("6k1", "qn4k1"), None),
+    (ROOK.replace("1R4K1", "6K1").replace("6k1", "n5k1"), None),
+    (ROOK.replace(" w ", " b "), None),
+])
+def test_served_tip_uses_both_sides_from_the_players_perspective(fen, tip):
+    assert endgame.served({**_card(fen), "source": "endgame"})["tip"] == tip
+
+
 def test_due_before_slips_before_other_new_cards_with_ten_new_per_day(monkeypatch):
     cards = [_card(key=f"card-{i}") for i in range(14)]
     cards[-1]["slip"] = {"san": "a3", "best_san": "b3"}
@@ -230,9 +270,9 @@ def test_reply_search_sets_next_baseline_and_supplies_pv_second_move(play, monke
 @pytest.mark.parametrize("last, expected", [("2026-12-03", 2), ("2026-12-04", 1)])
 @pytest.mark.parametrize("goal, opening_cp, reply_cp, outcome", [
     pytest.param("win", 500, -500, "win", id="kept-win"),
-    pytest.param("draw", -260, 310, "loss", id="ten-moves-below-band"),
+    pytest.param("draw", -260, 310, "loss", id="five-moves-below-band"),
 ])
-def test_ten_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
+def test_five_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     play, goal, opening_cp, reply_cp, outcome, streak_clock, last, expected,
 ):
     client, cards, searches, lines, probes = play
@@ -243,7 +283,7 @@ def test_ten_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     puzzle_rating.save_state(initial)
     served = _next(client).json()
     assert served["fen"] == ROOK and served["goal"] == goal and served["side_to_move"] == "white"
-    assert served["move_index"] == 1 and served["move_limit"] == 10 and served["move_number"] == 31
+    assert served["move_index"] == 1 and served["move_limit"] == 5 and served["move_number"] == 31
     assert served["badge"]["black"] == "test-black" and "slip" not in served and "day" not in served
     assert client.get("/api/puzzle/current").json() == {"active": False}
     assert "endgame" not in client.get("/api/puzzle/day").json() and "endgame" in ATTEMPT_MODES
@@ -254,30 +294,33 @@ def test_ten_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     lines.append(("b2b3", opening_cp))
     moves = []
     for i, (user, reply) in enumerate(zip(
-        "a2a3 b2b3 c2c3 a3a4 b3b4 c3c4 a4a5 b4b5 c4c5 a5a6".split(),
-        "h7h6 g7g6 f7f6 h6h5 g6g5 f6f5 h5h4 g5g4 f5f4 h4h3".split(),
+        "a2a3 b2b3 c2c3 a3a4 b3b4".split(),
+        "h7h6 g7g6 f7f6 h6h5 g6g5".split(),
     ), 1):
         assert _attempts() == []
         assert puzzle_rating.load_state() == initial
-        lines.append((reply if i < 10 else None, reply_cp))
+        lines.append((reply if i < 5 else None, reply_cp))
         secs = i + 0.5
         moves.append({"uci": user, "san": board.san_and_push(board.parse_uci(user)), "secs": secs})
         response = _move(client, user, secs).json()
         assert searches[-1] == board.fen()
         assert response["class_after"] == outcome and response["correct"]
-        if i < 10:
+        if i < 5:
             assert not response["is_complete"] and response["move_index"] == i + 1
             assert response["opponent_reply_uci"] == reply
             assert response["opponent_reply_san"] == board.san_and_push(board.parse_uci(reply))
-    assert searches[0] == ROOK and len(searches) == 11 and not probes
-    assert response["is_complete"] and "opponent_reply_uci" not in response
-    attempt = {"at": NOW.isoformat(), "goal": goal, "ok": True, "moves": moves, "secs": 60}
-    assert response["result"] == {**attempt, "outcome": outcome, "phase": "done", "median_secs": 6}
-    assert _move(client, "a5a6").json()["error"]
+    assert searches[0] == ROOK and len(searches) == 6 and not probes
+    assert response["is_complete"] and "opponent_reply_uci" not in response and "can_retry" not in response
+    attempt = {"at": NOW.isoformat(), "goal": goal, "ok": True, "moves": moves, "secs": 17.5}
+    assert response["result"] == {
+        **attempt, "outcome": outcome, "phase": "done", "median_secs": 3.5, "counted": True,
+        "game_slip": {"move_number": 31, "san": "b3"},
+    }
+    assert _move(client, "b3b4").json()["error"]
     assert _attempts() == [attempt]
     assert _next(client).status_code == 404
     assert client.get("/api/puzzle/state").json()["endgame"] == {
-        "n": 1, "lines": ["Endgames: kept 1/1 · median 6 s/move"],
+        "n": 1, "lines": ["Endgames: kept 1/1 · median 3.5 s/move"],
     }
     assert puzzle_rating.load_state() == {
         **initial, "quizzes": {"endgame": {"end-test": {"history": [attempt]}}},
@@ -285,24 +328,62 @@ def test_ten_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     }
 
 
-def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play):
+@pytest.mark.parametrize("game_slip", [False, True])
+def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, game_slip):
     client, cards, searches, lines, _ = play
     cards.append(_card(goal="win"))
-    _next(client)
+    if game_slip:
+        cards[0]["slip"] = {"san": "c3", "best_san": "a3"}
+    served = _next(client).json()
+    assert not {"slip", "game_slip", "best_san"} & served.keys()
+    prog = puzzle_session.get_current()
+    puzzle = prog.puzzle
     lines.extend([("b2b3", 500), ("h7h6", -500), (None, 0), ("a3a4", 500)])
     _move(client, "a2a3", 4)
-    before = puzzle_session.get_current().puzzle["board"].fen()
+    before = puzzle["board"].fen()
     res = _move(client, "b2b3", 12).json()
     assert len(searches) == 4 and searches[-1] == before
     assert res["is_complete"] and not res["correct"] and res["class_after"] == "draw"
-    assert "opponent_reply_uci" not in res
+    assert res["can_retry"] and "opponent_reply_uci" not in res
     attempt = {
         "at": NOW.isoformat(), "ok": False, "goal": "win", "secs": 16,
         "moves": [{"uci": "a2a3", "san": "a3", "secs": 4}, {"uci": "b2b3", "san": "b3", "secs": 12}],
         "slip": {"move_number": 32, "san": "b3", "better_san": "a4", "better_uci": "a3a4"},
     }
+    assert prog.finished and prog.scored and prog.failed
+    assert puzzle["phase"] == "play" and puzzle["board"].fen() == before
+    assert puzzle["steps"] == attempt["moves"][:1]
     assert _attempts() == [attempt]
-    assert res["result"] == {**attempt, "phase": "done", "outcome": "draw", "median_secs": 8}
+    extra = {"game_slip": {"move_number": 31, "san": "c3"}} if game_slip else {}
+    assert res["result"] == {
+        **attempt, **extra, "phase": "done", "outcome": "draw", "median_secs": 8, "counted": True,
+    }
+
+    lines.extend([("g7g6 b2b3", -500), (None, 0)])
+    assert _move(client, "a3a4", 3).json()["move_index"] == 3
+    before = puzzle["board"].fen()
+    again = _move(client, "c2c3").json()
+    assert again["is_complete"] and not again["correct"] and again["can_retry"]
+    assert again["result"]["slip"] == {
+        "move_number": 33, "san": "c3", "better_san": "b3", "better_uci": "b2b3",
+    }
+    assert puzzle["phase"] == "play" and puzzle["board"].fen() == before
+    assert puzzle["steps"] == again["result"]["moves"][:2]
+    assert _attempts() == [attempt] and prog.failed
+
+    lines.extend([("f7f6", -500), ("h6h5", -500), (None, -500)])
+    assert _move(client, "b2b3").json()["move_index"] == 4
+    assert _move(client, "c2c3").json()["move_index"] == 5
+    passed = _move(client, "b3b4").json()
+    assert passed["correct"] and passed["is_complete"] and "can_retry" not in passed
+    assert passed["result"]["ok"] and "slip" not in passed["result"]
+    assert [move["uci"] for move in passed["result"]["moves"]] == "a2a3 a3a4 b2b3 c2c3 b3b4".split()
+    for result in (again["result"], passed["result"]):
+        assert result["counted"] is False and result["phase"] == "done"
+        assert ("game_slip" in result) == game_slip
+        assert result.get("game_slip") == extra.get("game_slip")
+    assert puzzle["phase"] == "done" and prog.failed and prog.scored
+    assert puzzle["attempt"] == attempt and _attempts() == [attempt]
 
 
 @pytest.mark.parametrize("category, after", [
@@ -356,6 +437,7 @@ def test_terminal_user_move_needs_no_reply_or_probe(play, fen, goal, uci, outcom
     res = _move(client, uci).json()
     assert res["is_complete"] and not probes and "opponent_reply_uci" not in res
     assert res["result"]["outcome"] == outcome
+    assert "game_slip" not in res["result"]
     assert res["correct"] == (goal == "draw" or outcome == "win")
     assert searches == [fen]
     assert _attempts()[0]["ok"] == res["correct"]

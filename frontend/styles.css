@@ -1389,7 +1389,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-safety-instruction, .pz-prompt-sub:empty { display: none; }
 
 .pz-ghosts { display: flex; flex-wrap: wrap; gap: 8px; }
-.pz-ghosts:not(:has(button:not([hidden]))), #pz-status:empty { display: none; }
+.pz-ghosts:not(:has(> :not([hidden]))), #pz-status:empty { display: none; }
 
 .pz-result {
   background: var(--panel);
@@ -1415,8 +1415,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-theme { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 .pz-theme:empty { display: none; }
 .pz-theme b { color: var(--text); }
-.pz-actions { display: flex; width: 100%; }
-.pz-actions, #pz-next { order: -1; }
+.pz-actions { display: flex; width: 100%; gap: 8px; order: -1; }
 #pz-next {
   width: 100%;
   min-height: 52px;
@@ -2515,7 +2514,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   font: 600 var(--body);
 }
 .skip .chevron, .stats .chevron { font-weight: 500; line-height: 1.25rem; color: var(--action); }
-[data-view="solve"] #pz-prev, #pz-confirm { flex-basis: 100%; }
+[data-view="solve"] #pz-prev, #pz-endgame-help, #pz-confirm { flex-basis: 100%; }
 [data-view="solve"] #pz-source { border-top: 1px solid var(--rule); }
 [data-view="solve"] .pz-deck { text-align: center; }
 [data-view="drill"] .puzzle-rail:has(#pz-retry:not([hidden])) .answers { display: none; }
