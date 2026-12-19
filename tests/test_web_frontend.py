@@ -309,6 +309,8 @@ def test_phone_drill_board_fits_the_small_viewport_without_tracking_the_toolbar(
 
 
 def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
+    layout = _body(_served_main_js(), "function observeBoardLayout(")
+    assert 'if (isPhone() && $("board").style.visibility === "hidden") applyBoardSize();' in layout
     css = _served_js("styles.css")
     phone = _body(css, "@media (width < 960px)")
     assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
@@ -1267,6 +1269,13 @@ def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     assert '$("pz-controls").style.display = mine || scan || threats || safety ? "none" : "";' in sync
     assert '$("pz-quiz-stats").hidden = true;' in sync
     assert "loadPuzzleStatCard();" in _body(training_js, "function setPuzzleSource(")
+
+
+def test_tactic_calls_start_with_the_same_outline_as_safety():
+    index = _served_js("index.html")
+    for button in ("pz-scan-yes", "pz-scan-no", "pz-safety-safe", "pz-safety-unsafe"):
+        assert 'class="pz-scan-btn no"' in _tag(index, button)
+    assert 'aria-pressed="false"' in _tag(index, "pz-scan-yes")
 
 
 def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():

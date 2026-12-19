@@ -10,7 +10,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const elements = new Map();
 function $(id) {
   if (!elements.has(id)) elements.set(id, {
-    parentElement: {}, classList: { toggle() {}, remove() {} },
+    parentElement: {}, style: {}, classList: { toggle() {}, remove() {} },
     querySelector() { return this; }, setAttribute() {}, replaceChildren() {},
   });
   return elements.get(id);

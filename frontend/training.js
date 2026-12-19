@@ -2,6 +2,7 @@ import { Chess, validateFen } from "/vendor/chess.min.js";
 import {
   $,
   addChatMsg,
+  applyBoardSize,
   chess,
   clearBoardShapes,
   closeHistoryDrawer,
@@ -354,9 +355,23 @@ export function trainingSnapshot() {
 }
 
 function lockCardInput(locked) {
+  if (locked) $("board").style.visibility = "hidden";
   $("board").inert = locked;
   $("pz-solve").inert = locked;
   $("solve-difficulty").inert = locked;
+}
+
+function showCardBoard() {
+  const gen = puzzleGen;
+  requestAnimationFrame(() => {
+    if (gen !== puzzleGen) return;
+    const board = $("board");
+    if (board.offsetWidth) {
+      if (isPhone()) applyBoardSize();
+      ground.redrawAll();
+    }
+    board.style.visibility = "";
+  });
 }
 
 function waitForConfirm({ button, squares, san, cancel }) {
@@ -427,6 +442,7 @@ export async function setPuzzleMode(on, opts = {}) {
   if (!on && !puzzleMode) return;
   puzzleGen++;
   puzzleMode = on;
+  $("board").style.visibility = "";
   lockCardInput(false);
   document.body.classList.toggle("puzzle-mode", on);
   clearCard();
@@ -530,8 +546,9 @@ async function resumeCurrentPuzzle(expectedId) {
   updatePuzzleStats(cur.your_rating, puzzleStreak);
   chess.load(cur.fen);
   lockCardInput(false);
-  renderPuzzleBoard(true);
+  renderPuzzleBoard(true, false);
   pzStatus(puzzleFailed ? "Resumed — keep trying, or press Show solution." : "Resumed your puzzle.");
+  showCardBoard();
   return true;
 }
 
@@ -590,6 +607,7 @@ async function loadNextPuzzle() {
     return;
   }
   applyPuzzle(p);
+  showCardBoard();
 }
 
 function applyPuzzle(p) {
@@ -665,16 +683,7 @@ function applyPuzzle(p) {
 
   // Show the position BEFORE the setup move, then play it in with a short animation.
   chess.load(p.fen);
-  ground.set({
-    fen: chess.fen(),
-    orientation: orient,
-    turnColor: turnColor(),
-    check: chess.inCheck(),
-    lastMove: undefined, // clear any highlight carried over from the previous puzzle
-    movable: { color: undefined, dests: new Map() },
-    animation: { enabled: !reducedMotion.matches },
-  });
-  drawArrows();
+  renderPuzzleBoard(false, false);
 
   setTimeout(() => {
     if (myGen !== puzzleGen) return; // a newer puzzle loaded while we waited
@@ -801,6 +810,7 @@ function applyScan(p) {
   $("pz-scan-note").hidden = true;
   $("pz-scan-note").innerHTML = "";
   $("pz-scan-call").hidden = false;
+  $("pz-scan-yes").setAttribute("aria-pressed", "false");
   setQuizPrompt("Tick what you see in their position, then call it.", "Tick the clues, then call it");
   renderScanChips(false);
   setGhosts("call");

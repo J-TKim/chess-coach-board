@@ -1674,7 +1674,6 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   font-weight: 650;
   cursor: pointer;
 }
-.pz-scan-btn.yes { background: var(--puzzle-accent); border-color: transparent; color: var(--surface); }
 .pz-scan-btn.no { background: var(--surface); color: var(--action); border-color: var(--action); }
 .pz-scan-btn.no:enabled:not([aria-pressed="true"]):hover { background: var(--wash); }
 #pz-safety-unsafe[aria-pressed="true"] { background: var(--danger); border-color: var(--error); color: var(--error); }
@@ -2044,12 +2043,12 @@ button:enabled:active, a:active, summary:active, .toggle:has(input:enabled):acti
 .step:active, .movelist .ply[data-node]:not(.active):active { background-color: var(--wash); }
 .movelist .ply.active:active, .coach-ai-refresh:enabled:active { background: var(--ink); }
 :is(button[type="submit"], .sb-btn, .sb-fix, .pp-btn, .hist-status .set-as-me, .note-check,
-  .coach-ai-btn, .status.away button, .op-practise, .pz-next, .pz-scan-btn.yes,
+  .coach-ai-btn, .status.away button, .op-practise, .pz-next,
   .seg button.active, .set-tab-btn.active):is(:hover, :active):enabled {
   background: var(--ink);
 }
 :is(button[type="submit"], .sb-btn, .sb-fix, .pp-btn, .hist-status .set-as-me, .note-check,
-  .coach-ai-btn, .status.away button, .op-practise, .pz-next, .pz-scan-btn.yes,
+  .coach-ai-btn, .status.away button, .op-practise, .pz-next,
   .seg button.active, .set-tab-btn.active,
   .coach-ai-refresh:is(:hover, :active), .movelist .ply.active):focus-visible {
   outline-color: var(--surface);

@@ -3962,7 +3962,7 @@ function observeBoardLayout() {
   // the eval bar is hidden (puzzle mode) — reposition the handle for those too.
   const layout = new ResizeObserver(() => {
     if (!$("board").offsetWidth) return;
-    if (isPhone()) applyBoardSize();
+    if (isPhone() && $("board").style.visibility === "hidden") applyBoardSize();
     ground.state.dom.bounds.clear();
     positionResizer();
   });
