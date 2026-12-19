@@ -109,6 +109,26 @@ let scanPhase = null;
 let answerPhase = null;
 let pendingAnswer = null;
 const QUIZ_TITLES = { scan: "Tactic or not? stats", threats: "Threats stats", safety: "Safety stats", lines: "Line vision stats" };
+const ENDGAME_TIPS = {
+  pawns: [
+    "Pawns only",
+    "Put your king in front of your pawn, and take the opposition: kings face each other with one square between, and the other side has to give way.",
+    "Put your king in front of their passed pawn and keep it there. Take the opposition: kings face each other with one square between, and the other side has to give way.",
+  ],
+  rook: [
+    "Rook endings",
+    "Rooks belong behind passed pawns, yours or theirs. Bring your king up, and use your rook to cut their king off along a rank or file. To hold a draw, keep your rook active and check from a distance.",
+  ],
+  queen: [
+    "Queen endings",
+    "Centralize your queen, keep your king sheltered from checks, and look for perpetual check when you are worse.",
+  ],
+  rook_minor: [
+    "Rook vs minor piece",
+    "Use your rook to cut off their king and go after loose pawns. Minor pieces are slow to defend both sides of the board.",
+    "Keep your rook active and behind passed pawns, keep your king close to your own pawns, and trade pawns when you can: fewer pawns means more drawing chances.",
+  ],
+};
 
 // --- puzzle storm (timed rush) ---
 // A sub-mode of puzzle mode: `stormShown` = the storm scoreboard is on screen (vs the Solve
@@ -433,6 +453,7 @@ function clearCard() {
   $("board").classList.remove("shake");
   renderPuzzleBadge(null);
   for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats", "pz-lines",
+    "pz-endgame-help", "pz-endgame-retry",
     "pz-quiz-result", "pz-game-source", "pz-position", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
@@ -676,6 +697,14 @@ function applyPuzzle(p) {
     $("pz-prompt").classList.add("endgame");
     $("pz-prompt-line").textContent = p.goal === "win" ? "Win it" : "Hold the draw";
     $("pz-prompt-sub").textContent = `Move ${p.move_index} of ${p.move_limit}`;
+    if (p.tip) {
+      const help = $("pz-endgame-help");
+      const [label, win, draw = win] = ENDGAME_TIPS[p.tip];
+      help.querySelector("summary").textContent = "Tip: " + label;
+      help.querySelector("li").textContent = p.goal === "win" ? win : draw;
+      help.open = true;
+      help.hidden = false;
+    }
     $("pz-next").textContent = "Next →";
     setGhosts("play");
   } else setGhosts(null);
@@ -1354,25 +1383,36 @@ async function sendPuzzleChat(ev) {
   }
 }
 
-function finishEndgame(result, before) {
-  const { ok, goal, slip, moves, median_secs } = result;
+function finishEndgame({ result, can_retry }, before) {
+  const { ok, goal, slip, moves, median_secs, counted = true, game_slip } = result;
   const times = moves.map(move => move.secs + "s").join(" · ");
   const verdict = $("pz-verdict");
+  let details = "";
   if (ok) {
     const kept = goal === "win" ? "Kept the win" : "Held the draw";
-    verdict.textContent = `${kept} for ${moves.length} ${moves.length === 1 ? "move" : "moves"}.`;
+    verdict.textContent = counted
+      ? `${kept} for ${moves.length} ${moves.length === 1 ? "move" : "moves"}.`
+      : `${kept} this time. Your first try still counts as a miss.`;
   } else {
     const better = slip.better_uci;
     chess.load(before);
     puzzleLastMove = null;
     puzzleShapes = [{ orig: better.slice(0, 2), dest: better.slice(2, 4), brush: "green" }];
     verdict.textContent = `Move ${slip.move_number}: ${slip.san} lost the ${goal}. Better was ${slip.better_san}.`;
+    details = goal === "win" ? "<p>This keeps the win.</p>" : "<p>This holds the draw.</p>";
   }
-  verdict.className = "pz-verdict " + (ok ? "ok" : "bad");
-  $("pz-quiz-result").innerHTML = `<p class="endgame-times">Your moves: ${escapeHtml(times)} (median ${escapeHtml(String(median_secs))}s)</p>`;
+  if (game_slip) {
+    const move = `${game_slip.move_number}${puzzleSolveColor === "white" ? "." : "..."} ${game_slip.san}`;
+    details += `<p>At the start of this card, your game went ${escapeHtml(move)}.</p>`;
+  }
+  verdict.className = "pz-verdict " + (!ok ? "bad" : counted ? "ok" : "part");
+  $("pz-quiz-result").innerHTML = details +
+    `<p class="endgame-times">Your moves: ${escapeHtml(times)} (median ${escapeHtml(String(median_secs))}s)</p>`;
   $("pz-quiz-result").hidden = false;
   $("pz-theme").textContent = "";
   $("pz-prompt").hidden = $("pz-ghosts").hidden = $("pz-explain").hidden = true;
+  $("pz-endgame-help").hidden = true;
+  $("pz-endgame-retry").hidden = !can_retry;
   $("pz-result").hidden = false;
   $("pz-replay").hidden = !puzzleData.game_id;
   puzzleDone = true;
@@ -1399,7 +1439,7 @@ async function endgameMoveResult(res, before, myGen) {
   }
   pzStatus("");
   puzzleBusy = false;
-  if (res.is_complete) return finishEndgame(res.result, before);
+  if (res.is_complete) return finishEndgame(res, before);
   puzzleData.move_index = res.move_index;
   puzzleData.setup_san = res.opponent_reply_san;
   renderPositionInfo(puzzleData);
@@ -1427,17 +1467,25 @@ export async function onPuzzleMove(orig, dest) {
     return;
   }
   const previousMove = puzzleLastMove;
+  const previousShapes = puzzleShapes;
+  if (endgame) puzzleShapes = [];
   puzzleLastMove = [orig, dest];
   puzzleBusy = true;
   const myGen = puzzleGen;
   renderPuzzleBoard(false);
   if (isCoarsePointer()) {
     const movableAt = puzzleData.movableAt;
+    const status = endgame && $("pz-status").textContent;
+    if (endgame) pzStatus("");
     const confirmed = await waitForConfirm({
       san: mv.san,
       cancel() {
         chess.undo();
         puzzleLastMove = previousMove;
+        if (endgame) {
+          puzzleShapes = previousShapes;
+          pzStatus(status);
+        }
         puzzleBusy = false;
         renderPuzzleBoard(true, false);
         if (endgame) puzzleData.movableAt = movableAt;
@@ -2382,6 +2430,8 @@ function restorePrevPuzzle({ returning = false } = {}) {
   // Restore the result card verbatim; hide the prompt/ghosts (it's a finished puzzle).
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
+  $("pz-endgame-help").hidden = true;
+  $("pz-endgame-retry").hidden = true;
   $("pz-result").hidden = false;
   $("pz-verdict").textContent = s.verdictText;
   $("pz-verdict").className = s.verdictClass;
@@ -2428,7 +2478,7 @@ function presentResult() {
   const gen = puzzleGen;
   requestAnimationFrame(() => {
     if (gen !== puzzleGen || !puzzleDone || document.querySelector('[role="dialog"]:not([hidden])')) return;
-    const next = $("pz-next");
+    const next = $("pz-endgame-retry").hidden ? $("pz-next") : $("pz-endgame-retry");
     if (puzzleAdvanceTimer === null) next.focus({ preventScroll: true });
     const top = $("pz-verdict").getBoundingClientRect().top;
     const bottom = next.getBoundingClientRect().bottom;
@@ -2817,6 +2867,15 @@ export function initTraining() {
   badge.addEventListener("click", () => {
     const expanded = badge.classList.toggle("expanded");
     badge.setAttribute("aria-expanded", String(expanded));
+  });
+  $("pz-endgame-retry").addEventListener("click", () => {
+    puzzleDone = false;
+    $("pz-result").hidden = $("pz-endgame-retry").hidden = true;
+    $("pz-prompt").hidden = $("pz-ghosts").hidden = false;
+    $("pz-endgame-help").hidden = !puzzleData.tip;
+    pzStatus("Try again from here. This try doesn't count.");
+    window.scrollTo(0, 0);
+    renderPuzzleBoard(true, false);
   });
   $("pz-next").addEventListener("click", () => (stormShown ? closeStormReview() : loadNextPuzzle()));
   $("pz-replay").addEventListener("click", (e) => { e.preventDefault(); replayMistake(puzzleData); });

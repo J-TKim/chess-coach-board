@@ -234,12 +234,16 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     slots = [
         "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve", "pz-scan-chips",
         "pz-scan-call", "pz-scan-note", "pz-threats", "pz-safety-instruction", "pz-safety-safe",
-        "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm", "pz-prev",
-        "pz-threats-help", "pz-result", "pz-review-nav", "pz-game-source",
+        "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm",
+        "pz-endgame-help", "pz-prev", "pz-threats-help", "pz-result", "pz-review-nav", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
     ]
     positions = [task.index(f'id="{key}"') for key in slots]
     assert positions == sorted(positions)
+    ghosts = task.split('id="pz-ghosts"', 1)[1].split("</div>", 1)[0]
+    tip = _tag(ghosts, "pz-endgame-help")
+    assert "hidden" in tip and f"Confirm</button> {tip}" in " ".join(ghosts.split())
+    assert 'id="pz-prev"' in ghosts
     js = _served_js("training.js")
     prompt = _body(js, "function setQuizPrompt(")
     assert 'text.indexOf("?") + 1' in prompt and "text = full || fallback" in prompt
@@ -248,6 +252,8 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     assert 'setGhosts("line")' in _body(js, "async function scanCall(")
     assert 'answerPhase = "pick"' in _body(js, "function safetyUnsafe(")
     css = _served_js("styles.css")
+    assert ".pz-ghosts:not(:has(> :not([hidden])))" in css
+    assert "#pz-endgame-help, #pz-confirm { flex-basis: 100%; }" in css
     phone = _body(css[css.rindex("@media (max-width: 640px)") :], "@media (max-width: 640px)")
     assert "flex-direction: column" in phone.split("#workspace {", 1)[1].split("}", 1)[0]
     assert '[data-view="drill"] .question { display: block;' in css
@@ -269,6 +275,7 @@ def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
     main = _served_main_js()
     extras = _body(main, "function boardExtras(")
     assert "#board coords.files, .pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm, #pz-next" in extras
+    assert "pz-endgame-help" not in extras
     assert "return bottom - board.bottom;" in extras
     size = _body(main, "function applyBoardSize(")
     assert "window.scrollY + board.top" in size
@@ -372,11 +379,13 @@ def test_coarse_pointer_confirmation_has_its_own_row_and_preserves_the_unsafe_to
     assert '#pz-safety-unsafe[aria-pressed="true"] { background: var(--danger)' in css
 
 
-def test_result_starts_with_verdict_and_full_width_next_before_secondary_actions():
+def test_result_starts_with_verdict_and_optional_retry_before_next():
     index = _served_js("index.html")
     verdict, button = _tag(index, "pz-verdict"), _tag(index, "pz-next")
+    retry = _tag(index, "pz-endgame-retry")
     result = index.split(_tag(index, "pz-result"), 1)[1].split('id="pz-review-nav"', 1)[0]
-    assert " ".join(result.split()).startswith(f'{verdict}</div> <div class="pz-actions"> {button}')
+    assert " ".join(result.split()).startswith(f'{verdict}</div> <div class="pz-actions"> {retry}Try again</button> {button}')
+    assert 'class="secondary"' in retry and "hidden" in retry
     assert 'aria-live="polite"' in verdict and 'aria-describedby="pz-verdict"' in button
     assert "tabindex" not in result and "disabled" not in button
     css = _served_js("styles.css")
@@ -393,15 +402,17 @@ def test_result_starts_with_verdict_and_full_width_next_before_secondary_actions
     assert '$("pz-rating-change").textContent = ""' in _body(js, "function openStormReview(")
 
 
-def test_next_button_comes_first_under_the_puzzle_verdict_at_every_width():
+def test_result_actions_keep_their_order_under_the_verdict_at_every_width():
     css = _served_js("styles.css")
     media = "@media (max-width: 640px)"
     phone = _body(css[css.rindex(media) :], media)
-    for rule in (".pz-verdict { order: -2; }", ".pz-actions, #pz-next { order: -1; }"):
+    for rule in (".pz-verdict { order: -2; }", ".pz-actions {"):
         assert rule not in phone
         assert css.count(rule) == 1
         before_rule = css[: css.index(rule)]
         assert before_rule.count("{") == before_rule.count("}")
+    assert "order: -1;" in _body(css, ".pz-actions {")
+    assert "order:" not in _body(css, "#pz-next {")
     assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in css
 
     index = _served_js("index.html")

@@ -12,7 +12,7 @@ from server.insights import dataset, filters, tactic_cards
 from . import engine, history, puzzle_mistakes, puzzle_rating, puzzle_scan, puzzles, tablebase
 
 SOURCE = "endgame"
-MOVE_LIMIT = 10
+MOVE_LIMIT = 5
 CLASSES = ("loss", "draw", "win")
 _POOL: dict = {}
 _POOL_LOCK = threading.Condition()
@@ -79,10 +79,32 @@ def daily_goal() -> int:
     return min(puzzle_mistakes._NEW_PER_DAY, len(pool()["cards"]))
 
 
+def _band_and_tip(card: dict) -> tuple[int, str | None]:
+    board = chess.Board(card["fen"])
+    us = card["color"] == "white"
+    pieces = (chess.KNIGHT, chess.BISHOP, chess.ROOK, chess.QUEEN)
+    ours, theirs = (
+        [piece for piece in pieces for _ in board.pieces(piece, side)]
+        for side in (us, not us)
+    )
+    if not ours and not theirs:
+        return 0, "pawns"
+    band = 3
+    if not theirs and ours in ([chess.ROOK], [chess.QUEEN]):
+        band = 1
+    elif ours == theirs == [chess.ROOK]:
+        band = 2
+    if chess.QUEEN in ours:
+        return band, "queen"
+    if chess.ROOK in ours and chess.QUEEN not in theirs:
+        return band, "rook_minor" if chess.KNIGHT in theirs or chess.BISHOP in theirs else "rook"
+    return band, None
+
+
 def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
     today = today or config.training_day(puzzle_scan._now())
     cards = {card["id"]: card for card in pool()["cards"]}
-    ids = sorted(cards, key=lambda key: not cards[key].get("slip"))
+    ids = sorted(cards, key=lambda key: (_band_and_tip(cards[key])[0], not cards[key].get("slip")))
     plan = puzzle_mistakes.deck_plan(ids, puzzle_scan.histories(state, SOURCE), today.isoformat())
     ready = plan["due"] or plan["fresh"]
     if not ready:
@@ -100,6 +122,7 @@ def served(puzzle: dict) -> dict:
         **{key: puzzle[key] for key in fields},
         "badge": {key: puzzle[key] for key in ("white", "black", "speed", "date")},
         "side_to_move": puzzle["color"],
+        "tip": _band_and_tip(puzzle)[1],
         "move_index": 1,
         "move_limit": MOVE_LIMIT,
     }
@@ -196,17 +219,23 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
             "move_number": before.fullmove_number, "san": san,
             "better_san": before.san(better), "better_uci": better.uci(),
         }
-    puzzle_rating.update_state(lambda state: puzzle_scan._file(state, SOURCE, prog.id, attempt))
-    puzzle.update(phase="done", attempt=attempt)
-    prog.finished = prog.scored = True
-    prog.failed = not ok
-    return {
-        **response,
-        "result": {
-            **attempt, "phase": "done", "outcome": final or after,
-            "median_secs": puzzle_scan._median([move["secs"] for move in moves]),
-        },
+    counted = not prog.scored
+    if counted:
+        puzzle_rating.update_state(lambda state: puzzle_scan._file(state, SOURCE, prog.id, attempt))
+        puzzle["attempt"] = attempt
+        prog.finished = prog.scored = True
+        prog.failed = not ok
+    if ok:
+        puzzle["phase"] = "done"
+    else:
+        response["can_retry"] = True
+    result = {
+        **attempt, "phase": "done", "outcome": final or after, "counted": counted,
+        "median_secs": puzzle_scan._median([move["secs"] for move in moves]),
     }
+    if puzzle.get("slip"):
+        result["game_slip"] = {"move_number": puzzle["move_number"], "san": puzzle["slip"]["san"]}
+    return {**response, "result": result}
 
 
 def stats(state: dict) -> dict:

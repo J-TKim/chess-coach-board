@@ -141,6 +141,7 @@ async function enter(source, fields = {}) {
   paint();
   assert.equal(surface.style.visibility, "");
   assert.equal($("pz-ghosts").hidden, false);
+  assert.equal($("pz-endgame-help").hidden, source !== "endgame" || !fields.tip);
   assert.equal(confirm.hidden, !coarse.matches);
   assert.equal(confirm.disabled, true);
   assert.equal(confirm.textContent, "Confirm");
@@ -497,7 +498,7 @@ for (const kind of ["hanging", "reply"]) {
 }
 
 // Cancelling keeps the turn clock running, but waiting to confirm adds no move time.
-await enter("endgame", { goal: "win", move_index: 1, move_limit: 10 });
+await enter("endgame", { goal: "win", tip: "pawns", move_index: 1, move_limit: 10 });
 now = 1000;
 ctx.onPuzzleMove("e2", "e4");
 click("board");

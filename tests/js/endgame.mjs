@@ -52,10 +52,13 @@ const train = picker();
 $("train-start").querySelector = () => train;
 $("train-start").querySelectorAll = () => train.buttons;
 const pickers = () => [train, $("today-train").child];
+const help = $("pz-endgame-help"), retry = $("pz-endgame-retry");
+const summary = element(), advice = element();
+help.querySelector = selector => ({ summary, li: advice })[selector];
 const card = {
   source: "endgame", id: "end-test", side_to_move: "black", reviewed_side: "black",
-  fen: "6k1/5ppp/8/8/8/8/PPP5/1R4K1 b - - 0 31", goal: "draw",
-  badge: { white: "test-white" }, move_number: 31, move_index: 1, move_limit: 10,
+  fen: "r5k1/5ppp/8/8/8/8/PPP5/1R4K1 b - - 0 31", goal: "draw", tip: "rook",
+  badge: { white: "test-white" }, move_number: 31, move_index: 1, move_limit: 5,
 };
 const pending = [];
 const json = data => ({ json: () => data });
@@ -65,7 +68,7 @@ const ctx = {
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
   computeDests: () => new Map(), reducedMotion: { matches: false },
-  COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
+  COARSE_MQ: element(), isCoarsePointer: () => false,
   isPromotion: () => false, setOrient: color => { ctx.orient = color; },
   turnColor: () => chess.turn() === "w" ? "white" : "black",
   ground: { set(value) { board = value; }, stop: noop, cancelMove: noop, setShapes: noop, setAutoShapes: noop },
@@ -113,6 +116,7 @@ for (const enabled of [false, true]) {
 }
 assert.equal(navigation.title, "Endgames");
 assert.equal(navigation.source, "endgame");
+app.setPuzzleSettings({ puzzle_auto_advance: true });
 await app.setPuzzleMode(true, navigation);
 assert.equal(board.orientation, "black");
 assert.equal(board.movable.color, "black");
@@ -120,11 +124,16 @@ assert.equal($("pz-game-source").hidden, true);
 assert.equal($("pz-source-badge").textContent, "From your game vs test-white · move 31");
 assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-prompt-line").textContent, "Hold the draw");
-assert.equal($("pz-prompt-sub").textContent, "Move 1 of 10");
+assert.equal($("pz-prompt-sub").textContent, "Move 1 of 5");
+assert.equal(retry.hidden, true);
+assert.equal($("pz-prev").hidden, true);
+assert.equal(help.hidden, false);
+assert.equal(help.open, true);
+assert.equal(summary.textContent, "Tip: Rook endings");
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-async function submit(uci, secs) {
-  now += secs * 1000 + 40;
+async function submit(uci, secs, elapsed = secs) {
+  now += elapsed * 1000 + 40;
   const done = app.onPuzzleMove(uci.slice(0, 2), uci.slice(2));
   await tick();
   assert.equal(board.movable.color, undefined);
@@ -141,26 +150,78 @@ await first.done;
 assert.equal(board.movable.color, "black");
 assert.equal(board.lastMove.join(""), "a2a3");
 assert.equal($("pz-last").textContent, "a3");
-assert.equal($("pz-prompt-sub").textContent, "Move 2 of 10");
+assert.equal($("pz-prompt-sub").textContent, "Move 2 of 5");
 assert.equal($("pz-status").textContent, "");
 const before = board.fen;
+const game_slip = { move_number: 31, san: "g6" };
 const second = await submit("g7g6", 12);
-second.resolve(json({ correct: false, is_complete: true, result: {
-  ok: false, goal: "draw", moves: [{ secs: 4 }, { secs: 12 }], median_secs: 8,
+second.resolve(json({ correct: false, is_complete: true, can_retry: true, result: {
+  ok: false, counted: true, goal: "draw", moves: [{ secs: 4 }, { secs: 12 }], median_secs: 8, game_slip,
   slip: { move_number: 32, san: "g6", better_san: "f6", better_uci: "f7f6" },
 } }));
 await second.done;
+await tick();
 assert.equal(board.fen, before);
 assert.equal(board.movable.color, undefined);
 assert.equal(app.shapes()[0].orig + app.shapes()[0].dest, "f7f6");
+assert.equal(app.shapes()[0].brush, "green");
 assert.equal($("pz-result").hidden, false);
+assert.equal(help.hidden, true);
 assert.equal($("pz-verdict").textContent, "Move 32: g6 lost the draw. Better was f6.");
-assert.match($("pz-quiz-result").innerHTML, /Your moves: 4s · 12s \(median 8s\)/);
-assert.match($("pz-next").textContent, /^Next/);
+assert.match($("pz-quiz-result").innerHTML, /This holds the draw\..*At the start of this card, your game went 31\.\.\. g6\..*Your moves: 4s · 12s \(median 8s\)/);
+assert.equal($("pz-next").textContent, "Next →");
+assert.equal(retry.hidden, false);
+
+now += 10000;
+retry.onclick();
+assert.equal($("pz-result").hidden, true);
+assert.equal(retry.hidden, true);
+assert.equal($("pz-prompt").hidden, false);
+assert.equal($("pz-ghosts").hidden, false);
+assert.equal(help.hidden, false);
+assert.equal(help.open, true);
+assert.equal(board.fen, before);
+assert.equal(board.movable.color, "black");
+assert.equal(app.shapes()[0].orig + app.shapes()[0].dest, "f7f6");
+assert.equal(app.shapes()[0].brush, "green");
+assert.equal($("pz-prompt-sub").textContent, "Move 2 of 5");
+assert.equal($("pz-status").textContent, "Try again from here. This try doesn't count.");
+help.open = false;
+
+// Cancel a touch move after one second, then play after another second.
+ctx.isCoarsePointer = () => true;
+ctx.COARSE_MQ.onchange({ matches: true });
+now += 1000;
+const canceled = app.onPuzzleMove("g7", "g6");
+assert.equal($("pz-confirm").textContent, "Confirm g6");
+assert.equal($("pz-status").textContent, "");
+assert.equal(app.shapes().length, 0);
+ctx.isCoarsePointer = () => false;
+ctx.COARSE_MQ.onchange({ matches: false });
+await canceled;
+assert.equal(board.fen, before);
+assert.equal(app.shapes()[0].orig + app.shapes()[0].dest, "f7f6");
+assert.equal($("pz-status").textContent, "Try again from here. This try doesn't count.");
+const corrected = await submit("f7f6", 2, 1);
+assert.equal(app.shapes().length, 0);
+corrected.resolve(json({ correct: true, is_complete: true, result: {
+  ok: true, counted: false, goal: "draw", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip,
+} }));
+await corrected.done;
+assert.equal($("pz-verdict").className, "pz-verdict part");
+assert.equal($("pz-verdict").textContent, "Held the draw this time. Your first try still counts as a miss.");
+assert.match($("pz-quiz-result").innerHTML, /^<p>At the start of this card, your game went 31\.\.\. g6\.<\/p>.*Your moves: 4s · 2s/);
+assert.equal(retry.hidden, true);
+assert.equal(help.hidden, true);
+app.setPuzzleSettings({ puzzle_auto_advance: false });
 
 card.goal = "win";
 await $("pz-next").onclick();
 assert.equal($("pz-prompt-line").textContent, "Win it");
+assert.equal($("pz-prev").hidden, false);
+assert.equal(help.hidden, false);
+assert.equal(help.open, true);
+help.open = false;
 for (const failure of [null, { error: "Busy" }, { ...reply, move_index: 4 }, { ...reply, opponent_reply_uci: "a1a8" }]) {
   const request = await submit("h7h6", 3);
   if (failure) request.resolve(json(failure));
@@ -168,6 +229,7 @@ for (const failure of [null, { error: "Busy" }, { ...reply, move_index: 4 }, { .
   await request.done;
   assert.equal(board.fen, card.fen);
   assert.equal(board.movable.color, "black");
+  assert.equal(help.open, false);
   assert.notEqual($("pz-status").textContent, "Thinking…");
 }
 const old = await submit("h7h6", 2.3);
@@ -179,27 +241,90 @@ assert.equal(board.movable.color, "black");
 assert.equal($("board").inert, false);
 const last = await submit("h7h6", 5);
 last.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, goal: "win", moves: [{ secs: 5 }], median_secs: 5,
+  ok: true, counted: true, goal: "win", moves: [{ secs: 5 }], median_secs: 5, game_slip,
 } }));
 await last.done;
 assert.equal($("pz-verdict").textContent, "Kept the win for 1 move.");
-assert.match($("pz-quiz-result").innerHTML, /Your moves: 5s \(median 5s\)/);
+assert.equal($("pz-verdict").className, "pz-verdict ok");
+assert.match($("pz-quiz-result").innerHTML, /At the start of this card, your game went 31\.\.\. g6\..*Your moves: 5s \(median 5s\)/);
 
 card.goal = "draw";
+card.tip = null;
+card.fen = card.fen.replace("r5k1", "6k1");
 await $("pz-next").onclick();
-const users = "h7h6 g7g6 f7f6 h6h5 g6g5 f6f5 h5h4 g5g4 f5f4 h4h3".split(" ");
-const replies = "a2a3 b2b3 c2c3 a3a4 b3b4 c3c4 a4a5 b4b5 c4c5".split(" ");
+assert.equal(help.hidden, true);
+const users = "h7h6 g7g6 f7f6 h6h5 g6g5".split(" ");
+const replies = "a2a3 b2b3 c2c3 a3a4".split(" ");
 for (const [index, uci] of users.entries()) {
-  assert.equal($("pz-prompt-sub").textContent, `Move ${index + 1} of 10`);
+  assert.equal($("pz-prompt-sub").textContent, `Move ${index + 1} of 5`);
   const request = await submit(uci, index + 1);
-  request.resolve(json(index === 9 ? {
+  request.resolve(json(index === 4 ? {
     correct: true, is_complete: true,
-    result: { ok: true, goal: "draw", moves: users.map((_, i) => ({ secs: i + 1 })), median_secs: 5.5 },
+    result: { ok: true, counted: true, goal: "draw", moves: users.map((_, i) => ({ secs: i + 1 })), median_secs: 3 },
   } : { ...reply, move_index: index + 2, opponent_reply_uci: replies[index], opponent_reply_san: replies[index].slice(2) }));
   await request.done;
 }
-assert.equal($("pz-verdict").textContent, "Held the draw for 10 moves.");
-assert.match($("pz-quiz-result").innerHTML, /1s · 2s · 3s · 4s · 5s · 6s · 7s · 8s · 9s · 10s \(median 5.5s\)/);
+assert.equal($("pz-verdict").textContent, "Held the draw for 5 moves.");
+assert.match($("pz-quiz-result").innerHTML, /1s · 2s · 3s · 4s · 5s \(median 3s\)/);
+assert.doesNotMatch($("pz-quiz-result").innerHTML, /At the start of this card/);
+
+// A second stalemate still offers a retry, then White finds mate.
+const black = { ...card };
+Object.assign(card, {
+  fen: "7k/8/5KQ1/8/8/8/8/8 w - - 0 41", side_to_move: "white", reviewed_side: "white",
+  goal: "win", tip: "queen", move_number: 41,
+});
+await $("pz-next").onclick();
+assert.equal(summary.textContent, "Tip: Queen endings");
+help.open = false;
+for (const counted of [true, false]) {
+  const miss = await submit("g6f7", 1);
+  miss.resolve(json({ correct: false, is_complete: true, can_retry: true, result: {
+    ok: false, counted, goal: "win", moves: [{ secs: 1 }], median_secs: 1,
+    slip: { move_number: 41, san: "Qf7", better_san: "Qg7#", better_uci: "g6g7" },
+    game_slip: { move_number: 41, san: "Qf7" },
+  } }));
+  await miss.done;
+  assert.equal($("pz-verdict").textContent, "Move 41: Qf7 lost the win. Better was Qg7#.");
+  assert.match($("pz-quiz-result").innerHTML, /This keeps the win\..*At the start of this card, your game went 41\. Qf7\./);
+  assert.equal(retry.hidden, false);
+  retry.onclick();
+  assert.equal(help.hidden, false);
+  assert.equal(help.open, false);
+  assert.equal(board.fen, card.fen);
+}
+const mate = await submit("g6g7", 3);
+mate.resolve(json({ correct: true, is_complete: true, result: {
+  ok: true, counted: false, goal: "win", moves: [{ secs: 3 }], median_secs: 3,
+  game_slip: { move_number: 41, san: "Qf7" },
+} }));
+await mate.done;
+assert.equal($("pz-verdict").textContent, "Kept the win this time. Your first try still counts as a miss.");
+assert.equal($("pz-verdict").className, "pz-verdict part");
+assert.equal(retry.hidden, true);
+
+for (const [tip, label, win, draw = win] of [
+  ["rook_minor", "Rook vs minor piece",
+    "Use your rook to cut off their king and go after loose pawns. Minor pieces are slow to defend both sides of the board.",
+    "Keep your rook active and behind passed pawns, keep your king close to your own pawns, and trade pawns when you can: fewer pawns means more drawing chances."],
+  ["pawns", "Pawns only",
+    "Put your king in front of your pawn, and take the opposition: kings face each other with one square between, and the other side has to give way.",
+    "Put your king in front of their passed pawn and keep it there. Take the opposition: kings face each other with one square between, and the other side has to give way."],
+  ["rook", "Rook endings",
+    "Rooks belong behind passed pawns, yours or theirs. Bring your king up, and use your rook to cut their king off along a rank or file. To hold a draw, keep your rook active and check from a distance."],
+  ["queen", "Queen endings",
+    "Centralize your queen, keep your king sheltered from checks, and look for perpetual check when you are worse."],
+]) {
+  for (const [goal, expected] of [["win", win], ["draw", draw]]) {
+    Object.assign(card, { tip, goal });
+    await $("pz-next").onclick();
+    assert.equal(help.hidden, false);
+    assert.equal(help.open, true);
+    assert.equal(summary.textContent, "Tip: " + label);
+    assert.equal(advice.textContent, expected);
+  }
+}
+Object.assign(card, black);
 
 // Click through the rendered buttons and their stable parent cards.
 const writes = [];
@@ -341,6 +466,8 @@ assert.equal($("pz-status").textContent, "Nothing to hint.");
 await $("pz-solution").onclick();
 assert.equal($("pz-status").textContent, "No active puzzle.");
 await app.setPuzzleMode(true, app.trainingChoice("threats"));
+assert.equal(help.hidden, true);
+assert.equal(retry.hidden, true);
 await $("pz-threats-none").onclick();
 await app.setPuzzleMode(true, app.trainingChoice("scan"));
 for (const chip of ["line", "open_king"]) {

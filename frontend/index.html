@@ -423,6 +423,10 @@
           <button type="button" id="pz-solution" class="pz-ghost outline">Show solution</button>
           <button type="button" id="pz-skip" class="skip">Skip <span class="chevron" aria-hidden="true">›</span></button>
           <button type="button" id="pz-confirm" class="pz-next" hidden disabled>Confirm</button>
+          <details class="pp-help" id="pz-endgame-help" hidden>
+            <summary></summary>
+            <ul><li></li></ul>
+          </details>
           <!-- Shown only right after an auto-advance: jumps back to the puzzle you just solved so you
                can still ask "why?" once the trainer has already moved you on. -->
           <button type="button" id="pz-prev" class="pz-ghost" hidden
@@ -441,6 +445,7 @@
         <div class="pz-result" id="pz-result" hidden>
           <div class="pz-verdict" id="pz-verdict" role="status" aria-live="polite"></div>
           <div class="pz-actions">
+            <button type="button" id="pz-endgame-retry" class="secondary" aria-describedby="pz-verdict" hidden>Try again</button>
             <button type="button" id="pz-next" class="pz-next" aria-describedby="pz-verdict">Next puzzle →</button>
           </div>
           <div class="pz-theme" id="pz-rating-change"></div>
