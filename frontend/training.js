@@ -431,8 +431,9 @@ function clearCard() {
   $("solve-stats").open = false;
   if (!isQuizSource() && puzzleSource !== "endgame") $("pz-quiz-stats").hidden = true;
   $("board").classList.remove("shake");
+  renderPuzzleBadge(null);
   for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats", "pz-lines",
-    "pz-quiz-result", "pz-source-badge", "pz-game-source", "pz-position", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
+    "pz-quiz-result", "pz-game-source", "pz-position", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
   syncSafetyPick();
@@ -639,7 +640,7 @@ function applyPuzzle(p) {
   if (isLines()) {
     answerPhase = "ask";
     $("pz-next").textContent = "Next card →";
-    refreshDrillSource();
+    renderPuzzleBadge(p);
     setQuizPrompt(p.question);
     setGhosts("call");
     chess.load(p.fen);
@@ -1986,7 +1987,7 @@ function openStormReview(entry, row) {
   $("pz-ghosts").hidden = true;
   $("pz-progress").hidden = true;
   $("pz-statcard").hidden = true;
-  $("pz-source-badge").hidden = true;
+  renderPuzzleBadge(null);
   $("pz-result").hidden = false;
 
   const verdict = $("pz-verdict");
@@ -2246,6 +2247,8 @@ export function refreshDrillSource() {
 // The amber "From your game" badge for a mistake puzzle (null hides it for curated tactics).
 function renderPuzzleBadge(p) {
   const el = $("pz-source-badge");
+  el.classList.remove("expanded");
+  el.setAttribute("aria-expanded", "false");
   if (p && isQuizSource()) {
     refreshDrillSource();
     return;
@@ -2810,6 +2813,11 @@ export function initTraining() {
   document.addEventListener("click", e => {
     if (pendingAnswer && e.target !== $("pz-confirm") && e.target !== pendingAnswer.button) finishConfirmation();
   }, true);
+  const badge = $("pz-source-badge");
+  badge.addEventListener("click", () => {
+    const expanded = badge.classList.toggle("expanded");
+    badge.setAttribute("aria-expanded", String(expanded));
+  });
   $("pz-next").addEventListener("click", () => (stormShown ? closeStormReview() : loadNextPuzzle()));
   $("pz-replay").addEventListener("click", (e) => { e.preventDefault(); replayMistake(puzzleData); });
   $("pz-skip").addEventListener("click", () => loadNextPuzzle());

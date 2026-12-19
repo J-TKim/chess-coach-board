@@ -279,6 +279,19 @@ def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
     assert "scrollPaddingBottom" in _body(_served_js("training.js"), "function presentResult(")
 
 
+def test_phone_drill_source_badge_expands_without_resizing_the_board():
+    assert 'class="pz-source-badge"' in _tag(_served_js("index.html"), "pz-source-badge")
+    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
+    clamp = phone.split(".history .reason, .pz-source-badge:not(.expanded) {", 1)[1].split("}", 1)[0]
+    assert "display: -webkit-box;" in clamp and "-webkit-box-orient: vertical;" in clamp
+    assert "-webkit-line-clamp: 2;" in clamp and "overflow: hidden;" in clamp
+    wiring = _body(_served_js("training.js"), "export function initTraining(")
+    assert 'const badge = $("pz-source-badge");' in wiring
+    handler = wiring.split('badge.addEventListener("click", () => {', 1)[1].split("});", 1)[0]
+    assert 'badge.classList.toggle("expanded")' in handler
+    assert "applyBoardSize" not in handler
+
+
 def test_desktop_board_size_keeps_the_shared_height_cap():
     css = _served_js("styles.css")
     desktop = _body(css, "@media (min-width: 960px) {")
