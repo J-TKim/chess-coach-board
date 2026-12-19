@@ -232,6 +232,7 @@ export function reviewedMoveNode() {
 
 export function drawArrows() {
   if (!$("board").offsetWidth || (!puzzleMode && !reviewReady && !openingsMode)) return;
+  ground.state.dom.bounds.clear();
   if (puzzleMode) {
     ground.setAutoShapes(puzzleShapes);
     return;

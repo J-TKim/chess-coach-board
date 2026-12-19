@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|let boardSizeRoute = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|boardExtras|applyBoardSize|initBoardResizer|observeBoardLayout)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|let boardSizeRoute = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|drawArrows|boardExtras|applyBoardSize|initBoardResizer|observeBoardLayout)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -83,8 +83,13 @@ const ctx = {
     addEventListener(type, fn, capture) { if (type === "click") clicks.push({ fn, capture }); },
   },
   ground: {
-    state: { dom: { bounds: { clear: noop } } },
-    set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop,
+    state: { dom: { bounds: { clear() { board.bounds = null; } } } },
+    set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop,
+    setAutoShapes(shapes) {
+      board.bounds ??= { width: surface.offsetWidth, height: surface.offsetWidth };
+      if (shapes.length) assert.ok(Number.isFinite(board.bounds.width / board.bounds.height));
+      board.shapes = structuredClone(shapes);
+    },
     redrawAll() {
       assert.ok(surface.offsetWidth);
       assert.equal(surface.style.visibility, "hidden");
@@ -93,7 +98,7 @@ const ctx = {
     },
   },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
-  setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn), drawArrows: noop,
+  setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn),
   isPhone: () => true,
   lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop,
   async fetch(url, options) {
@@ -170,7 +175,12 @@ async function submit(result, expected) {
 surface.offsetWidth = 0;
 await enter("threats");
 assert.equal($("workspace").style["--board-extras"], undefined);
+assert.deepEqual(board.bounds, { width: 0, height: 0 });
+
+// The first played-move arrow needs fresh bounds before the resize observer runs.
 surface.offsetWidth = 375;
+await enter("your_games", { played_uci: "e2e4" });
+assert.deepEqual(board.shapes, [{ orig: "e2", dest: "e4", brush: "grey" }]);
 
 // The card fits the width, then a rotation makes height the limit. Toolbar movement alone does nothing.
 coarse.change(true);
