@@ -367,7 +367,7 @@ function showCardBoard() {
     if (gen !== puzzleGen) return;
     const board = $("board");
     if (board.offsetWidth) {
-      if (isPhone()) applyBoardSize();
+      if (isPhone()) applyBoardSize({ showingCard: true });
       ground.redrawAll();
     }
     board.style.visibility = "";

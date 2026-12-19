@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|boardExtras|applyBoardSize|initBoardResizer|observeBoardLayout)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|let boardSizeRoute = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|boardExtras|applyBoardSize|initBoardResizer|observeBoardLayout)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -64,6 +64,7 @@ const ctx = {
   },
   getComputedStyle(el) {
     assert.equal(el, surface.parentElement);
+    assert.equal($("workspace").style["--board-extras"], top + "px");
     const room = svh - parseFloat($("workspace").style["--board-extras"]);
     return { maxWidth: size() || room + "px" };
   },
@@ -87,7 +88,6 @@ const ctx = {
     redrawAll() {
       assert.ok(surface.offsetWidth);
       assert.equal(surface.style.visibility, "hidden");
-      assert.equal($("workspace").style["--board-extras"], top + "px");
       assert.ok(size());
       assert.equal(board.fen, card.fen);
     },
@@ -203,11 +203,52 @@ ctx.window.innerWidth = 393;
 ctx.window.onresize();
 assert.equal(size(), "354px");
 
-// On a new card, use the 80% floor until even the board alone needs the entire remaining height.
+// Rotation on a drill result sets the size for Next and Previous too.
 controls = 222;
+card = { ...card, id: "next" };
+click("pz-next");
+await tick();
+paint();
+assert.equal(size(), "354px");
+click("pz-prev");
+assert.equal(size(), "354px");
+
+// A taller header on the next Tactics card cannot resize the board, even while hidden.
+svh = 710;
+await enter("lichess");
+assert.equal(size(), "356px");
+card = { ...card, id: "next" };
+click("pz-skip");
+await tick();
+top = 204;
+layout();
+assert.equal(size(), "356px");
+paint();
+assert.equal(size(), "356px");
+
+// Defense also serves Lichess cards. Its first header changes between layout and paint.
+ctx.route = ctx.trainingChoice("defense");
+card = { ...card, id: "defense", themes: ["defensiveMove"] };
+top = 154;
+await ctx.setPuzzleMode(true, ctx.route);
+layout();
+assert.equal(size(), "326px");
+top = 204;
+paint();
+assert.equal(size(), "315px");
+svh = 770;
+ctx.window.onresize();
+assert.equal(size(), "315px");
 ctx.window.innerWidth = 375;
+ctx.window.onresize();
+assert.equal(size(), "336px");
+
+// A new visit uses the 80% floor until the board alone needs the entire remaining height.
+svh = 600;
+top = 124;
 await enter("scan");
 assert.equal(size(), "300px");
+await ctx.setPuzzleMode(false);
 svh = 350;
 await enter("scan");
 assert.equal(size(), "226px");

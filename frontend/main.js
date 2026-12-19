@@ -3864,6 +3864,7 @@ export function closeHistoryDrawer() {
 // user's chosen px in localStorage and re-clamp it on every apply, so it never overflows the row.
 const BOARD_SIZE_KEY = "chessBoardSize";
 export let boardSizeUser = null; // px override, or null = use the responsive default
+let boardSizeRoute = null;
 
 function boardSizeBounds() {
   const workspace = $("workspace");
@@ -3920,11 +3921,12 @@ export function positionResizer() {
   rez.style.left = Math.round(right + RESIZER_GAP) + "px";
 }
 
-export function applyBoardSize() {
+export function applyBoardSize({ showingCard = false } = {}) {
   const root = document.documentElement;
   const workspace = $("workspace");
   if (workspace.hidden) return;
   if (isPhone()) {
+    if (boardSizeRoute === route) return;
     if ((route.kind === "drill" || route.kind === "solve") && (!$("pz-prompt").hidden || !$("pz-result").hidden)) {
       const board = $("board").getBoundingClientRect();
       const wrap = $("board").parentElement;
@@ -3935,6 +3937,7 @@ export function applyBoardSize() {
       const floor = Math.min(Math.ceil(window.innerWidth * 0.8), room);
       const size = Math.min(wrap.clientWidth, Math.max(floor, room - controls - 8));
       wrap.style.setProperty("--board-user", Math.max(1, Math.floor(size)) + "px");
+      if (showingCard || $("board").style.visibility !== "hidden") boardSizeRoute = route;
     }
     return;
   }
@@ -4051,6 +4054,7 @@ function initBoardResizer() {
   window.addEventListener("resize", () => {
     if (isPhone() && width === window.innerWidth) return;
     width = window.innerWidth;
+    boardSizeRoute = null;
     applyBoardSize();
   });
 }
