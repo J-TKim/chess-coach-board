@@ -455,8 +455,7 @@ ctx.fetch = async (url, options) => {
   if (options) assert.equal(options.headers["Content-Type"], "application/json");
   if (url === "/api/puzzle/current") return json({ ...card, source: "lichess", active: true });
   if (url === "/api/puzzle/next?source=threats") return json({ id: card.id, fen: card.fen, source: "threats" });
-  if (url === "/api/puzzle/next?source=scan") return json({ id: card.id, fen: card.fen, source: "scan",
-    chips: [{ name: "open_king", label: "Open king" }, { name: "line", label: "On one line" }] });
+  if (url === "/api/puzzle/next?source=scan") return json({ id: card.id, fen: card.fen, source: "scan" });
   if (url === "/api/puzzle/hint") return { ok: false, status: 400, ...json({ error: "Nothing to hint." }) };
   return { ok: false, status: 409, ...json({ error: "No active puzzle." }) };
 };
@@ -470,9 +469,6 @@ assert.equal(help.hidden, true);
 assert.equal(retry.hidden, true);
 await $("pz-threats-none").onclick();
 await app.setPuzzleMode(true, app.trainingChoice("scan"));
-for (const chip of ["line", "open_king"]) {
-  $("pz-scan-chips").onclick({ target: { closest: () => ({ dataset: { chip } }) } });
-}
 await $("pz-scan-yes").onclick();
 assert.deepEqual(requests.splice(0), [
   ["/api/puzzle/current", "GET", undefined],
@@ -481,7 +477,7 @@ assert.deepEqual(requests.splice(0), [
   ["/api/puzzle/next?source=threats", "GET", undefined],
   ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"none"}'],
   ["/api/puzzle/next?source=scan", "GET", undefined],
-  ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"tactic","chips":["line","open_king"]}'],
+  ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"tactic"}'],
 ]);
 
 // Play a clean solve and a retry through both move handlers, then suppress animations independently.

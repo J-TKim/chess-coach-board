@@ -204,7 +204,7 @@ assert.equal(size(), "313px");
 click("pz-scan-yes");
 layout();
 assert.equal(size(), "313px");
-await submit({ ok: true, tries: [], chips: [] }, [answer, "POST", { id: "scan", call: "tactic", chips: [] }]);
+await submit({ ok: true, tries: [], chips: [] }, [answer, "POST", { id: "scan", call: "tactic" }]);
 controls = 0;
 layout();
 ctx.window.onresize();
@@ -381,7 +381,7 @@ const safety = { fen: "7k/8/8/8/8/8/Rp6/7K w - - 0 1", move: "a2a1", move_san: "
 for (const [id, expected, fields] of [
   ["pz-threats-none", desktopButton, {}],
   ["pz-safety-safe", [answer, "POST", { id: "safety", call: "safe", square: null }], safety],
-  ["pz-scan-no", [answer, "POST", { id: "scan", call: "no_tactic", chips: [] }], {}],
+  ["pz-scan-no", [answer, "POST", { id: "scan", call: "no_tactic" }], {}],
 ]) {
   await enter(expected[2].id, fields);
   let release;
@@ -430,34 +430,39 @@ ctx.onPuzzleSquare("e2");
 await pending("e2");
 await submit(done, [answer, "POST", { id: "threats", call: "threat", square: "e2" }]);
 
-// No tactic submits the selected clues, even after selecting Tactic.
-await enter("scan", { chips: [{ name: "line", label: "On one line" }] });
-click("pz-scan-chips", { closest: () => ({ dataset: { chip: "line" } }) });
+// No tactic cancels a pending Tactic. The detector found nothing in this position.
+await enter("scan");
+assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
 click("pz-scan-yes");
 await pending("Tactic");
-response = { ok: true, tries: [], chips: [] };
+response = { ok: true, tries: [], odds: "", chips: [
+  { name: "line", label: "On one line", detector: false, finds: [], text: "" },
+] };
 click("pz-scan-no");
 await tick();
-assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic", chips: ["line"] }]]);
+assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic" }]]);
 assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
+assert.match($("pz-quiz-result").innerHTML, /No conditions detected\./);
+assert.doesNotMatch($("pz-quiz-result").innerHTML, /data-scan-chip|On one line/);
 
 // Tactic still waits for confirmation before line play.
-await enter("scan", { chips: [{ name: "line", label: "On one line" }] });
+await enter("scan", { solve_fen: start });
 assert.equal($("pz-scan-yes")["aria-pressed"], "false");
 click("pz-scan-yes");
 await pending("Tactic");
 assert.equal($("pz-scan-yes")["aria-pressed"], "true");
-click("pz-scan-chips", { closest: () => ({ dataset: { chip: "line" } }) });
-await pending();
-assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
-click("pz-scan-yes");
-await pending("Tactic");
-assert.equal($("pz-scan-yes")["aria-pressed"], "true");
-await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic", chips: ["line"] }]);
+await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic" }]);
 assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
 ctx.onPuzzleMove("e2", "e4");
 await pending("e4");
-await submit({ ...solved, result: { ok: true, tries: [], chips: [] } }, [move, "POST", { id: "scan", uci: "e2e4" }]);
+await submit({ ...solved, result: { ok: true, tries: [], odds: "", chips: [
+  { name: "loose", label: "Loose and attacked", detector: true, finds: [["b8"]], text: "knight b8" },
+  { name: "line", label: "On one line", detector: false, finds: [], text: "" },
+] } }, [move, "POST", { id: "scan", uci: "e2e4" }]);
+assert.match($("pz-quiz-result").innerHTML, /Conditions in their position.*data-scan-chip="loose".*Loose and attacked.*knight b8/);
+assert.doesNotMatch($("pz-quiz-result").innerHTML, /On one line|No conditions detected|You [✓–]|Detector [✓–]/);
+click("pz-quiz-result", { closest: () => ({ dataset: { scanChip: "loose" } }) });
+assert.deepEqual(board.shapes, [{ orig: "b8", brush: "yellow" }]);
 
 // Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
 await enter("safety", safety);

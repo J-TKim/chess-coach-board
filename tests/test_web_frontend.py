@@ -232,7 +232,7 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     index = _served_js("index.html")
     task = index.split('id="task-header"', 1)[1].split('id="pz-storm"', 1)[0]
     slots = [
-        "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve", "pz-scan-chips",
+        "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve",
         "pz-scan-call", "pz-scan-note", "pz-threats", "pz-safety-instruction", "pz-safety-safe",
         "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm",
         "pz-endgame-help", "pz-prev", "pz-threats-help", "pz-result", "pz-review-nav", "pz-game-source",
@@ -344,11 +344,11 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
     assert ".pz-safety-instruction { min-height: 2lh; }" in phone
     assert "#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }" in phone
-    assert ".pz-scan, .pz-scan-chips, #pz-ghosts { row-gap: var(--space); }" in phone
+    assert ".pz-scan, #pz-ghosts { row-gap: var(--space); }" in phone
     assert '.pz-scan-btn, #pz-confirm, [data-view="solve"] .outline { min-height: var(--tap);' in phone
     assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
     assert "#pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }" in phone
-    assert "#pz-solve:has(#pz-scan-odds) :is(#pz-scan-chips, .pz-ghosts) { order: -1; }" in phone
+    assert "#pz-solve:has(#pz-scan-odds) .pz-ghosts { order: -1; }" in phone
 
 
 def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
@@ -1285,7 +1285,8 @@ def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     assert result.index('id="pz-next"') < result.index('id="pz-quiz-result"')
     assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in _served_js("styles.css")
     assert "pz-scan-odds" not in index
-    for element in ("pz-quiz-day", "pz-scan-chips", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
+    assert "pz-scan-chips" not in index
+    for element in ("pz-quiz-day", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
@@ -1308,14 +1309,13 @@ def test_tactic_calls_start_with_the_same_outline_as_safety():
     assert 'aria-pressed="false"' in _tag(index, "pz-scan-yes")
 
 
-def test_the_card_starts_locked_with_ticks_and_the_call_posts_them():
+def test_the_scan_card_starts_locked_and_posts_only_the_call_and_id():
     training_js = _served_js("training.js")
     apply = _body(training_js, "function applyPuzzle(")
     assert "if (scan) applyScan(p);" in apply and '(!scan || scanPhase === "line")' in apply
     assert "odds" not in _body(training_js, "function applyScan(")
-    assert "odds" not in _body(training_js, "function toggleScanChip(")
     call = _body(training_js, "async function scanCall(")
-    assert 'cardRequest("/api/puzzle/answer"' in call and "chips: [...scanPicks]" in call
+    assert 'cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call }))' in call
     assert call.index('cardRequest("/api/puzzle/answer"') < call.index('const result = $("pz-quiz-result")') < call.index("escapeHtml(res.odds)")
     assert '$("pz-result").hidden = false;' in call and "renderPuzzleBoard(true);" in call
     assert "finishScan(res);" in call
@@ -1358,9 +1358,10 @@ def test_the_scan_result_and_stats_show_only_server_text():
     assert "escapeHtml(result.tries_more)" in render and "escapeHtml(result.tries_note)" in render
     wiring = _body(training_js, "export function initTraining(")
     assert 'e.target.closest("[data-scan-more]")' in wiring and '.querySelector(".pz-scan-more").hidden = false;' in wiring
-    assert "escapeHtml(c.text)" in _body(training_js, "function chipRows(")
+    rows = _body(training_js, "function chipRows(")
+    assert "escapeHtml(c.label)" in rows and "escapeHtml(c.text)" in rows
     stats = _body(training_js, "function renderQuizStats(")
-    assert "block.lines.concat(block.motifs ? [block.motifs] : [])" in stats and "block.chips.map(" in stats
+    assert "block.lines.concat(block.motifs ? [block.motifs] : [])" in stats and "block.chips" not in training_js
     start = training_js.index("function isScan(")
     section = training_js[start : training_js.index("// --- puzzle follow-up chat", start)]
     for formatting in ("toFixed(", "Math.round(", "%"):

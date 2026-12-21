@@ -424,7 +424,6 @@ class PuzzleIdBody(BaseModel):
 class AnswerBody(BaseModel):
     id: str
     call: str
-    chips: list[str] = []
     square: str | None = None
     uci: str | None = None
 
@@ -436,7 +435,7 @@ def puzzle_answer(body: AnswerBody) -> JSONResponse:
     prog = puzzle_session.get_current()
     source = prog.puzzle.get("source") if prog is not None and prog.id == body.id else None
     if source == puzzle_scan.SOURCE:
-        result = puzzle_scan.answer(prog, body.call, body.chips)
+        result = puzzle_scan.answer(prog, body.call)
     elif source == puzzle_safety.SOURCE:
         result = puzzle_safety.answer(prog, body.call, body.square)
     elif source == puzzle_threats.SOURCE:

@@ -130,7 +130,6 @@ def _puzzle(card: dict, odds: list) -> dict:
         "odds": odds,
         "phase": CALL,
         "call": None,
-        "chips": [],
         "call_secs": None,
         "steps": [],
         "your_move": None,
@@ -164,7 +163,6 @@ def served(puzzle: dict, state: dict) -> dict:
         "setup_san": puzzle["setup_san"],
         "solve_fen": puzzle["solve_fen"],
         "side_to_move": puzzle["side_to_move"],
-        "chips": [{"name": name, "label": label.capitalize()} for name, label in CONDITION_LABELS.items()],
         "day": day_status(state),
         "game_id": puzzle["game_id"],
         "reviewed_side": puzzle["reviewed_side"],
@@ -174,14 +172,13 @@ def served(puzzle: dict, state: dict) -> dict:
     }
 
 
-def answer(prog, call: str, chips: list[str]) -> dict:
+def answer(prog, call: str) -> dict:
     puzzle = prog.puzzle
     if puzzle["phase"] != CALL:
         return {"error": "This card is already called."}
     if call not in CALLS:
         return {"error": f"call must be {' or '.join(CALLS)}, got {call!r}"}
     puzzle["call"] = call
-    puzzle["chips"] = [name for name in TACTIC_CONDITIONS if name in set(chips)]
     puzzle["call_secs"] = round(time.time() - prog.started_at, 1)
     if call == NO_TACTIC:
         return finish(prog)
@@ -407,7 +404,6 @@ def _attempt(prog, at: str) -> dict:
         "expected": puzzle["expected"],
         "tempt": puzzle["tempt"],
         "call": puzzle["call"],
-        "chips": puzzle["chips"],
         "detected": [name for name in TACTIC_CONDITIONS if puzzle["conditions"].get(name)],
         "moves": steps,
         "line_moves": line_moves if puzzle["expected"] == TACTIC else None,
@@ -482,7 +478,6 @@ def _chips(puzzle: dict) -> list[dict]:
         {
             "name": name,
             "label": CONDITION_LABELS[name].capitalize(),
-            "you": name in puzzle["chips"],
             "detector": bool(puzzle["conditions"].get(name)),
             "finds": puzzle["conditions"].get(name) or [],
             "text": chip_text(board, name, puzzle["conditions"].get(name) or []),
@@ -628,7 +623,7 @@ def stats(state: dict) -> dict:
     by_card = histories(state, SOURCE)
     attempts = [a for history in by_card.values() for a in history]
     if not attempts:
-        return {"n": 0, "lines": [], "chips": [], "motifs": None}
+        return {"n": 0, "lines": [], "motifs": None}
     tactic = [a for a in attempts if a.get("expected") == TACTIC]
     decoys = [a for a in attempts if a.get("expected") == NO_TACTIC]
     hits = sum(1 for a in tactic if a.get("call") == TACTIC)
@@ -644,16 +639,6 @@ def stats(state: dict) -> dict:
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s" + (f", call {calls:.1f} s" if calls is not None else "") + f" (n={len(attempts)})")
     lines_out.extend(band_stats(first_attempts(by_card), NO_TACTIC, "Scan decoys T", 4))
-    chips = []
-    rows = [a for a in attempts if isinstance(a.get("detected"), list)]
-    for name in TACTIC_CONDITIONS:
-        agree = sum(1 for a in rows if (name in (a.get("chips") or [])) == (name in a["detected"]))
-        on = sum(1 for a in rows if name in a["detected"])
-        found = sum(1 for a in rows if name in a["detected"] and name in (a.get("chips") or []))
-        extra = sum(1 for a in rows if name not in a["detected"] and name in (a.get("chips") or []))
-        chips.append(
-            f"{CONDITION_LABELS[name].capitalize()}: {_share(agree, len(rows))} right · spotted {found} of {on} · {extra} extra"
-        )
     kinds = Counter(a.get("motif") for a in tactic if a.get("motif"))
     called = Counter(a.get("motif") for a in tactic if a.get("motif") and a.get("call") == TACTIC)
     ranked = sorted(kinds.items(), key=lambda item: (-item[1], MOTIF_LABELS.get(item[0], item[0])))
@@ -661,7 +646,6 @@ def stats(state: dict) -> dict:
     return {
         "n": len(attempts),
         "lines": lines_out,
-        "chips": chips,
         "motifs": f"Motifs (called/seen): {motifs}" if motifs else None,
     }
 

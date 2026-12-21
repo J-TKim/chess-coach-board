@@ -126,8 +126,8 @@ def _next(client):
     return client.get("/api/puzzle/next", params={"source": "scan"})
 
 
-def _call(client, card_id, call, chips=()):
-    return client.post("/api/puzzle/answer", json={"id": card_id, "call": call, "chips": list(chips)})
+def _call(client, card_id, call):
+    return client.post("/api/puzzle/answer", json={"id": card_id, "call": call})
 
 
 def _move(client, card_id, uci):
@@ -161,25 +161,28 @@ def test_next_serves_the_card_without_its_answer(board, streak_clock):
         assert hidden not in served, hidden
     assert (served["source"], served["fen"], served["setup_move"], served["setup_san"]) == ("scan", FORK_BEFORE, "d8e8", "Ke8")
     assert served["solve_fen"] == FORK["fen"] and served["side_to_move"] == "white"
-    assert [chip["label"] for chip in served["chips"]] == ["Open king", "Loose and attacked", "Overloaded", "On one line"]
+    assert "chips" not in served
     assert served["day"] == {"done": 0, "total": 1, "clean": 0, "text": "Today 0/1"}
 
 
 def test_calling_no_tactic_on_a_tactic_card_is_a_miss_that_shows_the_line(board):
     client, _, searches = board
     _serve(board, FORK)
-    res = _call(client, FORK["id"], NO_TACTIC, ["line"]).json()
+    res = _call(client, FORK["id"], NO_TACTIC).json()
     assert (res["phase"], res["outcome"], res["ok"], res["headline"]) == ("done", "miss", False, "Missed: there was a tactic")
     assert res["line"]["sans"] == ["Nc7+", "Kd7", "Nxa8"]
     assert res["line"]["words"][0].startswith("You: knight to c7 (Nc7+)") and len(res["line"]["words"]) == 3
     assert res["line"]["words"][1] == "They: king to d7 (Kd7) · king steps out"
     assert res["credit"]["text"] == "Line: 0 of 2 moves right first time"
     assert res["motif"] == "fork" and res["odds"] == tactic_cards.odds_line(ODDS, FORK["count"])
-    chips = {chip["name"]: chip for chip in res["chips"]}
-    assert chips["line"]["you"] is True
+    assert [chip["label"] for chip in res["chips"]] == ["Open king", "Loose and attacked", "Overloaded", "On one line"]
+    for chip in res["chips"]:
+        assert set(chip) == {"name", "label", "detector", "finds", "text"}
+        assert chip["finds"] == FORK["conditions"][chip["name"]]
+        assert chip["detector"] is bool(chip["finds"])
     assert (attempt := _history(FORK["id"])[0])["ok"] is False
-    assert (attempt["expected"], attempt["call"], attempt["chips"], attempt["line_moves"], attempt["moves"]) == (
-        TACTIC, NO_TACTIC, ["line"], 2, [])
+    assert "chips" not in attempt
+    assert (attempt["expected"], attempt["call"], attempt["line_moves"], attempt["moves"]) == (TACTIC, NO_TACTIC, 2, [])
     assert attempt["best_san"] == "Nc7+" and attempt["call_secs"] is not None and attempt["secs"] is not None
     assert searches == []
 
@@ -187,11 +190,19 @@ def test_calling_no_tactic_on_a_tactic_card_is_a_miss_that_shows_the_line(board)
 def test_calling_tactic_unlocks_the_line_and_shows_the_detectors_count(board):
     client, _, _ = board
     _serve(board, FORK)
-    res = _call(client, FORK["id"], TACTIC, ["open_king", "bogus"]).json()
+    res = _call(client, FORK["id"], TACTIC).json()
     assert res == {"phase": "line", "count": FORK["count"], "odds": tactic_cards.odds_line(ODDS, FORK["count"])}
     assert _call(client, FORK["id"], TACTIC).status_code == 400
     prog = puzzle_session.get_current()
-    assert prog is not None and prog.puzzle["chips"] == ["open_king"]
+    assert prog is not None and "chips" not in prog.puzzle
+
+
+def test_an_answer_from_a_cached_page_ignores_chips(board):
+    client, _, _ = board
+    _serve(board, DECOY)
+    res = client.post("/api/puzzle/answer", json={"id": DECOY["id"], "call": NO_TACTIC, "chips": ["line"]})
+    assert res.status_code == 200 and res.json()["outcome"] == "correct_no"
+    assert "chips" not in _history(DECOY["id"])[0]
 
 
 def test_a_move_before_the_call_is_refused(board):
@@ -258,12 +269,12 @@ def test_a_repeat_check_comes_from_the_engine_cache_even_after_a_restart(board, 
     _call(client, FORK["id"], TACTIC)
     _move(client, FORK["id"], "e1d2")
     prog = puzzle_session.set_current(ps._puzzle(FORK, ODDS))
-    ps.answer(prog, TACTIC, [])
+    ps.answer(prog, TACTIC)
     assert ps.apply_move(prog, "e1d2")["verdict"] == "keeps" and len(searches) == 1
     # A fresh pool stands for a restarted board: the result comes back from engine-cache.jsonl.
     monkeypatch.setattr(engine, "_POOL", engine._EnginePool())
     prog = puzzle_session.set_current(ps._puzzle(FORK, ODDS))
-    ps.answer(prog, TACTIC, [])
+    ps.answer(prog, TACTIC)
     assert ps.apply_move(prog, "e1d2")["verdict"] == "keeps" and len(searches) == 1
 
 
@@ -416,7 +427,7 @@ def test_a_decoy_called_tactic_looks_like_a_tactic_card_until_the_first_move(boa
 def test_a_quiet_move_on_a_decoy_gets_its_refutation_from_the_engine(board):
     _, _, searches = board
     prog = puzzle_session.set_current(ps._puzzle(DECOY, ODDS))
-    ps.answer(prog, TACTIC, [])
+    ps.answer(prog, TACTIC)
     res = ps.apply_move(prog, "d2d4", engine_ok=True)
     assert res["false_alarm"] is True and [search["fen"] for search in searches] == [_after(DECOY["fen"], "d2d4")]
     assert res["result"]["your_move"]["san"] == "d4" and len(res["result"]["your_move"]["words"]) == 3
@@ -483,7 +494,7 @@ def test_hints_and_resume_are_off(board):
 def _play(client, card_id):
     # One answer per card: the fork's line clean, the mate card missed, the decoy as a false alarm.
     if card_id == FORK["id"]:
-        _call(client, card_id, TACTIC, ["line"])
+        _call(client, card_id, TACTIC)
         _move(client, card_id, "b5c7")
         _move(client, card_id, "c7a8")
     elif card_id == MATE["id"]:
@@ -493,10 +504,12 @@ def _play(client, card_id):
         _move(client, card_id, "f3e5")
 
 
-def test_the_stats_report_hits_false_alarms_line_credit_spotting_motifs_and_time(board):
+def test_the_stats_report_hits_false_alarms_line_credit_motifs_and_time(board):
     client, _, _ = board
     for _ in range(3):
         _play(client, _next(client).json()["id"])
+    # The fork was saved by an older version that recorded ticks.
+    puzzle_rating.update_state(lambda state: state["quizzes"]["scan"][FORK["id"]]["history"][0].update(chips=["line"]))
     scan = client.get("/api/puzzle/state").json()["scan"]
     assert scan["n"] == 3
     assert scan["lines"][:3] == [
@@ -505,13 +518,13 @@ def test_the_stats_report_hits_false_alarms_line_credit_spotting_motifs_and_time
         "Line credit: 2/3 (67%) moves right first time",
     ]
     assert scan["lines"][3].startswith("Time per card: median ") and scan["lines"][3].endswith("(n=3)")
-    assert len(scan["chips"]) == 4 and scan["chips"][0].startswith("Open king: ")
+    assert "chips" not in scan
     assert scan["motifs"] == "Motifs (called/seen): fork 1/1 · free piece 0/1"
 
 
 def test_no_attempts_means_no_stats(board):
     client, _, _ = board
-    assert client.get("/api/puzzle/state").json()["scan"] == {"n": 0, "lines": [], "chips": [], "motifs": None}
+    assert client.get("/api/puzzle/state").json()["scan"] == {"n": 0, "lines": [], "motifs": None}
 
 
 @pytest.mark.parametrize(("module", "expected", "label", "bands"), [

@@ -104,7 +104,6 @@ let puzzleWeakness = false; // bias curated tactics toward the player's weak the
 let puzzleChatSession = null; // claude -p session id from the explanation, for --resume
 let puzzleChatFen = null; // the position the follow-up chat grounds on (the puzzle solve position)
 let puzzleChatBusy = false;
-let scanPicks = new Set();
 let scanPhase = null;
 let answerPhase = null;
 let pendingAnswer = null;
@@ -765,16 +764,6 @@ function wordsList(words) {
   return `<ol class="pz-scan-words">${words.map((w) => `<li>${escapeHtml(w)}</li>`).join("")}</ol>`;
 }
 
-function renderScanChips(locked) {
-  $("pz-scan-chips").innerHTML = ((puzzleData && puzzleData.chips) || [])
-    .map((c) => {
-      const on = scanPicks.has(c.name);
-      return `<button type="button" class="pz-scan-chip${on ? " on" : ""}" data-chip="${escapeHtml(c.name)}" ` +
-        `aria-pressed="${on}"${locked ? " disabled" : ""}>${escapeHtml(c.label)}</button>`;
-    })
-    .join("");
-}
-
 function renderPositionInfo(p) {
   const info = $("pz-position");
   if (isLines(p)) {
@@ -835,23 +824,14 @@ function setQuizPrompt(full, fallback = "") {
 }
 
 function applyScan(p) {
-  scanPicks = new Set();
   scanPhase = "call";
   $("pz-scan-note").hidden = true;
   $("pz-scan-note").innerHTML = "";
   $("pz-scan-call").hidden = false;
   $("pz-scan-yes").setAttribute("aria-pressed", "false");
-  setQuizPrompt("Tick what you see in their position, then call it.", "Tick the clues, then call it");
-  renderScanChips(false);
+  setQuizPrompt("Do you have a tactic?");
   setGhosts("call");
   renderQuizDay(p.day);
-}
-
-function toggleScanChip(name) {
-  if (!isScan() || scanPhase !== "call" || puzzleBusy || puzzleDone) return;
-  if (scanPicks.has(name)) scanPicks.delete(name);
-  else scanPicks.add(name);
-  renderScanChips(false);
 }
 
 async function scanCall(call) {
@@ -863,7 +843,7 @@ async function scanCall(call) {
   puzzleBusy = true;
   let res;
   try {
-    res = await cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call, chips: [...scanPicks] }));
+    res = await cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call }));
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -878,7 +858,6 @@ async function scanCall(call) {
   }
   if (res.phase === "line") {
     scanPhase = "line";
-    renderScanChips(true);
     $("pz-scan-call").hidden = true;
     const result = $("pz-quiz-result");
     result.innerHTML = `<p class="pz-scan-odds" id="pz-scan-odds" role="status">${escapeHtml(res.odds)}</p>`;
@@ -1004,14 +983,12 @@ function playScanLine(which) {
 
 function chipRows(chips) {
   return chips
-    .map((c) => {
-      const agree = c.you === c.detector;
-      return `<button type="button" class="pz-scan-cmp ${agree ? "agree" : "differ"}" data-scan-chip="${escapeHtml(c.name)}">` +
+    .filter((c) => c.detector)
+    .map((c) =>
+      `<button type="button" class="pz-scan-cmp" data-scan-chip="${escapeHtml(c.name)}">` +
         `<span class="pz-scan-cmp-label">${escapeHtml(c.label)}</span>` +
-        `<span>You ${c.you ? "✓" : "–"}</span><span>Detector ${c.detector ? "✓" : "–"}</span>` +
-        (c.detector ? `<span class="pz-scan-cmp-text">${escapeHtml(c.text)}</span>` : "") +
-        `</button>`;
-    })
+        `<span class="pz-scan-cmp-text">${escapeHtml(c.text)}</span>` +
+      `</button>`)
     .join("");
 }
 
@@ -1042,7 +1019,8 @@ function renderScanResult(result, extra) {
       (result.tries_more ? `<div class="pz-scan-more" hidden>${rest}</div><button type="button" class="pz-ghost" data-scan-more>${escapeHtml(result.tries_more)}</button>` : "") +
       (result.tries_note ? `<p>${escapeHtml(result.tries_note)}</p>` : ""));
   }
-  parts.push(`<div class="pz-scan-h">Conditions: you and the detector</div>` + chipRows(result.chips));
+  const chips = chipRows(result.chips);
+  parts.push(chips ? `<div class="pz-scan-h">Conditions in their position</div>` + chips : "<p>No conditions detected.</p>");
   parts.push(`<p class="pz-scan-odds">${escapeHtml(result.odds)}</p>`);
   if (result.times && result.times.text) parts.push(`<p class="pz-scan-time">${escapeHtml(result.times.text)}</p>`);
   const el = $("pz-quiz-result");
@@ -1091,15 +1069,11 @@ function renderQuizStats(st) {
   }
   const open = lsGet("pzQuizStatsOpen") === "1";
   const lines = block.lines.concat(block.motifs ? [block.motifs] : []);
-  const chips = block.chips
-    ? `<div class="pz-scan-h">Spotting the conditions</div>` + block.chips.map((line) => `<p>${escapeHtml(line)}</p>`).join("")
-    : "";
   card.innerHTML =
     `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
       `${escapeHtml(title)} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
     `<div class="pz-scan-stats-body"${open ? "" : " hidden"}>` +
       lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
-      chips +
     `</div>`;
   card.hidden = false;
 }
@@ -2610,7 +2584,6 @@ function renderTrainStats(st) {
     if (!block?.n) continue;
     const lines = [...block.lines];
     if (block.motifs) lines.push(block.motifs);
-    if (block.chips?.length) lines.push("Spotting the conditions", ...block.chips);
     section(option.title, lines);
   }
   if (!body.childElementCount) body.textContent = "No training stats yet.";
@@ -2898,10 +2871,6 @@ export function initTraining() {
   $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
   $("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));
   $("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));
-  $("pz-scan-chips").addEventListener("click", (e) => {
-    const chip = e.target.closest("[data-chip]");
-    if (chip) toggleScanChip(chip.dataset.chip);
-  });
   for (const [id, key] of [["pz-quiz-stats", "pzQuizStatsOpen"], ["pz-statcard", "pzWorkOnOpen"]]) {
     $(id).addEventListener("click", (e) => {
       const button = e.target.closest(".pz-statcard-toggle");
