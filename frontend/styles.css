@@ -1638,29 +1638,11 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   text-align: center;
 }
 .pz-scan { display: flex; flex-direction: column; gap: 8px; }
-.pz-scan-chips, .pz-scan-call {
+.pz-scan-call {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
-.pz-scan-chip {
-  min-height: var(--tap);
-  padding: var(--space) 8px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: var(--panel);
-  color: var(--text);
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.pz-scan-chip:enabled:hover { background: var(--panel2); border-color: var(--puzzle-accent); }
-.pz-scan-chip.on {
-  background: var(--panel2);
-  border-color: var(--puzzle-accent);
-  color: var(--puzzle-accent);
-  font-weight: 700;
-}
-.pz-scan-chip:disabled { cursor: default; }
 .pz-scan-odds { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 #pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }
 .pz-scan-btn {
@@ -1676,7 +1658,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-scan-btn.no { background: var(--surface); color: var(--action); border-color: var(--action); }
 .pz-scan-btn.no:enabled:not([aria-pressed="true"]):hover { background: var(--wash); }
 #pz-safety-unsafe[aria-pressed="true"] { background: var(--danger); border-color: var(--error); color: var(--error); }
-.pz-scan-chip:disabled:not(.on), .pz-scan-btn:disabled {
+.pz-scan-btn:disabled {
   background: var(--paper);
   border-color: var(--rule);
   color: var(--ink);
@@ -1750,12 +1732,11 @@ body.puzzle-unrated #pz-progress { display: none; }
 }
 .pz-scan-cmp, button.pz-scan-try { cursor: pointer; }
 .pz-scan-cmp:hover, button.pz-scan-try:hover { background: var(--panel2); }
-.pz-scan-cmp { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--space) 8px; align-items: center; }
-.pz-scan-cmp.differ { border-left-color: var(--mistake); }
+.pz-scan-cmp { display: grid; gap: var(--space); }
 .pz-scan-cmp.shown { background: var(--panel2); }
 .pz-scan-cmp.shown:not(:focus-visible) { outline: 2px solid var(--puzzle-accent); outline-offset: -2px; }
 .pz-scan-cmp-label { font-weight: 600; }
-.pz-scan-cmp-text { grid-column: 1 / -1; color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
+.pz-scan-cmp-text { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 .pz-scan-try { border-left-color: var(--blunder); }
 .pz-scan-more { display: flex; flex-direction: column; gap: 8px; }
 .pz-scan-time { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
@@ -2632,7 +2613,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   #pz-prompt.endgame { margin-top: var(--space); }
   .endgame .pz-prompt-line { padding-block: 2px; }
   :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { margin-top: 0; gap: 0; }
-  [data-view="drill"] #pz-solve.answers, .pz-scan, .pz-scan-chips, #pz-ghosts { row-gap: var(--space); }
+  [data-view="drill"] #pz-solve.answers, .pz-scan, #pz-ghosts { row-gap: var(--space); }
   .pz-scan-btn, #pz-confirm, [data-view="solve"] .outline { min-height: var(--tap); padding-block: 8px; }
   [data-view="drill"] .pz-prompt-line { font: 650 var(--label); }
   [data-view="drill"] .pz-prompt-sub { font: var(--label); }
@@ -2641,7 +2622,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   #pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }
   .puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }
   #pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }
-  #pz-solve:has(#pz-scan-odds) :is(#pz-scan-chips, .pz-ghosts) { order: -1; }
+  #pz-solve:has(#pz-scan-odds) .pz-ghosts { order: -1; }
   #pz-lines .pz-scan-words { margin-block: var(--space); padding-block: var(--space); }
   body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
   .task-header h1 { max-width: min(434px, 100vw - 166px); }
