@@ -323,6 +323,17 @@ click("pz-threats-none");
 await tick();
 const desktopButton = posts[0];
 assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "threats", call: "none" }]]);
+await enter("lichess");
+const hint = ["/api/puzzle/hint", "POST", { id: "lichess" }];
+const giveup = ["/api/puzzle/giveup", "POST", { id: "lichess" }];
+response = { from_square: "d2" };
+click("pz-hint");
+await tick();
+assert.deepEqual(posts.splice(0), [hint]);
+response = { solution_uci: ["e2e4"] };
+click("pz-solution");
+await tick();
+assert.deepEqual(posts.splice(0), [giveup]);
 
 // The board stays moved and locked until a click cancels or confirms each user move.
 await enter("lichess");
@@ -362,6 +373,36 @@ ctx.onPuzzleMove("g1", "f3");
 await pending("Nf3");
 await submit(solved, [move, "POST", { id: "lichess", uci: "g1f3" }]);
 assert.equal($("pz-ghosts").hidden, true);
+
+// Dismissing either action leaves the puzzle playable and eligible for a clean solve.
+for (const [id, label] of [["pz-hint", "Hint"], ["pz-solution", "Show solution"]]) {
+  await enter("lichess");
+  ctx.pzStatus("Your move.");
+  click(id);
+  await pending(label);
+  assert.equal($(id)["aria-pressed"], "true");
+  assert.equal(surface.inert, true);
+  click(id);
+  await pending();
+  assert.equal($(id)["aria-pressed"], undefined);
+  assert.equal(surface.inert, false);
+  assert.equal(board.movable.color, "white");
+  assert.deepEqual(board.shapes, []);
+  assert.equal($("pz-status").textContent, "Your move.");
+  ctx.onPuzzleMove("e2", "e4");
+  await pending("e4");
+  await submit(solved, desktopMove);
+  assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_first_try");
+}
+
+// Switching from Hint to Show solution sends only the confirmed giveup.
+await enter("lichess");
+click("pz-hint");
+await pending("Hint");
+click("pz-solution");
+await pending("Show solution");
+assert.equal($("pz-hint")["aria-pressed"], undefined);
+await submit({ solution_uci: ["e2e4"] }, giveup);
 
 // A miss in Defense or From your games leaves a fresh confirmation for the retry.
 for (const source of ["defense", "your_games"]) {
@@ -464,6 +505,14 @@ assert.doesNotMatch($("pz-quiz-result").innerHTML, /On one line|No conditions de
 click("pz-quiz-result", { closest: () => ({ dataset: { scanChip: "loose" } }) });
 assert.deepEqual(board.shapes, [{ orig: "b8", brush: "yellow" }]);
 
+// The same button reveals the line only after confirmation.
+await enter("scan", { solve_fen: start });
+click("pz-scan-yes");
+await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic" }]);
+click("pz-solution");
+await pending("Show line");
+await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/giveup", "POST", { id: "scan" }]);
+
 // Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
 await enter("safety", safety);
 ctx.onPuzzleSquare("e2");
@@ -517,11 +566,11 @@ assert.equal(board.fen, start);
 // Outside actions still work, and leaving without a click drops the choice too.
 await enter("lichess");
 ctx.onPuzzleMove("e2", "e4");
-response = { from_square: "d2" };
 click("pz-hint");
-await tick();
-assert.deepEqual(posts.splice(0), [["/api/puzzle/hint", "POST", { id: "lichess" }]]);
+await pending("Hint");
 assert.equal(board.fen, start);
+await submit({ from_square: "d2" }, hint);
+assert.deepEqual(board.shapes, [{ orig: "d2", brush: "blue" }]);
 ctx.onPuzzleMove("d2", "d4");
 click("pz-skip");
 await tick();
