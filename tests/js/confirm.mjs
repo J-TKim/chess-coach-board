@@ -56,7 +56,7 @@ $("workspace").style.setProperty = (name, value) => { $("workspace").style[name]
 const clicks = [], posts = [];
 let card, response, now = 0;
 const ctx = {
-  $, Chess, chess, validateFen, URLSearchParams, performance: { now: () => now },
+  $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
   window: {
     innerWidth: 390, scrollY: 0, scrollTo: noop,
     matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; },

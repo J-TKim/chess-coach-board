@@ -49,6 +49,7 @@ const frames = [];
 const board = {};
 const requests = [];
 const pending = [];
+const timers = [];
 const motion = { matches: false };
 const replayClicks = [];
 $("pz-replay").addEventListener = (event, fn) => { if (event === "click") replayClicks.push(fn); };
@@ -72,10 +73,24 @@ const context = {
   drawArrows: () => { board.shapes = structuredClone(context.snapshot().shapes); },
   computeDests() { assert.fail("A Line vision card must never enable moves"); },
   sleep: tick,
+  AbortSignal: {
+    timeout(delay) {
+      const controller = new AbortController();
+      timers.push({ delay, fire: () => controller.abort() });
+      return controller.signal;
+    },
+  },
   fetch(url, opts) {
     if (url === "/api/puzzle/state") return Promise.resolve({ json: () => ({}) });
     assert.ok(["/api/puzzle/next?source=lines", "/api/puzzle/answer"].includes(url), url);
-    requests.push(opts ? JSON.parse(opts.body) : "next");
+    if (url === "/api/puzzle/answer") {
+      assert.equal(opts.method, "POST");
+      assert.equal(opts.signal, undefined);
+    }
+    requests.push(opts?.body ? JSON.parse(opts.body) : "next");
+    if (requests.length === 1) {
+      return new Promise((_, reject) => opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason)));
+    }
     return new Promise((resolve, reject) => pending.push({ resolve: body => resolve({ json: () => body }), reject }));
   },
 };
@@ -129,7 +144,23 @@ async function enter(payload) {
   ready();
 }
 
-await enter(card);
+// A hung card request releases the queue and shows Retry.
+const hung = context.setPuzzleMode(true, choice);
+await tick();
+assert.equal($("pz-status").textContent, "Loading…");
+assert.equal($("pz-retry").hidden, true);
+assert.equal(timers.length, 1);
+assert.equal(timers[0].delay, 15000);
+timers[0].fire();
+await hung;
+assert.equal($("pz-status").textContent, "Couldn't load a puzzle.");
+assert.equal($("pz-retry").hidden, false);
+const retried = $("pz-retry").onclick();
+await respond(card);
+await retried;
+ready();
+assert.equal(snapshot().id, card.id);
+assert.equal($("pz-retry").hidden, true);
 assert.equal(board.fen, start);
 assert.equal(board.movable.color, undefined);
 assert.equal(board.movable.dests.size, 0);
@@ -147,12 +178,12 @@ assert.deepEqual(board.shapes, [{ orig: "e4", brush: "blue" }]);
 assert.match($("pz-prompt-sub").textContent, /e4 again to clear/);
 tap("e4");
 assert.deepEqual(board.shapes, []);
-assert.deepEqual(requests, ["next"]);
+assert.deepEqual(requests, ["next", "next"]);
 tap("e4");
 const sent = tap("d5");
 tap("h8");
 await tick();
-assert.deepEqual(requests, ["next", { id: card.id, call: "reply", uci: "e4d5" }]);
+assert.deepEqual(requests, ["next", "next", { id: card.id, call: "reply", uci: "e4d5" }]);
 assert.ok(frames.every(fen => fen === start));
 assert.equal($("pz-result").hidden, true);
 frames.length = 0;
