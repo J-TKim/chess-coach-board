@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import datetime
 import threading
 import time
 from collections import Counter
@@ -115,7 +116,11 @@ def next_card(state: dict) -> dict | None:
     return {**cards[ready[0]], "source": SOURCE, "phase": puzzle_safety.ASK}
 
 
-def served(puzzle: dict) -> dict:
+def day_status(state: dict, today: datetime.date | None = None) -> dict:
+    return puzzle_safety.goal_status(state, SOURCE, daily_goal(), today or config.training_day(puzzle_mistakes._now()))
+
+
+def served(puzzle: dict, state: dict) -> dict:
     moves, boards = puzzle_safety.replay(chess.Board(puzzle["fen"]), puzzle["line"])
     return {
         **{k: puzzle[k] for k in (
@@ -123,6 +128,7 @@ def served(puzzle: dict) -> dict:
         )},
         "side_to_move": puzzle["reviewed_side"],
         "words": [move_text(board, move, boards[0].turn) for board, move in zip(boards, moves)],
+        "day": day_status(state),
     }
 
 
@@ -212,6 +218,7 @@ def result(puzzle: dict) -> dict:
         "headline": "Right." if attempt["ok"] else f"Not quite: {text}.",
         "line": {"base": puzzle["fen"], "ucis": ucis, "sans": lines.pv_to_san(chess.Board(puzzle["fen"]), ucis)},
         "marks": {"move": reply, "squares": puzzle["squares"]},
+        "day": day_status(puzzle_rating.load_state()),
     }
 
 

@@ -9,7 +9,7 @@ import chess
 from server import config
 from server.insights import dataset, filters, tactic_cards
 
-from . import engine, history, puzzle_mistakes, puzzle_rating, puzzle_scan, puzzles, tablebase
+from . import engine, history, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles, tablebase
 
 SOURCE = "endgame"
 MOVE_LIMIT = 5
@@ -116,7 +116,11 @@ def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
     }
 
 
-def served(puzzle: dict) -> dict:
+def day_status(state: dict, today: datetime.date | None = None) -> dict:
+    return puzzle_safety.goal_status(state, SOURCE, daily_goal(), today or config.training_day(puzzle_scan._now()))
+
+
+def served(puzzle: dict, state: dict) -> dict:
     fields = ("id", "source", "fen", "goal", "move_number", "game_id", "reviewed_side", "ply", "game_url")
     return {
         **{key: puzzle[key] for key in fields},
@@ -125,6 +129,7 @@ def served(puzzle: dict) -> dict:
         "tip": _band_and_tip(puzzle)[1],
         "move_index": 1,
         "move_limit": MOVE_LIMIT,
+        "day": day_status(state),
     }
 
 
@@ -232,6 +237,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     result = {
         **attempt, "phase": "done", "outcome": final or after, "counted": counted,
         "median_secs": puzzle_scan._median([move["secs"] for move in moves]),
+        "day": day_status(puzzle_rating.load_state()),
     }
     if puzzle.get("slip"):
         result["game_slip"] = {"move_number": puzzle["move_number"], "san": puzzle["slip"]["san"]}

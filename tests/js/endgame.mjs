@@ -59,6 +59,7 @@ const card = {
   source: "endgame", id: "end-test", side_to_move: "black", reviewed_side: "black",
   fen: "r5k1/5ppp/8/8/8/8/PPP5/1R4K1 b - - 0 31", goal: "draw", tip: "rook",
   badge: { white: "test-white" }, move_number: 31, move_index: 1, move_limit: 5,
+  day: { text: "Today 9/10 · right first try 7/9" },
 };
 const pending = [];
 const json = data => ({ json: () => data });
@@ -122,7 +123,8 @@ assert.equal(board.orientation, "black");
 assert.equal(board.movable.color, "black");
 assert.equal($("pz-game-source").hidden, true);
 assert.equal($("pz-source-badge").textContent, "From your game vs test-white · move 31");
-assert.equal($("pz-quiz-day").hidden, true);
+assert.equal($("pz-quiz-day").hidden, false);
+assert.equal($("pz-quiz-day").textContent, card.day.text);
 assert.equal($("pz-prompt-line").textContent, "Hold the draw");
 assert.equal($("pz-prompt-sub").textContent, "Move 1 of 5");
 assert.equal(retry.hidden, true);
@@ -151,16 +153,20 @@ assert.equal(board.movable.color, "black");
 assert.equal(board.lastMove.join(""), "a2a3");
 assert.equal($("pz-last").textContent, "a3");
 assert.equal($("pz-prompt-sub").textContent, "Move 2 of 5");
+assert.equal($("pz-quiz-day").textContent, card.day.text);
 assert.equal($("pz-status").textContent, "");
 const before = board.fen;
 const game_slip = { move_number: 31, san: "g6" };
+const day = { text: "Today 10/10 done · right first try 7/10" };
 const second = await submit("g7g6", 12);
 second.resolve(json({ correct: false, is_complete: true, can_retry: true, result: {
-  ok: false, counted: true, goal: "draw", moves: [{ secs: 4 }, { secs: 12 }], median_secs: 8, game_slip,
+  ok: false, counted: true, goal: "draw", moves: [{ secs: 4 }, { secs: 12 }], median_secs: 8, game_slip, day,
   slip: { move_number: 32, san: "g6", better_san: "f6", better_uci: "f7f6" },
 } }));
 await second.done;
 await tick();
+assert.equal($("pz-quiz-day").hidden, false);
+assert.equal($("pz-quiz-day").textContent, day.text);
 assert.equal(board.fen, before);
 assert.equal(board.movable.color, undefined);
 assert.equal(app.shapes()[0].orig + app.shapes()[0].dest, "f7f6");
@@ -205,9 +211,10 @@ assert.equal($("pz-status").textContent, "Try again from here. This try doesn't 
 const corrected = await submit("f7f6", 2, 1);
 assert.equal(app.shapes().length, 0);
 corrected.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: false, goal: "draw", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip,
+  ok: true, counted: false, goal: "draw", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip, day,
 } }));
 await corrected.done;
+assert.equal($("pz-quiz-day").textContent, day.text);
 assert.equal($("pz-verdict").className, "pz-verdict part");
 assert.equal($("pz-verdict").textContent, "Held the draw this time. Your first try still counts as a miss.");
 assert.match($("pz-quiz-result").innerHTML, /^<p>At the start of this card, your game went 31\.\.\. g6\.<\/p>.*Your moves: 4s · 2s/);
@@ -216,7 +223,10 @@ assert.equal(help.hidden, true);
 app.setPuzzleSettings({ puzzle_auto_advance: false });
 
 card.goal = "win";
+delete card.day;
 await $("pz-next").onclick();
+assert.equal($("pz-quiz-day").hidden, true);
+assert.equal($("pz-quiz-day").textContent, "");
 assert.equal($("pz-prompt-line").textContent, "Win it");
 assert.equal($("pz-prev").hidden, false);
 assert.equal(help.hidden, false);
@@ -244,6 +254,7 @@ last.resolve(json({ correct: true, is_complete: true, result: {
   ok: true, counted: true, goal: "win", moves: [{ secs: 5 }], median_secs: 5, game_slip,
 } }));
 await last.done;
+assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-verdict").textContent, "Kept the win for 1 move.");
 assert.equal($("pz-verdict").className, "pz-verdict ok");
 assert.match($("pz-quiz-result").innerHTML, /At the start of this card, your game went 31\.\.\. g6\..*Your moves: 5s \(median 5s\)/);

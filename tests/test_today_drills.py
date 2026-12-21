@@ -265,13 +265,15 @@ def test_explicit_day_counts_across_midnight(monkeypatch):
         at: {"history": [{"at": datetime.fromisoformat(at).astimezone().isoformat(), "ok": ok}]}
         for at, ok in attempts
     }
-    modes = ("threats", "scan", "safety")
+    modes = ("threats", "scan", "safety", "lines", "endgame")
     state = puzzle_rating.load_state()
     state["quizzes"] = {mode: cards for mode in modes}
     puzzle_rating.save_state(state)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": at} for at in cards])
     monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 5)
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 5)
+    monkeypatch.setattr(puzzle_lines, "daily_goal", lambda: 5)
+    monkeypatch.setattr(puzzle_endgame, "daily_goal", lambda: 5)
     client = TestClient(create_app())
     for day, done, clean in [("2025-04-09", 1, 0), ("2025-04-10", 3, 3), ("2025-04-11", 1, 1)]:
         response = client.get("/api/puzzle/day", params={"day": day})

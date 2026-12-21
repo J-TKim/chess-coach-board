@@ -156,7 +156,7 @@ def test_due_before_fresh_bands_with_slips_first_and_stable_ties(monkeypatch):
     (ROOK.replace(" w ", " b "), None),
 ])
 def test_served_tip_uses_both_sides_from_the_players_perspective(fen, tip):
-    assert endgame.served({**_card(fen), "source": "endgame"})["tip"] == tip
+    assert endgame.served({**_card(fen), "source": "endgame"}, {})["tip"] == tip
 
 
 def test_due_before_slips_before_other_new_cards_with_ten_new_per_day(monkeypatch):
@@ -284,7 +284,8 @@ def test_five_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     served = _next(client).json()
     assert served["fen"] == ROOK and served["goal"] == goal and served["side_to_move"] == "white"
     assert served["move_index"] == 1 and served["move_limit"] == 5 and served["move_number"] == 31
-    assert served["badge"]["black"] == "test-black" and "slip" not in served and "day" not in served
+    assert served["badge"]["black"] == "test-black" and "slip" not in served
+    assert served["day"] == {"done": 0, "goal": 1, "clean": 0, "text": "Today 0/1"}
     assert client.get("/api/puzzle/current").json() == {"active": False}
     assert "endgame" not in client.get("/api/puzzle/day").json() and "endgame" in ATTEMPT_MODES
     for route in ("hint", "giveup"):
@@ -307,6 +308,7 @@ def test_five_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
         assert response["class_after"] == outcome and response["correct"]
         if i < 5:
             assert not response["is_complete"] and response["move_index"] == i + 1
+            assert "result" not in response and "day" not in response
             assert response["opponent_reply_uci"] == reply
             assert response["opponent_reply_san"] == board.san_and_push(board.parse_uci(reply))
     assert searches[0] == ROOK and len(searches) == 6 and not probes
@@ -315,7 +317,9 @@ def test_five_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     assert response["result"] == {
         **attempt, "outcome": outcome, "phase": "done", "median_secs": 3.5, "counted": True,
         "game_slip": {"move_number": 31, "san": "b3"},
+        "day": {"done": 1, "goal": 1, "clean": 1, "text": "Today 1/1 done · right first try 1/1"},
     }
+    assert response["result"]["day"] == client.get(f"/api/puzzle/day?day={NOW.date()}").json()["endgame"]
     assert _move(client, "b3b4").json()["error"]
     assert _attempts() == [attempt]
     assert _next(client).status_code == 404
@@ -326,6 +330,17 @@ def test_five_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
         **initial, "quizzes": {"endgame": {"end-test": {"history": [attempt]}}},
         "daily_streak": expected, "best_daily_streak": expected, "last_active_date": "2026-12-04",
     }
+
+
+def test_endgame_day_carries_over_to_the_next_card(play):
+    client, cards, _, lines, _ = play
+    cards.extend([_card(MATE, "win"), _card(key="second")])
+    assert _next(client).json()["day"]["text"] == "Today 0/2"
+    lines.append(("g6g7", 500))
+    result = _move(client, "g6f7").json()["result"]
+    day = client.get(f"/api/puzzle/day?day={NOW.date()}").json()["endgame"]
+    assert result["day"] == day == {"done": 1, "goal": 2, "clean": 0, "text": "Today 1/2 · right first try 0/1"}
+    assert _next(client).json()["day"] == day
 
 
 @pytest.mark.parametrize("game_slip", [False, True])
@@ -357,6 +372,7 @@ def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, 
     extra = {"game_slip": {"move_number": 31, "san": "c3"}} if game_slip else {}
     assert res["result"] == {
         **attempt, **extra, "phase": "done", "outcome": "draw", "median_secs": 8, "counted": True,
+        "day": {"done": 1, "goal": 1, "clean": 0, "text": "Today 1/1 done · right first try 0/1"},
     }
 
     lines.extend([("g7g6 b2b3", -500), (None, 0)])
@@ -380,6 +396,7 @@ def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, 
     assert [move["uci"] for move in passed["result"]["moves"]] == "a2a3 a3a4 b2b3 c2c3 b3b4".split()
     for result in (again["result"], passed["result"]):
         assert result["counted"] is False and result["phase"] == "done"
+        assert result["day"] == res["result"]["day"]
         assert ("game_slip" in result) == game_slip
         assert result.get("game_slip") == extra.get("game_slip")
     assert puzzle["phase"] == "done" and prog.failed and prog.scored

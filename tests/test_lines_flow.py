@@ -130,7 +130,7 @@ def test_hanging_accepts_all_and_prefers_named_loss(client, monkeypatch, pick, o
     assert card["kind"] == "hanging" and card["question"] == "Which piece is now hanging?"
     assert card["words"] == ["You: Nxe5", "They: Rh2", "You: Ra2"]
     assert card["fen"] == SAFETY["fen"]
-    assert not card.keys() & {"day", "setup_move", "line", "expected", "squares", "final_fen", "moves"}
+    assert not card.keys() & {"setup_move", "line", "expected", "squares", "final_fen", "moves"}
     assert answer(client, card, "h9").status_code == 400
     result = answer(client, card, pick).json()
     assert result["expected"] == "h1" and result["ok"] is ok
@@ -240,12 +240,17 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
     monkeypatch.setattr(pl, "time", SimpleNamespace(time=lambda: 112.34))
     cards = [deck_card(), pl.line_card(SAFETY)]
     card = serve(client, monkeypatch, *cards)
+    assert card["day"] == {"done": 0, "goal": 2, "clean": 0, "text": "Today 0/2"}
     assert client.get("/api/puzzle/current").json() == {"active": False}
     for route in ("move", "hint", "giveup"):
         assert client.post("/api/puzzle/" + route, json={"id": card["id"], "uci": "e2e4"}).status_code == 400
     assert "Line vision" in mcp_server.solve_puzzle("e4")["error"]
     assert answer(client, {**card, "id": "old"}, "g1f3").status_code == 409
-    assert answer(client, card, "g1f3").json()["ok"]
+    result = answer(client, card, "g1f3").json()
+    assert result["ok"]
+    assert result["day"] == client.get(url).json()["lines"] == {
+        "done": 1, "goal": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1",
+    }
     assert answer(client, card, "b1c3").status_code == 400
     state = puzzle_rating.load_state()
     assert state.pop("quizzes") == {"lines": {card["id"]: {"history": [{
@@ -256,13 +261,16 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
         "daily_streak": 1, "best_daily_streak": 1, "last_active_date": "2026-10-15",
     }
     hanging = serve(client, monkeypatch, *cards)
-    assert not answer(client, hanging, "a1").json()["ok"]
+    assert hanging["day"] == result["day"]
+    result = answer(client, hanging, "a1").json()
+    assert not result["ok"]
     assert puzzle_rating.load_state()["daily_streak"] == 1
     assert client.get("/api/puzzle/state").json()["lines"] == {
         "n": 2, "lines": ["Line vision: right 1/2 (hanging 0/1 · reply 1/1)"],
     }
+    assert result["day"] == {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"}
     assert client.get(url).json() == {
-        **day, "lines": {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"},
+        **day, "lines": result["day"],
         "goals": {"endgame": 0, "tactics": 10, "defense": 10},
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }

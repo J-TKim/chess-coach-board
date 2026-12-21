@@ -1409,6 +1409,20 @@ def test_a_threats_card_keeps_the_board_locked_after_setup_and_uses_the_server_p
     assert '$("pz-threats").hidden = true;' in _body(training_js, "function restorePrevPuzzle(")
 
 
+def test_line_vision_and_endgames_share_the_day_pill_under_the_title():
+    header = _served_js("index.html").split('id="task-header"', 1)[1].split("</header>", 1)[0]
+    assert header.index('id="task-title"') < header.index('id="pz-quiz-day"')
+    assert "hidden" in _tag(header, "pz-quiz-day")
+    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
+    assert "#pz-quiz-day.long { grid-row: 2;" in phone
+    training = _served_js("training.js")
+    titles = training.split("const QUIZ_TITLES =", 1)[1].split(";", 1)[0]
+    assert 'lines: "Line vision stats"' in titles and "endgame" not in titles
+    assert 'puzzleSource === "endgame"' in _body(training, "function renderQuizDay(")
+    for finish in ("finishAnswer", "finishEndgame"):
+        assert "renderQuizDay(result.day);" in _body(training, f"function {finish}(")
+
+
 def test_threats_help_starts_collapsed_and_describes_all_three_answers():
     panel = _served_js("index.html").split('<details class="pp-help" id="pz-threats-help">', 1)[1].split("</details>", 1)[0]
     assert "<summary>How it works</summary>" in panel
