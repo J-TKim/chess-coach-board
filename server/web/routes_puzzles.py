@@ -215,11 +215,12 @@ def puzzle_next(
     if source == puzzle_endgame.SOURCE:
         if error := _endgame_error():
             return JSONResponse({"error": error}, status_code=409)
-        puzzle = puzzle_endgame.next_card(puzzle_rating.load_state(read_only=True))
+        state = puzzle_rating.load_state(read_only=True)
+        puzzle = puzzle_endgame.next_card(state)
         if puzzle is None:
             return JSONResponse({"error": "No endgames due. Analyse more rapid games or try again later."}, status_code=404)
         puzzle_session.set_current(puzzle)
-        return JSONResponse(puzzle_endgame.served(puzzle))
+        return JSONResponse(puzzle_endgame.served(puzzle, state))
     state = puzzle_rating.load_state()
     if source == "your_games":
         return _mistake_puzzle_response(state)
@@ -236,7 +237,7 @@ def puzzle_next(
                 {"error": "No Line vision cards are ready. Try again later or analyse more rapid games."}, status_code=404,
             )
         puzzle_session.set_current(puzzle)
-        return JSONResponse(puzzle_lines.served(puzzle))
+        return JSONResponse(puzzle_lines.served(puzzle, state))
     # Occasionally swap a curated tactic for an own-game mistake puzzle (Settings-toggleable), so the
     # trainer surfaces the player's real weaknesses without them switching source. Only when the
     # engine is present (mistake puzzles validate live) and a mistake puzzle is actually available;
@@ -544,7 +545,7 @@ def puzzle_day(day: str | None = None):
     }
     goals = {}
     for drill in (puzzle_endgame, puzzle_lines):
-        status = puzzle_safety.goal_status(state, drill.SOURCE, drill.daily_goal(), training_day)
+        status = drill.day_status(state, training_day)
         if status["done"]:
             result[drill.SOURCE] = status
         else:

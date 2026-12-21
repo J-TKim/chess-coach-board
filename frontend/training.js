@@ -663,6 +663,7 @@ function applyPuzzle(p) {
     renderPuzzleBadge(p);
     setQuizPrompt(p.question);
     setGhosts("call");
+    renderQuizDay(p.day);
     chess.load(p.fen);
     ground.set({ blockTouchScroll: true, drawable: { enabled: false } });
     renderPuzzleBoard(false, false);
@@ -693,6 +694,7 @@ function applyPuzzle(p) {
   else if (threats) applyThreats(p);
   else if (safety) applySafety(p);
   else if (endgame) {
+    renderQuizDay(p.day);
     $("pz-prompt").classList.add("endgame");
     $("pz-prompt-line").textContent = p.goal === "win" ? "Win it" : "Hold the draw";
     $("pz-prompt-sub").textContent = `Move ${p.move_index} of ${p.move_limit}`;
@@ -802,7 +804,7 @@ function renderSolveControls(p) {
 
 function renderQuizDay(day) {
   const el = $("pz-quiz-day");
-  const show = isQuizSource() && !!day?.text;
+  const show = (isQuizSource() || (!stormShown && puzzleSource === "endgame")) && !!day?.text;
   el.hidden = !show;
   el.textContent = show ? day.text : "";
   el.classList.toggle("long", el.textContent.includes(" · "));
@@ -1390,6 +1392,7 @@ function finishEndgame({ result, can_retry }, before) {
   $("pz-result").hidden = false;
   $("pz-replay").hidden = !puzzleData.game_id;
   puzzleDone = true;
+  renderQuizDay(result.day);
   renderPuzzleBoard(false);
   presentResult();
   loadPuzzleStatCard();
