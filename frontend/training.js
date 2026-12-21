@@ -2643,6 +2643,9 @@ async function loadPuzzleStatCard(catalogue = false) {
 async function puzzleShowSolution() {
   if (!puzzleData || puzzleDone || puzzleBusy) return;
   const myGen = puzzleGen;
+  if (isCoarsePointer()) {
+    if (!await waitForConfirm({ button: $("pz-solution") }) || myGen !== puzzleGen || puzzleDone || puzzleBusy) return;
+  }
   puzzleBusy = true;
   renderPuzzleBoard(false);
   let res;
@@ -2721,6 +2724,9 @@ async function puzzleExplain() {
 async function puzzleHint() {
   if (!puzzleData || puzzleDone || puzzleBusy) return;
   const gen = puzzleGen;
+  if (isCoarsePointer()) {
+    if (!await waitForConfirm({ button: $("pz-hint") }) || gen !== puzzleGen || puzzleDone || puzzleBusy) return;
+  }
   let res;
   try {
     res = await cardRequest("/api/puzzle/hint", () => ({ id: puzzleData.id }));
