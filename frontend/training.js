@@ -80,6 +80,8 @@ function cardRequest(url, data) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data()),
+  } : url.startsWith("/api/puzzle/next?") ? {
+    signal: AbortSignal.timeout(15000),
   } : undefined).then((r) => r.json()), () => gen === puzzleGen);
 }
 

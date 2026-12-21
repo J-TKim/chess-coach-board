@@ -64,7 +64,7 @@ const pending = [];
 const json = data => ({ json: () => data });
 let now = 1000, board, navigation;
 const ctx = {
-  $, chess, URLSearchParams, performance: { now: () => now }, orient: "white",
+  $, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
   computeDests: () => new Map(), reducedMotion: { matches: false },
@@ -452,7 +452,8 @@ for (const [mode, g, result, reason] of [
 ctx.fetch = async (url, options) => {
   if (url === "/api/puzzle/state") return json({});
   requests.push([url, options?.method || "GET", options?.body]);
-  if (options) assert.equal(options.headers["Content-Type"], "application/json");
+  if (options?.method === "POST") assert.equal(options.headers["Content-Type"], "application/json");
+  if (!url.startsWith("/api/puzzle/next?")) assert.equal(options?.signal, undefined);
   if (url === "/api/puzzle/current") return json({ ...card, source: "lichess", active: true });
   if (url === "/api/puzzle/next?source=threats") return json({ id: card.id, fen: card.fen, source: "threats" });
   if (url === "/api/puzzle/next?source=scan") return json({ id: card.id, fen: card.fen, source: "scan" });
