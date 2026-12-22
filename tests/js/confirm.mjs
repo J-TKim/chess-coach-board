@@ -601,32 +601,8 @@ for (const kind of ["hanging", "reply", "take"]) {
     [answer, "POST", { id: "lines", call: kind, ...pick }]);
 }
 
-// On a take card a square waits for Confirm and a tap elsewhere drops it. Nothing answers at once, also over a waiting square.
-const take = { kind: "take", words: ["e4", "d5"], question: "They just took on d5. What can take back?" };
-for (const waiting of [false, true]) {
-  await enter("lines", take);
-  ctx.onPuzzleSquare("e4");
-  await pending("e4");
-  click("task-title");
-  await pending();
-  assert.equal($("pz-prompt-sub").textContent, "Tap it, or tap Nothing.");
-  if (waiting) {
-    ctx.onPuzzleSquare("e4");
-    await pending("e4");
-  }
-  response = { ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } };
-  click("pz-take-none");
-  click("pz-take-none");
-  await tick();
-  assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "lines", call: "none" }]]);
-  click("pz-confirm");
-  await tick();
-  assert.deepEqual(posts, []);
-  assert.equal($("pz-verdict").textContent, done.headline);
-  assert.equal($("pz-take").hidden, true);
-}
-
 // Threats and Line vision one after the other: each card shows its own button only.
+const take = { kind: "take", words: ["e4", "d5"], question: "They just took on d5. What can take back?" };
 for (const [source, fields, button] of [["lines", take, "pz-take"], ["threats", {}, "pz-threats"], ["lines", take, "pz-take"]]) {
   await enter(source, fields);
   for (const id of ["pz-take", "pz-threats"]) assert.equal($(id).hidden, id !== button, `${source}: ${id}`);
@@ -719,6 +695,41 @@ for (const [source, call, fields] of [
   coarse.change(true);
 }
 ctx.window.scrollY = 0;
+
+// On a take card Nothing waits for Confirm too, also after a failed answer. One tap leads from Nothing to a square and back.
+const none = [answer, "POST", { id: "lines", call: "none" }];
+const nothing = async () => {
+  click("pz-take-none");
+  await pending("Nothing");
+  assert.equal($("pz-take-none")["aria-pressed"], "true");
+};
+await enter("lines", take);
+for (const drop of [
+  () => click("pz-take-none"), () => click("task-title"), () => click("board", wrap, { clientX: 0, clientY: 0 }),
+]) {
+  await nothing();
+  drop();
+  await pending();
+  assert.equal($("pz-take-none")["aria-pressed"], undefined);
+  assert.equal($("pz-prompt-sub").textContent, "Tap it, or tap Nothing.");
+}
+await nothing();
+touch("e7");
+await pending("e7");
+await nothing();
+await submit({ error: "Try again" }, none);
+await nothing();
+await submit(answered, none);
+assert.equal($("pz-verdict").textContent, done.headline);
+assert.equal($("pz-take").hidden, true);
+
+// With a mouse Nothing is one click.
+coarse.change(false);
+await enter("lines", take);
+click("pz-take-none");
+await tick();
+assert.deepEqual(posts.splice(0), [none]);
+coarse.change(true);
 
 // A tap on the board cancels a waiting move or button and picks nothing.
 for (const [source, wait, label] of [
