@@ -144,7 +144,6 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
         "games": puzzle.get("games", 1),
         "dates": puzzle.get("dates", []),
         "deck": puzzle.get("deck"),
-        "label": puzzle.get("label"),
         "badge": {
             "white": puzzle.get("white"),
             "black": puzzle.get("black"),
@@ -656,7 +655,6 @@ def puzzle_current() -> JSONResponse:
             "win_drop": round(float(p.get("win_drop", 0.0) or 0.0), 1),
             "games": p.get("games", 1),
             "dates": p.get("dates", []),
-            "label": p.get("label"),
             "badge": {
                 "white": p.get("white"), "black": p.get("black"),
                 "speed": p.get("speed"), "date": p.get("date"),

@@ -324,6 +324,15 @@ await enter("scan");
 assert.equal(size(), "357px");
 coarse.change(false);
 
+// A drill says that its card is from a game, and nothing about a card without one.
+const source = $("pz-game-source");
+source.replaceChildren = () => { source.textContent = ""; };
+source.append = part => { source.textContent += part.textContent; };
+for (const [game_id, text] of [["game", "From your game"], [undefined, ""]]) {
+  await enter("scan", { game_id });
+  assert.deepEqual([source.hidden, source.textContent], [!game_id, text]);
+}
+
 // A fine pointer posts directly. Keep the actual requests for comparison on touch.
 await enter("lichess");
 response = reply;
@@ -353,9 +362,8 @@ assert.deepEqual(posts.splice(0), [giveup]);
 const retry = " Try another move.";
 for (const [played_uci, repeat, text] of [
   ["d2d4", "You played this in the game too.", "You played this in the game too." + retry],
-  [null, "You tried this on 9 Dec too.", "You tried this on 9 Dec too." + retry],
+  ["e2e4", "You tried this on 9 Dec too.", "You tried this on 9 Dec too." + retry],
   ["e2e4", null, "Still drops too much — try another move."],
-  [null, null, "Not quite — try again."],
 ]) {
   await enter("your_games", { solve_fen: start, played_uci });
   response = { correct: false, source: "your_games", repeat };
@@ -390,18 +398,18 @@ response = { correct: false, can_retry: true };
 await ctx.onPuzzleMove("g1", "h3");
 assert.equal(posts.splice(0).length, 2);
 assert.equal($("pz-last").textContent, "e5");
+assert.equal($("pz-status").textContent, "Not quite — try again.");
 
-// The line about what had just turned comes with the result, as plain text. A card without it shows nothing
-// there, and an external card its solution line.
+// The line about what had just turned comes with the result, as plain text. A card without it shows nothing there.
 ctx.escapeHtml = text => text.replaceAll("<", "&lt;");
 for (const [fields, shown] of [
   [{ turned: "Their last move gave you <b>+19</b>." }, /^Their last move gave you &lt;b>\+19&lt;\/b>\.$/],
   [{ turned: null }, /^$/],
-  [{ solution_steps: ["You: pawn to e4 (e4)"] }, /^<h3 class="pz-scan-h">Solution line<\/h3>.*pawn to e4/],
 ]) {
   await enter("your_games", { solve_fen: start });
   response = { ...solved, source: "your_games", ...fields };
   await ctx.onPuzzleMove("e2", "e4");
+  assert.equal($("pz-verdict").textContent, "✓ Better than your game move!");
   assert.match($("pz-theme").innerHTML, shown);
   await enter("your_games", { solve_fen: start });
   response = { solution_uci: ["e2e4"], solution_san: ["e4"], ...fields };
