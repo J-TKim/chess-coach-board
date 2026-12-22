@@ -820,7 +820,6 @@ function renderQuizDay(day) {
   const show = !stormShown && !!day?.text;
   el.hidden = !show;
   el.textContent = show ? day.text : "";
-  el.classList.toggle("long", el.textContent.includes(" · "));
 }
 
 function setGhosts(scanStep) {
@@ -882,6 +881,15 @@ async function scanCall(call) {
     setGhosts("line");
     pzStatus("");
     renderPuzzleBoard(true);
+    return;
+  }
+  if (res.phase === "prove") {
+    scanPhase = "prove";
+    $("pz-scan-call").hidden = true;
+    $("pz-prev").hidden = true;
+    setQuizPrompt(res.prompt);
+    pzStatus("");
+    askForReply(res);
     return;
   }
   finishScan(res);
@@ -983,11 +991,8 @@ function showScanChip(name) {
 
 function scanLine(result, which) {
   if (which === "line" && result.line) return result.line;
-  if (which === "yours" && result.your_move) {
-    return { base: puzzleData.solve_fen, ucis: result.your_move.ucis, sans: result.your_move.sans };
-  }
-  const tried = result.tries[Number(which)];
-  return tried ? { base: puzzleData.solve_fen, ucis: tried.ucis, sans: tried.sans } : null;
+  const played = { yours: result.your_move, best: result.best }[which] || result.tries[Number(which)];
+  return played ? { base: puzzleData.solve_fen, ucis: played.ucis, sans: played.sans } : null;
 }
 
 function playScanLine(which) {
@@ -1009,6 +1014,7 @@ function chipRows(chips) {
 
 function renderScanResult(result, extra) {
   const parts = [];
+  if (result.proof_note) parts.push(`<p class="pz-scan-reveal">${escapeHtml(result.proof_note)}</p>`);
   if (extra.headline) parts.push(`<p class="pz-scan-reveal">${escapeHtml(extra.headline)}</p>`);
   if (extra.refutation) {
     const wrong = extra.refutation;
@@ -1046,6 +1052,7 @@ function renderScanResult(result, extra) {
 function finishScan(result, extra = {}) {
   puzzleDone = true;
   scanPhase = "done";
+  pzStatus("");
   puzzleData._scanResult = result;
   puzzleData._outcome = result.ok ? "solved_first_try" : result.outcome === "hit" ? "solved_with_hints" : "failed";
   puzzleData._yourMove = null;
@@ -1063,7 +1070,7 @@ function finishScan(result, extra = {}) {
   renderQuizDay(result.day);
   presentResult();
   loadPuzzleStatCard();
-  const which = result.line ? "line" : result.your_move ? "yours" : "0";
+  const which = result.line ? "line" : result.your_move ? "yours" : result.best ? "best" : "0";
   const line = scanLine(result, which);
   if (line && line.ucis && line.ucis.length) {
     startSolutionPlayback({ solved: result.ok, animate: result.outcome !== "hit", line });
@@ -1234,7 +1241,7 @@ function askForReply(res, san) {
   puzzleData._legalReplies = res.legal_moves;
   puzzleShapes = [];
   setGhosts("prove");
-  renderPositionInfo({ side_to_move: turnColor(), setup_san: san, ply: puzzleData.ply + 1 });
+  if (san) renderPositionInfo({ side_to_move: turnColor(), setup_san: san, ply: puzzleData.ply + 1 });
   renderPuzzleBoard(true);
 }
 
@@ -1514,10 +1521,11 @@ export async function onPuzzleMove(orig, dest) {
   let res;
   try {
     res = await cardRequest("/api/puzzle/move", () =>
-      proving && !isSafety() ? { id: puzzleData.id, uci, reply: true } : { id: puzzleData.id, uci, secs });
+      proving && !isQuizSource() ? { id: puzzleData.id, uci, reply: true } : { id: puzzleData.id, uci, secs });
     if (myGen !== puzzleGen) return;
     if (endgame && !res.error) return await endgameMoveResult(res, before, myGen);
-    if (proving && !res?.error && (typeof res?.found !== "boolean" || (isSafety() && res.phase !== "done"))) {
+    if (proving && !res?.error &&
+        ((!isScan() && typeof res?.found !== "boolean") || (isQuizSource() && res?.phase !== "done"))) {
       throw new Error();
     }
   } catch (_) {
@@ -1549,6 +1557,15 @@ export async function onPuzzleMove(orig, dest) {
     pzStatus("");
     puzzleBusy = false;
     finishAnswer(res);
+    return;
+  }
+
+  if (proving && isScan()) {
+    chess.undo();
+    puzzleLastMove = previousMove;
+    renderPuzzleBoard(false);
+    puzzleBusy = false;
+    finishScan(res);
     return;
   }
 
@@ -2681,12 +2698,11 @@ async function loadPuzzleStatCard(catalogue = false) {
 // "Show solution": reveal + play out the remaining solution line, then end the puzzle.
 async function puzzleShowSolution() {
   if (!puzzleData || puzzleDone || puzzleBusy) return;
-  const proving = answerPhase === "prove";
-  if (proving && !isSafety()) return takeBackTry(puzzleData._wrongTry);
   const myGen = puzzleGen;
-  if (isCoarsePointer() && !proving) {
+  if (isCoarsePointer()) {
     if (!await waitForConfirm({ button: $("pz-solution") }) || myGen !== puzzleGen || puzzleDone || puzzleBusy) return;
   }
+  if (answerPhase === "prove" && !isQuizSource()) return takeBackTry(puzzleData._wrongTry);
   puzzleBusy = true;
   renderPuzzleBoard(false);
   let res;

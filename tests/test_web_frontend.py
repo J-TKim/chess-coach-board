@@ -1420,16 +1420,20 @@ def test_line_vision_and_endgames_share_the_day_pill_under_the_title():
     assert "hidden" in _tag(header, "pz-quiz-day")
     css = _served_js("styles.css")
     phone = _body(css, "@media (width < 960px)")
-    assert '[data-view="solve"] #task-header { grid-template-rows: auto minmax(32px, auto); }' in phone
-    assert '#pz-quiz-day.long, [data-view="solve"] #pz-quiz-day { grid-row: 2; grid-column: 1 / -1; justify-self: center; }' in phone
-    padding = phone.split('html:has(#pz-quiz-day.long:not([hidden]), [data-view="solve"] #workspace:not([hidden])) {', 1)[1].split("}", 1)[0]
+    # The second row is there before the first answer of the day fills it, so nothing below it moves down later.
+    cards = ':is([data-view="drill"], [data-view="solve"])'
+    assert f"\n  {cards} #task-header {{ grid-template-rows: auto minmax(32px, auto); }}" in phone
+    assert f"\n  {cards} #pz-quiz-day {{ grid-row: 2; grid-column: 1 / -1; justify-self: center; }}" in phone
+    padding = phone.split(f"html:has({cards} #workspace:not([hidden])) {{", 1)[1].split("}", 1)[0]
     assert "scroll-padding-top: calc(108px + env(safe-area-inset-top));" in padding
+    assert "#pz-quiz-day.long" not in css
     desktop = _body(css, "@media (min-width: 960px)")
     assert "#pz-quiz-day:not([hidden]) + .difficulty { margin-left: 0; }" in desktop
     training = _served_js("training.js")
     titles = training.split("const QUIZ_TITLES =", 1)[1].split(";", 1)[0]
     assert 'lines: "Line vision stats"' in titles and "endgame" not in titles
-    assert "const show = !stormShown && !!day?.text;" in _body(training, "function renderQuizDay(")
+    pill = _body(training, "function renderQuizDay(")
+    assert "const show = !stormShown && !!day?.text;" in pill and "classList" not in pill
     for finish in ("finishAnswer", "finishEndgame"):
         assert "renderQuizDay(result.day);" in _body(training, f"function {finish}(")
 

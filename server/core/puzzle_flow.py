@@ -190,15 +190,19 @@ def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dic
     return puzzle_mistakes._verdict(move)
 
 
-def judge_reply(card: dict, uci: str, *, engine_ok: bool) -> bool:
+def reply_verdict(card: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
     if puzzles_mod.validate_step(card, 0, uci)["correct"]:
-        return True
+        return {"win_swing": 0.0}
     if not engine_ok:
-        return False
+        return None
     try:
-        verdict = _mistake_verdict(card, uci, engine_ok=engine_ok)
+        return _mistake_verdict(card, uci, engine_ok=engine_ok)
     except (OSError, RuntimeError, chess.engine.EngineError):
-        return False
+        return None
+
+
+def judge_reply(card: dict, uci: str, *, engine_ok: bool) -> bool:
+    verdict = reply_verdict(card, uci, engine_ok=engine_ok)
     return bool(verdict) and puzzle_mistakes.is_solved(card, verdict)
 
 
@@ -207,6 +211,14 @@ def store_reply(history: list[dict], attempt: dict, proof: dict) -> None:
         if saved.get("id") == attempt["id"]:
             saved.update(proof)
             return
+
+
+def store_proof(puzzle: dict, proof: dict) -> None:
+    attempt = puzzle["attempt"]
+    puzzle_rating.update_state(
+        lambda state: store_reply(state["quizzes"][puzzle["source"]][puzzle["id"]]["history"], attempt, proof)
+    )
+    attempt.update(proof)
 
 
 def reply_result(found: bool, uci: str, san: str) -> dict:
