@@ -192,6 +192,16 @@ def test_cancel_stops_before_the_next_position_and_a_rerun_resumes(prepared, mon
     assert len(asked) == 1
 
 
+def test_a_card_that_is_done_is_not_prepared(prepared):
+    # Both cards have the same position, so one stands for both until each has two right answers in a row.
+    state = puzzle_rating.load_state()
+    twice_right = [{"at": f"2026-12-0{day}T10:00", "ok": True} for day in (2, 5)]
+    state["practiced"]["g1:white:1"] = {"history": twice_right}
+    assert [card["key"] for card in pm.prepare_targets(state)] == ["g2:white:1"]
+    state["practiced"]["g2:white:1"] = {"history": twice_right}
+    assert pm.prepare_targets(state) == []
+
+
 def test_prepare_needs_the_engine(prepared, monkeypatch):
     client, asked = prepared
     monkeypatch.setattr(rp, "_has_engine", lambda: False)
