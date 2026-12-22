@@ -1116,10 +1116,7 @@ for (const [source, fields, hidden] of [
     assert.equal($("pz-home").hidden, !card.empty);
     assert.equal($("pz-import").hidden, hidden);
     assert.equal($("pz-source").hidden, !card.deck);
-    if (card.deck) {
-      assert.equal($("pz-deck").hidden, false);
-      assert.equal($("pz-deck").textContent, "0 due · 0 new");
-    }
+    assert.equal($("pz-deck").hidden, true);
     assert.equal($("pz-quiz-day").hidden, !card.day);
     if (card.day) assert.equal($("pz-quiz-day").textContent, card.day.text);
     assert.equal(surface.style.visibility, "hidden");
@@ -1134,6 +1131,13 @@ await ctx.setPuzzleMode(true, ctx.trainingChoice("your_games"));
 assert.equal($("pz-home").hidden, false);
 await enter("your_games");
 assert.equal($("pz-home").hidden, true);
+
+// The line of due and new cards shows while one of the two is left.
+for (const [deck, line] of [[{ due: 2, new: 0 }, "2 due · 0 new"], [{ due: 0, new: 1 }, "0 due · 1 new"]]) {
+  await enter("your_games", { deck });
+  assert.equal($("pz-deck").hidden, false, line);
+  assert.equal($("pz-deck").textContent, line);
+}
 
 coarse.change(false);
 const day = $("pz-quiz-day");
