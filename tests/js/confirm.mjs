@@ -614,17 +614,6 @@ await pending("bxa1=Q");
 assert.equal(chess.get("a1").type, "q");
 await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
 
-// Nothing answers a take card only: on a Safety card it sends nothing, neither before Unsafe nor while a square is asked for.
-await enter("safety", safety);
-click("pz-take-none");
-await pending();
-click("pz-safety-unsafe");
-click("pz-take-none");
-await pending();
-ctx.onPuzzleSquare("a2");
-await pending("a2");
-await submit(done, [answer, "POST", { id: "safety", call: "unsafe", square: "a2" }]);
-
 // After a wrong answer their reply waits for Confirm too, and a tap elsewhere only drops it. Show it needs one tap, also over a waiting reply.
 for (const waiting of [false, true]) {
   await enter("safety", { ...safety, solve_fen: safety.fen });
@@ -888,32 +877,27 @@ for (const ready of [
 }
 
 // Line vision keeps the starting position visible even for an imagined reply.
-for (const kind of ["hanging", "reply", "take"]) {
-  await enter("lines", { kind, words: ["e4", "d5"], question: "Which square?" });
-  if (kind === "reply") {
-    ctx.onPuzzleSquare("e4");
-    await pending();
-    ctx.onPuzzleSquare("d5");
-    await pending("e4 → d5");
-    click("board");
-    ctx.onPuzzleSquare("e4");
-    await pending();
-  }
-  ctx.onPuzzleSquare("d5");
-  await pending(kind === "reply" ? "e4 → d5" : "d5");
-  assert.equal(board.fen, start);
-  const pick = kind === "reply" ? { uci: "e4d5" } : { square: "d5" };
-  await submit({ ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } },
-    [answer, "POST", { id: "lines", call: kind, ...pick }]);
-}
+const vision = { kind: "reply", words: ["e4", "d5", "Nc3"], question: "Which square?" };
+await enter("lines", vision);
+ctx.onPuzzleSquare("e4");
+await pending();
+ctx.onPuzzleSquare("d5");
+await pending("e4 → d5");
+click("board");
+ctx.onPuzzleSquare("e4");
+await pending();
+ctx.onPuzzleSquare("d5");
+await pending("e4 → d5");
+assert.equal(board.fen, start);
+await submit({ ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } },
+  [answer, "POST", { id: "lines", call: "reply", uci: "e4d5" }]);
 
 // Cards of three drills one after the other: each one shows its own buttons only.
-const take = { kind: "take", words: ["e4", "d5"], question: "They just took on d5. What can take back?" };
 for (const [source, fields, buttons] of [
-  ["lines", take, "pz-take"], ["safety", safety, "pz-safety"], ["scan", {}, "pz-scan"], ["lines", take, "pz-take"],
+  ["lines", vision], ["safety", safety, "pz-safety"], ["scan", {}, "pz-scan"], ["lines", vision],
 ]) {
   await enter(source, fields);
-  for (const id of ["pz-take", "pz-safety", "pz-scan"]) assert.equal($(id).hidden, id !== buttons, `${source}: ${id}`);
+  for (const id of ["pz-safety", "pz-scan"]) assert.equal($(id).hidden, id !== buttons, `${source}: ${id}`);
 }
 
 // While a square waits the board is out of reach, so a swipe on it scrolls the page and the square stays. A tap on it is a click
@@ -926,12 +910,8 @@ function touch(square) {
   if (reachable) ctx.onPuzzleSquare(square);
 }
 const rings = () => board.shapes.filter(shape => !shape.dest);
-const asked = { words: ["e4", "d5"], question: "Which square?" };
 const answered = { ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } };
-for (const [source, call, fields] of [
-  ["safety", "unsafe", safety],
-  ["lines", "hanging", { kind: "hanging", ...asked }], ["lines", "take", take], ["lines", "reply", { kind: "reply", ...asked }],
-]) {
+for (const [source, call, fields] of [["safety", "unsafe", safety], ["lines", "reply", vision]]) {
   const from = call === "reply" ? ["e4"] : [];
   const expected = [answer, "POST", { id: source, call, ...(from.length ? { uci: "e4c6" } : { square: "c6" }) }];
   const open = async () => {
@@ -1004,41 +984,6 @@ for (const [source, call, fields] of [
 }
 ctx.window.scrollY = 0;
 
-// On a take card Nothing waits for Confirm too, also after a failed answer. One tap leads from Nothing to a square and back.
-const none = [answer, "POST", { id: "lines", call: "none" }];
-const nothing = async () => {
-  click("pz-take-none");
-  await pending("Nothing");
-  assert.equal($("pz-take-none")["aria-pressed"], "true");
-};
-await enter("lines", take);
-for (const drop of [
-  () => click("pz-take-none"), () => click("task-title"), () => click("board", wrap, { clientX: 0, clientY: 0 }),
-]) {
-  await nothing();
-  drop();
-  await pending();
-  assert.equal($("pz-take-none")["aria-pressed"], undefined);
-  assert.equal($("pz-prompt-sub").textContent, "Tap it, or tap Nothing.");
-}
-await nothing();
-touch("e7");
-await pending("e7");
-await nothing();
-await submit({ error: "Try again" }, none);
-await nothing();
-await submit(answered, none);
-assert.equal($("pz-verdict").textContent, done.headline);
-assert.equal($("pz-take").hidden, true);
-
-// With a mouse Nothing is one click.
-coarse.change(false);
-await enter("lines", take);
-click("pz-take-none");
-await tick();
-assert.deepEqual(posts.splice(0), [none]);
-coarse.change(true);
-
 // A tap on the board cancels a waiting move or button and picks nothing.
 for (const [source, wait, label] of [
   ["lichess", () => ctx.onPuzzleMove("e2", "e4"), "e4"], ["lichess", () => click("pz-hint"), "Hint"],
@@ -1081,9 +1026,10 @@ await tick();
 paint();
 await pending();
 assert.equal(board.fen, start);
-await enter("lines", take);
-ctx.onPuzzleSquare("e2");
-await pending("e2");
+await enter("lines", vision);
+ctx.onPuzzleSquare("e4");
+ctx.onPuzzleSquare("d5");
+await pending("e4 → d5");
 await ctx.setPuzzleMode(false);
 click("pz-confirm");
 await tick();
@@ -1115,7 +1061,7 @@ for (const [source, fields, hidden] of [
   }, true],
   ["safety", { empty: "No Safety cards yet - analyse some of your rapid games first.", day: { goal: 0, text: "Today 0/0" } }, false],
   ["endgame", { empty: "No endgames due. Analyse more rapid games or try again later." }, true],
-  ["lines", { empty: "No Line vision cards are ready. Try again later or analyse more rapid games." }, true],
+  ["lines", { empty: "No Line vision cards are ready. Try again later." }, true],
 ]) {
   // The new page can still get a 404 from the old server until it restarts.
   for (card of [fields, { error: fields.empty, deck: fields.deck, day: fields.day }]) {
@@ -1161,7 +1107,7 @@ const played = { ok: true, json: () => ({ tactics }) };
 for (const [source, fields] of [
   ["scan", {}],
   ["safety", safety],
-  ["lines", { kind: "hanging", words: ["e4", "d5"], question: "Which square?" }],
+  ["lines", vision],
 ]) {
   await enter(source, { ...fields, day: { text: "Today 3/10 · right first try 2/3" } });
   assert.equal(day.hidden, false, source);

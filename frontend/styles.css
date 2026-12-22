@@ -1666,11 +1666,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   color: var(--ink);
   cursor: default;
 }
-#pz-take .pz-scan-btn { grid-column: 1 / -1; }
 #pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }
-#pz-take-none { background: var(--action); color: var(--surface); border: 0; }
-#pz-take-none:enabled:is(:hover, :active) { background: var(--ink); }
-#pz-take-none:focus-visible { outline-color: var(--surface); outline-offset: -5px; }
 body.puzzle-unrated #pz-rating,
 body.puzzle-unrated #pz-streak,
 body.puzzle-unrated #pz-controls,
@@ -2501,7 +2497,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 [data-view="solve"] #pz-prev, #pz-endgame-help, #pz-confirm { flex-basis: 100%; }
 [data-view="solve"] #pz-source { border-top: 1px solid var(--rule); }
 [data-view="solve"] .pz-deck { text-align: center; }
-[data-view="drill"] .puzzle-rail:has(:is(#pz-retry, #pz-home):not([hidden])) .answers:not(:has(#pz-take:not([hidden]))) { display: none; }
+[data-view="drill"] .puzzle-rail:has(:is(#pz-retry, #pz-home):not([hidden])) .answers { display: none; }
 [data-view="drill"] #pz-solve.answers { gap: 10px; }
 [data-view="drill"] .source {
   margin-top: 10px;
@@ -2640,10 +2636,8 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     padding-block: var(--space);
   }
   #pz-lines li + li { margin-top: 0; }
-  #pz-solve:has(#pz-take:not([hidden])):has(#pz-confirm:not([hidden])) { display: grid; grid-template-columns: 1fr 1fr; }
-  #pz-solve:has(#pz-take:not([hidden])):has(#pz-confirm:not([hidden])) > :not(#pz-take) { grid-column: 1 / -1; }
-  #pz-solve:has(#pz-take:not([hidden])):has(#pz-confirm:not([hidden])) #pz-ghosts { display: contents; }
-  #pz-solve:has(#pz-take:not([hidden])):has(#pz-confirm:not([hidden])) #pz-prev { grid-column: 1 / -1; justify-self: start; }
+  #pz-lines .pz-scan-words:has(:nth-child(7)) { row-gap: 0; line-height: 1.25rem; }
+  [data-view="drill"] main:has(#pz-lines:not([hidden]) :nth-child(5)) #pz-status { min-height: var(--space); }
   body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
   .task-header h1 { max-width: min(434px, 100vw - 166px); }
   [data-view="solve"] #task-header { grid-template-rows: auto minmax(32px, auto); }
