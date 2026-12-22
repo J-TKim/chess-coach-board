@@ -21,8 +21,8 @@ import threading
 from collections import Counter
 from datetime import date, datetime, timedelta
 from functools import cache
-from itertools import chain, islice, zip_longest
-from typing import Callable, Optional
+from itertools import chain, cycle, islice, zip_longest
+from typing import Callable, Iterator, Optional
 
 import chess
 import chess.pgn
@@ -215,6 +215,22 @@ def missed_today(due: list[str], kinds: dict[str, str], per_kind: int = _MISSED_
         if len(taken) < MISSED_PER_DAY and list(taken.values()).count(kinds[card_id]) < per_kind:
             taken[card_id] = kinds[card_id]
     return taken
+
+
+def in_turn(ids: list[str], kinds: dict, turn: tuple, histories: dict[str, list]) -> Iterator[str]:
+    dealt = sorted(
+        (card_id for card_id in ids if histories.get(card_id)),
+        key=lambda card_id: _moment(_ordered_history(histories[card_id])[0]["at"]).timestamp(),
+    )
+    turns = cycle(turn)
+    for card_id in dealt:
+        next(kind for kind in turns if kind == kinds[card_id])
+    waiting = {
+        kind: [card_id for card_id in ids if kinds[card_id] == kind and not histories.get(card_id)] for kind in turn
+    }
+    while any(waiting.values()):
+        if unseen := waiting[next(turns)]:
+            yield unseen.pop(0)
 
 
 def next_place(

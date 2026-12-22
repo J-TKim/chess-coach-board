@@ -1209,6 +1209,33 @@ def test_a_day_takes_six_returning_cards_and_four_of_one_kind(due, limit, taken)
     assert list(found.items()) == [(key, key[0]) for key in taken.split()]
 
 
+BY_TURNS, ONE_IN_THREE = (True, False), (True, False, False)
+
+
+@pytest.mark.parametrize(("turn", "ids", "tries", "order"), [
+    pytest.param(BY_TURNS, "o0 o1 c0 c1", {}, "c0 o0 c1 o1", id="nothing-answered-yet"),
+    pytest.param(BY_TURNS, "o0 o1 c0 c1 c2", {"c0": ["10+"]}, "o0 c1 o1 c2", id="after-a-check"),
+    pytest.param(BY_TURNS, "o0 o1 c0 c1", {"o0": ["10-"]}, "c0 o1 c1", id="after-another-card"),
+    pytest.param(BY_TURNS, "c0 o0 o1 c1", {"c0": ["12+"], "o0": ["11+"]}, "o1 c1", id="the-last-by-time-not-by-place"),
+    # c0 came first, on the 10th. Its answer on the 13th is not a new card.
+    pytest.param(BY_TURNS, "c0 o0 o1 c1", {"c0": ["13+", "10-"], "o0": ["11+"]}, "c1 o1", id="only-the-first-attempt-counts"),
+    pytest.param(BY_TURNS, "o0 o1 o2 c0", {}, "c0 o0 o1 o2", id="the-checks-run-out"),
+    pytest.param(BY_TURNS, "o0 o1", {}, "o0 o1", id="no-check-at-all"),
+    pytest.param(ONE_IN_THREE, "o0 o1 o2 o3 o4 c0 c1", {}, "c0 o0 o1 c1 o2 o3 o4", id="one-in-three"),
+    pytest.param(ONE_IN_THREE, "o0 o1 o2 c0 c1", {"c0": ["10+"]}, "o0 o1 c1 o2", id="one-in-three-after-a-check"),
+    pytest.param(ONE_IN_THREE, "o0 o1 o2 o3 c0 c1", {"c0": ["10+"], "o0": ["11+"]}, "o1 c1 o2 o3",
+                 id="one-in-three-after-one-other"),
+    pytest.param(ONE_IN_THREE, "o0 o1 o2 o3 c0 c1", {"c0": ["10+"], "o0": ["11+"], "o1": ["12+"]}, "c1 o2 o3",
+                 id="one-in-three-after-two-others"),
+    pytest.param(BY_TURNS, "o0 c0", {"c0": ["10+"], "o0": ["11-"]}, "", id="all-answered"),
+])
+def test_new_cards_take_turns_from_the_last_new_card(turn, ids, tries, order):
+    # c0, c1 ... are checks and o0, o1 ... the other cards.
+    kinds = {key: key[0] == "c" for key in ids.split()}
+    histories = {key: _tries(*marks) for key, marks in tries.items()}
+    assert [*pm.in_turn(ids.split(), kinds, turn, histories)] == order.split()
+
+
 SIX = {"t1": "t", "n1": "n", "t2": "t", "t3": "t", "n2": "n", "t4": "t"}
 
 
