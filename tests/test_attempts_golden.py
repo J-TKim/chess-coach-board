@@ -1,8 +1,8 @@
 """The `attempts` command's JSON, pinned by `tests/golden/attempts_vectors.json`.
 A reader of `attempts --mode deck` expects docs and records keyed by card id, so a change to the shape shows
-up here first. The state, the history and the external file are synthetic: a deck copy whose
-attempts merge into its canonical card, a legacy deck entry, an external card with and one without a setup move,
-and quiz answers filed out of order. No engine, no network."""
+up here first. The state and the history are synthetic: a deck copy whose attempts merge into its
+canonical card, a legacy deck entry, an old answer to a study-list card, which is no card of the deck, and
+quiz answers filed out of order. No engine, no network."""
 from __future__ import annotations
 
 import contextlib
@@ -31,8 +31,6 @@ def data_dir(tmp_path, monkeypatch):
     puzzles = tmp_path / "puzzles"
     puzzles.mkdir()
     (puzzles / "state.json").write_text(json.dumps(VECTORS["state"]), encoding="utf-8")
-    lines = [json.dumps(line, ensure_ascii=False) for line in VECTORS["external"]]
-    (puzzles / pm.EXTERNAL_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")
     return tmp_path
 
 
@@ -59,7 +57,6 @@ def test_the_deck_docs_merge_a_copy_into_its_canonical_card_and_every_card_has_a
     # g1:white:1 is a copy of g2:white:1 (same position and move), so its miss joins the canonical history.
     assert sorted(deck["docs"]) == ["external:ck-2", "g1:white:3", "g2:white:1"]
     assert [attempt["ok"] for attempt in deck["docs"]["g2:white:1"]["history"]] == [False, True]
-    assert sorted(deck["records"]) == ["external:ck-1", "external:ck-2", "external:ck-3", "g1:white:3", "g2:white:1"]
-    assert "played_san" not in deck["records"]["external:ck-2"] and deck["records"]["external:ck-1"]["label"]
+    assert sorted(deck["records"]) == ["g1:white:3", "g2:white:1"]
     # The queue each day started with, as the deck first showed it ("N due · M new"), in day order.
     assert list(deck["queue"].items()) == [("2026-11-25", {"due": 0, "new": 4}), ("2026-11-26", {"due": 1, "new": 3})]
