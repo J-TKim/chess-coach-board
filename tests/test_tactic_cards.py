@@ -337,6 +337,28 @@ def test_cards_answered_today_stay_in_todays_list():
     assert sum(1 for found in picked if found.startswith("scn-b")) == 4
 
 
+@pytest.mark.parametrize(("missed", "tactics", "decoys"), [
+    ("r0 r2", "f0 f2 f4 r0 r2", "b0 b1 b2 b3 b4"),
+    ("f0 f1 f3", "f0 f1 f3 r0 r1", "b0 b1 b2 b3 b4"),
+    ("f0 f1 f2 f3", "f0 f1 f2 f3 r1", "b0 b1 b2 b3 b4"),
+    ("o1 r2 o0", "f0 f2 f4 r1 r2", "b0 b1 b2 o0 o1"),
+], ids=["not-fresh", "fresh", "four-fresh", "decoys-too"])
+def test_missed_cards_are_in_the_mix_and_count_toward_the_fresh_share(missed, tactics, decoys):
+    picked = ids(daily_mix(_mix_pool(), {}, TODAY, KST, [f"scn-{name}" for name in missed.split()]))
+    assert picked == sorted(f"scn-{name}" for name in f"{tactics} {decoys}".split())
+
+
+@pytest.mark.parametrize(("answered", "tactics"), [
+    ("f0 f1 r0", "f0 f1 f3 r0 r2"),
+    ("f0 f1 f2 r0 r1", "f0 f1 f2 r0 r1"),
+], ids=["two-places-left", "all-five-answered"])
+def test_missed_cards_only_take_the_places_an_already_begun_day_has_left(answered, tactics):
+    # Without the order of the missed cards f4 and r1, misses in the game, would take the two places.
+    attempts = {f"scn-{name}": [{"at": "2026-12-03T10:00:00Z", "ok": True}] for name in answered.split()}
+    picked = ids(daily_mix(_mix_pool(), attempts, TODAY, KST, ["scn-r2", "scn-f3", "scn-f4", "scn-r1"]))
+    assert [found for found in picked if found[4] in "fr"] == [f"scn-{name}" for name in tactics.split()]
+
+
 def test_the_board_counts_days_in_its_own_local_zone_by_default():
     # 00:30 local time belongs to the training day that started at 03:00 the day before.
     local = datetime.datetime(2026, 12, 3, 0, 30).astimezone()

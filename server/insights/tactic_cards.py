@@ -305,10 +305,13 @@ def serve_key(card, attempts, index):
     return (len(tries), not (tries and not tries[0].get("ok")), not card["missed"], index)
 
 
-def pick(group, slots, share, favoured, attempts, today, zone):
+def pick(group, slots, share, favoured, attempts, today, zone, missed=()):
     keys = {card["id"]: serve_key(card, attempts, index) for index, card in enumerate(group)}
     kept = [card for card in group if answered_on(card, attempts, today, zone)]
     waiting = sorted((card for card in group if not answered_on(card, attempts, today, zone)), key=lambda card: keys[card["id"]])
+    returning = [card for card_id in missed for card in waiting if card["id"] == card_id]
+    kept += returning[:max(0, slots - len(kept))]
+    waiting = [card for card in waiting if card not in kept]
     room = max(0, slots - len(kept))
     if favoured is None:
         return kept + waiting[:room]
@@ -323,9 +326,9 @@ def pick(group, slots, share, favoured, attempts, today, zone):
     return kept + chosen
 
 
-def daily_mix(cards, attempts, today, zone=None):
+def daily_mix(cards, attempts, today, zone=None, missed=()):
     tactics = [card for card in cards if card["expected"] == TACTIC]
     decoys = [card for card in cards if card["expected"] == NO_TACTIC]
-    picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone)
-    picked += pick(decoys, DAILY_DECOYS, 0, None, attempts, today, zone)
+    picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone, missed)
+    picked += pick(decoys, DAILY_DECOYS, 0, None, attempts, today, zone, missed)
     return sorted(picked, key=lambda card: card["id"])

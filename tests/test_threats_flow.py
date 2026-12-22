@@ -2,6 +2,7 @@ import contextlib
 import io
 import json
 import time
+from collections import Counter
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 
@@ -9,9 +10,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import puzzle_rating, puzzle_session, puzzle_threats as threats
+from server.core import puzzle_rating, puzzle_scan, puzzle_session, puzzle_threats as threats
 from server.insights import __main__ as insights_cli
 from server.web import app as app_module
+from test_deck_flow import play_fourteen_days
 from test_threats_cards import games, loose_knight_on_h5, phase_cards
 
 FREE, THREAT, QUIET = "thr-g0-5", "thr-g1-6", "thr-g1-2"
@@ -38,6 +40,13 @@ def _answer(client, card_id, call, square=None):
     if square is not None:
         body["square"] = square
     return client.post("/api/puzzle/answer", json=body)
+
+
+def _solve(client, card_id, ok=True):
+    # Threat and free cards all have d4 as their square, and no card has a1.
+    if ok and puzzle_session.get_current().puzzle["expected"] == threats.NONE:
+        return _answer(client, card_id, "none").json()
+    return _answer(client, card_id, "threat", "d4" if ok else "a1").json()
 
 
 def test_question_is_identical_for_threat_none_and_free_cards(board):
@@ -185,7 +194,7 @@ def test_only_the_threats_history_and_daily_streak_change_on_answer(board, monke
 def test_day_goal_uses_first_tries_and_cards_keep_coming_after_ten(board, monkeypatch):
     card = next(c for c in threats.pool()["cards"] if c["expected"] == threats.THREAT)
     cards = [{**card, "id": f"thr-g{n}-5"} for n in range(11)]
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
     for i, card in enumerate(cards[:10]):
         assert _next(board).json()["id"] == card["id"]
         res = _answer(board, card["id"], "threat", "d4" if i % 3 != 2 else "e4").json()
@@ -219,7 +228,7 @@ def test_one_am_in_seoul_counts_toward_yesterday_and_the_latest_serve_sets_its_g
     monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 5, 3).astimezone())
     assert _next(board).json()["day"]["text"] == "Today 0/2"
     assert puzzle_rating.load_state()[threats.QUEUE] == {"2026-12-04": 2, "2026-12-05": 2}
-    assert _answer(board, THREAT, "none").json()["day"]["text"] == "Today 1/2 · right first try 0/1"
+    assert _answer(board, QUIET, "threat", "d4").json()["day"]["text"] == "Today 1/2 · right first try 0/1"
 
 
 def test_empty_pool_returns_the_threats_message(board, games):
@@ -362,10 +371,10 @@ def replay_pool(board, monkeypatch):
         for kind, count in [(threats.THREAT, 30), (threats.FREE, 20), (threats.NONE, 50)] for i in range(count)
     ]
     ordered = threats.serving_order(cards)
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": ordered})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": ordered, "all_cards": ordered})
 
 
-def test_stratified_pool_alternates_and_caps_free_cards_at_two():
+def test_stratified_pool_gives_five_cards_of_each_side_and_caps_free_cards_at_two():
     cards = phase_cards("threat", 6, 4, 2) + phase_cards("none", 8, 7, 5) + phase_cards("free", 3, 3, 2)
     for card in cards:
         card["missed"] = card["expected"] == "free"
@@ -374,7 +383,7 @@ def test_stratified_pool_alternates_and_caps_free_cards_at_two():
     assert len(ordered) == 31
     now = datetime(2026, 12, 4, 12).astimezone()
     attempts = {}
-    for expected in ["free", "none"] * 2 + ["threat", "none"] * 3:
+    for expected in ["free"] + ["none"] * 5 + ["free"] + ["threat"] * 3:
         card = threats.pick_daily(ordered, attempts, now.date())
         assert card["expected"] == expected
         attempts[card["id"]] = [{"at": now.isoformat(), "expected": expected, "ok": True}]
@@ -382,9 +391,10 @@ def test_stratified_pool_alternates_and_caps_free_cards_at_two():
 
 def test_threats_ten_day_replay(board, replay_pool, monkeypatch):
     start = datetime(2026, 12, 4, 12).astimezone()
-    seen = set()
+    seen, orders = set(), set()
     for day in range(10):
         threat_count = free_count = none_count = 0
+        order = ""
         for turn in range(10):
             instant = start + timedelta(days=day, minutes=turn)
             monkeypatch.setattr(threats, "_now", lambda: instant)
@@ -392,16 +402,18 @@ def test_threats_ten_day_replay(board, replay_pool, monkeypatch):
             assert served["id"] not in seen
             seen.add(served["id"])
             assert served["day"]["done"] == turn
-            result = _answer(board, served["id"], "threat", "a1").json()
+            result = _solve(board, served["id"])
             kind = result["expected"]
-            assert (kind != threats.NONE) == (threat_count == none_count)
+            order += "N" if kind == threats.NONE else "T"
             threat_count += kind != threats.NONE
             free_count += kind == threats.FREE
             none_count += kind == threats.NONE
             assert free_count <= 2
         assert (threat_count, none_count) == (5, 5)
         assert result["day"]["done"] == result["day"]["goal"] == 10
+        orders.add(order)
     assert len(seen) == 100
+    assert len(orders) > 1
 
 
 def test_none_side_orders_unseen_then_tempt_then_gain_then_pool_order(board, monkeypatch):
@@ -409,7 +421,7 @@ def test_none_side_orders_unseen_then_tempt_then_gain_then_pool_order(board, mon
     specs = [("seen", 5, 99), ("low", 1, 99), ("no-gain", 2, None), ("far", 2, -50),
              ("z", 2, 87), ("a", 2, 87), ("higher", 3, 10)]
     cards = [dict(base, id=cid, tempt=u, gain=gain) for cid, u, gain in specs]
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
     puzzle_rating.update_state(lambda state: state["quizzes"].update(threats={"seen": {"history": [
         {"expected": "none", "at": "2026-12-02T12:00:00Z", "ok": True},
     ]}}))
@@ -430,8 +442,10 @@ def test_previously_tried_none_cards_use_history_before_tempt_and_gain(board, mo
         cards.append(dict(base, id=cid, tempt=u, gain=gain))
         docs[cid] = {"history": [{"at": f"2026-12-{day:02}T12:00:00Z", "expected": "none", "ok": ok}]}
     docs["twice"]["history"].append({"at": "2026-12-03T13:00:00Z", "expected": "none", "ok": True})
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
     puzzle_rating.update_state(lambda state: state["quizzes"].update(threats=docs))
+    # On 8 December no returning card takes one of the first four places, so this order alone decides them.
+    monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 8, 12).astimezone())
     for cid in ("miss-first", "miss-high-near", "miss-high-far", "miss-low", "miss-new", "right-high", "twice"):
         assert _next(board).json()["id"] == cid
         assert _answer(board, cid, "none").status_code == 200
@@ -440,7 +454,7 @@ def test_previously_tried_none_cards_use_history_before_tempt_and_gain(board, mo
 def test_free_cap_holds_for_a_long_day_and_resets_at_the_training_day_boundary(board, monkeypatch):
     base = {c["expected"]: c for c in threats.pool()["cards"]}
     cards = [dict(base[kind], id=f"{kind}-{i}") for kind in (threats.FREE, threats.THREAT) for i in range(10)]
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
     for day in (4, 5):
         start = datetime(2026, 12, day, 3).astimezone()
         for turn in range(10):
@@ -455,7 +469,7 @@ def test_free_cap_holds_for_a_long_day_and_resets_at_the_training_day_boundary(b
 def test_retries_of_a_free_card_use_one_daily_slot(board, monkeypatch):
     free = next(c for c in threats.pool()["cards"] if c["expected"] == threats.FREE)
     cards = [free]
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
     for minute in range(3):
         monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 4, 12, minute).astimezone())
         assert _next(board).json()["id"] == FREE
@@ -472,16 +486,135 @@ def test_retries_of_a_free_card_use_one_daily_slot(board, monkeypatch):
 def test_capped_free_cards_yield_to_none_then_wait_for_tomorrow(board, monkeypatch):
     base = {c["expected"]: c for c in threats.pool()["cards"]}
     cards = [dict(base[kind], id=f"{kind}-{i}") for i in range(4) for kind in (threats.FREE, threats.NONE)]
-    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards})
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
     kinds = []
     for _ in range(6):
         served = _next(board).json()
         kinds.append(_answer(board, served["id"], "threat", "a1").json()["expected"])
-    assert kinds == ["free", "none", "free", "none", "none", "none"]
+    assert kinds == ["free", "none", "none", "none", "none", "free"]
     cards[:] = [c for c in cards if c["expected"] == threats.FREE]
     done = _next(board)
     assert done.status_code == 200
     assert done.json()["empty"] == "Today's free-piece limit is reached. New cards come tomorrow."
     assert "error" not in done.json()
     monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 5, 12).astimezone())
-    assert _next(board).json()["id"] == "free-2"
+    assert _next(board).json()["id"] == "free-0"
+
+
+def _play(monkeypatch, state, day, count=10, ok=True):
+    """Serve and answer up to `count` cards on a day of December 2026 and return them."""
+    served = []
+    for minute in range(count):
+        now = datetime(2026, 12, day, 12, minute).astimezone()
+        monkeypatch.setattr(threats, "_now", lambda: now)
+        card = threats.next_card(state)
+        if card is None:
+            break
+        attempt = {"at": now.isoformat(), "ok": ok, "expected": card["expected"]}
+        puzzle_scan._file(state, threats.SOURCE, card["id"], attempt)
+        served.append(card)
+    return served
+
+
+def _missed(days):
+    """A state in which each card was missed on its day of December 2026."""
+    return {"quizzes": {"threats": {
+        card_id: {"history": [{"at": datetime(2026, 12, day, 12).astimezone().isoformat(), "ok": False}]}
+        for card_id, day in days.items()
+    }}}
+
+
+def _ids(cards):
+    return [card["id"] for card in cards]
+
+
+def _pool_of(monkeypatch, **counts):
+    base = {c["expected"]: c for c in threats.pool()["cards"]}
+    cards = threats.serving_order([
+        dict(base[kind], id=f"{kind}-{n}", missed=kind == threats.FREE)
+        for kind, count in counts.items() for n in range(count)
+    ])
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": cards})
+
+
+def test_missed_cards_come_back_until_two_right_answers(board, replay_pool, monkeypatch):
+    start = datetime(2026, 12, 4, 12).astimezone()
+    days = {"threat-13": [], "free-13": [], "none-5": []}
+    for day in (0, 1, 2, 3, 4, 5, 11, 30):
+        for minute in range(10):
+            now = start + timedelta(days=day, minutes=minute)
+            monkeypatch.setattr(threats, "_now", lambda: now)
+            card_id = _next(board).json()["id"]
+            if card_id in days:
+                days[card_id].append(day)
+            _solve(board, card_id, ok=day > 0 or card_id not in days)
+    assert days == dict.fromkeys(days, [0, 1, 4])
+
+
+def test_a_returning_card_is_served_like_a_new_one(board, monkeypatch):
+    new = _next(board).json()
+    _solve(board, new["id"], ok=False)
+    # The first place of 10 December is for a returning card.
+    monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 10, 12).astimezone())
+    assert _next(board).json() == new
+
+
+def test_without_a_miss_every_ten_cards_are_the_ten_of_the_strict_turns(replay_pool, monkeypatch):
+    # What commit 5f9ca95 served from this pool, all answered right: twenty cards on one day and ten four days later.
+    strict = """
+        free-13 none-5 free-11 none-35 threat-13 none-29 threat-28 none-11 threat-26 none-47
+        threat-5 none-17 threat-7 none-23 threat-14 none-41 threat-19 none-22 threat-29 none-28
+        free-19 none-10 free-17 none-16 threat-9 none-46 threat-15 none-4 threat-16 none-34
+    """.split()
+    state = {}
+    served = _ids(_play(monkeypatch, state, 4, count=20) + _play(monkeypatch, state, 8))
+    for start in (0, 10, 20):
+        assert set(served[start:start + 10]) == set(strict[start:start + 10])
+
+
+def test_the_days_cards_are_the_same_for_right_and_wrong_answers(replay_pool, monkeypatch):
+    # Three free pieces are due first, then five threats, then five quiet cards. A free piece counts as a threat.
+    due = (("free", 1, 3), ("threat", 2, 5), ("none", 3, 5))
+    days = {f"{kind}-{n}": day for kind, day, count in due for n in range(count)}
+    right, wrong = _play(monkeypatch, _missed(days), 4), _play(monkeypatch, _missed(days), 4, ok=False)
+    assert _ids(right) == _ids(wrong)
+    assert Counter(card["expected"] == threats.NONE for card in right) == {True: 5, False: 5}
+    assert Counter(card["expected"] for card in right if card["id"] in days) == {"free": 2, "threat": 2, "none": 2}
+
+
+@pytest.mark.parametrize(("due", "returning"), [(1, 1), (2, 2), (5, 2)])
+def test_returning_free_pieces_count_toward_the_two_of_the_day(replay_pool, monkeypatch, due, returning):
+    # Unseen free pieces lead this pool.
+    days = {f"free-{n}": 3 for n in range(due)}
+    for day in range(4, 9):
+        free = {card["id"] for card in _play(monkeypatch, _missed(days), day) if card["expected"] == threats.FREE}
+        assert (len(free), len(free & days.keys())) == (2, returning)
+
+
+def test_returning_free_pieces_come_without_any_other_card_to_serve(board, monkeypatch):
+    # Without prepared verdicts the pool has free pieces only, and no new one fits beside two returning ones.
+    _pool_of(monkeypatch, free=6)
+    for day in range(4, 9):
+        assert set(_ids(_play(monkeypatch, _missed({"free-4": 3, "free-5": 3}), day))) == {"free-4", "free-5"}
+
+
+def test_a_missed_card_comes_back_after_it_left_the_selection(replay_pool, monkeypatch):
+    cards = threats.pool()["cards"]
+    threat = next(card for card in cards if card["expected"] == threats.THREAT)
+    left = [dict(threat, id="missed"), dict(threat, id="unseen")]
+    monkeypatch.setattr(threats, "pool", lambda: {"cards": cards, "all_cards": left + cards})
+    served = _ids(_play(monkeypatch, _missed({"missed": 3}), 4))
+    assert "missed" in served and "unseen" not in served
+
+
+def test_fourteen_days_of_returning_threats_cards(board, monkeypatch):
+    _pool_of(monkeypatch, threat=80, free=30, none=80)
+    state, free = {}, Counter()
+
+    def serve(day, turn, ok):
+        card, = _play(monkeypatch, state, 4 + day, count=1, ok=ok)
+        free[day] += card["expected"] == threats.FREE
+        return card["id"], "none" if card["expected"] == threats.NONE else "threat"
+
+    play_fourteen_days(serve, ("threat", "none"))
+    assert max(free.values()) == 2
