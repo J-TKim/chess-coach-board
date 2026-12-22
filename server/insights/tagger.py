@@ -411,7 +411,6 @@ def mate_duty(board, victim, defender, jobs):
 
 
 def overloaded_strict(board, victim):
-    mate_now = history._allowed_mate_in_1(board) is not None
     found = []
     for defender, piece in sorted(board.piece_map().items()):
         if piece.color != victim or piece.piece_type == chess.KING:
@@ -419,7 +418,7 @@ def overloaded_strict(board, victim):
         jobs = guard_jobs(board, victim, defender)
         if not jobs:
             continue
-        mate = not mate_now and len(jobs) < 2 and mate_duty(board, victim, defender, set(jobs))
+        mate = len(jobs) < 2 and mate_duty(board, victim, defender, set(jobs)) and history._allowed_mate_in_1(board) is None
         if len(jobs) + mate >= 2:
             found.append([defender, *jobs])
     return found

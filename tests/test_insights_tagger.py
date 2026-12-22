@@ -16,10 +16,12 @@ from server.insights.tagger import (
     allows_fork,
     condition_count,
     conditions_on,
+    guard_jobs,
     hangs_material,
     legal_prefix,
     line_ups,
     loose_attacked_pieces,
+    mate_duty,
     open_king,
     overloaded_strict,
     play,
@@ -514,6 +516,8 @@ WALKED = "8/8/3k4/2ppp3/8/8/5PPP/3Q2K1 w - - 0 1"
 LOOSE = "r5k1/5ppp/8/4n3/4B3/8/5PPP/6K1 w - - 0 1"
 # The d7 knight alone guards the b6 bishop and the f6 knight; the b1 and f1 rooks attack both.
 TWO_CHARGES = "6k1/3n1p1p/1b3n2/8/8/8/6PP/1R3RK1 w - - 0 1"
+# The f3 bishop alone guards the e4 rook and the h5 knight, which the h4 rook attacks, and Rf8# is there anyway.
+TWO_CHARGES_AND_A_MATE = "6k1/1Q6/3B4/5R1n/4r2R/5b2/8/6K1 w - - 0 1"
 # The d8 rook alone guards the d5 knight, which the b3 bishop attacks, and stops Re8# on the back rank.
 MATE_GUARD = "3r2k1/5ppp/8/3n4/8/1B6/5PPP/4R1K1 w - - 0 1"
 # The e1 rook eyes the e7 queen and, behind it, the e8 king; the b5 bishop pins the d7 knight.
@@ -544,6 +548,64 @@ def test_a_mate_on_the_back_rank_counts_as_a_second_duty():
     assert _black_side(MATE_GUARD, overloaded_strict) == [["d8", "d5"]]
     # Without the e1 rook nothing mates on e8, so one charge is not enough.
     assert _black_side(MATE_GUARD.replace("4R1K1", "6K1"), overloaded_strict) == []
+
+
+def _old_overloaded_strict(board, victim):
+    # The rule as it was first written: it asks for the mate in one before it looks at any piece.
+    mate_now = history._allowed_mate_in_1(board) is not None
+    found = []
+    for defender, piece in sorted(board.piece_map().items()):
+        if piece.color != victim or piece.piece_type == chess.KING:
+            continue
+        jobs = guard_jobs(board, victim, defender)
+        if not jobs:
+            continue
+        mate = not mate_now and len(jobs) < 2 and mate_duty(board, victim, defender, set(jobs))
+        if len(jobs) + mate >= 2:
+            found.append([defender, *jobs])
+    return found
+
+
+@pytest.mark.parametrize(
+    ("fen", "mate_in_one", "overloaded"),
+    [
+        pytest.param(LOOSE, False, [], id="no-job"),
+        pytest.param(BACK_RANK_ATTACK, True, [], id="no-job-mate-on-the-board"),
+        pytest.param(TWO_CHARGES, False, [["d7", "b6", "f6"]], id="two-jobs"),
+        pytest.param(TWO_CHARGES_AND_A_MATE, True, [["f3", "e4", "h5"]], id="two-jobs-mate-on-the-board"),
+        pytest.param(MATE_GUARD.replace("4R1K1", "6K1"), False, [], id="one-job"),
+        pytest.param(MATE_GUARD, False, [["d8", "d5"]], id="one-job-and-a-mate"),
+        # Qf8# is there with or without the c2 queen, which guards the f2 knight.
+        pytest.param("7k/7p/8/8/p4Q2/8/2q2n2/6K1 w - - 0 1", True, [], id="one-job-and-a-mate-on-the-board"),
+        pytest.param("7k/n2q2pp/p7/5b2/Q7/8/5R2/7K w - - 0 1", False, [["f5", "d7"], ["d7", "f5"]], id="two-pieces"),
+        pytest.param("6k1/2Q2pp1/3q4/8/8/3BR1bn/8/4n2K w - - 0 1", False, [["g3", "e1", "d6"], ["d6", "g3"]], id="both-kinds"),
+        pytest.param("b1Q1n2k/5R1p/B1q5/5P1N/8/8/8/6K1 w - - 0 1", True, [["c6", "a8", "e8"]], id="both-kinds-mate-on-the-board"),
+    ],
+)
+def test_overloaded_pieces_are_the_same_as_before(fen, mate_in_one, overloaded):
+    board = chess.Board(fen)
+    assert (history._allowed_mate_in_1(board) is not None) == mate_in_one
+    assert _black_side(fen, overloaded_strict) == overloaded
+    for victim in chess.COLORS:
+        assert overloaded_strict(board, victim) == _old_overloaded_strict(board, victim)
+
+
+@pytest.mark.parametrize(
+    ("fen", "searches"),
+    [
+        pytest.param(LOOSE, 0, id="no-job"),
+        pytest.param(BACK_RANK_ATTACK, 0, id="no-job-mate-on-the-board"),
+        pytest.param(TWO_CHARGES_AND_A_MATE, 0, id="two-jobs-mate-on-the-board"),
+        pytest.param(MATE_GUARD.replace("4R1K1", "6K1"), 0, id="one-job"),
+        pytest.param(MATE_GUARD, 1, id="one-job-and-a-mate"),
+    ],
+)
+def test_the_mate_in_one_is_looked_for_only_when_it_decides(fen, searches, monkeypatch):
+    calls = []
+    real = history._allowed_mate_in_1
+    monkeypatch.setattr(history, "_allowed_mate_in_1", lambda board: calls.append(1) or real(board))
+    overloaded_strict(chess.Board(fen), chess.BLACK)
+    assert len(calls) == searches
 
 
 def test_lines_take_one_piece_between_and_a_dearer_target():
