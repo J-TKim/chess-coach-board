@@ -506,12 +506,14 @@ def test_a_right_no_tactic_asks_what_you_play_when_the_game_move_cost_a_lot(boar
         assert hidden not in served.text
 
 
-@pytest.mark.parametrize(("loss", "phase"), [(None, "done"), (0.0, "done"), (4.9, "done"), (5.0, "prove"), (30.0, "prove")])
+@pytest.mark.parametrize(("limit", "loss", "phase"), [
+    (7.0, None, "done"), (7.0, 0.0, "done"), (7.0, 6.9, "done"), (7.0, 7.0, "prove"), (6.0, 6.9, "prove"), (8.0, 7.0, "done"),
+])
 @pytest.mark.parametrize("side", ["white", "black"])
-def test_only_a_game_move_that_cost_five_opens_the_step(board, monkeypatch, side, loss, phase):
+def test_only_a_game_move_that_would_be_wrong_in_the_step_opens_it(board, monkeypatch, side, limit, loss, phase):
     client, _, _ = board
     set_engine(monkeypatch, "free")
-    card = _serve(board, dict(STEP[side].card, loss=loss))
+    card = _serve(board, dict(STEP[side].card, loss=loss, accept_swing=limit))
     assert _call(client, card["id"], NO_TACTIC).json()["phase"] == phase
     assert puzzle_session.get_current().finished is (phase == "done")
 
@@ -561,12 +563,12 @@ def test_the_engines_move_is_right_without_a_search(board, quiet, monkeypatch, e
 
 
 @pytest.mark.parametrize(("side", "drop", "found", "text"), [
-    ("white", 3.2, True, "Bc4 keeps 59%. The engine plays Bb5."),
-    ("black", 6.9, True, "Nf6 keeps 41%. The engine plays Nc6."),
-    ("white", 7.0, False, "Bc4 loses 7%: Nf6. The engine plays Bb5."),
-    ("black", 13.6, False, "Nf6 loses 14%: Nxe5. The engine plays Nc6."),
+    ("white", 3.2, True, "Bc4 keeps 59% win chance. The engine plays Bb5."),
+    ("black", 6.9, True, "Nf6 keeps 41% win chance. The engine plays Nc6."),
+    ("white", 7.0, False, "Bc4 loses 7% win chance after Nf6. The engine plays Bb5."),
+    ("black", 13.6, False, "Nf6 loses 14% win chance after Nxe5. The engine plays Nc6."),
     # In a deeper look a move can even gain, but nobody keeps more than there was.
-    ("white", -1.4, True, "Bc4 keeps 62%. The engine plays Bb5."),
+    ("white", -1.4, True, "Bc4 keeps 62% win chance. The engine plays Bb5."),
 ], ids=["good", "just-below-the-limit", "at-the-limit", "bad", "better-than-the-engines"])
 def test_another_move_is_judged_against_the_limit_of_the_card(board, monkeypatch, side, drop, found, text):
     client, _, _ = board
@@ -586,7 +588,7 @@ def test_a_bad_move_without_a_stored_reply_names_none(board, quiet, monkeypatch)
     _open(client, quiet)
     _judge(monkeypatch, 14.4)
     note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
-    assert note == f"{quiet.other_san} loses 14%. The engine plays {quiet.best_san}."
+    assert note == f"{quiet.other_san} loses 14% win chance. The engine plays {quiet.best_san}."
 
 
 def test_a_lost_position_keeps_nothing_below_zero(board, monkeypatch):
@@ -596,13 +598,13 @@ def test_a_lost_position_keeps_nothing_below_zero(board, monkeypatch):
     _serve(board, dict(case.card, win_before=2.0))
     _open(client, case)
     _judge(monkeypatch, 3.2)
-    assert _move(client, case.card["id"], case.other).json()["proof_note"] == "Nf6 keeps 0%. The engine plays Nc6."
+    assert _move(client, case.card["id"], case.other).json()["proof_note"] == "Nf6 keeps 0% win chance. The engine plays Nc6."
 
 
 @pytest.mark.parametrize(("side", "move", "found", "text"), [
-    ("white", "f1c4", True, "Bc4 keeps 60%. The engine plays Bb5."),
+    ("white", "f1c4", True, "Bc4 keeps 60% win chance. The engine plays Bb5."),
     ("white", "a2a3", False, "a3 loses too much. The engine plays Bb5."),
-    ("black", "g8f6", True, "Nf6 keeps 46%. The engine plays Nc6."),
+    ("black", "g8f6", True, "Nf6 keeps 46% win chance. The engine plays Nc6."),
     ("black", "a7a6", False, "a6 loses too much. The engine plays Nc6."),
 ])
 def test_a_position_prepared_for_the_own_deck_needs_no_search(board, monkeypatch, side, move, found, text):
@@ -627,7 +629,7 @@ def test_a_job_that_starts_after_the_step_opened_does_not_stop_the_judge(board, 
     _judge(monkeypatch, 14.0, quiet.reply)
     set_engine(monkeypatch, engine_state)
     note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
-    assert note == f"{quiet.other_san} loses 14%: {quiet.reply}. The engine plays {quiet.best_san}."
+    assert note == f"{quiet.other_san} loses 14% win chance after {quiet.reply}. The engine plays {quiet.best_san}."
 
 
 @pytest.mark.parametrize("failure", ["missing", OSError, RuntimeError, chess.engine.EngineError, "no-verdict"])
@@ -672,7 +674,7 @@ def test_the_result_after_the_step_is_todays_with_one_more_line(board, quiet, mo
         done = _move(client, quiet.card["id"], quiet.best if end == "best" else quiet.other).json()
     note = {
         "best": f"{quiet.best_san} is the engine's move.",
-        "bad": f"{quiet.other_san} loses 14%: {quiet.reply}. The engine plays {quiet.best_san}.",
+        "bad": f"{quiet.other_san} loses 14% win chance after {quiet.reply}. The engine plays {quiet.best_san}.",
         "show-it": f"The engine plays {quiet.best_san}.",
     }[end]
     # The board shows the engine's move. Without the step it plays the first line of why nothing works.
@@ -742,7 +744,7 @@ def test_a_second_move_while_the_first_is_judged_is_refused(board, quiet, monkey
     search = _judge(monkeypatch, 14.0)
     search.side_effect = lambda *_, **__: second.append(ps.apply_move(prog, quiet.best)) or search.return_value
     note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
-    assert second == [CALL_FIRST] and note == f"{quiet.other_san} loses 14%. The engine plays {quiet.best_san}."
+    assert second == [CALL_FIRST] and note == f"{quiet.other_san} loses 14% win chance. The engine plays {quiet.best_san}."
     assert _history(quiet.card["id"])[0]["proof_uci"] == quiet.other
 
 
@@ -776,7 +778,7 @@ def test_the_next_card_forgets_the_open_step(board, quiet):
 
 
 @pytest.mark.parametrize(("drop", "text"), [
-    (5.9, "Bc4 keeps 56%. The engine plays Bb5."), (6.0, "Bc4 loses 6%: Nf6. The engine plays Bb5."),
+    (5.9, "Bc4 keeps 56% win chance. The engine plays Bb5."), (6.0, "Bc4 loses 6% win chance after Nf6. The engine plays Bb5."),
 ])
 def test_a_card_of_the_night_run_knows_what_the_step_needs(board, monkeypatch, drop, text):
     # In this game 3.Bb5 was not played, although it is the engine's move: 3.a3 cost 14 of 62. Its limit is 6.

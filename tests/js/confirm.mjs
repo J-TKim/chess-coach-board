@@ -605,12 +605,12 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
   for (const { side, sans, setup, last, played: [from, to, san], engine: [orig, dest, engineSan], bad, best, tries } of [
     {
       side: "white", sans: ["e4", "e5", "Nf3", "Nc6"], setup: ["b8", "c6"], last: "2…Nc6", played: ["f1", "c4", "Bc4"], engine: ["f1", "b5", "Bb5"],
-      bad: "Bc4 loses 14%: Nf6. The engine plays Bb5.", best: "The engine plays Bb5.",
+      bad: "Bc4 loses 14% win chance after Nf6. The engine plays Bb5.", best: "The engine plays Bb5.",
       tries: [{ text: "Nxe5: loses your knight for their pawn", ucis: ["f3e5", "c6e5"], sans: ["Nxe5", "Nxe5"] }],
     },
     {
       side: "black", sans: ["e4", "e5", "Nf3"], setup: ["g1", "f3"], last: "2.Nf3", played: ["g8", "f6", "Nf6"], engine: ["b8", "c6", "Nc6"],
-      bad: "Nf6 loses 14%: Nxe5. The engine plays Nc6.", best: "The engine plays Nc6.", tries: [],
+      bad: "Nf6 loses 14% win chance after Nxe5. The engine plays Nc6.", best: "The engine plays Nc6.", tries: [],
     },
   ]) {
     const game = new Chess(), other = side === "white" ? "black" : "white";
