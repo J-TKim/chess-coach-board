@@ -234,7 +234,7 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     slots = [
         "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve",
         "pz-scan-call", "pz-scan-note", "pz-threats", "pz-safety-instruction", "pz-safety-safe",
-        "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm",
+        "pz-safety-unsafe", "pz-take", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm",
         "pz-endgame-help", "pz-prev", "pz-threats-help", "pz-result", "pz-review-nav", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
     ]
@@ -349,6 +349,10 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
     assert "#pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }" in phone
     assert "#pz-solve:has(#pz-scan-odds) .pz-ghosts { order: -1; }" in phone
+    wide, line = (part.split("#pz-lines .pz-scan-words {", 1)[1].split("}", 1)[0] for part in (css, phone))
+    assert "display: grid;" in line and "grid-template-columns: 1fr 1fr;" in line and "gap: var(--space) 12px;" in line
+    assert "#pz-lines li + li { margin-top: 0; }" in phone
+    assert "grid" not in wide and "#pz-lines li + li { margin-top: var(--space); }" in css.split("@media (width < 960px)", 1)[0]
 
 
 def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
@@ -1461,6 +1465,40 @@ def test_threats_posts_the_tapped_square_or_no_threat_on_every_card():
     assert 'if (call === "threat" || call === "none")' in answer and 'if (!isThreats() || answerPhase !== "ask") return;' in answer
     assert 'cardRequest("/api/puzzle/answer", () =>' in answer and 'method: "POST"' in _body(training_js, "function cardRequest(")
     assert 'call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square }' in answer
+
+
+def test_a_take_card_has_its_own_nothing_button_in_the_shape_of_no_threat():
+    panel = _served_js("index.html").split('<div class="pz-scan" id="pz-take" hidden>', 1)[1].split("</div>", 1)[0]
+    assert panel.count("<button") == 1 and 'id="pz-take-none" class="pz-scan-btn no">Nothing</button>' in panel
+    css = _served_js("styles.css")
+    assert "#pz-take .pz-scan-btn, #pz-threats .pz-scan-btn { grid-column: 1 / -1; }" in css
+    assert "#pz-take-none, #pz-threats-none { background: var(--action); color: var(--surface); border: 0; }" in css
+    both = ":is(#pz-take-none, #pz-threats-none)"
+    assert both + ":enabled:is(:hover, :active) { background: var(--ink); }" in css
+    assert both + ":focus-visible { outline-color: var(--surface); outline-offset: -5px; }" in css
+
+
+def test_nothing_and_confirm_share_one_row_on_phones():
+    css = _served_js("styles.css")
+    phone = _body(css, "@media (width < 960px)")
+    both = "#pz-solve:has(#pz-take:not([hidden])):has(#pz-confirm:not([hidden]))"
+    assert both + " { display: grid; grid-template-columns: 1fr 1fr; }" in phone
+    assert both + " > :not(#pz-take) { grid-column: 1 / -1; }" in phone
+    assert both + " #pz-ghosts { display: contents; }" in phone
+    assert both + " #pz-prev { grid-column: 1 / -1; justify-self: start; }" in phone
+    assert css.count(both) == 4
+
+
+def test_a_tap_on_the_board_wrapper_neither_flashes_nor_zooms():
+    # iOS paints a clicked element grey and zooms on a double tap. The wrapper listens for clicks, so that would be the whole board.
+    wrapper = "touch-action: manipulation; -webkit-tap-highlight-color: transparent;"
+    assert ".board-wrap { position: relative; " + wrapper + " }" in _served_js("styles.css")
+
+
+def test_retry_takes_the_place_of_the_answers_except_on_a_take_card():
+    # Retry also shows after a failed answer. The Nothing button must stay there, or only a square can be tried again.
+    shown = '[data-view="drill"] .puzzle-rail:has(#pz-retry:not([hidden])) .answers'
+    assert shown + ":not(:has(#pz-take:not([hidden]))) { display: none; }" in _served_js("styles.css")
 
 
 def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():

@@ -15,7 +15,7 @@ function $(id) {
   if (!elements.has(id)) {
     assert.ok(index.includes(`id="${id}"`), "missing #" + id);
     elements.set(id, {
-      id, hidden: true, style: {}, classList: { toggle: noop, remove: noop },
+      id, hidden: true, style: {}, classList: { toggle: noop, remove: noop }, parentElement: { addEventListener: noop },
       addEventListener(event, fn) { this[event] = fn; },
       replaceChildren(...children) { this.children = children; },
       setAttribute: noop, querySelector: () => ({}),
@@ -54,7 +54,7 @@ const motion = { matches: false };
 const replayClicks = [];
 $("pz-replay").addEventListener = (event, fn) => { if (event === "click") replayClicks.push(fn); };
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const context = {
+let context = {
   $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
   COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
@@ -94,11 +94,12 @@ const context = {
     return new Promise((resolve, reject) => pending.push({ resolve: body => resolve({ json: () => body }), reject }));
   },
 };
-runInNewContext(training + `
+const script = training + `
   initTraining();
   setPuzzleConfig({ enabled: true, has_engine: false });
   this.snapshot = () => ({ shapes: puzzleShapes, busy: puzzleBusy, done: puzzleDone, id: puzzleData?.id });
-`, context);
+`;
+runInNewContext(script, context);
 
 assert.match(train, /class="drill-row" data-source="lines"/);
 const today = $("today-train").children[0].buttons;
@@ -123,8 +124,8 @@ const result = {
   line: { base: start, ucis: ["e2e4", "d7d5", "e4d5"], sans: ["e4", "d5", "exd5"] },
   marks: { move: "e4d5", squares: [] },
 };
-const tap = context.onPuzzleSquare;
-const snapshot = context.snapshot;
+const tap = square => context.onPuzzleSquare(square);
+const snapshot = () => context.snapshot();
 const ready = () => {
   assert.equal(snapshot().busy, false);
   assert.equal($("board").inert, false);
@@ -137,8 +138,8 @@ async function respond(body) {
   if (body instanceof Error) request.reject(body);
   else request.resolve(body);
 }
-async function enter(payload) {
-  const load = context.setPuzzleMode(true, choice);
+async function enter(payload, route = choice) {
+  const load = context.setPuzzleMode(true, route);
   await respond(payload);
   await load;
   ready();
@@ -234,7 +235,7 @@ for (const listener of replayClicks) listener(event);
 assert.equal(prevented, true);
 assert.deepEqual(opened, [["game-two", "white", 16]]);
 
-for (const failure of [new Error("offline"), { ...card, fen: "invalid" }, { ...card, words: [] }]) {
+for (const failure of [new Error("offline"), { ...card, fen: "invalid" }, { ...card, words: [] }, { ...card, kind: "guess" }]) {
   await enter(failure);
   assert.equal($("pz-retry").hidden, false);
 }
@@ -313,3 +314,128 @@ assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-quiz-day").textContent, "");
 assert.deepEqual(frames, [replay.fen()]);
 assert.equal($("pz-verdict").textContent, "Right.");
+
+motion.matches = false;
+
+// Every kind of card loads with 2 to 5 written moves. Only a take card has the Nothing button.
+const nothing = () => $("pz-take-none").click();
+for (const [kind, hint] of [
+  ["hanging", "Tap one square."], ["reply", "Tap the start square, then the destination."], ["take", "Tap it, or tap Nothing."],
+]) {
+  for (const n of [1, 2, 3, 4, 5, 6]) {
+    await enter({ ...card, id: kind + n, kind, words: Array(n).fill("You: e4") });
+    const loaded = n > 1 && n < 6;
+    assert.equal($("pz-status").textContent, loaded ? "" : "Couldn't load a puzzle.", kind + n);
+    assert.equal($("pz-retry").hidden, loaded);
+    assert.equal($("pz-take").hidden, kind !== "take" || !loaded, kind + n);
+    if (loaded) assert.equal($("pz-prompt-sub").textContent, hint);
+    if (kind === "take") continue;
+    nothing();
+    await tick();
+    assert.equal(pending.length, 0);
+  }
+}
+
+// Their capture ends the line. The piece that takes back may stand on a square that is empty on the board.
+function takeCard(id, before, sans, squares) {
+  const game = new Chess();
+  for (const san of before) game.move(san);
+  const base = game.fen();
+  const moves = sans.map(san => game.move(san));
+  return {
+    card: {
+      ...card, id, kind: "take", fen: base, question: `They just took on ${moves.at(-1).to}. What can take back?`,
+      words: moves.map(move => (move.color === "w" ? "You: " : "They: ") + move.san),
+    },
+    result: {
+      phase: "done", ok: true, headline: "Right.", expected: squares[0] || "none",
+      line: { base, ucis: moves.map(move => move.from + move.to), sans }, marks: { move: null, squares },
+    },
+    fens: [base, ...moves.map(move => move.after)],
+  };
+}
+const two = takeCard("two", ["e4", "d5"], ["Nc3", "dxe4"], ["c3"]);
+const five = takeCard("five", ["e4"], ["d5", "exd5", "Nf6", "Nc3", "Nxd5"], ["c3"]);
+const queen = takeCard("queen", ["e4"], ["d5", "exd5", "Qxd5"], []);
+for (const [take, square, ok, headline] of [
+  [two, "c3", true, "Right."], [five, "c3", true, "Right."], [queen, "e4", false, "Not quite: nothing can take back."],
+  [two, null, false, "Not quite: Nc3 takes back."], [five, null, false, "Not quite: Nc3 takes back."], [queen, null, true, "Right."],
+]) {
+  await enter(take.card);
+  assert.equal($("pz-prompt-line").textContent, take.card.question);
+  assert.equal($("pz-lines").innerHTML.match(/<li>[^<]+/g).join(), take.card.words.map(word => "<li>" + word).join());
+  frames.length = 0;
+  const before = requests.length;
+  const answered = square ? tap(square) : nothing();
+  nothing();
+  tap("a1");
+  await tick();
+  const call = square ? { call: "take", square } : { call: "none" };
+  assert.deepEqual(requests.slice(before), [{ id: take.card.id, ...call }]);
+  assert.deepEqual(frames, []);
+  await respond({ ...take.result, ok, headline });
+  await answered;
+  assert.deepEqual(frames, take.fens);
+  assert.deepEqual(board.shapes, take.result.marks.squares.map(orig => ({ orig, brush: "red" })));
+  assert.equal($("pz-verdict").textContent, headline);
+  assert.equal($("pz-result").hidden, false);
+  assert.equal($("pz-take").hidden, true);
+  nothing();
+  await tick();
+  assert.equal(pending.length, 0);
+}
+
+// A failed answer leaves both ways to answer, and Retry goes away with the next try.
+await enter(two.card);
+for (const failure of [new Error("offline"), { error: "Try again" }, null, { ...two.result, line: { base: "stale" } }]) {
+  for (const send of [nothing, () => tap("c3")]) {
+    const failed = send();
+    assert.equal($("pz-retry").hidden, true);
+    await respond(failure);
+    await failed;
+    ready();
+    assert.equal($("pz-status").textContent, failure?.error || "Couldn't send your answer. Try again.");
+    assert.equal($("pz-prompt-sub").textContent, "Tap it, or tap Nothing.");
+    assert.equal($("pz-retry").hidden, false);
+    assert.equal($("pz-take").hidden, false);
+    assert.equal(chess.fen(), two.card.fen);
+  }
+}
+const recovered = nothing();
+await respond(two.result);
+await recovered;
+assert.equal(snapshot().done, true);
+assert.equal($("pz-retry").hidden, true);
+
+// The answered card comes back without the button: with Previous from an open card, and after leaving the drill.
+const follow = $("pz-next").click();
+await respond(five.card);
+await follow;
+assert.equal($("pz-take").hidden, false);
+$("pz-prev").click();
+assert.equal(snapshot().id, "two");
+assert.equal($("pz-take").hidden, true);
+const saved = context.trainingSnapshot();
+await context.setPuzzleMode(false);
+await context.setPuzzleMode(true, { ...choice, resume: true, snapshot: saved });
+assert.equal(snapshot().id, "two");
+assert.equal($("pz-result").hidden, false);
+assert.equal($("pz-take").hidden, true);
+
+// Leaving in the middle takes the button away. Coming back and a reload bring the card and its button again.
+await enter(two.card);
+await context.setPuzzleMode(false);
+assert.equal($("pz-take").hidden, true);
+nothing();
+await enter(two.card);
+assert.equal($("pz-take").hidden, false);
+for (const id of elements.keys()) if (/^(board|pz-(?!src-))/.test(id)) elements.delete(id);
+context = { ...context };
+runInNewContext(script, context);
+await enter(two.card, { ...choice, resume: true });
+assert.equal($("pz-take").hidden, false);
+const reopened = nothing();
+await respond(two.result);
+await reopened;
+assert.deepEqual(requests.at(-1), { id: "two", call: "none" });
+assert.equal(snapshot().done, true);

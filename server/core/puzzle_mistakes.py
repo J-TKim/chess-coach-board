@@ -232,7 +232,10 @@ def next_place(
     block, place = divmod(len(answered), puzzles_mod.DAILY_GOAL)
     share = puzzles_mod.DAILY_GOAL // len(sides)
     returning = Counter(missed.values())
-    places = [(kind, not block and index < returning[kind]) for kind in sides for index in range(share)]
+    places = [
+        (kind, not block and index < returning[kind])
+        for kind, times in Counter(sides).items() for index in range(times * share)
+    ]
     random.Random(f"{source}:{today}:{block}").shuffle(places)
     kind, marked = places[place]
     waiting = (card_id for card_id in missed if missed[card_id] == kind and card_id not in answered)
