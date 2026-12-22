@@ -1203,9 +1203,9 @@ async function sendAnswer(call, square = null) {
     if (!isThreats() || answerPhase !== "ask") return;
   } else if (!isSafety() || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
-  if (square && isCoarsePointer()) {
+  if (isCoarsePointer() && (square || isLines())) {
     const squares = call === "reply" ? [puzzleData._from, square] : [square];
-    if (!await waitForConfirm({ squares }) || myGen !== puzzleGen) return;
+    if (!await waitForConfirm(square ? { squares } : { button: $("pz-take-none"), squares: [] }) || myGen !== puzzleGen) return;
   }
   puzzleBusy = true;
   syncSafetyPick();
