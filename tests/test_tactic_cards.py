@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime
 import importlib
+import itertools
 import json
 import os
 
@@ -33,6 +34,8 @@ LOOSE_KNIGHT = ["e4", "Nc6", "Nf3", "Nd4", "c3", "Nxf3+", "Qxf3"]
 LOOSE_KNIGHT_TAKEN = ["e4", "Nc6", "Nf3", "Nd4", "Nxd4"]
 # 3...Nf6 allows 4.Qxf7#, which I play.
 SCHOLAR = ["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"]
+# 5...Bxd1 takes the queen and allows mate in two: 6.Bxf7+ Ke7 7.Nd5#.
+LEGAL = ["e4", "e5", "Nf3", "d6", "Bc4", "Bg4", "Nc3", "g6", "Nxe5", "Bxd1"]
 # After 2...Nc6 the best move is the quiet 3.Bb5; 3.Nxe5 is refuted by 3...Nxe5.
 QUIET = ["e4", "e5", "Nf3", "Nc6", "Bb5"]
 # 2...dxe4 takes the e4 pawn, and 3.Nxe4 takes back on the same square: forced in mid-exchange, not a tactic.
@@ -127,6 +130,22 @@ def test_cards_carry_the_board_game_the_line_length_and_the_accept_threshold(poo
 def test_one_card_per_position_and_the_missed_copy_wins():
     cards, _ = tactic_pool([game(2, LOOSE_KNIGHT_TAKEN, lines={5: ["f3d4"]}), missed_knight()])
     assert ids(cards) == ["scn-g0-5"]
+
+
+@pytest.mark.parametrize(("side", "sans", "best", "mate_white", "missed_mate"), [
+    pytest.param("white", [*SCHOLAR[:6], "d3"], "Qxf7#", 1, True, id="white-plays-on"),
+    pytest.param("white", SCHOLAR, "Qxf7#", 1, False, id="white-mates"),
+    pytest.param("white", [*SCHOLAR[:5], "Nge7", "Bxf7#"], "Qxf7#", 1, False, id="white-mates-with-another-piece"),
+    pytest.param("white", [*LEGAL, "Nxd1"], "Bxf7+", 2, False, id="white-misses-mate-in-two"),
+    pytest.param("black", ["f3", "e5", "g4", "d6"], "Qh4#", -1, True, id="black-plays-on"),
+    pytest.param("black", ["f3", "e6", "g4", "Bd6", "h3", "Bg3#"], "Qh4#", -1, False, id="black-mates-with-another-piece"),
+])
+def test_a_missed_mate_is_a_mate_in_one_where_the_last_move_did_not_mate(side, sans, best, mate_white, missed_mate):
+    # The last move costs nothing in any of these games, so none of the cards counts as "missed".
+    found = synthetic_game(0, side, sans, best={len(sans): best})
+    found.session.timeline[len(sans) - 1]["mate_white"] = mate_white
+    (only,), _ = tactic_pool([found])
+    assert (only["mate"], only["missed"], only["missed_mate"]) == (abs(mate_white), False, missed_mate)
 
 
 def test_the_odds_count_every_position_by_its_chip_count(pool):
@@ -357,6 +376,46 @@ def test_missed_cards_only_take_the_places_an_already_begun_day_has_left(answere
     attempts = {f"scn-{name}": [{"at": "2026-12-03T10:00:00Z", "ok": True}] for name in answered.split()}
     picked = ids(daily_mix(_mix_pool(), attempts, TODAY, KST, ["scn-r2", "scn-f3", "scn-f4", "scn-r1"]))
     assert [found for found in picked if found[4] in "fr"] == [f"scn-{name}" for name in tactics.split()]
+
+
+def _mate_pool(fresh=5):
+    # The missed mates m0, m1 and m2 stand behind all other cards. Only m1 is fresh.
+    return _mix_pool(fresh) + [dict(card(f"scn-m{n}", fresh=n == 1), missed_mate=True) for n in range(3)]
+
+
+@pytest.mark.parametrize(("right", "missed", "tactics"), [
+    ("", "", "f0 f2 f4 m0 r1"),
+    ("m0", "", "f2 f4 m1 r0 r1"),
+    ("m0 m1 m2", "", "f0 f2 f4 r0 r1"),
+    ("", "m0", "f2 f4 m0 m1 r1"),
+    ("", "f0 f1 r0 r2", "f0 f1 m0 r0 r2"),
+    ("", "f0 f1 f3 r0 r2", "f0 f1 f3 r0 r2"),
+], ids=["fresh-day", "next-one-is-fresh", "none-left", "a-mate-comes-back", "four-come-back", "five-come-back"])
+def test_one_new_missed_mate_takes_a_place_the_returning_cards_leave(right, missed, tactics):
+    # All cards named were answered yesterday, and the missed ones come back today.
+    attempts = {f"scn-{name}": [{"at": "2026-12-02T10:00:00Z", "ok": name in right.split()}] for name in f"{right} {missed}".split()}
+    picked = ids(daily_mix(_mate_pool(), attempts, TODAY, KST, [f"scn-{name}" for name in missed.split()]))
+    assert picked == sorted(f"scn-{name}" for name in f"{tactics} b0 b1 b2 b3 b4".split())
+
+
+@pytest.mark.parametrize(("fresh", "missed", "tactics"), [
+    (2, "", "f0 f1 m0 m1 r1"),
+    (5, "m0", "f2 f4 m0 m1 r1"),
+], ids=["another-mate-in-the-mix", "a-mate-comes-back"])
+def test_the_missed_mate_of_the_day_stays_whatever_is_answered_first(fresh, missed, tactics):
+    # With two other fresh cards m1 is in the mix in any case, and may be answered before m0, the mate of the day.
+    # When m0 comes back after a wrong answer yesterday, m1 is the mate of the day.
+    cards = _mate_pool(fresh)
+    back = [f"scn-{name}" for name in missed.split()]
+    before = {card_id: [{"at": "2026-12-02T10:00:00Z", "ok": False}] for card_id in back}
+    day = ids(daily_mix(cards, before, TODAY, KST, back))
+    chosen = [found for found in day if found[4] in "frm"]
+    assert chosen == [f"scn-{name}" for name in tactics.split()]
+    for order in itertools.permutations(chosen):
+        attempts = dict(before)
+        for card_id in order:
+            attempts[card_id] = [*attempts.get(card_id, []), {"at": "2026-12-02T19:00:00Z", "ok": True}]
+            assert ids(daily_mix(cards, attempts, TODAY, KST, back)) == day
 
 
 def test_the_board_counts_days_in_its_own_local_zone_by_default():
