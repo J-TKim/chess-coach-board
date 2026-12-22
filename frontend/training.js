@@ -2332,18 +2332,19 @@ function renderPuzzleBadge(p) {
     el.hidden = false;
     return;
   }
-  const title = document.createElement("strong");
-  title.textContent = "From your game";
   const bits = [];
   if (opp) bits.push("vs " + opp);
-  if (b.speed && b.speed !== "unknown") bits.push(b.speed);
   if (b.date) bits.push(b.date);
   // How much win% the original move threw away — small context on the cost of the miss.
   if (p.win_drop != null && p.win_drop >= 1) bits.push("cost −" + Math.round(p.win_drop) + "% win chance");
   if (p.games >= 2) bits.push(`same mistake in ${p.games} games` + (p.dates?.length ? ": " + p.dates.join(", ") : ""));
-  el.replaceChildren(title);
-  if (bits.length) el.append(" " + bits.join(" · "));
-  el.hidden = false;
+  el.textContent = bits.join(" · ");
+  if (puzzleSource !== "your_games") {
+    const title = document.createElement("strong");
+    title.textContent = "From your game";
+    el.prepend(title, " ");
+  }
+  el.hidden = !el.textContent;
 }
 
 // "Replay in full game": leave puzzle mode and open the source game at the mistake position. Needs
