@@ -111,6 +111,15 @@ def test_every_forcing_win_becomes_a_card_misses_first(pool):
     assert (mate["best_san"], mate["motif"], mate["missed"], mate["fresh"]) == ("Qxf7#", "mate", False, False)
 
 
+def test_the_pool_tags_no_move(monkeypatch):
+    # The missed knight is a flagged move. No card reads its tag, and tagging is the slow part of a move row.
+    calls = []
+    real = tactic_cards.dataset.tag_move
+    monkeypatch.setattr(tactic_cards.dataset, "tag_move", lambda flagged: calls.append(1) or real(flagged))
+    cards, _ = tactic_pool([missed_knight(), found_mate()])
+    assert ids(cards) == ["scn-g0-5", "scn-g1-7"] and not calls
+
+
 def test_cards_carry_their_last_move_and_the_chip_squares(pool):
     knight, mate = pool[0]
     assert (knight["tempt"], mate["tempt"]) == (4, 2)

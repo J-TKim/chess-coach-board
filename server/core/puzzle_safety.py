@@ -447,18 +447,23 @@ def engine_reply(target: dict) -> list[str]:
     return engine.analyse(target["after_fen"], depth=config.PREPARE_DEPTH, multipv=1, persist=True).best.pv_uci
 
 
+def unsafe_candidates(game):
+    sess = game.session
+    tags = dataset.session_tags(sess)
+    for review in sess.mistakes:
+        tag = tags[review.ply].primary
+        if tag in TAGS and review.ply < len(sess.timeline):
+            yield review, candidate(game, review, {**dataset.review_row(game, review), "tag": tag})
+
+
 def prepare_targets(games, replies) -> list[dict]:
     targets = []
     for game in sorted(games, key=lambda game: game.played, reverse=True):
         sess = game.session
-        rows = {row["ply"]: row for row in dataset.move_rows(game) if row["tag"] in TAGS}
-        for review in sess.all_moves:
-            row = rows.get(review.ply)
-            if row is None or review.ply >= len(sess.timeline):
-                continue
+        for review, cand in unsafe_candidates(game):
             if (game.game_id, sess.player, review.ply) in replies:
                 continue
-            _, reason = unsafe_card(candidate(game, review, row))
+            _, reason = unsafe_card(cand)
             if reason:
                 targets.append({
                     "game_id": game.game_id, "side": sess.player, "ply": review.ply, "after_fen": review.fen_after,
@@ -468,28 +473,26 @@ def prepare_targets(games, replies) -> list[dict]:
 
 def game_cards(game, replies=None) -> tuple[list[dict], list[dict], Counter]:
     sess = game.session
-    rows = {row["ply"]: row for row in dataset.move_rows(game)}
-    unsafe, safe, held = [], [], Counter()
-    for review in sess.all_moves:
-        row = rows.get(review.ply)
-        if row is None or review.ply >= len(sess.timeline):
-            continue
-        cand = candidate(game, review, row)
-        if row["tag"] in TAGS:
-            found, reason = unsafe_card(cand)
-            key = (game.game_id, sess.player, review.ply)
-            if reason and replies and key in replies:
-                found, reason = unsafe_card({**cand, "reply": replies[key]})
-                if reason:
-                    reason = "dropped"
-            if found:
-                unsafe.append(found)
-            else:
-                held[reason] += 1
-            continue
-        paired = safe_card(cand)
-        if paired:
-            safe.append(paired)
+    unsafe, safe, held, plies = [], [], Counter(), set()
+    for review, cand in unsafe_candidates(game):
+        plies.add(review.ply)
+        found, reason = unsafe_card(cand)
+        key = (game.game_id, sess.player, review.ply)
+        if reason and replies and key in replies:
+            found, reason = unsafe_card({**cand, "reply": replies[key]})
+            if reason:
+                reason = "dropped"
+        if found:
+            unsafe.append(found)
+        else:
+            held[reason] += 1
+    if unsafe:
+        for review in sess.all_moves:
+            if review.ply in plies or review.ply >= len(sess.timeline):
+                continue
+            paired = safe_card(candidate(game, review, dataset.review_row(game, review)))
+            if paired:
+                safe.append(paired)
     safe.sort(key=lambda paired: (not paired[1], shuffle_key(paired[0])))
     return unsafe, [found for found, _ in safe], held
 

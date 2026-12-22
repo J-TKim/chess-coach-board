@@ -246,20 +246,18 @@ def move_loss(win_before, win_after):
     return round(max(0.0, win_before - win_after), 1)
 
 
-def move_row(game, review):
-    sess = game.session
-    mistake_threshold = game.thresholds[1]
+def review_row(game, review):
     day = game.played.date()
     clock_before = None
     if review.clock_after is not None and review.seconds_spent is not None:
         clock_before = round(review.clock_after + review.seconds_spent - game.increment, 1)
-    row = {
+    return {
         "game_id": game.game_id,
         "date": day.isoformat(),
         "week": iso_week(day),
         "ply": review.ply,
         "move_number": review.move_number,
-        "color": sess.player,
+        "color": game.session.player,
         "san": review.move_san,
         "best_san": review.best_move_san,
         "fen_before": review.fen_before,
@@ -275,23 +273,28 @@ def move_row(game, review):
         "clock_before": clock_before,
         "clock_before_pct": percent_of(clock_before, game.base),
         "time_bucket": time_bucket(review.seconds_spent),
-        "phase": history._phase(review.fen_before, review.move_number),
         "opening": game.opening_family,
         "opening_name": game.opening_name,
-        "mistake_threshold": mistake_threshold,
+        "mistake_threshold": game.thresholds[1],
+        "thrown_win": thrown_win(review.win_before, review.win_after),
+    }
+
+
+def move_row(game, review):
+    row = {
+        **review_row(game, review),
+        "phase": history._phase(review.fen_before, review.move_number),
         "tag": BELOW_THRESHOLD,
         "sub": None,
-        "thrown_win": thrown_win(review.win_before, review.win_after),
         "old_tags": None,
         "reply_is_fork": None,
     }
     if row["flagged"]:
-        flagged = flagged_move(sess, review, mistake_threshold)
+        flagged = flagged_move(game.session, review, row["mistake_threshold"])
         tag = tag_move(flagged)
         row.update(
             tag=tag.primary,
             sub=tag.sub,
-            thrown_win=tag.thrown_win,
             old_tags=old_tags(review, game.base),
             reply_is_fork=reply_is_fork(flagged),
         )
