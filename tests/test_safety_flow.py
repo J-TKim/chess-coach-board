@@ -10,6 +10,7 @@ import io
 import json
 import shutil
 import subprocess
+import time
 from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1119,7 +1120,18 @@ def test_a_pool_smaller_than_ten_sets_the_goal_and_is_done_once_every_card_is_an
     assert ps.day_status({}, datetime(2026, 12, 10).date())["text"] == "Today 0/0"
 
 
-def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day(board, monkeypatch):
+@pytest.fixture
+def seoul_clock(monkeypatch):
+    with contextlib.ExitStack() as restore:
+        if hasattr(time, "tzset"):
+            restore.callback(time.tzset)
+            local = restore.enter_context(monkeypatch.context())
+            local.setenv("TZ", "Asia/Seoul")
+            time.tzset()
+        yield
+
+
+def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day(board, monkeypatch, seoul_clock):
     client = board
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 1, 0).astimezone())
     served = _next(client).json()
@@ -1130,6 +1142,9 @@ def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day
     assert ps.day_status(state, datetime(2026, 12, 13).date())["done"] == 1
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 3, 0).astimezone())
     assert ps.day_status(state)["text"] == "Today 0/3"
+    _answer(client, _next(client).json()["id"], "safe")
+    state = puzzle_rating.load_state()
+    assert ps.day_status(state)["done"] == 1 and state[ps.QUEUE] == {"2026-12-13": 3, "2026-12-14": 3}
 
 
 def test_a_capture_asks_whether_it_is_safe_to_take():
@@ -1275,3 +1290,31 @@ def test_a_safety_attempt_advances_the_daily_streak_and_leaves_rating_and_histor
     assert again["daily_streak"] == again["best_daily_streak"] == 1
     for key in ("your_rating", "rd", "streak", "best_streak"):
         assert again[key] == rating[key], key
+
+
+def test_the_answers_of_the_removed_threats_drill_and_their_streak_survive_a_safety_answer(board, tmp_path, streak_clock):
+    # The file of a player who answered only Threats cards on the day before. Its last day is part of the streak.
+    streak_clock("2026-12-13T10:00")
+    kept = {
+        "threats": {"thr-g0-5": {"history": [
+            {"id": "thr-g0-5@2026-12-12T21:11:03", "at": "2026-12-12T21:11:03", "ok": True, "expected": "free",
+             "answer": "d4", "kind": "free", "missed": True, "pv": ["f3d4"], "pv_san": ["Nxd4"], "secs": 3.2},
+        ]}},
+        "threat_queue": {"2026-12-11": 9, "2026-12-12": 10},
+    }
+    state = puzzle_rating.load_state()
+    state.update(quizzes={"threats": kept["threats"]}, threat_queue=kept["threat_queue"],
+                 daily_streak=4, best_daily_streak=4, last_active_date="2026-12-12")
+    state_path = tmp_path / "puzzles" / "state.json"
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    assert puzzle_rating.load_state() == state
+    puzzle_rating.save_state(puzzle_rating.load_state())
+    assert json.loads(state_path.read_text(encoding="utf-8")) == state
+    assert board.get("/api/puzzle/state").json()["daily_streak"] == 4
+
+    _next(board)
+    assert _answer(board, MATED, "unsafe", "e8").json()["ok"]
+    stored = json.loads(state_path.read_text(encoding="utf-8"))
+    assert {"threats": stored["quizzes"]["threats"], "threat_queue": stored["threat_queue"]} == kept
+    assert list(stored["quizzes"]) == ["threats", "safety"]
+    assert (stored["daily_streak"], stored["last_active_date"]) == (5, "2026-12-13")

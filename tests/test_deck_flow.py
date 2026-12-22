@@ -1718,7 +1718,7 @@ def test_unseen_cards_take_turns_from_the_last_one_answered(turn, unseen, answer
 SIX = {"t1": "t", "n1": "n", "t2": "t", "t3": "t", "n2": "n", "t4": "t"}
 
 
-def _places(count=10, *, source="threats", sides=("t", "n"), missed=SIX, today="2026-12-10", histories=()):
+def _places(count=10, *, source="safety", sides=("t", "n"), missed=SIX, today="2026-12-10", histories=()):
     """What next_place says before each of `count` cards, when every card is answered."""
     histories = dict(histories)
     places = []
@@ -1736,11 +1736,11 @@ def _order(count=10, **options):
 
 
 def test_the_order_of_the_kinds_is_drawn_from_the_day_and_the_drill_alone():
-    order = "ttntnnntnt"
+    order = "nntnnttntt"
     # Written out, because a restart must not change the day. Every next ten cards have a draw of their own.
-    assert _order(30) == order + "nnntnttntt" + "ntnttnnttn"
+    assert _order(30) == order + "ttntntnntn" + "nnnnnttttt"
     assert _order(missed={}) == _order(missed={"t1": "t", "n1": "n"}) == order
-    assert _order(source="safety") != order
+    assert _order(source="scan") != order
     assert _order(today="2026-12-11") != order
 
 

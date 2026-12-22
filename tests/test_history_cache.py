@@ -17,13 +17,12 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import engine, history, power, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan
-from server.core import puzzle_session, puzzle_threats, puzzles, tablebase
+from server.core import puzzle_session, puzzles, tablebase
 from server.core import session as session_mod
 from server.insights import dataset
 from server.web import jobs, routes_insights, routes_puzzles
 from server.web.app import create_app
 from test_endgame import _record as record_endgame
-from test_insights_openings import synthetic_game
 from test_safety_flow import italian_game, scholar_game
 from test_tactic_cards import missed_knight
 
@@ -189,7 +188,6 @@ def _keep(game):
     metadata = {"rated": True, "time_class": "rapid", "end_time": int(game.played.timestamp())}
     record = jobs.save(sess, metadata=metadata)
     assert record is not None
-    return record
 
 
 @pytest.fixture
@@ -218,7 +216,7 @@ def board(monkeypatch):
     monkeypatch.setattr(routes_puzzles, "datetime", clock)
     monkeypatch.setattr(routes_insights, "_REPORTS", {})
     monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
-    for module in (puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_threats):
+    for module in (puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan):
         monkeypatch.setattr(module, "_now", lambda: NOW)
     for mode in jobs._pool_modes.values():
         monkeypatch.setattr(mode, "_POOL", {})
@@ -226,12 +224,6 @@ def board(monkeypatch):
     italian = italian_game()
     for game in (italian, scholar_game(), missed_knight()):
         _keep(game)
-    judged = _keep(synthetic_game(4, "black", ["e4", "Nc6", "Nf3", "Nd4", "h3", "d6"]))
-    puzzle_threats.append_verdicts({"game_id": judged["game_id"], "side": "black", "picks": [
-        {"ply": 2, "expected": "none", "pv": ["g1f3", "g8f6", "b1c3"], "gain": 30, "missed": False},
-        {"ply": 6, "expected": "threat", "pv": ["f3d4", "g8f6", "d4b5"], "squares": ["d4"], "mate": None, "won": 3,
-         "gain": 270, "missed": True},
-    ]})
     record_endgame(monkeypatch)
     monkeypatch.setattr(session_mod, "_SESSION", italian.session)
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
@@ -248,8 +240,6 @@ def _right_answer(prog):
         return "move", {"uci": min(move.uci() for move in puzzle["board"].legal_moves), "secs": 1.0}
     if source == "lines":
         return "answer", {"call": puzzle["kind"], "uci": puzzle["expected"]}
-    if source == "threats":
-        return "answer", {"call": "threat" if square else "none", "square": square}
     if source == "safety":
         if puzzle["phase"] == "ask":
             return "answer", {"call": puzzle["expected"], "square": square}

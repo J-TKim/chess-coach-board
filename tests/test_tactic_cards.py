@@ -12,7 +12,7 @@ import chess
 import pytest
 
 from server import config
-from server.core.puzzle_threats import threats_pool
+from server.core.puzzle_safety import card_id
 from server.insights import tactic_cards
 from server.insights.tactic_cards import (
     NO_TACTIC,
@@ -172,7 +172,7 @@ def test_games_whose_link_ids_start_with_the_same_digit_keep_separate_cards():
         game(1, ["d3", *LOOSE_KNIGHT_TAKEN[1:]], lines={5: ["f3d4"]},
              url="https://www.chess.com/game/live/9f8e7d6c-0000-4000-8000-000000000004"),
     ]
-    assert (ids(tactic_pool(games)[0]), ids(threats_pool(games, {}))) == (["scn-g0-5", "scn-g1-5"], ["thr-g0-5", "thr-g1-5"])
+    assert (ids(tactic_pool(games)[0]), [card_id(each, 5) for each in games]) == (["scn-g0-5", "scn-g1-5"], ["saf-g0-5", "saf-g1-5"])
 
 
 # --- where the line ends --------------------------------------------------------------------------
