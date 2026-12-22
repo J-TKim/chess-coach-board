@@ -50,6 +50,10 @@ def _has_engine() -> bool:
     return bool(looks_like_path and os.path.exists(path))
 
 
+def _engine_free() -> bool:
+    return _has_engine() and jobs.status()["status"] != "pending" and jobs.prepare_status()["status"] != "pending"
+
+
 def _has_llm() -> bool:
     return bool(local_llm.is_enabled() or shutil.which("claude"))
 
@@ -337,11 +341,17 @@ class MoveBody(BaseModel):
     id: str
     uci: str
     secs: float | None = None
+    reply: bool = False
 
 
-def _mistake_move(prog, uci: str) -> JSONResponse:
+def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
     """Validate a move for a 'from your games' deck card (multi-solution, unrated)."""
+    if reply:
+        result = puzzle_flow.apply_reply(prog, uci, engine_ok=_engine_free())
+        return JSONResponse(result, status_code=400 if result.get("error") else 200)
     result = puzzle_flow.apply_mistake_move(prog, uci, engine_ok=_has_engine())
+    if _engine_free():
+        result.update(puzzle_flow.offer_reply(prog, result))
     return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
 
 
@@ -355,7 +365,7 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         return JSONResponse({"error": "No active puzzle (load one first)."}, status_code=409)
 
     if prog.puzzle.get("source") == "your_games":
-        return _mistake_move(prog, body.uci)
+        return _mistake_move(prog, body.uci, body.reply)
     if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
         with prog.puzzle["lock"]:
             if error := _endgame_error(prog):
@@ -371,8 +381,7 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
     if prog.puzzle.get("source") == puzzle_lines.SOURCE:
         return JSONResponse({"error": "Answer by tapping squares."}, status_code=400)
     if prog.puzzle.get("source") == puzzle_safety.SOURCE:
-        engine_ok = _has_engine() and jobs.status()["status"] != "pending" and jobs.prepare_status()["status"] != "pending"
-        result = puzzle_safety.apply_move(prog, body.uci, engine_ok=engine_ok)
+        result = puzzle_safety.apply_move(prog, body.uci, engine_ok=_engine_free())
         return JSONResponse(result, status_code=400 if result.get("error") else 200)
     if prog.puzzle.get("source") == puzzle_threats.SOURCE:
         return JSONResponse(
@@ -448,15 +457,12 @@ def puzzle_answer(body: AnswerBody) -> JSONResponse:
     if source == puzzle_scan.SOURCE:
         result = puzzle_scan.answer(prog, body.call)
     elif source == puzzle_safety.SOURCE:
-        result = puzzle_safety.answer(prog, body.call, body.square)
+        result = puzzle_safety.answer(prog, body.call, body.square, engine_ok=_engine_free())
     elif source == puzzle_threats.SOURCE:
         result = puzzle_threats.answer(prog, body.call, body.square)
     elif source == puzzle_lines.SOURCE:
         reply = body.call == puzzle_lines.REPLY
-        engine_ok = (
-            reply and _has_engine() and jobs.status()["status"] != "pending"
-            and jobs.prepare_status()["status"] != "pending"
-        )
+        engine_ok = reply and _engine_free()
         result = puzzle_lines.answer(prog, body.call, body.uci if reply else body.square, engine_ok=engine_ok)
     else:
         return JSONResponse(
@@ -516,7 +522,9 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
         shown = puzzle_scan.reveal(prog)
         return JSONResponse(shown, status_code=400 if shown.get("error") else 200)
     if prog.puzzle.get("source") == puzzle_safety.SOURCE:
-        return JSONResponse({"error": "Answer with Safe or Unsafe."}, status_code=400)
+        if prog.puzzle["phase"] == puzzle_safety.ASK:
+            return JSONResponse({"error": "Answer with Safe or Unsafe."}, status_code=400)
+        return JSONResponse(puzzle_safety.finish(prog))
     if prog.puzzle.get("source") == puzzle_threats.SOURCE:
         return JSONResponse({"error": puzzle_threats.question(prog.puzzle)}, status_code=400)
     if prog.puzzle.get("source") == puzzle_lines.SOURCE:

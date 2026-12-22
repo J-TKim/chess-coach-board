@@ -832,9 +832,9 @@ function renderQuizDay(day) {
 function setGhosts(scanStep) {
   $("pz-confirm").hidden = !isCoarsePointer();
   $("pz-hint").hidden = !!scanStep;
-  $("pz-solution").hidden = !!scanStep && scanStep !== "line";
+  $("pz-solution").hidden = !!scanStep && !["line", "prove"].includes(scanStep);
   $("pz-skip").hidden = !!scanStep || !trainingChoice(puzzleSource).available;
-  $("pz-solution").textContent = scanStep ? "Show line" : "Show solution";
+  $("pz-solution").textContent = scanStep === "prove" ? "Show it" : scanStep ? "Show line" : "Show solution";
 }
 
 function setQuizPrompt(full, fallback = "") {
@@ -1215,7 +1215,7 @@ async function sendAnswer(call, square = null) {
       call === "reply" ? { id: puzzleData.id, call, uci: puzzleData._from + square } :
       call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square });
     if (myGen !== puzzleGen) return;
-    if (res?.phase === "prove" && call === "unsafe" && !res.error) {
+    if (res?.phase === "prove" && isSafety() && !res.error) {
       if (!res.prompt || !Array.isArray(res.legal_moves) || !res.legal_moves.length) throw new Error("Incomplete reply position");
       chess.load(res.fen);
     } else if (!res?.error && res?.phase !== "done") {
@@ -1246,18 +1246,23 @@ async function sendAnswer(call, square = null) {
   }
   pzStatus("");
   if (isSafety() && res.phase === "prove") {
-    answerPhase = "prove";
     $("pz-safety-unsafe").disabled = true;
-    $("pz-skip").hidden = false;
+    $("pz-prev").hidden = true;
     setQuizPrompt(res.prompt);
-    puzzleData._legalReplies = res.legal_moves;
-    puzzleShapes = [];
     puzzleLastMove = [puzzleData.move.slice(0, 2), puzzleData.move.slice(2, 4)];
-    renderPositionInfo({ side_to_move: turnColor(), setup_san: puzzleData.move_san, ply: puzzleData.ply + 1 });
-    renderPuzzleBoard(true);
+    askForReply(res, puzzleData.move_san);
     return;
   }
   finishAnswer(res);
+}
+
+function askForReply(res, san) {
+  answerPhase = "prove";
+  puzzleData._legalReplies = res.legal_moves;
+  puzzleShapes = [];
+  setGhosts("prove");
+  renderPositionInfo({ side_to_move: turnColor(), setup_san: san, ply: puzzleData.ply + 1 });
+  renderPuzzleBoard(true);
 }
 
 function renderAnswerResult(result) {
@@ -1292,7 +1297,7 @@ function finishAnswer(result) {
   $("pz-result").hidden = false;
   const verdict = $("pz-verdict");
   const grade = result.ok ? "ok" : ["wrong_piece", "wrong_square"].includes(result.outcome) ? "part" : "bad";
-  verdict.className = "pz-verdict " + (result.found === false ? "part" : grade);
+  verdict.className = "pz-verdict " + (result.found ? "part" : result.found === false ? "bad" : grade);
   verdict.textContent = result.headline;
   $("pz-theme").innerHTML = result.tags?.length ? `<b>${escapeHtml(result.tags.join(" · "))}</b>` : "";
   renderAnswerResult(result);
@@ -1457,18 +1462,45 @@ async function endgameMoveResult(res, before, myGen) {
   renderPuzzleBoard(true);
 }
 
+function takeBackTry(res, lead = res.repeat) {
+  if (answerPhase === "prove") {
+    answerPhase = null;
+    $("pz-prompt-sub").textContent = puzzleData._question;
+    setGhosts(null);
+    renderPositionInfo(puzzleData);
+  }
+  chess.undo();
+  puzzleLastMove = null;
+  // Mistake puzzles: show the engine's refutation of the move they tried, as red arrows.
+  if (res.source === "your_games" && (res.refutation_uci || []).length) {
+    puzzleShapes = refutationShapes(res.refutation_uci);
+  }
+  renderPuzzleBoard(true);
+  pzStatus(
+    lead
+      ? `${lead} Try another move.`
+      : res.source === "your_games" && puzzleData.played_uci
+      ? "Still drops too much — try another move."
+      : res.clue
+      ? `Not quite. Clue: ${res.clue}.`
+      : "Not quite — try again."
+  );
+  puzzleBusy = false;
+}
+
 export async function onPuzzleMove(orig, dest) {
   if (!puzzleData || puzzleDone || puzzleBusy || isLines()) {
     renderPuzzleBoard(false); // snap the piece back; chessground already moved it visually
     return;
   }
   const endgame = puzzleData.source === "endgame";
+  const proving = answerPhase === "prove";
   const secs = endgame ? Math.round((performance.now() - puzzleData.movableAt) / 100) / 10 : undefined;
   const before = endgame && chess.fen();
   const promo = isPromotion(orig, dest) ? "q" : undefined;
   const uci = orig + dest + (promo ?? "");
-  if (isSafety() && (answerPhase !== "prove" || !puzzleData._legalReplies.includes(uci))) {
-    renderPuzzleBoard(answerPhase === "prove");
+  if (proving ? !puzzleData._legalReplies.includes(uci) : isSafety()) {
+    renderPuzzleBoard(proving);
     return;
   }
   const mv = chess.move({ from: orig, to: dest, promotion: promo });
@@ -1504,13 +1536,15 @@ export async function onPuzzleMove(orig, dest) {
     if (!confirmed || myGen !== puzzleGen) return;
   }
   if (endgame) pzStatus("Thinking…");
+  else if (proving) pzStatus("Checking…");
 
   let res;
   try {
-    res = await cardRequest("/api/puzzle/move", () => ({ id: puzzleData.id, uci, secs }));
+    res = await cardRequest("/api/puzzle/move", () =>
+      proving && !isSafety() ? { id: puzzleData.id, uci, reply: true } : { id: puzzleData.id, uci, secs });
     if (myGen !== puzzleGen) return;
     if (endgame && !res.error) return await endgameMoveResult(res, before, myGen);
-    if (isSafety() && !res?.error && (res?.phase !== "done" || typeof res.found !== "boolean")) {
+    if (proving && !res?.error && (typeof res?.found !== "boolean" || (isSafety() && res.phase !== "done"))) {
       throw new Error();
     }
   } catch (_) {
@@ -1524,7 +1558,7 @@ export async function onPuzzleMove(orig, dest) {
       puzzleLastMove = null;
     } else {
       chess.undo();
-      if (isSafety()) puzzleLastMove = previousMove;
+      if (proving) puzzleLastMove = previousMove;
     }
     renderPuzzleBoard(true);
     puzzleBusy = false;
@@ -1545,6 +1579,11 @@ export async function onPuzzleMove(orig, dest) {
     return;
   }
 
+  if (proving) {
+    chess.undo();
+    return takeBackTry(puzzleData._wrongTry, res.headline);
+  }
+
   if (isScan()) return scanMoveResult(res, dest, myGen);
 
   if (!res.correct) {
@@ -1554,27 +1593,17 @@ export async function onPuzzleMove(orig, dest) {
     shakeBoard();
     await sleep(440);
     if (myGen !== puzzleGen) return;
-    chess.undo();
-    puzzleLastMove = null;
     puzzleFailed = true;
-    // Mistake puzzles: show the engine's refutation of the move they tried, as red arrows.
-    if (res.source === "your_games" && (res.refutation_uci || []).length) {
-      puzzleShapes = refutationShapes(res.refutation_uci);
-    }
-    renderPuzzleBoard(true);
     if (res.rating && !isUnratedSource()) {
       puzzleMissRating = res.rating; // remember the applied loss for the final card
       updatePuzzleStats(res.rating.rating_after, res.rating.streak);
     }
-    pzStatus(
-      res.repeat
-        ? `${res.repeat} Try another move.`
-        : res.source === "your_games" && puzzleData.played_uci
-        ? "Still drops too much — try another move."
-        : res.clue
-        ? `Not quite. Clue: ${res.clue}.`
-        : "Not quite — try again."
-    );
+    if (res.phase !== "prove") return takeBackTry(res);
+    puzzleData._wrongTry = res;
+    puzzleData._question = $("pz-prompt-sub").textContent;
+    $("pz-prompt-sub").textContent = res.prompt;
+    askForReply(res, mv.san);
+    pzStatus(res.repeat || "Still drops too much.");
     puzzleBusy = false;
     return;
   }
@@ -2690,8 +2719,10 @@ async function loadPuzzleStatCard(catalogue = false) {
 // "Show solution": reveal + play out the remaining solution line, then end the puzzle.
 async function puzzleShowSolution() {
   if (!puzzleData || puzzleDone || puzzleBusy) return;
+  const proving = answerPhase === "prove";
+  if (proving && !isSafety()) return takeBackTry(puzzleData._wrongTry);
   const myGen = puzzleGen;
-  if (isCoarsePointer()) {
+  if (isCoarsePointer() && !proving) {
     if (!await waitForConfirm({ button: $("pz-solution") }) || myGen !== puzzleGen || puzzleDone || puzzleBusy) return;
   }
   puzzleBusy = true;
@@ -2720,6 +2751,15 @@ async function puzzleShowSolution() {
   puzzleBusy = false;
   if (isScan()) {
     finishScan(res.result, { headline: res.headline });
+    return;
+  }
+  if (isSafety()) {
+    const su = puzzleData.setup_move;
+    chess.load(puzzleData.solve_fen);
+    puzzleLastMove = su && [su.slice(0, 2), su.slice(2, 4)];
+    renderPositionInfo(puzzleData);
+    pzStatus("");
+    finishAnswer(res);
     return;
   }
   // Own-game puzzles have no stored line on the server, but the giveup response carries the
@@ -3026,6 +3066,7 @@ export function initTraining() {
   $("pz-storm-summary-btn").addEventListener("click", summarizeStormRun);
   $("pz-review-prev").addEventListener("click", () => solutionStep(-1));
   $("pz-review-next").addEventListener("click", () => solutionStep(1));
+  $("pz-review-label").addEventListener("click", () => { if (solutionPlay?.idx === 0) solutionStep(1); });
 }
 
 export function setPuzzleSettings(s) {

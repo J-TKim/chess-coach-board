@@ -343,7 +343,7 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     phone = _body(css, "@media (width < 960px)")
     assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
     assert ".pz-safety-instruction { min-height: 2lh; }" in phone
-    assert "#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }" in phone
+    assert "#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }" in css.split("@media (width < 960px)", 1)[0]
     assert ".pz-scan, #pz-ghosts { row-gap: var(--space); }" in phone
     assert '.pz-scan-btn, #pz-confirm, [data-view="solve"] .outline { min-height: var(--tap);' in phone
     assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
@@ -1122,9 +1122,9 @@ def test_external_cards_use_the_best_move_prompt_and_the_retry_and_solve_texts()
     prompt = '? "Find a better move than you played" : "Find the best move"'
     assert f"isMine && cur.played_uci {prompt}" in _body(js, "async function resumeCurrentPuzzle(")
     assert f"isMine && p.played_uci {prompt}" in _body(js, "function applyPuzzle(")
-    move = _body(js, "export async function onPuzzleMove(")
-    assert 'res.source === "your_games" && puzzleData.played_uci\n        ? "Still drops too much' in move
-    assert ': "Not quite — try again."' in move
+    retry = _body(js, "function takeBackTry(")
+    assert 'res.source === "your_games" && puzzleData.played_uci\n      ? "Still drops too much' in retry
+    assert ': "Not quite — try again."' in retry
     finish = _body(js, "function finishPuzzle(")
     assert '"✓ Solved (after a miss)"' in finish and "if (isMine && solved && puzzleData.played_uci)" in finish
 

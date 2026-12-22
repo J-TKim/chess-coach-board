@@ -14,6 +14,7 @@ from functools import partial
 from unittest.mock import Mock, call
 
 import chess
+import chess.engine
 import pytest
 from fastapi.testclient import TestClient
 
@@ -77,6 +78,12 @@ def _next(client):
 
 def _practiced(key):
     return puzzle_rating.load_state()["practiced"][key]["history"]
+
+
+def set_engine(monkeypatch, state):
+    monkeypatch.setattr(rp, "_has_engine", lambda: state != "missing")
+    monkeypatch.setattr(rp.jobs, "status", lambda: {"status": "pending" if state == "analysis" else "idle"})
+    monkeypatch.setattr(rp.jobs, "prepare_status", lambda: {"status": "pending" if state == "prepare" else "idle"})
 
 
 def test_position_and_merge_keys_keep_castling_rights_and_en_passant():
@@ -1230,6 +1237,240 @@ def test_what_had_just_turned_comes_after_the_answer_and_never_before(
         assert solved.keys() == result | {"turned"}
         assert shown.keys() == solution | {"turned"}
         assert solved["turned"] == shown["turned"] == "The game just turned: their last move gave you +20."
+
+
+# --- the reply that punishes a wrong try ---------------------------------------------------------
+
+AFTER_F3 = "rnbqkbnr/pppp1ppp/8/4p3/8/5P2/PPPPP1PP/RNBQKBNR w KQkq - 0 2"
+# After 1.a3 both rooks mate, on b1 and on c1.
+BACK_RANK = "1rr3k1/5ppp/8/8/8/8/P4PPP/6K1 w - - 0 1"
+PUNISH = "You are the opponent now: punish it."
+TAKEN = {"correct": False, "is_complete": False, "can_retry": True, "source": "your_games", "win_swing": 40.0,
+         "refutation_san": ["exd4"], "refutation_uci": ["e5d4"], "repeat": None}
+
+
+def _verdict(uci="d2d4", reply="e5d4", san="exd4", drop=40.0, fen=AFTER_F3):
+    # What the engine said about a move before: the win% it drops and their best reply.
+    state = puzzle_rating.load_state()
+    pm.remember_verdict(state, {"fen": fen, "accept_swing": 5.0}, uci, {
+        "win_swing": drop, "better_move_san": "e4", "is_engine_best": False,
+        "refutation_line_uci": [reply], "refutation_line_san": [san]})
+    puzzle_rating.save_state(state)
+
+
+def _serve(client, monkeypatch, fen=AFTER_F3, played="h2h4"):
+    _history(monkeypatch, _record("g1", [_mistake(3, played, fen=fen)]))
+    return _next(client).json()["id"]
+
+
+def _move(client, card_id, uci, **fields):
+    return client.post("/api/puzzle/move", json={"id": card_id, "uci": uci, **fields})
+
+
+def _refuses(client, card_id, uci="e5d4", error="This card is not waiting for a reply."):
+    state = puzzle_rating.load_state()
+    answer = _move(client, card_id, uci, reply=True)
+    assert (answer.status_code, answer.json()) == (400, {"error": error})
+    assert puzzle_rating.load_state() == state
+
+
+@pytest.mark.parametrize(("uci", "reply", "san", "drop", "asked"), [
+    pytest.param("d2d4", "e5d4", "exd4", 40.0, True, id="capture"),
+    pytest.param("a2a3", "d8h4", "Qh4+", 40.0, True, id="check"),
+    pytest.param("g2g4", "d8h4", "Qh4#", 40.0, True, id="mate"),
+    pytest.param("a2a3", "b8c6", "Nc6", 40.0, False, id="quiet"),
+    pytest.param("d2d4", "e5d4", "exd4", 10.0, True, id="ten"),
+    pytest.param("d2d4", "e5d4", "exd4", 9.9, False, id="below-ten"),
+])
+def test_a_try_that_costs_ten_asks_for_their_reply_if_it_takes_or_checks(
+        board, monkeypatch, uci, reply, san, drop, asked):
+    client, calls = board
+    _verdict(uci, reply, san, drop)
+    card_id = _serve(client, monkeypatch)
+    after = chess.Board(AFTER_F3)
+    after.push_uci(uci)
+    step = {"phase": "prove", "fen": after.fen(), "legal_moves": [move.uci() for move in after.legal_moves],
+            "prompt": PUNISH}
+    before = {**TAKEN, "win_swing": drop, "refutation_san": [san], "refutation_uci": [reply]}
+    assert _move(client, card_id, uci).json() == (before | step if asked else before)
+    assert _move(client, card_id, reply, reply=True).status_code == (200 if asked else 400)
+    assert calls == []
+
+
+@pytest.mark.parametrize(("how", "asked"), [
+    ("first-try", True), ("after-a-hint", True), ("second-try", False), ("no-stored-reply", False),
+    ("after-the-solution", False), ("external", False),
+])
+def test_only_the_first_wrong_try_on_an_own_card_asks_for_their_reply(board, monkeypatch, tmp_path, how, asked):
+    client, _ = board
+    uci, reply = ("d7d5", "e4d5") if how == "external" else ("d2d4", "e5d4")
+    if how == "external":
+        _write_external(tmp_path, _external())
+    _verdict()
+    _verdict("a2a3", "b8c6", "Nc6")
+    card_id = _serve(client, monkeypatch)
+    if how == "after-a-hint":
+        assert client.post("/api/puzzle/hint", json={"id": card_id}).status_code == 200
+    elif how == "second-try":
+        assert _move(client, card_id, "a2a3").json()["refutation_uci"] == ["b8c6"]
+    elif how == "no-stored-reply":
+        state = puzzle_rating.load_state()
+        state["accepts"][pm.position_key(AFTER_F3)].update(complete=True, moves={})
+        puzzle_rating.save_state(state)
+    elif how == "after-the-solution":
+        client.post("/api/puzzle/giveup", json={"id": card_id})
+    answer = _move(client, card_id, uci).json()
+    assert answer["correct"] is False and ("phase" in answer) is asked
+    assert _move(client, card_id, reply, reply=True).status_code == (200 if asked else 400)
+    assert ("found" in _practiced(card_id)[0]) is asked
+
+
+@pytest.mark.parametrize("engine", ["free", "missing", "analysis", "prepare"])
+def test_a_wrong_try_asks_for_their_reply_only_while_the_engine_is_free(board, monkeypatch, engine):
+    client, _ = board
+    _verdict()
+    card_id = _serve(client, monkeypatch)
+    set_engine(monkeypatch, engine)
+    answer = _move(client, card_id, "d2d4")
+    assert answer.status_code == 200 and answer.json().items() >= TAKEN.items()
+    assert ("phase" in answer.json()) is (engine == "free")
+    assert _move(client, card_id, "e5d4", reply=True).status_code == (200 if engine == "free" else 400)
+
+
+@pytest.mark.parametrize(("played", "tried", "repeat"), [
+    ("h2h4", "a2a3", None),
+    ("d2d4", "a2a3", IN_THE_GAME),
+    ("h2h4", "d2d4", "You tried this on 9 Dec too."),
+], ids=["new", "the-move-of-the-game", "tried-before"])
+def test_the_step_says_when_the_move_was_played_before_next_to_its_prompt(board, monkeypatch, played, tried, repeat):
+    client, _ = board
+    _verdict()
+    state = puzzle_rating.load_state()
+    state["practiced"]["g1:white:3"] = {"history": [{"at": "2026-12-09T10:00:00", "ok": False, "played": tried}]}
+    puzzle_rating.save_state(state)
+    answer = _move(client, _serve(client, monkeypatch, played=played), "d2d4").json()
+    assert (answer["repeat"], answer["prompt"]) == (repeat, PUNISH)
+
+
+@pytest.mark.parametrize(("uci", "drop", "found"), [
+    pytest.param("b8b1", None, True, id="the-stored-reply"),
+    pytest.param("c8c1", None, True, id="another-mate"),
+    pytest.param("b8b2", 4.9, True, id="the-engine-accepts-it"),
+    pytest.param("b8a8", 5.0, False, id="not-found"),
+])
+def test_a_reply_is_judged_once_and_stored_on_the_attempt_of_the_wrong_try(board, monkeypatch, uci, drop, found):
+    client, _ = board
+    _verdict("a2a3", "b8b1", "Rb1#", fen=BACK_RANK)
+    key = "g1:white:3"
+    earlier = [
+        {"id": "right", "at": "2026-12-01T10:00:00", "ok": True, "played": "h2h3", "secs": 5.0},
+        {"id": "wrong", "at": "2026-12-07T10:00:00", "ok": False, "played": "f2f4", "secs": 6.0},
+    ]
+    state = puzzle_rating.load_state()
+    state["practiced"][key] = {"history": earlier}
+    puzzle_rating.save_state(state)
+    assert _serve(client, monkeypatch, BACK_RANK) == key
+    clock = Mock()
+    monkeypatch.setattr(puzzle_flow, "time", clock)
+    clock.time.return_value = puzzle_session.get_current().started_at + 4.26
+    fen = _move(client, key, "a2a3").json()["fen"]
+    at = pm._now().isoformat(timespec="seconds")
+    filed = {"id": f"{key}@{at}", "at": at, "ok": False, "played": "a2a3", "secs": 4.3}
+    assert _practiced(key) == [*earlier, filed]
+
+    state = puzzle_rating.load_state()
+    later = {**filed, "id": "later", "at": "2026-12-10T10:01:00"}
+    state["practiced"][key]["history"].append(later)
+    puzzle_rating.save_state(state)
+    day = _deck_day(client)
+    engine = Mock(return_value={"move": {"win_swing": drop}})
+    monkeypatch.setattr(puzzle_flow.lines, "engine_line", engine)
+    clock.time.return_value += 2.64
+    answer = _move(client, key, uci, reply=True)
+    assert answer.status_code == 200 and answer.json() == ({"found": True, "headline": "Found it."} if found else {
+        "found": False, "headline": "Their reply was Rb1#.", "expected_uci": "b8b1", "expected_san": "Rb1#"})
+    assert engine.call_args_list == ([] if drop is None else [call(fen, move=uci)])
+    assert _practiced(key) == [*earlier, {**filed, "found": found, "proof_uci": uci, "proof_secs": 2.6}, later]
+    assert _deck_day(client) == day
+    _refuses(client, key, "b8b1")
+
+
+@pytest.mark.parametrize(("engine", "error"), [
+    ("missing", None), ("analysis", None), ("prepare", None),
+    ("free", OSError), ("free", RuntimeError), ("free", chess.engine.EngineError),
+])
+def test_a_reply_that_the_engine_cannot_judge_is_not_found(board, monkeypatch, engine, error):
+    client, _ = board
+    _verdict()
+    card_id = _serve(client, monkeypatch)
+    assert _move(client, card_id, "d2d4").json()["phase"] == "prove"
+    check = Mock(side_effect=error)
+    monkeypatch.setattr(puzzle_flow.lines, "engine_line", check)
+    set_engine(monkeypatch, engine)
+    answer = _move(client, card_id, "d7d5", reply=True)
+    assert answer.status_code == 200 and answer.json() == {
+        "found": False, "headline": "Their reply was exd4.", "expected_uci": "e5d4", "expected_san": "exd4"}
+    assert _practiced(card_id)[0]["found"] is False and check.call_count == int(engine == "free")
+
+
+@pytest.mark.parametrize("reply", ["e5d4", "d7d5", None], ids=["found", "not-found", "show-it"])
+def test_after_the_step_the_tries_go_on_as_before(board, monkeypatch, reply):
+    client, _ = board
+    _verdict()
+    card_id = _serve(client, monkeypatch)
+    assert _move(client, card_id, "d2d4").json()["phase"] == "prove"
+    if reply:
+        assert _move(client, card_id, reply, reply=True).json()["found"] is (reply == "e5d4")
+    stored = _practiced(card_id)
+    assert _move(client, card_id, "d2d4").json() == TAKEN
+    assert _move(client, card_id, "e2e4").json() == {
+        "correct": True, "is_complete": True, "source": "your_games", "win_swing": 2.0, "better_move_san": "e4",
+        "is_engine_best": True, "turned": None}
+    assert _practiced(card_id) == stored and len(stored) == 1 and stored[0]["ok"] is False
+    # A missed card comes back tomorrow, so the step comes at most once a day.
+    assert _next(client).json()["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
+
+
+@pytest.mark.parametrize(("how", "correct"), [("solve", True), ("another-try", False), ("tool", True), ("solution", None)])
+def test_a_move_that_is_no_reply_closes_the_step_and_is_judged_as_before(board, monkeypatch, how, correct):
+    client, _ = board
+    monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
+    _verdict()
+    _verdict("g2g4", "d8h4", "Qh4#")
+    card_id = _serve(client, monkeypatch)
+    assert _move(client, card_id, "d2d4").json()["phase"] == "prove"
+    stored = _practiced(card_id)
+    # The page was loaded again: the card stands at its own position.
+    assert client.get("/api/puzzle/current").json()["fen"] == AFTER_F3
+    if how == "solution":
+        shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
+        assert shown == {"solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None}
+    else:
+        answer = mcp_server.solve_puzzle("e4") if how == "tool" else _move(client, card_id, "e2e4" if correct else "g2g4").json()
+        assert answer["correct"] is correct and "phase" not in answer
+    _refuses(client, card_id)
+    assert _practiced(card_id) == stored
+
+
+def test_a_reply_without_an_open_step_is_refused_and_stores_nothing(board, monkeypatch):
+    client, _ = board
+    _verdict()
+    card_id = _serve(client, monkeypatch)
+    _refuses(client, card_id)
+    assert _move(client, card_id, "d2d4").json()["phase"] == "prove"
+    for illegal in ("d4e5", "0000", "bad"):
+        _refuses(client, card_id, illegal, "Illegal or unparseable move.")
+    assert _move(client, card_id, "e5d4", reply=True).json()["found"] is True
+    _refuses(client, card_id)
+
+
+def test_the_tool_answers_the_same_wrong_try_as_before_and_opens_no_step(board, monkeypatch):
+    client, _ = board
+    monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
+    _verdict()
+    card_id = _serve(client, monkeypatch)
+    assert mcp_server.solve_puzzle("d4") == TAKEN
+    _refuses(client, card_id)
 
 
 # --- one opening branch --------------------------------------------------------------------------
