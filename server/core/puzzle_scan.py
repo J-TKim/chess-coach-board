@@ -624,8 +624,7 @@ def band_stats(firsts: list[dict], expected: str, label: str, top: int) -> list[
 
 
 def stats(state: dict) -> dict:
-    by_card = histories(state, SOURCE)
-    attempts = [a for history in by_card.values() for a in history]
+    attempts = first_attempts(histories(state, SOURCE))
     if not attempts:
         return {"n": 0, "lines": [], "motifs": None}
     tactic = [a for a in attempts if a.get("expected") == TACTIC]
@@ -642,8 +641,8 @@ def stats(state: dict) -> dict:
     secs, calls = _median([a.get("secs") for a in attempts]), _median([a.get("call_secs") for a in attempts])
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s" + (f", call {calls:.1f} s" if calls is not None else "") + f" (n={len(attempts)})")
-    lines_out.extend(band_stats(first_attempts(by_card), NO_TACTIC, "Scan decoys T", 4))
-    kinds = Counter(a.get("motif") for a in tactic if a.get("motif"))
+    lines_out.extend(band_stats(attempts, NO_TACTIC, "Scan decoys T", 4))
+    kinds = Counter(a["motif"] for a in tactic if a.get("motif"))
     called = Counter(a.get("motif") for a in tactic if a.get("motif") and a.get("call") == TACTIC)
     ranked = sorted(kinds.items(), key=lambda item: (-item[1], MOTIF_LABELS.get(item[0], item[0])))
     motifs = " · ".join(f"{MOTIF_LABELS.get(kind, kind)} {called[kind]}/{n}" for kind, n in ranked) or None

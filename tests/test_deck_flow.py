@@ -1507,13 +1507,13 @@ def test_unseen_cards_take_turns_from_the_last_one_answered(turn, unseen, answer
 SIX = {"t1": "t", "n1": "n", "t2": "t", "t3": "t", "n2": "n", "t4": "t"}
 
 
-def _places(count=10, *, source="threats", missed=SIX, today="2026-12-10", histories=()):
+def _places(count=10, *, source="threats", sides=("t", "n"), missed=SIX, today="2026-12-10", histories=()):
     """What next_place says before each of `count` cards, when every card is answered."""
     histories = dict(histories)
     places = []
     for _ in range(count):
-        kind, key = found = pm.next_place(source, ("t", "n"), missed, histories, today)
-        assert pm.next_place(source, ("t", "n"), missed, histories, today) == found
+        kind, key = found = pm.next_place(source, sides, missed, histories, today)
+        assert pm.next_place(source, sides, missed, histories, today) == found
         assert key is None or missed[key] == kind
         places.append(found)
         histories[key or f"new-{len(histories)}"] = [{"at": f"{today}T12:00:00", "ok": True}]
@@ -1551,10 +1551,39 @@ def test_over_sixty_days_every_place_gets_each_kind_and_both_new_and_returning_c
         assert {key is None for _, key in place} == {True, False}
 
 
-def play_fourteen_days(serve, sides):
+@pytest.mark.parametrize(("source", "today", "sides", "back", "order"), [
+    # What the code gave before a side could stand several times. A capital is a card that comes back.
+    ("safety", "2026-12-10", "ab", "aaaabb", "bbabBAABAA" "aabababbab" "bbbbbaaaaa"),
+    ("safety", "2026-12-11", "ba", "abab", "AbaabABbBa" "bbababbaaa" "baabbabaab"),
+    ("scan", "2027-01-19", "ab", "bbbb", "BaBabaaBaB" "baabababab" "abbbbabaaa"),
+    ("lines", "2026-10-15", "a", "aaaaaa", "aAAAAAAaaa" + "a" * 20),
+    ("endgame", "2027-01-19", "a", "a", "aaaaaaaaAa" + "a" * 20),
+])
+def test_sides_that_stand_once_keep_the_places_they_had(source, today, sides, back, order):
+    missed = {f"{kind}{n}": kind for n, kind in enumerate(back)}
+    places = _places(30, source=source, sides=tuple(sides), missed=missed, today=today)
+    assert "".join(kind.upper() if key else kind for kind, key in places) == order
+
+
+def test_a_side_that_stands_several_times_has_that_many_shares_of_the_ten():
+    options = {"sides": ("t", "t", "t", "n", "n"), "missed": {"t1": "t", "n1": "n", "t2": "t", "n2": "n", "t3": "t"}}
+    days = [_places(20, today=(date(2026, 12, 1) + timedelta(days=n)).isoformat(), **options) for n in range(60)]
+    for day in days:
+        assert [Counter(kind for kind, _ in ten) for ten in (day[:10], day[10:])] == [{"t": 6, "n": 4}] * 2
+        assert [key for kind, key in day if key and kind == "t"] == ["t1", "t2", "t3"]
+        assert [key for kind, key in day if key and kind == "n"] == ["n1", "n2"]
+        assert not any(key for _, key in day[10:])
+    # A returning card can stand at every place, also at the last one of its side.
+    for place in list(zip(*days))[:10]:
+        assert {kind for kind, _ in place} == {"t", "n"}
+        assert {key is None for _, key in place} == {True, False}
+
+
+def play_fourteen_days(serve, sides, of_a_kind=4):
     """Play ten cards a day, right or wrong from a fixed seed, and check what comes back and when.
 
-    `serve(day, turn, ok)` serves the next card, answers it right or wrong and returns its id and kind."""
+    `serve(day, turn, ok)` serves the next card, answers it right or wrong and returns its id and kind.
+    A kind stands in `sides` once for each of its shares; at most `of_a_kind` cards of one kind come back a day."""
     rng = random.Random(14)
     kinds, missed, streak, due = {}, set(), Counter(), {}
     most = most_of_a_kind = 0
@@ -1565,7 +1594,9 @@ def play_fourteen_days(serve, sides):
             key, kind = serve(day, turn, ok)
             assert key not in answers
             answers[key], kinds[key] = ok, kind
-        assert Counter(kinds[key] for key in answers) == dict.fromkeys(sides, 10 // len(sides))
+        assert Counter(kinds[key] for key in answers) == {
+            kind: times * (10 // len(sides)) for kind, times in Counter(sides).items()
+        }
         back = [key for key in answers if key in due]
         assert all(due[key] <= day for key in back)
         most = max(most, len(back))
@@ -1575,4 +1606,4 @@ def play_fourteen_days(serve, sides):
                 missed.add(key)
             streak[key] = streak[key] + 1 if ok else 0
             due[key] = day + (3 if ok else 1) if key in missed and streak[key] < 2 else math.inf
-    assert (most, most_of_a_kind) == (6, 4 if len(sides) > 1 else 6)
+    assert (most, most_of_a_kind) == (6, of_a_kind)
