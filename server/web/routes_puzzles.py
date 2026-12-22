@@ -433,7 +433,7 @@ def puzzle_answer(body: AnswerBody) -> JSONResponse:
     prog = puzzle_session.get_current()
     source = prog.puzzle.get("source") if prog is not None and prog.id == body.id else None
     if source == puzzle_scan.SOURCE:
-        result = puzzle_scan.answer(prog, body.call)
+        result = puzzle_scan.answer(prog, body.call, engine_ok=_engine_free())
     elif source == puzzle_safety.SOURCE:
         result = puzzle_safety.answer(prog, body.call, body.square, engine_ok=_engine_free())
     elif source == puzzle_lines.SOURCE:

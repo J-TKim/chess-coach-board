@@ -102,7 +102,7 @@ const ctx = {
       assert.ok(surface.offsetWidth);
       assert.equal(surface.style.visibility, "hidden");
       assert.ok(size());
-      assert.equal(board.fen, card.fen);
+      assert.equal(board.fen, card.setup_move ? card.solve_fen : card.fen);
     },
   },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
@@ -595,6 +595,214 @@ await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "
 click("pz-solution");
 await pending("Show line");
 await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/giveup", "POST", { id: "scan" }]);
+
+// A right No tactic goes on when the game move was bad: the player says what to play instead.
+{
+  const status = $("pz-status"), result = $("pz-quiz-result"), question = "Right, no tactic. So what do you play?";
+  const showIt = ["/api/puzzle/giveup", "POST", { id: "scan" }], escapeHtml = ctx.escapeHtml;
+  const offline = { then: (_, reject) => reject(new Error("offline")) };
+  ctx.escapeHtml = text => String(text).replaceAll("<", "&lt;");
+  for (const { side, sans, setup, last, played: [from, to, san], bad, best, tries } of [
+    {
+      side: "white", sans: ["e4", "e5", "Nf3", "Nc6"], setup: ["b8", "c6"], last: "2…Nc6", played: ["f1", "c4", "Bc4"],
+      bad: "Bc4 loses 14%: Nf6. The engine plays Bb5.", best: "The engine plays Bb5.",
+      tries: [{ text: "Nxe5: loses your knight for their pawn", ucis: ["f3e5", "c6e5"], sans: ["Nxe5", "Nxe5"] }],
+    },
+    {
+      side: "black", sans: ["e4", "e5", "Nf3"], setup: ["g1", "f3"], last: "2.Nf3", played: ["g8", "f6", "Nf6"],
+      bad: "Nf6 loses 14%: Nxe5. The engine plays Nc6.", best: "The engine plays Nc6.", tries: [],
+    },
+  ]) {
+    const game = new Chess(), other = side === "white" ? "black" : "white";
+    for (const move of sans.slice(0, -1)) game.move(move);
+    const fields = { fen: game.fen(), side_to_move: side, setup_move: setup.join(""), setup_san: sans.at(-1), ply: sans.length + 1 };
+    game.move(sans.at(-1));
+    fields.solve_fen = game.fen();
+    const legal = game.moves({ verbose: true }).map(m => m.lan);
+    const ask = { phase: "prove", fen: game.fen(), legal_moves: legal, prompt: question };
+    const right = {
+      phase: "done", ok: true, outcome: "correct_no", headline: "Right: no tactic here", proof_note: null, tries, tries_shown: 3,
+      chips: [], odds: "", day: { text: "Today 1/10 · right first try 1/1" },
+    };
+    const day = { text: "Today 0/10" };
+
+    async function call(response_, fresh = () => enter("scan", { ...fields, day })) {
+      await fresh();
+      response = response_;
+      click("pz-scan-no");
+      await tick();
+      assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic" }]]);
+    }
+    function asking(text = "") {
+      assert.equal(board.fen, fields.solve_fen);
+      assert.deepEqual([...board.lastMove], setup);
+      assert.equal(board.orientation, side);
+      assert.equal(board.turnColor, side);
+      assert.equal(board.movable.color, side);
+      assert.deepEqual([...board.movable.dests].flatMap(([orig, dests]) => dests.map(dest => orig + dest)).sort(), [...legal].sort());
+      assert.deepEqual(board.shapes, []);
+      assert.equal($("pz-prompt").hidden, false);
+      assert.deepEqual(["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent), [question, ""]);
+      assert.equal($("pz-side").textContent, side === "white" ? "White to move" : "Black to move");
+      assert.equal($("pz-last").textContent, last);
+      assert.equal(status.textContent, text);
+      assert.deepEqual(["pz-scan-call", "pz-hint", "pz-solution", "pz-skip", "pz-prev"].filter(id => !$(id).hidden), ["pz-solution"]);
+      assert.equal($("pz-solution").textContent, "Show it");
+      assert.equal($("pz-result").hidden, true);
+      assert.equal($("pz-quiz-day").textContent, day.text);
+      assert.equal(confirm.disabled, true);
+    }
+    const open = async fresh => { await call(ask, fresh); asking(); };
+    const shown = () => ({
+      fen: board.fen, lastMove: board.lastMove && [...board.lastMove], movable: board.movable.color, shapes: board.shapes,
+      verdict: $("pz-verdict").textContent, colour: $("pz-verdict").className, day: $("pz-quiz-day").textContent, status: status.textContent,
+      hidden: ["pz-prompt", "pz-ghosts", "pz-scan", "pz-result"].map(id => $(id).hidden),
+      outcome: ctx.trainingSnapshot().result.data._outcome,
+    });
+    async function play(response_) {
+      const expected = [move, "POST", { id: "scan", uci: from + to }];
+      ctx.onPuzzleMove(from, to);
+      if (coarse.matches) {
+        await pending(san);
+        return submit(response_, expected);
+      }
+      response = response_;
+      await tick();
+      assert.deepEqual(posts.splice(0), [expected]);
+    }
+
+    for (const touching of [false, true]) {
+      coarse.change(touching);
+
+      // Without the step the card ends as it always did.
+      await call(right);
+      const plain = shown(), plainHtml = result.innerHTML;
+      assert.deepEqual([plain.verdict, plain.colour, plain.outcome], [right.headline, "pz-verdict ok", "solved_first_try"]);
+      assert.deepEqual([plain.movable, plain.day, plain.status], [undefined, right.day.text, ""]);
+      assert.deepEqual(plain.hidden, [true, true, true, false]);
+
+      // The move gets one line on top of the same result. Show it waits while the move is judged.
+      await open();
+      await ctx.onPuzzleMove(side === "white" ? "a7" : "a2", side === "white" ? "a6" : "a3");
+      click("pz-scan-no");
+      await tick();
+      assert.deepEqual(posts, []);
+      asking();
+      let release;
+      await play(new Promise(resolve => { release = resolve; }));
+      assert.equal(status.textContent, "Checking…");
+      assert.equal(board.movable.color, undefined);
+      click("pz-solution");
+      await tick();
+      assert.deepEqual(posts, []);
+      assert.equal($("pz-result").hidden, true);
+      release({ ...right, proof_note: bad });
+      await tick();
+      assert.deepEqual(shown(), plain);
+      assert.equal(result.innerHTML, `<p class="pz-scan-reveal">${bad}</p>` + plainHtml);
+      await ctx.onPuzzleMove(from, to);
+      assert.deepEqual(posts, []);
+
+      // ‹ Previous brings the line back too. The step has no way back to the card before.
+      const html = result.innerHTML, next = async () => { click("pz-next"); await tick(); paint(); };
+      await next();
+      assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
+      assert.equal(result.hidden, true);
+      assert.equal($("pz-prev").hidden, false);
+      click("pz-prev");
+      assert.equal(result.innerHTML, html);
+      assert.equal(result.hidden, false);
+      await open(next);
+
+      // The step opens after a call that did not get through at first.
+      await call(offline);
+      assert.equal(status.textContent, "Couldn't send your call. Try again.");
+      await open(noop);
+
+      // Show it needs one tap.
+      await open();
+      response = { solution_uci: [], solution_san: [], result: { ...right, proof_note: best + "<" } };
+      click("pz-solution");
+      await tick();
+      assert.deepEqual(posts.splice(0), [showIt]);
+      assert.deepEqual(shown(), plain);
+      assert.equal(result.innerHTML, `<p class="pz-scan-reveal">${best}&lt;</p>` + plainHtml);
+
+      // An engine that fails to judge the move leaves no line.
+      await open();
+      await play(right);
+      assert.deepEqual(shown(), plain);
+      assert.equal(result.innerHTML, plainHtml);
+
+      // A move that does not get through can be played again, and Show it still works.
+      await open();
+      for (const [failure, text] of [
+        [offline, "Move check failed — try again."], [{}, "Move check failed — try again."],
+        [{ error: "Illegal or unparseable move." }, "Illegal or unparseable move."],
+      ]) {
+        await play(failure);
+        asking(text);
+      }
+      response = offline;
+      click("pz-solution");
+      await tick();
+      assert.deepEqual(posts.splice(0), [showIt]);
+      assert.equal($("pz-result").hidden, true);
+      assert.notEqual(status.textContent, "");
+      response = { result: { ...right, proof_note: best } };
+      click("pz-solution");
+      await tick();
+      assert.deepEqual(posts.splice(0), [showIt]);
+      assert.deepEqual(shown(), plain);
+
+      // The card can be left in the middle of the step, also while the move is judged: nothing of it reaches the next one.
+      for (const judging of [false, true]) {
+        for (const leave of [
+          () => ctx.loadNextPuzzle(),
+          async () => { await ctx.setPuzzleMode(false); await ctx.setPuzzleMode(true, ctx.route); },
+        ]) {
+          await open();
+          let release = noop;
+          if (judging) await play(new Promise(resolve => { release = resolve; }));
+          const left = leave();
+          release({ ...right, proof_note: bad });
+          await left;
+          paint();
+          assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
+          assert.deepEqual(["pz-scan-call", "pz-solution", "pz-result"].map(id => $(id).hidden), [false, true, true]);
+          assert.equal(board.movable.color, undefined);
+          assert.equal(status.textContent, "");
+          await open(noop);
+          await play({ ...right, proof_note: bad });
+          assert.deepEqual(shown(), plain);
+        }
+      }
+      await open();
+      await enter("lichess", { fen: start, side_to_move: "white" });
+      assert.deepEqual(["pz-scan", "pz-hint", "pz-solution"].map(id => $(id).hidden), [true, false, false]);
+      assert.equal($("pz-solution").textContent, "Show solution");
+    }
+
+    // On touch a tap elsewhere drops the waiting move and the step goes on. A tap on Show it drops it and ends the step.
+    await open();
+    for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
+      ctx.onPuzzleMove(from, to);
+      await pending(san);
+      elsewhere();
+      await pending();
+      asking();
+    }
+    ctx.onPuzzleMove(from, to);
+    await pending(san);
+    response = { result: { ...right, proof_note: best } };
+    click("pz-solution");
+    await tick();
+    assert.deepEqual(posts.splice(0), [showIt]);
+    assert.equal(confirm.disabled, true);
+    assert.match(result.innerHTML, new RegExp(`^<p class="pz-scan-reveal">${best}</p>`));
+  }
+  ctx.escapeHtml = escapeHtml;
+}
 
 // Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
 await enter("safety", safety);

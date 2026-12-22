@@ -733,11 +733,7 @@ def apply_move(prog, uci: str, *, engine_ok: bool) -> dict:
     secs = round(time.time() - puzzle["proof_started_at"], 1)
     card = {"fen": puzzle["proof_fen"], "moves": puzzle["line"][:1], "accept_swing": puzzle["accept_swing"]}
     proof = {"found": puzzle_flow.judge_reply(card, uci, engine_ok=engine_ok), "proof_uci": uci, "proof_secs": secs}
-    attempt = puzzle["attempt"]
-    puzzle_rating.update_state(
-        lambda state: puzzle_flow.store_reply(state["quizzes"][SOURCE][puzzle["id"]]["history"], attempt, proof)
-    )
-    attempt.update(proof)
+    puzzle_flow.store_proof(puzzle, proof)
     return finish(prog)
 
 

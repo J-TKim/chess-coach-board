@@ -18,14 +18,16 @@ from server.insights.tagger import CONDITION_LABELS, NET_LOSS_MIN, TACTIC_CONDIT
 
 from . import engine
 from . import lines
+from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
+from .evaluation import INACCURACY_DROP
 
 SOURCE = "scan"
 QUEUE = "scan_queue"
 CALLS = (TACTIC, NO_TACTIC)
-CALL, LINE, DONE = "call", "line", "done"
+CALL, LINE, PROVE, DONE = "call", "line", "prove", "done"
 LINE_MOVE, MATE, KEEPS, SLOWER, SAFE, WRONG, REVEALED, FALSE_ALARM = (
     "line", "mate", "keeps", "slower", "safe", "wrong", "revealed", "false_alarm",
 )
@@ -138,6 +140,7 @@ def _puzzle(card: dict, odds: list) -> dict:
         "call_secs": None,
         "steps": [],
         "your_move": None,
+        "proof_note": None,
     }
 
 
@@ -176,7 +179,7 @@ def served(puzzle: dict, state: dict) -> dict:
     }
 
 
-def answer(prog, call: str) -> dict:
+def answer(prog, call: str, *, engine_ok: bool = True) -> dict:
     puzzle = prog.puzzle
     if puzzle["phase"] != CALL:
         return {"error": "This card is already called."}
@@ -185,7 +188,7 @@ def answer(prog, call: str) -> dict:
     puzzle["call"] = call
     puzzle["call_secs"] = round(time.time() - prog.started_at, 1)
     if call == NO_TACTIC:
-        return finish(prog)
+        return finish(prog, prove=engine_ok)
     puzzle["phase"] = LINE
     return {"phase": LINE, "count": puzzle["count"], "odds": tactic_cards.odds_line(puzzle["odds"], puzzle["count"])}
 
@@ -339,14 +342,46 @@ def _false_alarm(prog, uci: str, engine_ok: bool) -> dict:
     return {"correct": False, "is_complete": True, "false_alarm": True, "verdict": FALSE_ALARM, "result": finish(prog)}
 
 
+def _proof_note(puzzle: dict, uci: str, verdict: dict, found: bool) -> str:
+    san = chess.Board(puzzle["solve_fen"]).san(chess.Move.from_uci(uci))
+    swing = verdict["win_swing"]
+    if uci == puzzle["best"]:
+        return f"{san} is the engine's move."
+    if found:
+        text = f"{san} keeps {max(0, round(puzzle['win_before'] - max(0.0, swing)))}%"
+    elif swing is None:
+        text = f"{san} loses too much"
+    else:
+        reply = f": {verdict['refutation_san'][0]}" if verdict["refutation_san"] else ""
+        text = f"{san} loses {round(swing)}%{reply}"
+    return f"{text}. {puzzle['proof_note']}"
+
+
+def _quiet_move(prog, uci: str, engine_ok: bool) -> dict:
+    puzzle = prog.puzzle
+    puzzle["phase"] = DONE
+    secs = round(time.time() - puzzle["proof_started_at"], 1)
+    card = {"fen": puzzle["solve_fen"], "moves": [puzzle["best"]], "accept_swing": puzzle["accept_swing"]}
+    verdict = puzzle_flow.reply_verdict(card, uci, engine_ok=engine_ok)
+    if verdict:
+        found = puzzle_mistakes.is_solved(card, verdict)
+        puzzle_flow.store_proof(puzzle, {"found": found, "proof_uci": uci, "proof_secs": secs})
+        puzzle["proof_note"] = _proof_note(puzzle, uci, verdict, found)
+    else:
+        puzzle["proof_note"] = None
+    return finish(prog)
+
+
 def apply_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     puzzle = prog.puzzle
-    if puzzle["phase"] != LINE:
+    if puzzle["phase"] not in (LINE, PROVE):
         return {"correct": False, "is_complete": False, "error": "Call it first: Tactic or No tactic."}
     fen = puzzles_mod.position_fen(puzzle, prog.ply_index)
     uci = puzzles_mod.to_uci(fen, token)
     if uci is None:
         return {"correct": False, "is_complete": False, "error": "Illegal or unparseable move."}
+    if puzzle["phase"] == PROVE:
+        return _quiet_move(prog, uci, engine_ok)
     if puzzle["expected"] == NO_TACTIC:
         return _false_alarm(prog, uci, engine_ok)
     after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
@@ -429,15 +464,24 @@ def _queue(state: dict, key: str, day: datetime.date, size: int) -> None:
     state.setdefault(key, {})[day.isoformat()] = size
 
 
-def finish(prog) -> dict:
+def finish(prog, *, prove: bool = False) -> dict:
     puzzle = prog.puzzle
     puzzle["phase"] = DONE
-    prog.finished = True
     if not prog.scored:
         attempt = _attempt(prog, _now().isoformat(timespec="seconds"))
         puzzle["attempt"] = attempt
         puzzle_rating.update_state(lambda state: _file(state, SOURCE, puzzle["id"], attempt))
         prog.scored = True
+        if prove and attempt["ok"] and (puzzle["loss"] or 0.0) >= INACCURACY_DROP:
+            puzzle["proof_note"] = f"The engine plays {puzzle['best_san']}."
+            puzzle["proof_started_at"] = time.time()
+            puzzle["phase"] = PROVE
+            return {
+                "phase": PROVE, "fen": puzzle["solve_fen"],
+                "legal_moves": [move.uci() for move in chess.Board(puzzle["solve_fen"]).legal_moves],
+                "prompt": "Right, no tactic. So what do you play?",
+            }
+    prog.finished = True
     return result(prog)
 
 
@@ -584,6 +628,7 @@ def result(prog) -> dict:
         "line": _line_block(puzzle) if tactic else None,
         **({"tries": [], "tries_shown": TRIES_SHOWN, "tries_more": None, "tries_note": None} if tactic else _tries(puzzle)),
         "your_move": puzzle["your_move"],
+        "proof_note": puzzle["proof_note"],
         "times": _times(attempt),
         "day": day_status(puzzle_rating.load_state()),
     }
@@ -639,6 +684,9 @@ def stats(state: dict) -> dict:
         f"False alarms: {_share(alarms, len(decoys))} no-tactic cards called a tactic",
         f"Line credit: {_share(right, total)} moves right first time",
     ]
+    proved = [a["found"] for a in decoys if isinstance(a.get("found"), bool)]
+    if proved:
+        lines_out.append(f"No tactic, then a good move: {_share(sum(proved), len(proved))}")
     secs, calls = _median([a.get("secs") for a in attempts]), _median([a.get("call_secs") for a in attempts])
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s" + (f", call {calls:.1f} s" if calls is not None else "") + f" (n={len(attempts)})")

@@ -289,6 +289,20 @@ def test_only_clean_cards_of_loaded_games_become_decoys(night):
     assert (decoy["game_id"], decoy["accept_swing"]) == ("g3", 6.0)
 
 
+@pytest.mark.parametrize(("side", "sans", "best", "wins", "loss"), [
+    ("white", [*QUIET[:4], "a3"], "Bb5", (62.0, 48.0), 14.0),
+    ("black", ["e4", "e5", "Nf3", "a6"], "Nc6", (48.0, 43.1), 4.9),
+    ("black", ["e4", "e5", "Nf3", "Nc6"], "Nc6", (48.0, 49.5), 0.0),
+], ids=["white", "black", "nothing-lost"])
+def test_a_decoy_knows_the_win_chance_and_what_the_game_move_cost(side, sans, best, wins, loss):
+    played = synthetic_game(3, side, sans)
+    review = tactic_cards.review_at(played, len(sans))
+    review.win_before, review.win_after = wins
+    record = {**refute_record("scn-g3", "g3", len(sans), sans[:-1], best=best), "color": side, "tries": []}
+    (decoy,) = decoy_pool([record], [played])
+    assert (decoy["win_before"], decoy["loss"]) == (wins[0], loss)
+
+
 def test_a_decoy_whose_best_move_takes_back_on_their_capture_square_is_left_out():
     games = [game(6, TAKE_BACK), game(3, QUIET)]
     records = [refute_record("scn-g6-5", "g6", 5, TAKE_BACK[:4], best="Nxe4"), refute_record("scn-g3-5", "g3", 5, QUIET[:4])]
