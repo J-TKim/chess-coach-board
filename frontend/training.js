@@ -1519,8 +1519,9 @@ export async function onPuzzleMove(orig, dest) {
     const movableAt = puzzleData.movableAt;
     const status = endgame && $("pz-status").textContent;
     if (endgame) pzStatus("");
+    ground.set({ check: false });
     const confirmed = await waitForConfirm({
-      san: mv.san,
+      san: mv.san.replace(/[+#]$/, ""),
       cancel() {
         chess.undo();
         puzzleLastMove = previousMove;
@@ -1534,6 +1535,7 @@ export async function onPuzzleMove(orig, dest) {
       },
     });
     if (!confirmed || myGen !== puzzleGen) return;
+    ground.set({ check: chess.inCheck() });
   }
   if (endgame) pzStatus("Thinking…");
   else if (proving) pzStatus("Checking…");
