@@ -104,7 +104,7 @@ runInNewContext(script, context);
 assert.match(train, /class="drill-row" data-source="lines"/);
 const today = $("today-train").children[0].buttons;
 const drills = today.filter(b => b.textContent.includes("<strong>"));
-assert.deepEqual(drills.map(b => b.dataset.source), ["threats", "scan", "safety", "lines"]);
+assert.deepEqual(drills.map(b => b.dataset.source), ["scan", "safety", "lines"]);
 assert.deepEqual(today.filter(b => b.dataset.source === "lines").map(b => b.id), ["today-pz-src-lines"]);
 assert.equal($("pz-src-lines").id, "pz-src-lines");
 const choice = context.trainingChoice("lines");

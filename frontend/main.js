@@ -1708,7 +1708,7 @@ function validWeekDay(days) {
   const valid = day => day && count(day.done) && count(day.goal ?? day.total) && count(day.clean) && typeof day.text === "string";
   return days.goals && typeof days.goals === "object" && !Array.isArray(days.goals) &&
     Object.values(days.goals).every(count) &&
-    ["threats", "scan", "safety", "your_games"].every(key => valid(days[key])) &&
+    ["scan", "safety", "your_games"].every(key => valid(days[key])) &&
     ["lines", "tactics", "defense", "endgame"].every(key => !(key in days) || valid(days[key]));
 }
 

@@ -101,9 +101,6 @@
             <section aria-labelledby="train-drills">
               <h2 id="train-drills">Drills</h2>
               <div class="group drills">
-                <button type="button" id="pz-src-threats" class="drill-row" data-source="threats">
-                  <span class="piece" aria-hidden="true">♝︎</span><strong>Threats</strong><span class="chevron" aria-hidden="true">›</span>
-                </button>
                 <button type="button" id="pz-src-scan" class="drill-row" data-source="scan">
                   <span class="piece" aria-hidden="true">♞︎</span><strong>Tactic or not?</strong><span class="chevron" aria-hidden="true">›</span>
                 </button>
@@ -403,12 +400,6 @@
           <div class="pz-scan-note" id="pz-scan-note" hidden></div>
         </div>
 
-        <div class="pz-scan" id="pz-threats" hidden>
-          <div class="pz-scan-call">
-            <button type="button" id="pz-threats-none" class="pz-scan-btn no">No threat</button>
-          </div>
-        </div>
-
         <div class="pz-scan" id="pz-safety" hidden>
           <div class="pz-safety-instruction" id="pz-safety-instruction" role="status"></div>
           <div class="pz-scan-call">
@@ -437,15 +428,6 @@
           <button type="button" id="pz-prev" class="pz-ghost" hidden
             title="Go back to the puzzle you just solved (to review it or ask why)">‹ Previous</button>
         </div>
-
-        <details class="pp-help" id="pz-threats-help">
-          <summary>How it works</summary>
-          <ul>
-            <li>Their move threatens one of your pieces: tap that piece (your king if it's mate).</li>
-            <li>Their move left one of their pieces loose: tap that piece.</li>
-            <li>Neither: tap No threat.</li>
-          </ul>
-        </details>
 
         <div class="pz-result" id="pz-result" hidden>
           <div class="pz-verdict" id="pz-verdict" role="status" aria-live="polite"></div>

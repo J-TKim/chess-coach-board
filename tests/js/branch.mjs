@@ -7,10 +7,11 @@ const html = read("index.html");
 const page = name => read(name).split('from "/main.js";')[1].replace(/^export /gm, "");
 const training = page("training.js"), insights = page("insights.js");
 const main = read("main.js")
-  .match(/const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:descriptor|validRoute|setRoute|remember|showRoute|updateTrainingRoute|goBack|navigate|configureTraining|boot|setActivity|initNavigation)\([^]*?\n\}/g)
+  .match(/const ACTIVIT.+|const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:descriptor|validRoute|setRoute|remember|showRoute|updateTrainingRoute|goBack|navigate|configureTraining|renderTrain|boot|savedActivity|setActivity|initNavigation)\([^]*?\n\}/g)
   .join("\n").replace(/^export /gm, "");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const start = new Chess().fen();
+const pickable = [...html.matchAll(/ data-source="([^"]+)"/g)].map(match => match[1]);
 const noop = () => {};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -94,7 +95,7 @@ const openings = {
 };
 
 // One load of the page: the three modules, wired to each other as the browser wires them.
-function load(entry = null) {
+function load(entry = null, saved = {}, address = "http://localhost/") {
   const nodes = new Map();
   const $ = id => {
     if (!nodes.has(id)) {
@@ -120,9 +121,8 @@ function load(entry = null) {
   };
   const drawn = { set: noop, setAutoShapes: noop, state: { dom: { bounds: { clear: noop }, redraw: noop } } };
   const chess = new Chess();
-  const saved = {};
   const shared = {
-    $, document, window, chess, history, AbortSignal, URLSearchParams,
+    $, document, window, chess, history, AbortSignal, URLSearchParams, location: new URL(address),
     ground: { ...drawn, setShapes: noop, cancelMove: noop, stop: noop, redrawAll: noop },
     lsGet: key => saved[key] ?? null, lsSet: (key, value) => { saved[key] = value; },
     setTimeout: fn => { fn(); }, clearTimeout: noop, requestAnimationFrame: noop, sleep: async () => {},
@@ -145,9 +145,9 @@ function load(entry = null) {
   }));
   Object.assign(app, runInNewContext(training + `
     initTraining();
-    for (const source of ["lichess", "your_games"]) sources.set(source, { title: source, requiresEngine: source === "your_games" });
+    for (const source of ${JSON.stringify(pickable)}) sources.set(source, { title: source, requiresEngine: ["your_games", "endgame"].includes(source) });
     ({ setPuzzleMode, setPuzzleConfig, setPuzzleSettings, trainingChoice, trainingSnapshot, closeStormReview, onPuzzleMove,
-       puzzleMode: () => puzzleMode })
+       refreshCatalogue, puzzleMode: () => puzzleMode })
   `, {
     ...shared, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
     COARSE_MQ: element(), isCoarsePointer: () => false, isPhone: () => false, isPromotion: () => false,
@@ -164,10 +164,10 @@ function load(entry = null) {
   `, {
     ...shared, ...app, structuredClone, chatGen: 0, coachAiToken: 0, searchGen: 0, CSS: { escape: String },
     get puzzleMode() { return app.puzzleMode(); },
-    ACTIVITY_KEY: "pzLastMode", savedActivity: () => "analyze", reviewKey: noop, restoreInsights: noop,
+    reviewKey: noop, restoreInsights: noop,
     captureOffsets: noop, closeModal: noop, closePhonePop: noop, invalidateNotes: noop, modal: () => null,
     finishEntry: noop, moveSettings: noop, scheduleDayHint: noop, refreshDayIfStale: noop, setTodayDate: noop,
-    refreshDrillProgress: noop, refreshReturn: noop, renderTrain: noop, startHeartbeat: noop,
+    refreshDrillProgress: noop, refreshReturn: noop, startHeartbeat: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
   }));
   const keyed = test => all($("openings-body")).filter(el => test.test(el.dataset.key));
@@ -430,3 +430,64 @@ for (const [end, sent, lead] of [
   assert.deepEqual(requests, [{ uci: "g2g4" }, ...sent].map(fields => ["/api/puzzle/move", { id: "card-" + served, ...fields }]));
   await press(asked, "pz-skip");
 }
+
+// Threats has left the picker, but a browser can still have it saved and the server can still have one of its cards open.
+// The player lands on Today or Train, or gets a new card of the activity that was saved. No Threats card is asked for or shown.
+const choose = "Unknown saved activity. Choose a new start.";
+const lost = "This puzzle is no longer active. Start again below.";
+const entryOf = (kind, source) => ({ version: 1, id: kind + "-" + source, parent: null, root: "train", kind, source });
+const landing = app => ({
+  kind: app.route().kind, source: app.route().source, message: app.$("route-message").textContent,
+  status: app.$("train-status").textContent, today: app.$("today-training-status").textContent,
+  card: app.trainingSnapshot().id, note: app.$("pz-status").textContent,
+});
+const view = (kind, message, status = choose) => ({
+  kind, source: undefined, message, status, today: status, card: undefined, note: "",
+});
+const day = "/api/puzzle/day", tactics = "/api/puzzle/next?";
+const onThreats = { pzLastMode: "1", pzSource: "threats" };
+requests.length = 0;
+for (current of [{ active: false }, { active: true, id: "open", source: "threats", fen: start, side_to_move: "white" }]) {
+  for (const [saved, entry, expected, sent] of [
+    [onThreats, null, view("train", "Choose an available activity."), []],
+    [onThreats, entryOf("drill", "threats"), view("train", lost), []],
+    [{ pzSource: "threats" }, null, view("home", ""), []],
+    [{ pzLastMode: "1", pzSource: "lichess" }, null, "lichess", [tactics, day]],
+    [{ pzLastMode: "1", pzSource: "lichess" }, entryOf("solve", "lichess"), "lichess", [tactics, day]],
+    [{ pzLastMode: "1", pzSource: "your_games" }, null, "your_games", [next, day]],
+    [{ pzLastMode: "1", pzSource: "your_games" }, entryOf("solve", "your_games"), "your_games", [next, day]],
+  ]) {
+    const reopened = load(entry, { ...saved });
+    await reopened.boot();
+    await tick();
+    assert.deepEqual(landing(reopened), typeof expected === "string" ?
+      { ...view("solve", "", ""), source: expected, card: "card-" + served } : expected, JSON.stringify([saved, entry, current]));
+    assert.deepEqual(requests.splice(0), sent);
+  }
+}
+
+// Back and Forward to a card of that drill lead to Train too, and the entry does not name the drill any longer.
+for (const way of ["back", "forward"]) {
+  const walk = load(null, { ...onThreats, pzLastMode: "analyze" });
+  await walk.boot();
+  if (way === "back") walk.history.replaceState(entryOf("drill", "threats"));
+  walk.navigate("train");
+  if (way === "forward") {
+    walk.history.replaceState(entryOf("drill", "threats"));
+    walk.history.back();
+  }
+  await tick();
+  walk.history[way]();
+  await tick();
+  assert.deepEqual(landing(walk), view("train", lost), way);
+  assert.deepEqual([walk.history.state.kind, walk.history.state.source], ["train", undefined]);
+  assert.deepEqual(requests, []);
+}
+current = { active: false };
+
+// An address cannot name a drill: the page opens on Today.
+const addressed = load(null, {}, "http://localhost/?source=threats#threats");
+await addressed.boot();
+await tick();
+assert.deepEqual(landing(addressed), view("home", "", ""));
+assert.deepEqual(requests, []);

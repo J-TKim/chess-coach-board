@@ -97,16 +97,15 @@ const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
 });
 const days = {
   day: "2026-12-15",
-  threats: { done: 10, goal: 10, clean: 8, text: "Today 10/10 done · right first try 8/10" },
   scan: { done: 4, total: 10, clean: 3, text: "Today 4/10 · right first try 3/4" },
-  safety: { done: 0, goal: 10, clean: 0, text: "Today 0/10" },
+  safety: { done: 10, goal: 10, clean: 8, text: "Today 10/10 done · right first try 8/10" },
   goals: { endgame: 6, lines: 10, tactics: 9, defense: 8 },
   your_games: { done: 0, goal: 32, clean: 0, text: "Today 0/32" },
 };
 const withStreak = { ...days, daily_streak: 4, best_daily_streak: 9 };
 const summary = (get = $) => get("today-summary").textContent;
 function labels() {
-  assert.equal(rows.length, 8, "One launcher per source, even after play");
+  assert.equal(rows.length, 7, "One launcher per source, even after play");
   return Object.fromEntries(rows.filter(row => row.label.children.length).map(row => {
     const children = row.label.children;
     assert.equal(children.at(-1).className, "drill-status");
@@ -115,7 +114,7 @@ function labels() {
   }));
 }
 const initial = {
-  threats: ["✓ Done", days.threats.text], scan: [days.scan.text], safety: ["Today 0/10"],
+  scan: [days.scan.text], safety: ["✓ Done", days.safety.text],
   lines: ["Today 0/10"], lichess: ["Today 0/9"], defense: ["Today 0/8"],
   your_games: ["Today 0/32"], endgame: ["Today 0/6"],
 };
@@ -123,15 +122,15 @@ const old = refreshProgress();
 const latest = refreshProgress();
 pending[1]({ ok: true, json: () => withStreak });
 await latest;
-assert.equal(summary(), "1 of 8 done");
+assert.equal(summary(), "1 of 7 done");
 assert.deepEqual(streaks, [[4, 9]]);
 assert.deepEqual(labels(), initial);
 assert.deepEqual(heading($), tuesday, "Seoul at 00:43 still shows the server's training day");
 pending[0]({ ok: true, json: () => ({
-  day: "2026-12-14", threats: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 }, daily_streak: 3, best_daily_streak: 9,
+  day: "2026-12-14", safety: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 }, daily_streak: 3, best_daily_streak: 9,
 }) });
 await old;
-assert.equal(summary(), "1 of 8 done", "Older response cannot change the summary");
+assert.equal(summary(), "1 of 7 done", "Older response cannot change the summary");
 assert.deepEqual(streaks, [[4, 9]], "Older response cannot change the streak");
 assert.deepEqual(labels(), initial);
 assert.deepEqual(heading($), tuesday, "Older response cannot change the heading");
@@ -155,7 +154,7 @@ assert.deepEqual(labels(), {
   ...initial, lines: [played.lines.text], endgame: ["✓ Done", played.endgame.text],
   lichess: ["✓ Done", played.tactics.text], defense: [played.defense.text], your_games: ["No cards due"],
 });
-assert.equal(summary(), "3 of 7 done");
+assert.equal(summary(), "3 of 6 done");
 assert.equal(bySource.endgame.label.textContent, "Endgames");
 assert.equal(bySource.lines.label.textContent, "Line vision");
 const tap = row => startSource({ currentTarget: picker, target: { closest: () => row } });
@@ -172,9 +171,17 @@ assert.equal(summary(), "No goals due");
 await show(days);
 assert.deepEqual(labels(), initial);
 
+// The day answer can still count Threats, which has no row. Today is the same with its field and without it.
+const uncounted = [{}, { threats: { done: 10, goal: 10, clean: 8, text: "Today 10/10 done · right first try 8/10" } }, { threats: null }];
+for (const field of uncounted) {
+  await show({ ...days, ...field });
+  assert.deepEqual(labels(), initial);
+  assert.equal(summary(), "1 of 7 done", JSON.stringify(field));
+}
+
 bySource.endgame.disabled = bySource.your_games.disabled = true;
 await show({ ...played, your_games: { done: 32, goal: 32, text: "Today 32/32 done · right first try 19/32" } });
-assert.equal(summary(), "2 of 6 done");
+assert.equal(summary(), "2 of 5 done");
 assert.equal(labels().endgame, undefined);
 assert.equal(labels().your_games, undefined);
 tap(bySource.endgame);
@@ -230,7 +237,7 @@ await show(days);
 failOlder({ ok: false });
 await staleFailure;
 assert.deepEqual(labels(), initial);
-assert.equal(summary(), "1 of 8 done");
+assert.equal(summary(), "1 of 7 done");
 assert.deepEqual(heading($), tuesday);
 assert.equal($("today-training-retry").hidden, true, "Older failure cannot show retry");
 const departed = refreshProgress();
@@ -365,13 +372,13 @@ const beforeStart = Date.parse("2026-12-15T17:59:58Z");
 const rolloverHint = Date.parse("2026-12-15T18:00:05Z");
 const untouched = {
   ...days, day: "2026-12-16", daily_streak: 0, best_daily_streak: 10,
-  threats: { done: 0, goal: 10, clean: 0, text: "Today 0/10" },
   scan: { done: 0, total: 10, clean: 0, text: "Today 0/10" },
+  safety: { done: 0, goal: 10, clean: 0, text: "Today 0/10" },
 };
 function checkWednesday($, expectedStreaks) {
   assert.deepEqual(heading($), ["Wednesday, December 16", "2026-12-16"]);
-  assert.equal(summary($), "0 of 8 done");
-  assert.deepEqual(labels(), { ...initial, threats: ["Today 0/10"], scan: ["Today 0/10"] });
+  assert.equal(summary($), "0 of 7 done");
+  assert.deepEqual(labels(), { ...initial, scan: ["Today 0/10"], safety: ["Today 0/10"] });
   assert.deepEqual(streaks, expectedStreaks);
   assert.equal($("today-training-retry").hidden, true);
 }
@@ -400,7 +407,7 @@ await new Promise(setImmediate);
 assert.equal(ordered.requests.length, 1);
 assert.deepEqual(heading(ordered.$), tuesday);
 assert.deepEqual(labels(), initial);
-assert.equal(summary(ordered.$), "1 of 8 done");
+assert.equal(summary(ordered.$), "1 of 7 done");
 ordered.replies.day = untouched;
 ordered.fireHint(Date.parse("2026-12-15T18:00:04Z"));
 assert.equal(ordered.requests.length, 1, "One second before the hint the read is still fresh");
@@ -532,10 +539,10 @@ for (const config of [{ enabled: false }, null]) {
 
 // Restore the picker order used on Home, where Line vision is appended to Drills.
 rows.reverse();
-rows.splice(3, 0, rows.pop());
+rows.splice(2, 0, rows.pop());
 const tick = () => new Promise(setImmediate);
 const dates = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"];
-const rowNames = ["Threats", "Tactic or not?", "Safety", "Line vision", "Tactics", "Defense", "From your games", "Endgames", "Done"];
+const rowNames = ["Tactic or not?", "Safety", "Line vision", "Tactics", "Defense", "From your games", "Endgames", "Done"];
 const weekRows = env => env.$("week-table").tBodies[0].rows;
 const column = (env, i) => weekRows(env).map(row => row.cells[i + 1]);
 const scores = (env, i) => column(env, i).map(cell => cell.textContent);
@@ -587,7 +594,7 @@ function checkFailed(env, i) {
   const cells = column(env, i);
   assert.ok(cells.every(cell => cell["aria-label"] === "Failed"));
   assert.equal(cells.at(-1).textContent, "", "Failed Done must stay empty");
-  assert.deepEqual(scores(env, i), ["Retry", "", "", "", "", "", "", "", ""]);
+  assert.deepEqual(scores(env, i), ["Retry", "", "", "", "", "", "", ""]);
   const button = cells[0].children[0];
   assert.equal(button.tag, "button");
   return button;
@@ -650,6 +657,16 @@ for (const zone of ["UTC", "Asia/Seoul", "America/St_Johns", "Asia/Kolkata", "As
 if (originalZone === undefined) delete process.env.TZ;
 else process.env.TZ = originalZone;
 
+// The week does not look at the uncounted field either: a day is never Failed for it, and its column is the same.
+const counted = ["4/10", "10/10", "0/10", "0/9", "0/8", "0/32", "0/6", "1/7"];
+const plain = await bootHome();
+openWeek(plain);
+for (const [i, field] of [...uncounted, ...uncounted, {}].entries()) {
+  plain.dated.at(-1).reply({ ...days, ...field });
+  await tick();
+  assert.deepEqual(scores(plain, 6 - i), counted, JSON.stringify(field));
+}
+
 // D is fresh, and a slow earlier day must not borrow any of its numbers.
 const sheet = await bootHome();
 openWeek(sheet);
@@ -665,26 +682,26 @@ assert.equal(sheet.dated.length, 1, "The next GET waits for Today's JSON");
 checkLoading(sheet, 6);
 finishRead(played);
 await tick();
-assert.deepEqual(scores(sheet, 6), ["10/10", "4/10", "0/10", "1/10", "11/10", "9/10", "—", "2/2", "3/7"], "Fresh Today column arrives first");
-assert.equal(summary(sheet.$), "1 of 8 done");
+assert.deepEqual(scores(sheet, 6), ["4/10", "10/10", "1/10", "11/10", "9/10", "—", "2/2", "3/6"], "Fresh Today column arrives first");
+assert.equal(summary(sheet.$), "1 of 7 done");
 const current = column(sheet, 6);
-assert.ok(bold(current[0]), "Done at target");
-assert.ok(bold(current[4]), "Done above target");
-assert.ok(!bold(current[5]), "One short is not done");
-assert.ok(!bold(current[6]), "Zero target is not done");
-assert.equal(current[0]["aria-label"], "10/10 done");
-assert.equal(current[6]["aria-label"], "No cards due");
+assert.ok(bold(current[1]), "Done at target");
+assert.ok(bold(current[3]), "Done above target");
+assert.ok(!bold(current[4]), "One short is not done");
+assert.ok(!bold(current[5]), "Zero target is not done");
+assert.equal(current[1]["aria-label"], "10/10 done");
+assert.equal(current[5]["aria-label"], "No cards due");
 for (let i = 0; i < 6; i++) checkLoading(sheet, i);
 for (let i = 5; i >= 0; i--) {
   assert.deepEqual(requested(sheet.dated), dates.slice(i).reverse(), "Each reply starts just the next older date");
   sheet.dated.at(-1).reply({ ...days, scan: { ...days.scan, done: i + 1, clean: 0, text: "Today must never appear here" },
     goals: { lines: 0, tactics: 9, defense: 8 } });
   await tick();
-  assert.deepEqual(scores(sheet, i), ["10/10", (i + 1) + "/10", "0/10", "—", "0/9", "0/8", "0/32", "—", "1/6"],
+  assert.deepEqual(scores(sheet, i), [(i + 1) + "/10", "10/10", "—", "0/9", "0/8", "0/32", "—", "1/5"],
     "Past day uses only numbers, including goals-only, zero and missing modes");
 }
 assert.equal(sheet.dated.length, 7, "The sequence ends at D−6");
-assert.deepEqual(dates.map((_, i) => scores(sheet, i)[1]), ["1/10", "2/10", "3/10", "4/10", "5/10", "6/10", "4/10"]);
+assert.deepEqual(dates.map((_, i) => scores(sheet, i)[0]), ["1/10", "2/10", "3/10", "4/10", "5/10", "6/10", "4/10"]);
 
 // Browser history, on-page Back and Today all leave the task workspace alone.
 const reloaded = await bootHome(days, sheet.history.state);
@@ -714,7 +731,7 @@ latestWeek.reply();
 await tick();
 sheet.dated[9].reply(played);
 await tick();
-assert.equal(scores(sheet, 6).at(-1), "1/8", "An earlier open cannot overwrite the new answer for the same day");
+assert.equal(scores(sheet, 6).at(-1), "1/7", "An earlier open cannot overwrite the new answer for the same day");
 assert.deepEqual(requested(sheet.dated.slice(9)), [dates[6], dates[6], dates[5]], "Only the reopened week continues");
 sheet.$("tab-today").onclick();
 checkReturn(sheet);
@@ -728,13 +745,13 @@ for (let i = 6; i >= 0; i--) {
   await tick();
   if (i === 3) {
     checkFailed(partial, 3);
-    assert.equal(scores(partial, 6).at(-1), "1/8", "A failed read keeps Today's score");
+    assert.equal(scores(partial, 6).at(-1), "1/7", "A failed read keeps Today's score");
     assert.deepEqual(requested(partial.dated), dates.slice(2).reverse(), "A failed read still starts the next date");
   }
-  if (i === 2) assert.equal(scores(partial, 2).at(-1), "1/8", "The next date paints after the failure");
+  if (i === 2) assert.equal(scores(partial, 2).at(-1), "1/7", "The next date paints after the failure");
 }
 const known = scores(partial, 0);
-assert.equal(known.at(-1), "1/8");
+assert.equal(known.at(-1), "1/7");
 for (const i of [0, 1, 2, 4, 5, 6]) assert.deepEqual(scores(partial, i), known, "Other dates survive a failed read");
 checkFailed(partial, 3).onclick();
 assert.deepEqual(requested(partial.dated.slice(7)), [dates[3]], "Retry reads only the failed date");
@@ -760,7 +777,7 @@ partial.dated.at(-1).reply(played);
 await tick();
 oldRetry.reply();
 await tick();
-assert.equal(scores(partial, 3).at(-1), "3/7", "Older retry cannot overwrite the newest retry");
+assert.equal(scores(partial, 3).at(-1), "3/6", "Older retry cannot overwrite the newest retry");
 for (const i of [0, 1, 2, 4, 5, 6]) assert.deepEqual(scores(partial, i), known);
 
 // Retry while the next date is pending must not advance or restart the sequence.
@@ -779,11 +796,11 @@ checkFailed(batch, 4).onclick();
 assert.deepEqual(requested(batch.dated), [dates[6], dates[5], dates[4], dates[3], dates[4]], "Retry starts immediately");
 batch.dated[4].reply(played);
 await tick();
-assert.equal(scores(batch, 4).at(-1), "3/7");
+assert.equal(scores(batch, 4).at(-1), "3/6");
 assert.equal(batch.dated.length, 5, "Retry does not start another date");
 batch.dated[3].reply();
 await tick();
-assert.equal(scores(batch, 3).at(-1), "1/8");
+assert.equal(scores(batch, 3).at(-1), "1/7");
 assert.deepEqual(requested(batch.dated.slice(5)), [dates[2]], "The original sequence continues");
 
 bySource.your_games.disabled = bySource.endgame.disabled = true;
@@ -791,9 +808,9 @@ const engineOff = { ...played, your_games: { done: 32, goal: 32, clean: 19, text
 const noEngine = await bootHome(engineOff);
 openWeek(noEngine).reply(engineOff);
 await tick();
-assert.equal(summary(noEngine.$), "2 of 6 done");
-assert.deepEqual(scores(noEngine, 6).slice(6), ["32/32", "2/2", "2/6"], "Done excludes engine-disabled launchers");
-assert.ok(column(noEngine, 6).slice(6).every(cell => !bold(cell)));
+assert.equal(summary(noEngine.$), "2 of 5 done");
+assert.deepEqual(scores(noEngine, 6).slice(5), ["32/32", "2/2", "2/5"], "Done excludes engine-disabled launchers");
+assert.ok(column(noEngine, 6).slice(5).every(cell => !bold(cell)));
 bySource.your_games.disabled = bySource.endgame.disabled = false;
 
 // A same-day hint keeps the week. A new server date invalidates every old column.
@@ -816,7 +833,7 @@ rolling.dated[2].reply(played);
 rolling.fireHint();
 await tick();
 assert.deepEqual(requested(rolling.dated.slice(2)), nextDates.slice(5).reverse(), "Same-day hint cannot restart the week");
-assert.equal(scores(rolling, 6).at(-1), "3/7");
+assert.equal(scores(rolling, 6).at(-1), "3/6");
 checkLoading(rolling, 5);
 rolling.app.navigate("train");
 rolling.dated[3].reply(played);
