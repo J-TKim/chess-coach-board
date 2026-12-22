@@ -1553,12 +1553,12 @@ export async function onPuzzleMove(orig, dest) {
     }
     pzStatus(
       res.repeat
-        ? `${res.repeat} Try another move, or press Show solution.`
+        ? `${res.repeat} Try another move.`
         : res.source === "your_games" && puzzleData.played_uci
-        ? "Still drops too much — try another move, or press Show solution."
+        ? "Still drops too much — try another move."
         : res.rating && res.rating.rated
-        ? "Not quite — that cost some rating. Try again, or press Show solution."
-        : "Not quite — try again, or press Show solution."
+        ? "Not quite — that cost some rating. Try again."
+        : "Not quite — try again."
     );
     puzzleBusy = false;
     return;
