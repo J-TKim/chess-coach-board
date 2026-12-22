@@ -187,10 +187,10 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
 const seen = ({ $ }) => ({
   status: $("pz-status").textContent, pill: $("pz-quiz-day").hidden ? null : $("pz-quiz-day").textContent,
   line: $("pz-source").hidden || $("pz-deck").hidden ? null : $("pz-deck").textContent,
-  back: !$("pz-source").hidden && !$("pz-full-deck").hidden, retry: !$("pz-retry").hidden,
+  back: !$("pz-source").hidden && !$("pz-full-deck").hidden, retry: !$("pz-retry").hidden, home: !$("pz-home").hidden,
 });
-const normalView = { status: "", pill: dayText, line: "4 due · 10 new", back: false, retry: false };
-const runView = pill => ({ status: "", pill, line: "Branch: 1. e4 e5", back: true, retry: false });
+const normalView = { status: "", pill: dayText, line: "4 due · 10 new", back: false, retry: false, home: false };
+const runView = pill => ({ status: "", pill, line: "Branch: 1. e4 e5", back: true, retry: false, home: false });
 const finishedView = pill => ({ ...runView(pill), status: "This run is finished." });
 async function press(app, id) {
   app.$(id).onclick();
@@ -344,7 +344,7 @@ await press(failed, "pz-retry");
 assert.deepEqual(requests.splice(0), [query]);
 assert.deepEqual(seen(failed), runView("3 of 3"));
 
-// The last card ends the run: no request, no Retry, and a reload shows the same.
+// The last card ends the run: no request, no button but "Back to the full deck", and a reload shows the same.
 await play(app, "e2e4");
 requests.length = 0;
 assert.deepEqual(seen(app), runView("3 of 3"));
@@ -365,17 +365,14 @@ await tick();
 assert.equal(seen(over).pill, "3 of 3");
 current = { active: false };
 
-// A branch can run out of cards early: the server says so, and Retry asks again.
+// A branch can run out of cards early: the server says so, and it looks like the end of a run.
 empty = { empty: "No positions left in this branch today.", deck };
 const short = load({ ...app.history.state, id: "short", branch: { ...branch, done: 1 } });
 await short.boot();
 await tick();
 assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(short), { ...runView("1 of 3"), status: empty.empty, retry: true });
+assert.deepEqual(seen(short), { ...runView("1 of 3"), status: empty.empty });
 empty = null;
-await press(short, "pz-retry");
-assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(short), runView("2 of 3"));
 
 // "Back to the full deck" ends the run for good, open or finished. The header's Back still leads to Openings.
 for (const run of [short, ended]) {

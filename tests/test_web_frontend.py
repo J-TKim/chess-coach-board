@@ -1457,10 +1457,17 @@ def test_a_tap_on_the_board_wrapper_neither_flashes_nor_zooms():
     assert ".board-wrap { position: relative; " + wrapper + " }" in _served_js("styles.css")
 
 
-def test_retry_takes_the_place_of_the_answers_except_on_a_take_card():
+def test_retry_and_back_to_today_take_the_place_of_the_answers_except_on_a_take_card():
     # Retry also shows after a failed answer. The Nothing button must stay there, or only a square can be tried again.
-    shown = '[data-view="drill"] .puzzle-rail:has(#pz-retry:not([hidden])) .answers'
+    shown = '[data-view="drill"] .puzzle-rail:has(:is(#pz-retry, #pz-home):not([hidden])) .answers'
     assert shown + ":not(:has(#pz-take:not([hidden]))) { display: none; }" in _served_js("styles.css")
+
+
+def test_back_to_today_sits_right_below_the_message():
+    # Below the deck line and the stats it would be off the screen of a small phone.
+    assert '<button id="pz-home" class="secondary" hidden>Back to Today</button>' in _served_js("index.html")
+    below = ".puzzle-mode .puzzle-rail:has(#pz-result[hidden]) :is(#pz-status, #pz-home) { order: -1; }"
+    assert below in _served_js("styles.css")
 
 
 def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
