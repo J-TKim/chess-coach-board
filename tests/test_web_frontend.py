@@ -372,6 +372,13 @@ def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
     assert 'pzStatus("Tap Safe or Unsafe first.")' in _body(_served_js("training.js"), "function onPuzzleSquare(")
 
 
+def test_a_message_below_the_board_does_not_push_confirm_off_the_phone():
+    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
+    line = '[data-view="solve"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }'
+    assert line in phone
+    assert '" (now unrated)."' in _body(_served_js("training.js"), "async function puzzleHint(")
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_one_tap_answers_and_coarse_pointer_confirmation():
     subprocess.run(["node", Path(__file__).parent / "js/confirm.mjs"], check=True, timeout=30)

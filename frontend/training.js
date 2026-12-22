@@ -2803,7 +2803,7 @@ async function puzzleHint() {
     if (puzzleBusy) return;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
     drawArrows();
-    pzStatus("Hint: move the piece on " + res.from_square + (isUnratedSource() ? "." : " (this attempt is now unrated)."));
+    pzStatus("Hint: move the piece on " + res.from_square + (isUnratedSource() ? "." : " (now unrated)."));
   } else if (!puzzleBusy) {
     pzStatus(res?.error || "Could not load a hint. Try again.");
   }
@@ -2830,7 +2830,7 @@ function renderDeckStatus(deck) {
   deckStatus = deck || deckStatus;
   const el = $("pz-deck");
   const show = (puzzleSource === "your_games" || puzzleData?.source === "your_games") &&
-    Number.isFinite(deckStatus?.due) && Number.isFinite(deckStatus?.new);
+    deckStatus?.due + deckStatus?.new > 0;
   el.hidden = !show && !branchRun;
   el.textContent = branchRun ? `Branch: ${branchRun.label}` : show ? `${deckStatus.due} due · ${deckStatus.new} new` : "";
   $("pz-full-deck").hidden = !branchRun;

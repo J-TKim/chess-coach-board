@@ -2618,6 +2618,8 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   #pz-prompt.endgame { margin-top: var(--space); }
   .endgame .pz-prompt-line { padding-block: 2px; }
   :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { margin-top: 0; gap: 0; }
+  [data-view="solve"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }
+  #pz-home { margin-block: 8px 14px; }
   [data-view="drill"] #pz-solve.answers, .pz-scan, #pz-ghosts { row-gap: var(--space); }
   :is(#pz-solve, #pz-result):has([data-endgame-show]) { row-gap: var(--space); }
   #pz-result:has([data-endgame-show]) .pz-verdict { padding-block: var(--space); }
