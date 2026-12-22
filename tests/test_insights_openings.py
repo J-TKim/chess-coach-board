@@ -11,7 +11,7 @@ import chess
 import pytest
 
 from server.core.session import MoveReview, ReviewSession
-from server.insights.dataset import NO_TACTIC, Game, move_rows, opening_family
+from server.insights.dataset import FLAGGED, NO_TACTIC, Game, move_rows, opening_family
 from server.insights.openings import (
     LINE_PLIES,
     REPEAT_MIN_GAMES,
@@ -72,7 +72,8 @@ def synthetic_game(number, side, sans, outcome="win", name="Alpha Opening: Main 
     white, black = (user_elo, opponent_elo) if side == "white" else (opponent_elo, user_elo)
     session = ReviewSession(
         pgn="", player=side, headers={"TimeControl": time_control, "WhiteElo": str(white), "BlackElo": str(black)},
-        result=RESULTS[(side, outcome)], speed=speed, all_moves=reviews, timeline=timeline, thresholds=THRESHOLDS,
+        result=RESULTS[(side, outcome)], speed=speed, all_moves=reviews,
+        mistakes=[review for review in reviews if review.classification in FLAGGED], timeline=timeline, thresholds=THRESHOLDS,
     )
     return Game(
         game_id=f"g{number}", url="", played=FIRST_GAME + datetime.timedelta(days=number), speed=speed,
