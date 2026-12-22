@@ -355,6 +355,16 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     assert "grid" not in wide and "#pz-lines li + li { margin-top: var(--space); }" in css.split("@media (width < 960px)", 1)[0]
 
 
+def test_endgame_step_bar_stands_right_below_the_board_only_while_the_move_is_not_shown():
+    css = _served_js("styles.css")
+    phone = _body(css, "@media (width < 960px)")
+    bar = "#pz-solve:has([data-endgame-show]) #pz-review-nav { order: -1; }"
+    assert css.count(bar) == 1 and bar not in phone
+    assert css.count("#pz-review-nav") == 1
+    assert ":is(#pz-solve, #pz-result):has([data-endgame-show]) { row-gap: var(--space); }" in phone
+    assert "#pz-result:has([data-endgame-show]) .pz-verdict { padding-block: var(--space); }" in phone
+
+
 def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
     css = _served_js("styles.css")
     hint = css.split('[data-view="drill"] .puzzle-rail:has(#pz-result[hidden]) #pz-status {', 1)[1].split("}", 1)[0]

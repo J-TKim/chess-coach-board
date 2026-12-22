@@ -7,9 +7,9 @@ import threading
 import chess
 
 from server import config
-from server.insights import dataset, filters, tactic_cards
+from server.insights import dataset, explainer, filters, tactic_cards
 
-from . import engine, history, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles, tablebase
+from . import engine, history, lines, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles, tablebase
 
 SOURCE = "endgame"
 MOVE_LIMIT = 5
@@ -194,9 +194,15 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
             ok = CLASSES.index(final) >= CLASSES.index(goal)
 
     better = None
+    shown = []
     if not ok:
         best = puzzles.to_uci(before.fen(), puzzle["best_uci"] or "")
         better = chess.Move.from_uci(best) if best else _engine_move(before)
+        if final is None:
+            try:
+                shown = (line or _search(board)).pv_uci
+            except (OSError, RuntimeError):
+                pass
     if guard and (error := guard(prog)):
         return {"error": error, "conflict": True}
     response = {"correct": ok, "is_complete": continuation is None, "class_after": after, **reply}
@@ -234,6 +240,9 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         "median_secs": puzzle_scan._median([move["secs"] for move in moves]),
         "day": day_status(puzzle_rating.load_state()),
     }
+    if not ok:
+        sans = lines.pv_to_san(board, shown, max_plies=explainer.LINE_PLIES)
+        result["line"] = {"ucis": shown[:len(sans)], "sans": sans}
     if puzzle.get("slip"):
         result["game_slip"] = {"move_number": puzzle["move_number"], "san": puzzle["slip"]["san"]}
     return {**response, "result": result}
