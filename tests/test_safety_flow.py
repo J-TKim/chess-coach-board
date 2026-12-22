@@ -10,6 +10,7 @@ import io
 import json
 import shutil
 import subprocess
+from collections import Counter
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import Mock
@@ -65,7 +66,8 @@ def scholar_game():
 def board(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(rp, "_has_engine", lambda: True)
-    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone())
+    # 13 and 14 December begin with a place for an unsafe and one for a safe card, which is the order of this pool.
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 13, 10, 0).astimezone())
     games = [italian_game(), scholar_game()]
     monkeypatch.setattr(ps.dataset, "load_games", lambda: (games, {}))
     monkeypatch.setattr(ps.dataset, "history_key", lambda: ("synthetic",))
@@ -116,7 +118,7 @@ def test_deciding_days_include_only_rapid_losses_and_use_the_local_cutoff(board)
     games.append(synthetic_game(3, "white", ITALIAN, outcome="draw"))
     games.append(synthetic_game(4, "white", ITALIAN, outcome="loss", speed="blitz"))
     games.append(synthetic_game(5, "white", ["e4"], outcome="loss"))
-    assert ps.pool()["deciding"] == {MATED: "2026-12-09", "saf-g5-1": "2026-11-06"}
+    assert ps.pool()["deciding"] == {MATED: "2026-12-12", "saf-g5-1": "2026-11-06"}
 
 
 def test_a_hung_piece_card_names_the_lost_piece_and_its_line(board):
@@ -143,7 +145,7 @@ def test_losing_two_knights_for_a_bishop_leaves_one_knight_short():
 def test_an_allowed_mate_card_marks_the_king(board):
     card = _card(MATED)
     assert (card["kind"], card["tags"], card["thrown_win"], card["squares"], card["line_san"]) == (
-        "allowed_mate", ["allowed mate", "their threat was already there"], True, ["e8"], ["Qxf7#"])
+        "allowed_mate", ["allowed mate", "their threat was already there", "their reply was a check"], True, ["e8", "f7"], ["Qxf7#"])
     assert card["origin"] == "already"
     assert card["explain"] == "After your move in the game (Nf6) you get mated. They mate in 1."
 
@@ -332,8 +334,115 @@ def test_a_safe_candidate_is_dropped_when_a_piece_hangs_or_mate_in_one_is_allowe
     assert ps.safe_card(cand) is not None
     assert ps.safe_card({**cand, "played": "f3g5"}) is None
     assert ps.safe_card({**cand, "eval_before": 900.0}) is None
-    assert ps.safe_card({**cand, "move_number": 6}) is None
+    assert ps.safe_card({**cand, "move_number": 3}) is None
     assert ps.safe_card({**cand, "row": {**row, "flagged": True}, "best_line": []}) is None
+
+
+def _cand(fen, played, reply, tag="below_threshold"):
+    """What `candidate` gives for a move of a game, here from a position."""
+    before = chess.Board(fen)
+    assert before.is_valid()
+    return {
+        **dict.fromkeys(ps.CARD_FIELDS), "fen": fen, "move_number": 10, "played": played,
+        "played_san": before.san(before.parse_uci(played)), "best_line": [], "eval_before": 0.0, "secs": 12.0, "reply": reply,
+        "row": {"tag": tag, "flagged": tag in ps.TAGS, "loss": 0.0, "win_before": 55.0, "win_after": 55.0, "thrown_win": False},
+    }
+
+
+@pytest.mark.parametrize(("fen", "played", "reply", "check"), [
+    # The knight forks the king and the rook, which falls on their second move.
+    ("6k1/8/8/8/1n6/8/P6P/R3K3 w - - 0 1", "h2h3", ["b4c2", "e1e2", "c2a1"], True),
+    # The knight takes the queen. The check comes from the bishop behind it.
+    ("6k1/8/1b6/8/3n4/8/2Q2PP1/6K1 w - - 0 1", "f2f4", ["d4c2"], True),
+    # The pawn attacks two pieces and takes one of them on their second move.
+    ("6k1/8/8/3pp3/8/2N1B3/P6P/6K1 w - - 0 1", "h2h3", ["d5d4", "e3f2", "d4c3"], False),
+    ("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", ["d5e4"], False),
+    # Only their second move is a check, and mate.
+    ("r7/8/1k6/8/8/8/5PPP/7K w - - 0 1", "f2f3", ["b6c6", "f3f4", "a8a1"], False),
+], ids=["check", "discovered-check", "quiet", "capture", "check-on-their-second-move"])
+def test_an_unsafe_card_knows_whether_their_first_reply_is_a_check(fen, played, reply, check):
+    card, _ = ps.unsafe_card(_cand(fen, played, reply, "allowed_mate"))
+    assert card["line"] == reply and card["check"] is check
+    assert card["tags"][2:] == (["their reply was a check"] if check else [])
+
+
+def test_an_unsafe_card_without_a_line_does_not_exist():
+    for tag in ps.TAGS:
+        assert ps.unsafe_card(_cand("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", [], tag)) == (None, "engine")
+
+
+KNIGHTS_OUT = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
+
+
+@pytest.mark.parametrize(("fen", "played", "reply", "line", "check"), [
+    ("r5k1/5ppp/8/8/8/8/5PPP/4K2R w - - 0 1", "h2h3", ["a8e8"], ["a8e8"], True),
+    # The knight steps aside and the bishop behind it gives check.
+    ("6k1/8/1b6/8/3n1P2/8/6PP/6K1 w - - 0 1", "h2h3", ["d4f5"], ["d4f5"], True),
+    # 3.Bb5 a6 attacks the bishop, 3.d4 exd4 takes a pawn. 3.d3 a6 does neither, so the card shows no line.
+    (KNIGHTS_OUT, "f1b5", ["a7a6"], ["a7a6"], False),
+    (KNIGHTS_OUT, "d2d4", ["e5d4"], ["e5d4"], False),
+    (KNIGHTS_OUT, "d2d3", ["a7a6"], [], False),
+    (KNIGHTS_OUT, "d2d3", [], [], False),
+], ids=["check", "discovered-check", "quiet", "capture", "reply-not-shown", "no-reply"])
+def test_a_safe_card_knows_whether_their_best_reply_is_a_check(fen, played, reply, line, check):
+    card, _ = ps.safe_card(_cand(fen, played, reply))
+    assert card["line"] == line and card["check"] is check
+    assert card["tags"] == []
+
+
+@pytest.mark.parametrize(("fen", "played", "reply", "squares"), [
+    ("r7/8/1k6/8/8/8/5PPP/7K w - - 0 1", "f2f3", ["a8a1"], ["h1"]),
+    ("r1bqkbnr/pppp1ppp/2n5/4p2Q/2B1P3/8/PPPP1PPP/RNB1K1NR b KQkq - 3 3", "g8f6", ["h5f7"], ["e8", "f7"]),
+    ("5r1k/5r2/8/8/8/8/P5PP/5R1K w - - 0 1", "a2a3", ["f7f1"], ["f1", "h1"]),
+    # The questioned move is Rf1, so the rook counts on a1 and at the end of the arrow.
+    ("5r1k/5r2/8/8/8/8/6PP/R6K w - - 0 1", "a1f1", ["f7f1"], ["a1", "f1", "h1"]),
+    # The bishop stands on d3 on the card's board. It goes to f1 to block the check, and the mate takes it there.
+    ("2r4k/8/b7/8/8/3B4/5PPP/1R4K1 w - - 0 1", "b1b7", ["c8c1", "d3f1", "c1f1"], ["d3", "g1"]),
+    # The pawn that has just gone from g2 to g4 is taken on g3.
+    ("1k5r/1b6/8/8/7p/8/P3n1PK/8 w - - 0 1", "g2g4", ["h4g3"], ["g2", "g4", "h2"]),
+], ids=["nothing", "a-pawn", "a-rook", "the-rook-that-just-moved", "a-bishop-that-blocked", "en-passant"])
+def test_the_piece_the_mating_move_takes_counts_beside_the_king(fen, played, reply, squares):
+    before = chess.Board(fen)
+    move = before.parse_uci(played)
+    found = ps.refutation(before, ps.play(before, [move]), reply, "allowed_mate")
+    # Other code uses `lost_squares` too, and it still gives the king alone.
+    assert ps.lost_squares(before, move, found["moves"], found["boards"], True) == [chess.square_name(before.king(before.turn))]
+    card, _ = ps.unsafe_card(_cand(fen, played, reply, "allowed_mate"))
+    assert card["line"] == reply and card["squares"] == squares
+
+
+def _shuttle_game(unsafe, safe):
+    """A game whose only candidates are White's moves with these numbers.
+
+    At the unsafe moves the knight goes to g5, where the pawn on h6 can take it, and on the next move back to f3.
+    A move in neither list is an inaccuracy without a better line, which gives no card."""
+    odd = unsafe[0] % 2
+    white = ["e3"] * odd + ["Nf3", "Ng5"] * 5
+    black = ["h6", "a6", "b6", "c6", "d6", "a5", "b5", "c5", "d5", "a4"]
+    drops = {2 * n - 1: ("blunder", 30.0) if n in unsafe else ("inaccuracy", 6.0) for n in range(1, 11) if n not in safe}
+    game = synthetic_game(5, "white", [san for both in zip(white, black) for san in both], drops=drops)
+    for n in unsafe:
+        game.session.timeline[2 * n - 1]["best_uci"] = "h6g5"
+    return game
+
+
+@pytest.mark.parametrize(("unsafe", "safe", "partners"), [
+    pytest.param([4], [5, 7], {4: 5}, id="an-early-partner"),
+    pytest.param([4], [7], {4: 7}, id="no-early-candidate"),
+    pytest.param([8], [5, 7], {8: 7}, id="a-late-card-leaves-the-early-candidate"),
+    pytest.param([8], [5], {}, id="a-late-card-and-only-an-early-candidate"),
+    pytest.param([4, 6], [5, 7], {4: 5, 6: 7}, id="two-early-cards-and-one-early-candidate"),
+    pytest.param([4], [3, 7], {4: 7}, id="move-3-is-no-candidate"),
+    pytest.param([5], [4, 8], {5: 4}, id="move-4-is-the-first-candidate"),
+    pytest.param([5], [6, 8], {5: 6}, id="a-candidate-on-move-6-is-early"),
+    pytest.param([6], [5, 7], {6: 5}, id="a-card-on-move-6-is-early"),
+    pytest.param([7], [6, 8], {7: 8}, id="a-card-on-move-7-is-late"),
+])
+def test_an_early_unsafe_card_gets_an_early_safe_partner(unsafe, safe, partners):
+    cards, _ = ps.safety_pool([_shuttle_game(unsafe, safe)])
+    number = {card["id"]: card["move_number"] for card in cards}
+    assert {number[card["pair"]]: card["move_number"] for card in cards if card["pair"]} == partners
+    assert sorted(number.values()) == sorted([*unsafe, *partners.values()])
 
 
 # --- serving and answering -------------------------------------------------------------------------
@@ -354,13 +463,20 @@ def test_next_serves_the_first_card_without_its_answer(board):
     assert served["badge"]["speed"] == "rapid"
 
 
+def test_a_served_card_says_nothing_new(board):
+    assert _next(board).json().keys() == {
+        "id", "source", "fen", "setup_move", "setup_san", "solve_fen", "side_to_move", "move", "move_san", "question", "day",
+        "game_id", "reviewed_side", "ply", "game_url", "badge"}
+
+
 def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board):
     client = board
     _next(client)
     res = _answer(client, MATED, "safe").json()
     assert (res["ok"], res["outcome"], res["headline"]) == (False, "missed", "This move was unsafe. See the marked squares")
-    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == ["allowed mate", "their threat was already there", "was winning"]
-    assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8"], "pick": None, "pick_ok": False}
+    assert res["title"] == "Unsafe move: Nf6" and res["tags"] == [
+        "allowed mate", "their threat was already there", "their reply was a check", "was winning"]
+    assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8", "f7"], "pick": None, "pick_ok": False}
     assert res["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
     assert res["steps_lead"] == "What follows" and res["steps"] == ["They: queen takes the pawn on f7 (Qxf7#) · mate"]
     assert res["why"] == []
@@ -369,7 +485,7 @@ def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board
     assert attempt["origin"] == "already"
     assert {key: attempt[key] for key in ("ok", "expected", "answer", "kind", "move", "move_san")} == {
         "ok": False, "expected": "unsafe", "answer": "safe", "kind": "allowed_mate", "move": "g8f6", "move_san": "Nf6"}
-    assert attempt["id"] == f"{MATED}@{attempt['at']}" and attempt["at"].startswith("2026-12-10T10:00:00")
+    assert attempt["id"] == f"{MATED}@{attempt['at']}" and attempt["at"].startswith("2026-12-13T10:00:00")
     assert attempt["secs"] is not None
 
 
@@ -400,6 +516,16 @@ def test_the_arrows_end_square_counts_as_the_moved_piece(board):
     assert _next(client).json()["id"] == HUNG
     assert _answer(client, HUNG, "unsafe", "g5").json()["phase"] == "prove"
     assert _proof(client, HUNG, "h6g5").json()["outcome"] == "caught"
+
+
+def test_the_pawn_a_mate_takes_is_a_right_answer_and_gets_the_reply_step(board):
+    _next(board)
+    assert _answer(board, MATED, "unsafe", "f7").json()["phase"] == "prove"
+    attempt, = _history(MATED)
+    assert (attempt["answer"], attempt["ok"]) == ("f7", True)
+    res = _proof(board, MATED, "h5f7").json()
+    assert (res["ok"], res["outcome"], res["headline"]) == (True, "caught", "Found it.")
+    assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8", "f7"], "pick": "f7", "pick_ok": True}
 
 
 def test_a_safe_move_called_safe_shows_their_best_reply_and_that_you_can_take_back(board):
@@ -465,7 +591,7 @@ def test_prove_only_returns_the_opponents_position_moves_and_prompt(board):
 @pytest.mark.parametrize(("uci", "found"), [("h5f7", True), ("h5f3", False)])
 def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_path, monkeypatch, uci, found, streak_clock):
     monkeypatch.setattr(rp, "_has_engine", lambda: False)
-    streak_clock("2026-12-11T02:59")
+    streak_clock("2026-12-14T02:59")
     _next(board)
     current = puzzle_session.get_current()
     clock = Mock()
@@ -478,16 +604,16 @@ def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_pat
         "id": f"{MATED}@{at}", "at": at, "ok": True, "expected": "unsafe", "answer": "e8",
         "kind": "allowed_mate", "origin": "already", "move": "g8f6", "move_san": "Nf6", "secs": 4.3,
     }
-    day = board.get("/api/puzzle/day?day=2026-12-10").json()
+    day = board.get("/api/puzzle/day?day=2026-12-13").json()
     assert day["safety"] == {"done": 1, "goal": 3, "clean": 1, "text": "Today 1/3 · right first try 1/1"}
     before = _attempts_output(str(tmp_path), "safety")
     assert before["docs"][MATED]["history"] == [call]
     clock.time.return_value += 2.64
-    streak_clock("2026-12-11T03:00")
+    streak_clock("2026-12-14T03:00")
     reveal = _proof(board, MATED, uci).json()
     state = puzzle_rating.load_state()
     assert state["daily_streak"] == state["best_daily_streak"] == 1
-    assert state["last_active_date"] == "2026-12-10"
+    assert state["last_active_date"] == "2026-12-13"
     assert current.finished and reveal["phase"] == "done"
     assert reveal["ok"] is True and reveal["found"] is found
     assert reveal["headline"] == ("Found it." if found else "Their reply was Qxf7#.")
@@ -502,7 +628,7 @@ def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_pat
     assert _proof(board, MATED, "h5f7").status_code == 400
     updated = {**call, "found": found, "proof_uci": uci, "proof_secs": 2.6}
     assert _history(MATED) == [updated]
-    assert board.get("/api/puzzle/day?day=2026-12-10").json() == day
+    assert board.get("/api/puzzle/day?day=2026-12-13").json() == day
     before["docs"][MATED].update(first=updated, last=updated, history=[updated])
     assert _attempts_output(str(tmp_path), "safety") == before
 
@@ -518,7 +644,7 @@ def test_stored_capture_skips_the_engine_and_updates_the_matching_attempt(board,
     state = puzzle_rating.load_state()
     history = state["quizzes"]["safety"][HUNG]["history"]
     call, = history
-    later = {**call, "id": f"{HUNG}@later", "at": "2026-12-10T10:01:00", "answer": "safe", "ok": False}
+    later = {**call, "id": f"{HUNG}@later", "at": "2026-12-13T10:01:00", "answer": "safe", "ok": False}
     history.append(later)
     puzzle_rating.save_state(state)
     reveal = _proof(board, HUNG, "h6g5").json()
@@ -629,15 +755,16 @@ def test_safety_proof_board():
 def test_unanswered_cards_come_first_then_misses_then_the_rest(board, monkeypatch):
     client = board
     ticks = iter(range(1000))
-    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone() + timedelta(minutes=next(ticks)))
+    # The day begins with an unsafe, a safe and two unsafe places.
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 17, 10, 0).astimezone() + timedelta(minutes=next(ticks)))
     _next(client)
     _answer(client, MATED, "unsafe", "e8")
     _next(client)
-    _answer(client, BEST, "unsafe", "f3")
-    _next(client)
-    _answer(client, HUNG, "unsafe", "f3")
-    assert _next(client).json()["id"] == BEST
     _answer(client, BEST, "safe")
+    _next(client)
+    _answer(client, HUNG, "unsafe", "c4")
+    assert _next(client).json()["id"] == HUNG
+    _answer(client, HUNG, "unsafe", "f3")
     assert _next(client).json()["id"] == MATED
 
 
@@ -646,10 +773,10 @@ def test_recent_deciding_pair_leads_the_unseen_cards(board):
     games[0].session.result = "0-1"
     games[0].played = ps._now()
     assert [card["id"] for card in ps.pool()["cards"]] == [MATED, BEST, HUNG]
-    assert _next(board).json()["id"] == BEST
-    assert _answer(board, BEST, "safe").json()["ok"]
     assert _next(board).json()["id"] == HUNG
     assert not _answer(board, HUNG, "safe").json()["ok"]
+    assert _next(board).json()["id"] == BEST
+    assert _answer(board, BEST, "safe").json()["ok"]
     assert _next(board).json()["id"] == MATED
 
 
@@ -679,9 +806,9 @@ def test_deciding_pair_rolls_off_on_the_eighth_training_day(board, monkeypatch):
     games, _ = ps.dataset.load_games()
     games[0].session.result = "0-1"
     games[0].played = ps._now() - timedelta(days=6)
-    now = datetime(2026, 12, 11, 2, 30).astimezone()
+    now = datetime(2026, 12, 14, 2, 30).astimezone()
     monkeypatch.setattr(ps, "_now", lambda: now)
-    assert ps.next_card({})["id"] == BEST
+    assert ps.next_card({})["id"] == HUNG
     now += timedelta(minutes=30)
     assert ps.next_card({})["id"] == MATED
 
@@ -692,7 +819,7 @@ def test_future_deciding_pair_waits_until_its_training_day(board, monkeypatch):
     games[0].played = ps._now() + timedelta(days=1)
     assert ps.next_card({})["id"] == MATED
     monkeypatch.setattr(ps, "_now", lambda: games[0].played)
-    assert ps.next_card({})["id"] == BEST
+    assert ps.next_card({})["id"] == HUNG
 
 
 def test_recent_flag_is_third_in_both_serve_keys():
@@ -719,9 +846,14 @@ def test_default_pick_next_and_serve_key_keep_the_same_order():
 # --- missed cards come back ------------------------------------------------------------------------
 
 def _pool_of(monkeypatch, kinds, deciding=()):
-    """Copies of one unsafe and one safe card in the order of `kinds`: "usu" is the pool u0, s0, u1."""
+    """Copies of one unsafe and one safe card in the order of `kinds`: "usu" is the pool u0, s0, u1.
+
+    U and S are cards whose reply is a check."""
     copies = {"u": _card(MATED), "s": _card(BEST)}
-    cards = [dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", pair=None) for n, kind in enumerate(kinds)]
+    cards = [
+        dict(copies[kind.lower()], id=f"{kind}{kinds[:n].count(kind)}", pair=None, check=kind.isupper())
+        for n, kind in enumerate(kinds)
+    ]
     recent = {card_id: "2026-12-09" for card_id in deciding}
     monkeypatch.setattr(ps, "pool", lambda: {"cards": cards, "deciding": recent})
 
@@ -776,13 +908,54 @@ def test_a_returning_card_is_served_like_a_new_one(board, monkeypatch):
     assert _next(board).json() == new
 
 
-def test_without_a_miss_the_cards_come_in_pool_order_after_the_recent_ones(board, monkeypatch):
-    # Seven unsafe cards to one safe card: a draw would give five of each. s3 is from a game lost this week.
-    kinds = "uuuuuuus" * 5
-    _pool_of(monkeypatch, kinds, deciding=["s3"])
+def test_without_a_miss_a_day_has_five_of_each_answer_and_the_recent_ones_first(board, monkeypatch):
+    # Seven unsafe cards to one safe card. s3 is from a game lost this week. The second day has no new safe card left.
+    _pool_of(monkeypatch, "uuuuuuus" * 5, deciding=["s3"])
     docs = {}
-    order = ["s3"] + [f"{kind}{kinds[:n].count(kind)}" for n, kind in enumerate(kinds)]
-    assert _play(monkeypatch, docs, 10) + _play(monkeypatch, docs, 14) == order[:20]
+    assert _play(monkeypatch, docs, 10) == "s3 s0 u0 s1 s2 u1 u2 s4 u3 u4".split()
+    assert _play(monkeypatch, docs, 14) == "u5 s3 s0 u6 u7 u8 s1 s2 s4 u9".split()
+
+
+def test_twenty_days_without_a_miss_have_five_of_each_answer_and_the_checks_take_turns(board, monkeypatch):
+    # The checks wait behind all the other cards.
+    _pool_of(monkeypatch, "u" * 60 + "s" * 80 + "U" * 60 + "S" * 40)
+    docs = {}
+    days = [_play(monkeypatch, docs, day) for day in range(1, 21)]
+    assert all(Counter(card_id[0].lower() for card_id in day) == {"u": 5, "s": 5} for day in days)
+    served = [card_id for day in days for card_id in day]
+    assert [card_id for card_id in served if card_id[0] in "Uu"] == [
+        card_id for n in range(50) for card_id in (f"U{n}", f"u{n}")]
+    assert [card_id for card_id in served if card_id[0] in "Ss"] == [
+        card_id for n in range(34) for card_id in (f"S{n}", f"s{2 * n}", f"s{2 * n + 1}")][:100]
+
+
+def test_a_missed_card_returns_and_the_turn_goes_on_from_the_last_new_card(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 10 + "US" * 10)
+    docs = {}
+    assert _play(monkeypatch, docs, 10) == "S0 s0 U0 s1 S1 u0 U1 s2 u1 U2".split()
+    docs["u0"]["history"][0]["ok"] = False
+    # u0 returns after U3. The next new unsafe card is u3, because U3 is the last new one.
+    assert _play(monkeypatch, docs, 11) == "s3 u2 S2 s4 U3 s5 u0 u3 U4 S3".split()
+
+
+@pytest.mark.parametrize(("deciding", "served"), [
+    (["U5", "s5"], "s5 s0 U5 S0 s1 u0 U0 s2 u1 U1"),
+    (["u5", "U5", "S5"], "S5 s0 U5 s1 S0 u5 U0 s2 u0 U1"),
+], ids=["one-of-each-answer", "two-unsafe-cards"])
+def test_new_cards_of_a_lost_game_come_first_and_the_turn_goes_on_after_them(board, monkeypatch, deciding, served):
+    _pool_of(monkeypatch, "us" * 10 + "US" * 10, deciding=deciding)
+    assert _play(monkeypatch, {}, 10) == served.split()
+
+
+def test_the_other_new_cards_go_on_when_the_checks_run_out(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 9 + "US")
+    assert _play(monkeypatch, {}, 10) == "S0 s0 U0 s1 s2 u0 u1 s3 u2 u3".split()
+
+
+@pytest.mark.parametrize("kinds", ["uU", "sS"], ids=["only-unsafe", "only-safe"])
+def test_a_pool_with_cards_for_one_answer_still_serves_ten(board, monkeypatch, kinds):
+    _pool_of(monkeypatch, kinds * 10)
+    assert len(set(_play(monkeypatch, {}, 10))) == 10
 
 
 @pytest.mark.parametrize("ok", [True, False])
@@ -858,13 +1031,13 @@ def test_a_pool_smaller_than_ten_sets_the_goal_and_is_done_once_every_card_is_an
 
 def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day(board, monkeypatch):
     client = board
-    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 1, 0).astimezone())
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 1, 0).astimezone())
     served = _next(client).json()
     assert served["day"]["text"] == "Today 0/3"
     assert _answer(client, MATED, "safe").json()["day"]["text"] == "Today 1/3 · right first try 0/1"
     state = puzzle_rating.load_state()
-    assert ps.day_status(state, datetime(2026, 12, 10).date())["done"] == 1
-    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 3, 0).astimezone())
+    assert ps.day_status(state, datetime(2026, 12, 13).date())["done"] == 1
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 3, 0).astimezone())
     assert ps.day_status(state)["text"] == "Today 0/3"
 
 
@@ -897,13 +1070,14 @@ def test_the_stats_report_right_first_try_per_side_by_kind_and_time(board):
     _answer(client, BEST, "safe")
     safety = client.get("/api/puzzle/state").json()["safety"]
     assert safety["n"] == 3
-    assert safety["lines"][:4] == [
+    assert safety["lines"][:5] == [
         "Unsafe moves: right first try 1/2 (50%) · saw the danger 1/2",
         "Safe moves: right first try 0/1 (0%)",
         "By kind (right/seen): allowed mate 1/1 · hung a piece 0/1",
         "Right first try by origin: their threat was already there 1/1 · your move created it 0/1",
+        "Their reply is a check: right 1/1",
     ]
-    assert safety["lines"][4].startswith("Time per card: median ") and safety["lines"][4].endswith("(n=4)")
+    assert safety["lines"][5].startswith("Time per card: median ") and safety["lines"][5].endswith("(n=4)")
 
 
 def test_origin_stats_count_only_first_attempts_with_a_known_origin():
@@ -913,6 +1087,18 @@ def test_origin_stats_count_only_first_attempts_with_a_known_origin():
     assert not any(line.startswith("Right first try by origin:") for line in ps.stats(state)["lines"])
     first["origin"] = "created"
     assert "Right first try by origin: your move created it 0/1" in ps.stats(state)["lines"]
+
+
+def test_the_check_line_counts_first_answers_on_unsafe_cards_of_the_pool(board, monkeypatch):
+    _pool_of(monkeypatch, "UUUuS")
+    right = {"at": "2026-12-02T10:00:00", "expected": "unsafe", "ok": True}
+    wrong_before = {**right, "at": "2026-12-01T10:00:00", "ok": False}
+    # A reply that is no check, a safe card, and a card that left the pool.
+    docs = {"u0": {"history": [right]}, "S0": {"history": [{**right, "expected": "safe"}]}, "U9": {"history": [right]}}
+    state = {"quizzes": {"safety": docs}}
+    assert not any(line.startswith("Their reply is a check") for line in ps.stats(state)["lines"])
+    docs.update(U0={"history": [right]}, U1={"history": [right, wrong_before]})
+    assert "Their reply is a check: right 1/2" in ps.stats(state)["lines"]
 
 
 def _attempts_output(data_dir, mode):
@@ -963,7 +1149,7 @@ def test_the_attempts_command_prints_the_queue_and_an_old_state_without_it_still
     state_path = tmp_path / "puzzles" / "state.json"
     monkeypatch.setattr(config, "DATA_DIR", "/nowhere")
     dump = _attempts_output(str(tmp_path), "safety")
-    assert set(dump) == {"mode", "docs", "records", "queue"} and dump["queue"] == {"2026-12-10": 3}
+    assert set(dump) == {"mode", "docs", "records", "queue"} and dump["queue"] == {"2026-12-13": 3}
     old = json.loads(state_path.read_text(encoding="utf-8"))
     del old[ps.QUEUE]
     state_path.write_text(json.dumps(old), encoding="utf-8")
