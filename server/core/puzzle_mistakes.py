@@ -28,34 +28,39 @@ import chess
 import chess.pgn
 
 from server import config
+from server.core.session import ReviewSession
 from server.insights import dataset
 from server.insights.openings import LINE_PLIES
-from server.insights.report import TOP
 from server.insights.tactic_cards import position_key
 
+from . import analysis_cache
 from . import engine
 from . import history
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
 
 # A card retires after this many first-try solves in a row; a miss brings it back the next day.
-_RETIRE_SUCCESSES = 3
-_REVIEW_GAPS = (3, 7)
+_RETIRE_SUCCESSES = 2
+_REVIEW_GAP = 3
 _NEW_PER_DAY = 10
 _CARDS_PER_DAY = 30
+RECENT_DAYS = 7
 BRANCH_CARDS = 20
 _OPENING_PLIES = 24
-_LEGACY_RETIRE_SUCCESSES = 2
-_MISSED_RETIRE_SUCCESSES = 2
 MISSED_PER_DAY = 6
 _MISSED_PER_KIND = 4
 _DECK_CLASSES = ("mistake", "blunder")
+_MATE, _CHANCE, _REST = "mate", "chance", "rest"
+_TURN = (_MATE, _CHANCE, _REST)
+_MATE_MAX = 3
+_MATE_WIN_MIN = 45.0
+_GAVE_MIN = 15.0
+_COST_MIN = 20.0
 EXTERNAL_FILE = "external.jsonl"
 DECK = "deck"
 QUEUE = "deck_queue"
 _PREPARE_WIDTH = 8
 _DECK_CARDS: dict = {}
-_RECURRING_TAGS: dict = {}
 _EXTERNAL_CARDS: dict = {}
 _OPENING_MOVES: dict = {}
 _DECK_LOCK = threading.Lock()
@@ -64,20 +69,6 @@ _DECK_LOCK = threading.Lock()
 _RECENT_MAX = 15
 # Default inaccuracy cutoff (win%-drop) when a record predates skill-scaled thresholds.
 _DEFAULT_ACCEPT_SWING = 5.0
-# Skill -> target-swing percentile: clamp rating into this window, then map linearly onto the
-# percentile band below. Beginners drill big blunders (high percentile of their own swings);
-# stronger players get the subtle, small-swing misses.
-#
-# Calibration (data-backed): the clamp window is ~the 2nd-98th percentile of the Lichess Rapid
-# rating distribution (which fits N(1500, sigma~=335): p2~=812, p98~=2188), so it spans the real
-# active population without wasting range on empty tails. The percentile band was raised from the
-# original 0.90/0.25 to 0.95/0.35 after checking it against real user mistake data: 0.90/0.25 left
-# a mid-rated (~1400) player targeting only ~p62 of their own swings (just above their median),
-# which is too subtle - a player at that level still benefits from drilling their meatier blunders.
-# 0.95/0.35 re-centres a ~1400 onto ~p70. (This stays a percentile-linear map; it deliberately does
-# not try to fix high-end step-compression, which would need a swing-value-space interpolation.)
-_SKILL_LO, _SKILL_HI = 800.0, 2200.0
-_PCT_HI, _PCT_LO = 0.95, 0.35  # low skill -> 0.95 (biggest swings); high skill -> 0.35
 
 
 def practice_key(game_id: str, side: str, ply: int) -> str:
@@ -141,7 +132,7 @@ def deck_state(history: list[dict]) -> dict:
     return _ordered_state(_ordered_history(history), _day)
 
 
-def _ordered_state(ordered: list[dict], day_of: Callable[[str], str], retire: int = _RETIRE_SUCCESSES) -> dict:
+def _ordered_state(ordered: list[dict], day_of: Callable[[str], str]) -> dict:
     streak, due, retired = 0, None, False
     for attempt in ordered:
         day = day_of(attempt["at"])
@@ -151,10 +142,10 @@ def _ordered_state(ordered: list[dict], day_of: Callable[[str], str], retire: in
             streak, due = 0, _add_days(day, 1)
             continue
         streak += 1
-        if streak >= retire:
+        if streak >= _RETIRE_SUCCESSES:
             retired, due = True, None
         else:
-            due = _add_days(day, _REVIEW_GAPS[streak - 1])
+            due = _add_days(day, _REVIEW_GAP)
     return {"streak": streak, "due": due, "retired": retired, "n": len(ordered)}
 
 
@@ -165,7 +156,6 @@ def is_due(state: dict, today: str) -> bool:
 def deck_plan(
     ids: list[str], histories: dict[str, list], today: str, cap: int = _NEW_PER_DAY,
     *, total: Optional[int] = None, ordered: bool = False, day_of: Callable[[str], str] = _day,
-    retire: int = _RETIRE_SUCCESSES,
 ) -> dict:
     due: list[tuple[str, int, str]] = []
     introduced: list[str] = []
@@ -178,7 +168,7 @@ def deck_plan(
             continue
         if not ordered:
             history = _ordered_history(history)
-        state = _ordered_state(history, day_of, retire)
+        state = _ordered_state(history, day_of)
         retired += state["retired"]
         answered += day_of(history[-1]["at"]) == today
         if day_of(history[0]["at"]) == today:
@@ -206,7 +196,7 @@ def missed_due(ids: list[str], histories: dict[str, list], today: str) -> list[s
         for card_id in ids
     }
     missed = [card_id for card_id in ids if any(not attempt["ok"] for attempt in before[card_id])]
-    return deck_plan(missed, before, today, retire=_MISSED_RETIRE_SUCCESSES)["due"]
+    return deck_plan(missed, before, today)["due"]
 
 
 def missed_today(due: list[str], kinds: dict[str, str], per_kind: int = _MISSED_PER_KIND) -> dict[str, str]:
@@ -247,20 +237,6 @@ def next_place(
     kind, marked = places[place]
     waiting = (card_id for card_id in missed if missed[card_id] == kind and card_id not in answered)
     return kind, next(waiting, None) if marked else None
-
-
-def _target_percentile(skill: float) -> float:
-    t = (max(_SKILL_LO, min(_SKILL_HI, float(skill))) - _SKILL_LO) / (_SKILL_HI - _SKILL_LO)
-    return _PCT_HI - (_PCT_HI - _PCT_LO) * t
-
-
-def _percentile(sorted_vals: list[float], pct: float) -> float:
-    """Nearest-rank percentile of an already-sorted list. Empty -> 0.0."""
-    if not sorted_vals:
-        return 0.0
-    idx = int(round(pct * (len(sorted_vals) - 1)))
-    idx = max(0, min(len(sorted_vals) - 1, idx))
-    return sorted_vals[idx]
 
 
 def _candidate_mistakes(data_dir: Optional[str] = None) -> list[dict]:
@@ -377,13 +353,13 @@ def _legacy_history(key: str, entry: dict) -> list[dict]:
     if not last:
         return []
     successes = int(entry.get("successes", 0) or 0)
-    streak = _RETIRE_SUCCESSES if successes >= _LEGACY_RETIRE_SUCCESSES else successes
+    streak = min(successes, _RETIRE_SUCCESSES)
     day = _day(last)
     if streak == 0:
         return [{"id": f"legacy:{key}:0", "at": f"{day}T{config.DAY_START_HOUR:02d}:00:00", "ok": False, "played": None}]
     out = []
     for index in range(streak):
-        back = sum(_REVIEW_GAPS[index:streak - 1])
+        back = _REVIEW_GAP * (streak - 1 - index)
         out.append({"id": f"legacy:{key}:{index}", "at": f"{_add_days(day, -back)}T{config.DAY_START_HOUR:02d}:00:00", "ok": True, "played": None})
     return out
 
@@ -450,13 +426,47 @@ def _deck_key(data_dir: Optional[str]) -> tuple:
     identities = history._identities_path(data_dir)
     return (
         games, identities, config.USERNAME, tuple(config.USERNAME_ALIASES),
-        config.PROFILE_RECENT_WINDOW, config.PROFILE_LIFETIME,
         dataset._file_key(games), dataset._file_key(identities),
     )
 
 
+def _turning_points(review: ReviewSession) -> dict[int, dict]:
+    them = "black" if review.player == "white" else "white"
+    moves = {move.ply: move for move in review.all_moves}
+    points = {}
+    for ply, now in moves.items():
+        if ply >= len(review.timeline):
+            continue
+        last = moves.get(ply - 2)
+        gave = round(now.win_before - last.win_after, 1) if last else 0.0
+        cost = dataset.move_loss(last.win_before, last.win_after) if last else 0.0
+        mate = dataset.mate_for(review.timeline[ply], them)
+        if now.win_before >= _MATE_WIN_MIN and mate is not None and 0 < mate <= _MATE_MAX:
+            kind = _MATE
+        else:
+            kind = _CHANCE if gave >= _GAVE_MIN else _REST
+        turned = None
+        if gave >= _GAVE_MIN:
+            turned = f"The game just turned: their last move gave you +{round(gave)}."
+        elif cost >= _COST_MIN:
+            turned = f"The game just turned: your last move cost {round(cost)}."
+        points[ply] = {"kind": kind, "turned": turned}
+    return points
+
+
 def _deck_cards(state: dict, data_dir: Optional[str]) -> tuple[list[dict], dict[str, str]]:
-    cards, canonical = _cached(_DECK_CARDS, _deck_key(data_dir), lambda: _merged_cards(_deck_candidates(data_dir)))
+    def build():
+        cards, canonical = _merged_cards(_deck_candidates(data_dir))
+        points = {}
+        for card in cards:
+            game = card["game_id"], card["reviewed_side"]
+            if game not in points:
+                review = analysis_cache.read(*game)
+                points[game] = _turning_points(review) if review else {}
+            card.update(points[game].get(card["ply"], {"kind": _REST, "turned": None}))
+        return cards, canonical
+
+    cards, canonical = _cached(_DECK_CARDS, _deck_key(data_dir), build)
     return cards, _deck_aliases(state, canonical)
 
 
@@ -466,20 +476,10 @@ def _deck_histories(state: dict, canonical: dict[str, str]) -> dict[str, list]:
     )
 
 
-def _serving_order(cards: list[dict], state: dict, data_dir: Optional[str]) -> list[dict]:
-    skill = float(state.get("rating", 1500.0) or 1500.0)
-    target = _percentile(sorted(c["win_drop"] for c in cards), _target_percentile(skill))
-    recurring = _cached(_RECURRING_TAGS, _deck_key(data_dir), lambda: _recurring_tags(data_dir))
-
-    def sort_key(c: dict) -> tuple:
-        return (
-            -c["games"],
-            round(abs(c["win_drop"] - target), 1),
-            0 if c.get("tag") in recurring else 1,
-            -c["win_drop"],
-        )
-
-    return sorted(cards, key=sort_key)
+def _serving_order(cards: list[dict], today: str) -> list[dict]:
+    week = _add_days(today, 1 - RECENT_DAYS)
+    ordered = sorted(cards, key=lambda c: c["win_drop"], reverse=True)
+    return sorted(ordered, key=lambda c: min(_iso_date(c["date"]), week), reverse=True)
 
 
 def _external_path(data_dir: Optional[str]) -> str:
@@ -622,18 +622,19 @@ def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str]
     today = today or config.training_day(_now()).isoformat()
     cards, canonical = _deck_cards(state, data_dir)
     external = external_cards(data_dir)
-    games = _serving_order(cards, state, data_dir)
+    games = _serving_order(cards, today)
     ordered = external + games
     histories = _deck_histories(state, canonical)
     plan = deck_plan([c["key"] for c in ordered], histories, today, total=_CARDS_PER_DAY)
     introduced = set(plan["introduced"])
-
-    def new_today(source):
-        return (c["key"] for c in source if c["key"] in introduced or not histories.get(c["key"]))
-
-    pairs = zip_longest(new_today(external), new_today(games))
+    kinds = {c["key"]: c["kind"] for c in games}
+    new_external = (c["key"] for c in external if c["key"] in introduced or not histories.get(c["key"]))
+    new_own = chain((key for key in kinds if key in introduced), in_turn(list(kinds), kinds, _TURN, histories))
+    pairs = zip_longest(new_external, new_own)
     unseen = (key for pair in pairs for key in pair if key is not None and key not in introduced)
-    plan["fresh"] = list(islice(unseen, len(plan["fresh"])))
+    goal = sum((state.get(QUEUE) or {}).get(today, {}).values())
+    answered = sum(any(_day(attempt["at"]) == today for attempt in history) for history in histories.values())
+    plan["fresh"] = list(islice(unseen, max(len(plan["fresh"]), goal - answered - len(plan["due"]))))
     return {
         "cards": {c["key"]: c for c in ordered},
         "plan": plan,
@@ -815,11 +816,12 @@ def next_mistake_puzzle(
 ) -> Optional[dict]:
     """Serve the next card of the mistake deck, or None when nothing is due or new today.
 
-    Due cards come first (oldest due date first), then unseen cards: the same mistake repeated in
-    more games first, then the closest to a skill-relative percentile of the player's own win%-swing
-    distribution, recurring engine tags breaking ties. Recently-served keys are passed over so Skip
-    gives a different card. Only mistakes and blunders are cards, and copies of one mistake are
-    served as their canonical card.
+    Due cards come first (oldest due date first), then unseen cards, external and own ones in turn.
+    The own ones take turns too: a mate the player allowed, a chance the opponent had just given, the
+    rest. In each of these the games of the last week come first, biggest loss first, then the older
+    games from the newest day back. Recently-served keys are passed over so Skip gives a different
+    card. Only mistakes and blunders are cards, and copies of one mistake are served as their
+    canonical card.
     """
     today = today or config.training_day(_now()).isoformat()
     deck = build_deck(state, data_dir, today)
@@ -841,16 +843,17 @@ def next_mistake_puzzle(
     return chosen
 
 
-def _recurring_tags(data_dir: Optional[str]) -> set[str]:
-    try:
-        recent = history.get_my_profile(data_dir).get("recent") or {}
-        return {
-            entry["motif"]
-            for entry in recent.get("top_motifs", [])
-            if entry.get("source") == "engine" and entry.get("rank") and entry["rank"] <= TOP
-        }
-    except Exception:
-        return set()
+def repeat_note(state: dict, card: dict, uci: str) -> Optional[str]:
+    if uci == card.get("played_uci"):
+        return "You played this in the game too."
+    today = config.training_day(_now()).isoformat()
+    attempts = _deck_histories(state, state.get("aliases") or {}).get(card["key"], [])
+    tried = [_day(attempt["at"]) for attempt in attempts if not attempt["ok"] and attempt.get("played") == uci]
+    earlier = [day for day in tried if day < today]
+    if not earlier:
+        return None
+    day = date.fromisoformat(max(earlier))
+    return f"You tried this on {day.day} {day:%b} too."
 
 
 def record_practice_result(

@@ -15,7 +15,7 @@ from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_sessio
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
 from server.web.app import create_app
-from test_deck_flow import _mistake, _record, play_fourteen_days
+from test_deck_flow import REVIEW_DAYS, _mistake, _record, play_fourteen_days
 from test_english_only import HANGUL
 from test_insights_openings import synthetic_game
 
@@ -287,14 +287,14 @@ def test_fresh_before_due_then_deck_intervals_and_retirement(client, monkeypatch
     monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=1))
     fresh = serve(client, monkeypatch, *cards)
     assert fresh["id"] != card["id"]
-    for day in (1, 4, 11):
+    for day in (1, 4):
         monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=day))
         due = serve(client, monkeypatch, cards[0])
         assert due["id"] == card["id"] and answer(client, due, "g1f3").json()["ok"]
         assert pl.next_card(puzzle_rating.load_state()) is None
     monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=90))
     assert pl.next_card(puzzle_rating.load_state()) is None
-    assert pl.stats(puzzle_rating.load_state())["n"] == 4
+    assert pl.stats(puzzle_rating.load_state())["n"] == 3
 
 
 def deck_cards(count):
@@ -311,6 +311,15 @@ def play(monkeypatch, state, day, count=10, ok=True):
         puzzle_scan._file(state, pl.SOURCE, card["id"], {"at": now.isoformat(), "ok": ok})
         served.append(card["id"])
     return served
+
+
+def test_a_card_comes_back_after_3_days_and_is_done_after_two_right_answers_in_a_row(client, monkeypatch):
+    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(1)})
+    state = puzzle_rating.load_state()
+    for day, ok, due in REVIEW_DAYS:
+        assert play(monkeypatch, state, day, count=1, ok=ok) == ["lines-0"]
+        monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=(due or 32) - 1))
+        assert pl.next_card(state) is None
 
 
 def test_a_missed_card_comes_back_until_two_right_answers(client, monkeypatch):

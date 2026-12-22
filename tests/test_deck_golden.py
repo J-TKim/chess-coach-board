@@ -1,14 +1,11 @@
-"""The mistake deck's review rule and card merge, pinned by one shared vector file.
+"""The mistake deck's review rule and card merge, pinned by one vector file.
 
-`tests/golden/deck_vectors.json` is read here against `puzzle_mistakes` and by
-`tests/js/deck_golden.cjs` against `server/data/phone/srs.js`, so the board and the phone page
-derive the same state from the same attempts and pick the same canonical card.
+`tests/golden/deck_vectors.json` is read here against `puzzle_mistakes`: which state follows from
+which attempts, and which copy of a mistake is the canonical card.
 """
 from __future__ import annotations
 
 import json
-import shutil
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -26,7 +23,7 @@ def _names(group: str) -> list:
 
 def test_the_constants_match_the_vectors():
     constants = VECTORS["constants"]
-    assert list(pm._REVIEW_GAPS) == constants["review_gaps"]
+    assert pm._REVIEW_GAP == constants["review_gap"]
     assert pm._RETIRE_SUCCESSES == constants["retire_streak"]
     assert pm._NEW_PER_DAY == constants["new_per_day"]
     assert config.DAY_START_HOUR == constants["day_start_hour"]
@@ -54,12 +51,3 @@ def test_state_from_merged_histories(vector):
 def test_plan_over_ordered_ids(vector):
     plan = pm.deck_plan(vector["ids"], vector["histories"], vector["today"], vector["cap"])
     assert plan == vector["expect"]
-
-
-@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
-def test_the_js_side_passes_the_same_vectors():
-    done = subprocess.run(
-        ["node", str(ROOT / "js" / "deck_golden.cjs")], capture_output=True, text=True, timeout=60
-    )
-    assert done.returncode == 0, done.stdout + done.stderr
-    assert "golden vectors passed" in done.stdout
