@@ -179,6 +179,9 @@ def test_the_card_of_each_length(client, monkeypatch, puzzle_id, plies, fen, sid
     result = answer(client, card, SHIPPED[puzzle_id]["moves"][-1]).json()
     assert result["ok"] and result["line"]["base"] == fen
     assert result["line"]["sans"] == [*(word.split()[1] for word in said), reply]
+    # The length of the next lines is worked out from the one stored with each answer.
+    history = puzzle_rating.load_state()["quizzes"]["lines"][card["id"]]["history"]
+    assert [attempt["plies"] for attempt in history] == [plies]
 
 
 @pytest.mark.parametrize(("rating", "lengths"), [
