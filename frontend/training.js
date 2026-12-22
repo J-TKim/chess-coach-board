@@ -2698,12 +2698,11 @@ async function loadPuzzleStatCard(catalogue = false) {
 // "Show solution": reveal + play out the remaining solution line, then end the puzzle.
 async function puzzleShowSolution() {
   if (!puzzleData || puzzleDone || puzzleBusy) return;
-  const proving = answerPhase === "prove";
-  if (proving && !isQuizSource()) return takeBackTry(puzzleData._wrongTry);
   const myGen = puzzleGen;
-  if (isCoarsePointer() && !proving) {
+  if (isCoarsePointer()) {
     if (!await waitForConfirm({ button: $("pz-solution") }) || myGen !== puzzleGen || puzzleDone || puzzleBusy) return;
   }
+  if (answerPhase === "prove" && !isQuizSource()) return takeBackTry(puzzleData._wrongTry);
   puzzleBusy = true;
   renderPuzzleBoard(false);
   let res;
