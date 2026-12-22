@@ -8,13 +8,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import puzzle_endgame, puzzle_lines, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
+from server.core import puzzle_endgame, puzzle_lines, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session
 from server.web.app import create_app
 
 
 def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
-    monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 10)
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 8)
     monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": []})
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": "a"}, {"id": "b"}])
@@ -29,7 +28,7 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     state = puzzle_rating.load_state()
     state["quizzes"] = {
         "scan": {"a": {"history": [attempt]}, "outside-mix": {"history": [attempt]}},
-        "threats": {"a": {"history": [attempt, attempt]}, "b": {"history": [attempt]}},
+        "safety": {"a": {"history": [attempt, attempt]}, "b": {"history": [attempt]}},
     }
     puzzle_rating.save_state(state)
     before = path.read_bytes()
@@ -38,9 +37,8 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     assert response.json() == {
         "day": config.training_day(datetime.fromisoformat(attempt["at"])).isoformat(),
         "daily_streak": 0, "best_daily_streak": 0,
-        "threats": {"done": 2, "goal": 10, "clean": 2, "text": "Today 2/10 · right first try 2/2"},
         "scan": {"done": 1, "total": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1"},
-        "safety": {"done": 0, "goal": 8, "clean": 0, "text": "Today 0/8"},
+        "safety": {"done": 2, "goal": 8, "clean": 2, "text": "Today 2/8 · right first try 2/2"},
         "goals": {"endgame": 0, "lines": 10, "tactics": 10, "defense": 10},
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
@@ -181,7 +179,6 @@ def test_drill_goal_caps_at_pool_size(monkeypatch, size, goal):
 def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     monkeypatch.setattr(config, "DAY_START_HOUR", 4)
-    monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 10)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 10)
     monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{}, {}]})
@@ -190,7 +187,6 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
     original = client.get(url)
     assert original.json() == {
         "day": "2026-12-01",
-        "threats": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
         "scan": {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"},
         "safety": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
         "goals": {"endgame": 2, "lines": 10, "tactics": 10, "defense": 10},
@@ -262,12 +258,11 @@ def test_explicit_day_counts_across_midnight(monkeypatch):
         at: {"history": [{"at": datetime.fromisoformat(at).astimezone().isoformat(), "ok": ok}]}
         for at, ok in attempts
     }
-    modes = ("threats", "scan", "safety", "lines", "endgame")
+    modes = ("scan", "safety", "lines", "endgame")
     state = puzzle_rating.load_state()
     state["quizzes"] = {mode: cards for mode in modes}
     puzzle_rating.save_state(state)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": at} for at in cards])
-    monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 5)
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 5)
     monkeypatch.setattr(puzzle_lines, "daily_goal", lambda: 5)
     monkeypatch.setattr(puzzle_endgame, "daily_goal", lambda: 5)

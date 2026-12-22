@@ -75,8 +75,8 @@ def shuffle_key(card: dict) -> str:
     return hashlib.sha1(card["id"].encode("utf-8")).hexdigest()
 
 
-def takes_piece(board: chess.Board, square: Optional[int]) -> bool:
-    return square is not None and history._val(board.piece_at(square)) >= MINOR_PIECE
+def takes_piece(board: chess.Board, square: int) -> bool:
+    return history._val(board.piece_at(square)) >= MINOR_PIECE
 
 
 def replay(board: chess.Board, ucis: list[str]) -> tuple[list[chess.Move], list[chess.Board]]:

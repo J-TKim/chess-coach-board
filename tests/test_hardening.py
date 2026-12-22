@@ -219,3 +219,48 @@ def test_best_moves_clamps_depth_and_multipv(data_dir, monkeypatch):
             '{"side_to_move":"white","depth":24,"moves":['
             '{"uci":"e2e4","san":"e4","win_percent":50,"eval":"+0.00"}]}'
         )
+
+
+def test_threats_route_preserves_search_and_response(data_dir, monkeypatch):
+    from server.web import routes_board
+
+    calls = []
+
+    def engine_line(fen, *, depth, multipv):
+        calls.append((fen, depth, multipv))
+        return {"side_to_move": "black", "lines": [
+            {"line_uci": ["a7a6", "b1c3"], "line_san": ["a6", "Nc3"], "win_percent": 55.0, "eval": "+0.60"},
+            {"line_uci": []},
+            {"line_uci": ["g8f6"], "line_san": ["Nf6"], "win_percent": 50.0, "eval": "+0.00"},
+            {"line_uci": ["d7d5"], "win_percent": 48.5, "eval": "-0.15"},
+        ]}
+
+    monkeypatch.setattr(routes_board.lines, "engine_line", engine_line)
+    client = _client(True)
+    in_check, game_over = "4k3/8/8/8/8/8/4r3/4K3 w - - 0 7", "4k3/8/8/8/8/8/8/4K3 w - - 0 7"
+    for fen in (in_check, game_over):
+        response = client.post("/api/threats", json={"fen": fen})
+        assert response.status_code == 200
+        assert response.json() == {"moves": []}
+    assert calls == []
+
+    start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+    for path, expected_fen in (
+        ("/api/best-moves", start),
+        ("/api/threats", "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR b KQkq - 1 1"),
+    ):
+        calls.clear()
+        response = client.post(path, json={"fen": "bad"})
+        assert response.status_code == 400
+        assert response.json() == {"error": "Invalid FEN: expected 8 rows in position part of fen: 'bad'"}
+        assert calls == []
+
+        response = client.post(path, json={"fen": start, "depth": 12, "multipv": 4})
+        assert response.status_code == 200
+        assert calls == [(expected_fen, 12, 4)]
+        assert response.text == (
+            '{"side_to_move":"black","depth":12,"moves":['
+            '{"uci":"a7a6","san":"a6","win_percent":55.0,"eval":"+0.60"},'
+            '{"uci":"g8f6","san":"Nf6","win_percent":50.0,"eval":"+0.00"},'
+            '{"uci":"d7d5","san":null,"win_percent":48.5,"eval":"-0.15"}]}'
+        )

@@ -602,11 +602,12 @@ def first_attempts(histories: dict[str, list]) -> list[dict]:
     return [ordered[0] for ordered in map(puzzle_mistakes._ordered_history, histories.values()) if ordered]
 
 
-def band_stats(firsts: list[dict], expected: str, label: str, top: int) -> list[str]:
+def band_stats(firsts: list[dict]) -> list[str]:
+    top = 4
     totals, right = Counter(), Counter()
     for attempt in firsts:
         score = attempt.get("tempt")
-        if attempt.get("expected") == expected and isinstance(score, int):
+        if attempt.get("expected") == NO_TACTIC and isinstance(score, int):
             band = min(top, max(1, score))
             totals[band] += 1
             right[band] += bool(attempt.get("ok"))
@@ -619,7 +620,7 @@ def band_stats(firsts: list[dict], expected: str, label: str, top: int) -> list[
         low = max(0, (center - radius) / (n + z**2))
         high = min(1, (center + radius) / (n + z**2))
         name = "0–1" if band == 1 else f"{top}+" if band == top else str(band)
-        lines_out.append(f"{label} {name}: right first try {_share(hits, n)} · 95% Wilson {low:.1%}–{high:.1%}")
+        lines_out.append(f"Scan decoys T {name}: right first try {_share(hits, n)} · 95% Wilson {low:.1%}–{high:.1%}")
     return lines_out
 
 
@@ -641,7 +642,7 @@ def stats(state: dict) -> dict:
     secs, calls = _median([a.get("secs") for a in attempts]), _median([a.get("call_secs") for a in attempts])
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s" + (f", call {calls:.1f} s" if calls is not None else "") + f" (n={len(attempts)})")
-    lines_out.extend(band_stats(attempts, NO_TACTIC, "Scan decoys T", 4))
+    lines_out.extend(band_stats(attempts))
     kinds = Counter(a["motif"] for a in tactic if a.get("motif"))
     called = Counter(a.get("motif") for a in tactic if a.get("motif") and a.get("call") == TACTIC)
     ranked = sorted(kinds.items(), key=lambda item: (-item[1], MOTIF_LABELS.get(item[0], item[0])))
