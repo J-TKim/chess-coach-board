@@ -91,7 +91,7 @@ const ctx = {
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
   sources.set("scan", {});
-  sources.set("threats", {});
+  sources.set("safety", {});
   ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
      maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
 `, ctx);
@@ -628,7 +628,7 @@ ctx.fetch = async (url, options) => {
   if (options?.method === "POST") assert.equal(options.headers["Content-Type"], "application/json");
   if (!url.startsWith("/api/puzzle/next?")) assert.equal(options?.signal, undefined);
   if (url === "/api/puzzle/current") return json({ ...card, source: "lichess", active: true });
-  if (url === "/api/puzzle/next?source=threats") return json({ id: card.id, fen: card.fen, source: "threats" });
+  if (url === "/api/puzzle/next?source=safety") return json({ id: card.id, fen: card.fen, source: "safety" });
   if (url === "/api/puzzle/next?source=scan") return json({ id: card.id, fen: card.fen, source: "scan" });
   if (url === "/api/puzzle/hint") return { ok: false, status: 400, ...json({ error: "Nothing to hint." }) };
   return { ok: false, status: 409, ...json({ error: "No active puzzle." }) };
@@ -638,10 +638,10 @@ await $("pz-hint").onclick();
 assert.equal($("pz-status").textContent, "Nothing to hint.");
 await $("pz-solution").onclick();
 assert.equal($("pz-status").textContent, "No active puzzle.");
-await app.setPuzzleMode(true, app.trainingChoice("threats"));
+await app.setPuzzleMode(true, app.trainingChoice("safety"));
 assert.equal(help.hidden, true);
 assert.equal(retry.hidden, true);
-await $("pz-threats-none").onclick();
+await $("pz-safety-safe").onclick();
 await app.setPuzzleMode(true, app.trainingChoice("scan"));
 await $("pz-scan-yes").onclick();
 assert.deepEqual(requests.splice(0), [
@@ -649,8 +649,8 @@ assert.deepEqual(requests.splice(0), [
   ["/api/puzzle/day", "GET", undefined],
   ["/api/puzzle/hint", "POST", '{"id":"end-test"}'],
   ["/api/puzzle/giveup", "POST", '{"id":"end-test"}'],
-  ["/api/puzzle/next?source=threats", "GET", undefined],
-  ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"none"}'],
+  ["/api/puzzle/next?source=safety", "GET", undefined],
+  ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"safe","square":null}'],
   ["/api/puzzle/next?source=scan", "GET", undefined],
   ["/api/puzzle/answer", "POST", '{"id":"end-test","call":"tactic"}'],
 ]);

@@ -1666,12 +1666,11 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   color: var(--ink);
   cursor: default;
 }
-#pz-take .pz-scan-btn, #pz-threats .pz-scan-btn { grid-column: 1 / -1; }
-#pz-threats[hidden] ~ #pz-threats-help { display: none; }
+#pz-take .pz-scan-btn { grid-column: 1 / -1; }
 #pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }
-#pz-take-none, #pz-threats-none { background: var(--action); color: var(--surface); border: 0; }
-:is(#pz-take-none, #pz-threats-none):enabled:is(:hover, :active) { background: var(--ink); }
-:is(#pz-take-none, #pz-threats-none):focus-visible { outline-color: var(--surface); outline-offset: -5px; }
+#pz-take-none { background: var(--action); color: var(--surface); border: 0; }
+#pz-take-none:enabled:is(:hover, :active) { background: var(--ink); }
+#pz-take-none:focus-visible { outline-color: var(--surface); outline-offset: -5px; }
 body.puzzle-unrated #pz-rating,
 body.puzzle-unrated #pz-streak,
 body.puzzle-unrated #pz-controls,
