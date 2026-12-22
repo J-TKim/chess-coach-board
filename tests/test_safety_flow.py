@@ -27,7 +27,7 @@ from server.core import puzzle_safety as ps
 from server.core import puzzle_scan
 from server.core import puzzle_session
 from server.insights import __main__ as insights_cli
-from server.insights import explainer
+from server.insights import explainer, tactic_cards
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
 from test_deck_flow import play_fourteen_days, set_engine
@@ -988,7 +988,7 @@ def _pool_of(monkeypatch, kinds, deciding=()):
     U and S are cards whose reply is a check."""
     copies = {"u": _card(MATED), "s": _card(BEST)}
     cards = [
-        dict(copies[kind.lower()], id=f"{kind}{kinds[:n].count(kind)}", pair=None, check=kind.isupper())
+        dict(copies[kind.lower()], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind.isupper())
         for n, kind in enumerate(kinds)
     ]
     recent = {card_id: "2026-12-09" for card_id in deciding}
@@ -1009,9 +1009,9 @@ def _solve(client, card_id, ok=True):
     assert _history(card_id)[-1]["ok"] is ok
 
 
-def _play(monkeypatch, docs, day, count=10, ok=True):
+def _play(monkeypatch, docs, day, count=10, ok=True, scan=None):
     """Serve and answer `count` cards on a day of December 2026 and return their ids."""
-    state = {"quizzes": {"safety": docs}}
+    state = {"quizzes": {"safety": docs, "scan": scan or {}}}
     served = []
     for minute in range(count):
         now = datetime(2026, 12, day, 10, minute).astimezone()
@@ -1126,6 +1126,77 @@ def test_fourteen_days_of_returning_safety_cards(board, monkeypatch):
         return card_id, card_id[0]
 
     play_fourteen_days(serve, "us")
+
+
+# --- positions answered in Tactic or not? ------------------------------------------------------------
+
+def _scanned(card_ids, *times):
+    """Answers in Tactic or not? to the positions of these cards, at (day, hour) of December 2026."""
+    history = [{"at": datetime(2026, 12, day, hour).astimezone().isoformat(), "ok": True} for day, hour in times]
+    return {tactic_cards.card_id(card["game"], card["ply"]): {"history": history}
+            for card in ps.pool()["cards"] if card["id"] in card_ids}
+
+
+def test_a_position_answered_in_tactic_or_not_rests_and_the_next_card_of_its_kind_comes(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 10 + "US" * 10)
+    assert _play(monkeypatch, {}, 10) == "S0 s0 U0 s1 S1 u0 U1 s2 u1 U2".split()
+    scan = _scanned(["U0", "s0"], (10, 9))
+    assert _play(monkeypatch, {}, 10, scan=scan) == "S0 s1 U1 s2 S1 u0 U2 s3 u1 U3".split()
+
+
+@pytest.mark.parametrize(("times", "day", "dealt"), [
+    ([(10, 9)], 10, False),
+    ([(10, 9)], 23, False),
+    ([(10, 9)], 24, True),
+    # At two in the morning it is still the training day before.
+    ([(10, 2)], 22, False),
+    ([(10, 2)], 23, True),
+    ([(1, 9), (10, 9)], 20, False),
+], ids=["same-day", "day-13", "day-14", "day-13-of-a-late-answer", "day-14-of-a-late-answer", "the-last-answer-counts"])
+def test_a_resting_card_is_dealt_again_from_day_fourteen_on(board, monkeypatch, times, day, dealt):
+    _pool_of(monkeypatch, "us" * 20)
+    assert ("u0" in _play(monkeypatch, {}, day, scan=_scanned(["u0"], *times))) is dealt
+
+
+@pytest.mark.parametrize(("url", "ref"), [(None, "g1"), ("https://www.chess.com/game/live/100000000001", "100000000001")])
+def test_a_card_rests_by_its_game_and_ply(board, monkeypatch, url, ref):
+    # Only the position of ply 17 was answered in Tactic or not?. The other unsafe card comes in its place.
+    (played, _), _ = ps.dataset.load_games()
+    played.url = url
+    scan = {f"scn-{ref}-17": {"history": [{"at": datetime(2026, 12, 13, 9).astimezone().isoformat(), "ok": True}]}}
+    for answers, dealt in [(None, [f"saf-{ref}-17", f"saf-{ref}-13"]), (scan, [MATED, f"saf-{ref}-13"])]:
+        docs = {MATED: {"history": [{"at": "2026-12-01T12:00:00Z", "ok": True}]}}
+        assert _play(monkeypatch, docs, 13, count=2, scan=answers) == dealt
+
+
+def test_the_partner_of_a_resting_card_is_dealt(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 10)
+    cards = {card["id"]: card for card in ps.pool()["cards"]}
+    cards["s0"].update(game=cards["u0"]["game"], pair="u0")
+    assert _play(monkeypatch, {}, 10, count=4, scan=_scanned(["u0"], (10, 9))) == "s0 s1 u1 s2".split()
+
+
+def test_when_every_new_card_rests_one_answered_before_comes_as_if_none_were_new(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 3)
+    answered = {"at": datetime(2026, 12, 2, 10).astimezone().isoformat(), "ok": True}
+    docs = {card_id: {"history": [answered]} for card_id in ("u0", "s0")}
+    scan = _scanned(["u1", "u2", "s1", "s2"], (10, 9))
+    assert sorted(_play(monkeypatch, docs, 10, count=2, scan=scan)) == ["s0", "u0"]
+
+
+def test_a_missed_card_comes_back_although_its_position_was_answered_in_tactic_or_not(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 20)
+    scan = _scanned(["u0", "u1"], (9, 9))
+    served = _play(monkeypatch, _missed("u", 1, day=9), 10, scan=scan)
+    assert "u0" in served and "u1" not in served
+
+
+@pytest.mark.parametrize("resting", ["u0 s1", "u0 u1 u2 s0 s1 s2"], ids=["two-of-six", "all-six"])
+def test_a_small_pool_still_fills_its_day_and_the_resting_cards_come_last(board, monkeypatch, resting):
+    _pool_of(monkeypatch, "us" * 3)
+    served = _play(monkeypatch, {}, 10, count=6, scan=_scanned(resting.split(), (10, 9)))
+    assert len(set(served)) == 6
+    assert sorted(served[-len(resting.split()):]) == sorted(resting.split())
 
 
 def test_the_day_line_counts_toward_ten_and_says_done_at_ten(monkeypatch):

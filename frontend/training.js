@@ -1028,6 +1028,7 @@ function renderScanResult(result, extra) {
     const head = yours.best ? `${yours.san} is the best move here, but it is not a tactic.` : `Your move ${yours.san}: ${yours.why}.`;
     parts.push(`<button type="button" class="pz-scan-try" data-scan-play="yours"><b>${escapeHtml(head)}</b>${wordsList(yours.words)}</button>`);
   }
+  if (result.note) parts.push(`<p>${escapeHtml(result.note)}</p>`);
   if (result.line) {
     parts.push(`<div class="pz-scan-h">The tactic</div>` + wordsList(result.line.words) +
       `<button type="button" class="pz-ghost" data-scan-play="line">▶ Play line</button>`);

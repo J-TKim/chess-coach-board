@@ -220,6 +220,14 @@ def takes_back(square, san):
     return square is not None and "x" in san and square in san
 
 
+def quiet(san):
+    return not any(mark in san for mark in FORCING_MARKS)
+
+
+def failed_try(user_move):
+    return user_move.bad and not quiet(user_move.san)
+
+
 def forcing_best(user_move, marks):
     best = user_move.best_san or ""
     if not any(mark in best for mark in marks):
