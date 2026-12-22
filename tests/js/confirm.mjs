@@ -354,6 +354,24 @@ for (const [played_uci, repeat, text] of [
   assert.equal($("pz-status").textContent, text);
 }
 
+// Tactics and Defense: every wrong move shows its clue, and the first one still takes a rated loss off the rating.
+for (const [mode, themes] of [["lichess", []], ["defense", ["defensiveMove"]]]) {
+  for (const [rated, shown] of [[true, 1488], [false, 1500]]) {
+    await enter(mode, { source: undefined, themes });
+    ctx.updatePuzzleStats(1500, 3);
+    for (const [rating, clue] of [
+      [{ rated, rating_after: shown, streak: 0 }, "a check that wins a rook"],
+      [null, "a quiet move"],
+    ]) {
+      response = { correct: false, is_complete: false, can_retry: true, rating, clue };
+      await ctx.onPuzzleMove("d2", "d4");
+      assert.deepEqual(posts.splice(0), [[move, "POST", { id: mode, uci: "d2d4" }]]);
+      assert.equal($("pz-status").textContent, `Not quite. Clue: ${clue}.`);
+      assert.equal($("pz-rating").querySelector("b").textContent, shown);
+    }
+  }
+}
+
 // The line about what had just turned comes with the result, as plain text. A card without it shows nothing
 // there, and an external card its solution line.
 ctx.escapeHtml = text => text.replaceAll("<", "&lt;");
