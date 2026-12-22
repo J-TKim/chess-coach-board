@@ -224,7 +224,10 @@ app.setPuzzleSettings({ puzzle_auto_advance: false });
 
 card.goal = "win";
 delete card.day;
-await $("pz-next").onclick();
+// Endgames hide the finished card's day line before the next card arrives.
+const loading = $("pz-next").onclick();
+assert.equal($("pz-quiz-day").hidden, true);
+await loading;
 assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-quiz-day").textContent, "");
 assert.equal($("pz-prompt-line").textContent, "Win it");
@@ -484,6 +487,7 @@ await app.setPuzzleMode(true, app.trainingChoice("scan"));
 await $("pz-scan-yes").onclick();
 assert.deepEqual(requests.splice(0), [
   ["/api/puzzle/current", "GET", undefined],
+  ["/api/puzzle/day", "GET", undefined],
   ["/api/puzzle/hint", "POST", '{"id":"end-test"}'],
   ["/api/puzzle/giveup", "POST", '{"id":"end-test"}'],
   ["/api/puzzle/next?source=threats", "GET", undefined],
