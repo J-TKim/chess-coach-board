@@ -15,6 +15,7 @@ import server.insights.__main__ as insights_cli
 from server import config
 from server import mcp_server
 from server.core import settings
+from server.insights import tactic_cards
 from server.web import runner
 
 
@@ -67,7 +68,7 @@ def _tree(root):
 
 def test_data_paths_use_the_tests_temp_folder(tmp_path):
     assert config.DATA_DIR == str(tmp_path)
-    assert config.TACTIC_REFUTATIONS == str(tmp_path / "puzzles" / "tactic-refutations.jsonl")
+    assert tactic_cards.refutations_path() == str(tmp_path / "puzzles" / "tactic-refutations.jsonl")
 
 
 @pytest.mark.parametrize(

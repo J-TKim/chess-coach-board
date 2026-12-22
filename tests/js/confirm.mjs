@@ -830,6 +830,20 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
   }
 }
 
+// What was played in the game stands after your own move and before the list of what else fails.
+const gameNote = "In the game you played Nxe5, and your win chance fell from 70% to 12%.";
+for (const [ok, note] of [[false, gameNote], [true, gameNote], [false, null]]) {
+  await enter("scan", { solve_fen: start });
+  click("pz-scan-no");
+  await submit({
+    ok, chips: [], odds: "", note,
+    your_move: { ucis: ["g1f3"], sans: ["Nf3"], words: [], san: "Nf3", why: "wins nothing" },
+    tries: [{ ucis: ["e2e4"], sans: ["e4"], words: [], text: "e4: wins nothing" }], tries_shown: 3,
+  }, [answer, "POST", { id: "scan", call: "no_tactic" }]);
+  const said = note ? `<p>${note}</p>` : "";
+  assert.match($("pz-quiz-result").innerHTML, new RegExp(`Your move Nf3: wins nothing\\.</b></button>${said}<div class="pz-scan-h">Why nothing works`));
+}
+
 // Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
 await enter("safety", safety);
 ctx.onPuzzleSquare("e2");

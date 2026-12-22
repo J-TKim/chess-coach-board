@@ -52,7 +52,9 @@ def test_the_daily_mix_matches_the_reference(vector, monkeypatch):
     # The reference counts an answer on its calendar day; the board's training day starts at
     # config.DAY_START_HOUR, so the parity check runs with the day starting at midnight.
     monkeypatch.setattr(config, "DAY_START_HOUR", 0)
-    picked = tactic_cards.daily_mix(vector["cards"], vector["attempts"], datetime.date.fromisoformat(vector["today"]), ZONE)
+    # The reference knows no failed tries. Without any the mix is the same as before.
+    cards = [dict(card, failed_try=False) for card in vector["cards"]]
+    picked = tactic_cards.daily_mix(cards, vector["attempts"], datetime.date.fromisoformat(vector["today"]), ZONE)
     assert [card["id"] for card in picked] == vector["expect"]
 
 

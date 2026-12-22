@@ -1,18 +1,19 @@
 """'Tactic or not?' through the board's routes: serving a card without its answer, the call, the full line
 with automatic replies, a mate or another winning move accepted, a slower win, a safe or losing miss with one
-retry, decoys answered either way, the quiet move after a right No tactic, the attempt history, the stats, the
-rating left alone and the `attempts` command. The pool is hand-built from synthetic positions. Stockfish is a
-fake process behind the real engine pool, so the engine cache and the depth and time limits are exercised: no
-Stockfish, no network."""
+retry, decoys answered either way, the quiet move after a right No tactic, what was played in the game, the
+attempt history, the stats, the rating left alone, the `attempts` command and the night run that finds new
+decoys. The pool is hand-built from synthetic positions. Stockfish is a fake process behind the real engine
+pool, so the engine cache and the depth and time limits are exercised: no Stockfish, no network."""
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 from datetime import datetime
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import chess
 import chess.engine
@@ -32,6 +33,7 @@ from server.insights.tagger import condition_count
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
 from test_deck_flow import play_fourteen_days, set_engine
+from test_insights_openings import SHUFFLE, synthetic_game
 from test_tactic_cards import QUIET, game, refute_record
 
 ODDS = [{"conditions": 0, "positions": 7322, "forcing_wins": 365}, {"conditions": 1, "positions": 3400, "forcing_wins": 603},
@@ -72,7 +74,7 @@ def _card(card_id, before, setup, line, expected=TACTIC, motif="fork", fresh=Tru
         "best": line[0], "best_san": board.san(moves[0]), "line": line, "mate": None,
         "motif": motif if expected == TACTIC else None, "conditions": tactic_cards.square_names(chips),
         "count": condition_count(chips), "free": [], "fresh": fresh, "balanced": True, "missed": False,
-        "loss": 20.0 if expected == TACTIC else 2.0,
+        "loss": 20.0 if expected == TACTIC else 2.0, "failed_try": False, "note": None,
         "tries": list(tries), "recapture": None, "tempt": tactic_cards.scan_tempt(board, condition_count(chips), tries),
         "plies": tactic_cards.tactic_plies(board, moves) if expected == TACTIC else 0,
         "game_id": "g-" + card_id, "reviewed_side": "white", "game_url": None, "white": "me", "black": "opp",
@@ -792,6 +794,64 @@ def test_a_card_of_the_night_run_knows_what_the_step_needs(board, monkeypatch, d
     assert _move(client, card["id"], "f1c4").json()["proof_note"] == text
 
 
+# --- what was played in the game -------------------------------------------------------------------
+
+GAME_NOTE = "In the game you played Nxe5, and your win chance fell from 70% to 12%."
+
+
+@pytest.fixture
+def failed(board, monkeypatch):
+    """The day's only card, from a game in which 3.Nxe5 failed. Calling it No tactic opens the step."""
+    set_engine(monkeypatch, "free")
+    played = game(3, [*QUIET[:4], "Nxe5"], wins={5: (70.0, 12.0)})
+    (card,) = tactic_cards.decoy_pool([refute_record("scn-g3-5", "g3", 5, QUIET[:4])], [played])
+    _serve(board, card)
+    return card
+
+
+def test_the_page_learns_the_game_move_only_with_the_result(board, failed):
+    client, _, _ = board
+    served = _next(client)
+    asked = _call(client, failed["id"], NO_TACTIC)
+    assert asked.json()["prompt"] == "Right, no tactic. So what do you play?"
+    for before in (served, asked):
+        assert before.status_code == 200
+        for hidden in ("Nxe5", "you played", "win chance", "70%", '"note"', '"failed_try"', '"loss"', '"win_before"'):
+            assert hidden not in before.text, hidden
+    assert _show(client, failed).json()["result"]["note"] == GAME_NOTE
+
+
+@pytest.mark.parametrize("end", ["ended-at-once", "best-move", "bad-move", "show-it", "false-alarm", "shown-after-tactic"])
+def test_every_end_of_a_no_tactic_card_says_what_the_game_move_cost(board, failed, monkeypatch, end):
+    client, _, _ = board
+    if end == "ended-at-once":
+        set_engine(monkeypatch, "missing")
+    _judge(monkeypatch, 14.0)
+    done = _call(client, failed["id"], TACTIC if end in ("false-alarm", "shown-after-tactic") else NO_TACTIC).json()
+    if end in ("best-move", "bad-move"):
+        done = _move(client, failed["id"], "f1b5" if end == "best-move" else "f1c4").json()
+    elif end == "false-alarm":
+        done = _move(client, failed["id"], "f3e5").json()["result"]
+    elif end != "ended-at-once":
+        done = _show(client, failed).json()["result"]
+    assert (done["phase"], done["note"]) == ("done", GAME_NOTE)
+
+
+@pytest.mark.parametrize("card", [MATE, DECOY], ids=["tactic", "no-real-mistake"])
+def test_other_cards_say_nothing_of_the_game_move(board, card):
+    client, _, _ = board
+    _serve(board, card)
+    assert _call(client, card["id"], NO_TACTIC).json()["note"] is None
+
+
+def test_the_attempt_knows_whether_the_card_was_a_failed_try(board, failed):
+    client, _, _ = board
+    _call(client, failed["id"], NO_TACTIC)
+    _serve(board, DECOY)
+    _call(client, DECOY["id"], NO_TACTIC)
+    assert [_history(card["id"])[0]["failed_try"] for card in (failed, DECOY)] == [True, False]
+
+
 # --- the day, the stats and the attempt history ----------------------------------------------------
 
 def test_a_scan_answer_before_the_day_start_counts_toward_the_previous_day():
@@ -1061,6 +1121,23 @@ def test_the_stats_say_how_often_a_good_move_followed(found, line):
         "Hit rate", "False alarms", "Line credit", *(["No tactic, then a good move"] if line else []), "Time per card"]
 
 
+@pytest.mark.parametrize(("right", "line"), [
+    ([True] * 5 + [False] * 3, "Checks and captures that failed in your games: 5/8 (62%) called right"),
+    ([False], "Checks and captures that failed in your games: 0/1 (0%) called right"),
+    ([], None),
+], ids=["five-of-eight", "none-of-one", "no-cards"])
+def test_the_stats_say_how_often_a_failed_try_was_called_right(right, line):
+    first = {"at": "2026-12-02T12:00:00Z", "ok": True, "expected": NO_TACTIC, "call": NO_TACTIC, "secs": 9.0}
+    again = {**first, "at": "2026-12-03T12:00:00Z", "failed_try": True}
+    docs = {f"try-{n}": {"history": [{**first, "failed_try": True, "ok": ok}, {**again, "ok": not ok}]} for n, ok in enumerate(right)}
+    # The other cards count for the other lines only, and so do the answers from before the field existed.
+    docs |= {"other": {"history": [{**first, "failed_try": False}]}, "older": {"history": [first, again]}}
+    lines = ps.stats({"quizzes": {"scan": docs}})["lines"]
+    assert [text for text in lines if "failed" in text] == ([line] if line else [])
+    assert [text.split(":")[0] for text in lines] == [
+        "Hit rate", "False alarms", "Line credit", *([line.split(":")[0]] if line else []), "Time per card"]
+
+
 def test_no_attempts_means_no_stats(board):
     client, _, _ = board
     assert client.get("/api/puzzle/state").json()["scan"] == {"n": 0, "lines": [], "motifs": None}
@@ -1285,3 +1362,292 @@ def test_a_scan_attempt_advances_the_daily_streak_and_leaves_rating_and_history_
     for key in ("your_rating", "rd", "streak", "best_streak"):
         assert again[key] == rating[key], key
 
+
+# --- the night run: which positions ----------------------------------------------------------------
+
+# Twelve half-moves that bring the start position back, so the next move is number 7.
+LATE = SHUFFLE[:12]
+# A loose knight on d4 tempts: the score is 4, and Nxd4 is the only check or capture.
+LOOSE = [*LATE, "e4", "Nc6", "Nf3", "Nd4"]
+# Nxe5 is the only check or capture, and the score is 0.
+CALM = [*LATE, *QUIET[:4]]
+WINS_TWO_PAWNS = ["f1b5", "g8e7", "f3e5", "h7h6", "e5f7"]
+WINS_ONE_PAWN = ["f1b5", "a7a6", "b5c6", "d7c6", "f3e5"]
+
+
+def night_game(number, sans, best, losses=None):
+    """A game of White's. `best` maps a ply to the engine's best move there, `losses` to the win chance the move cost."""
+    position, lines = chess.Board(), {}
+    for ply, san in enumerate(sans, start=1):
+        if ply in best:
+            lines[ply] = [position.parse_san(best[ply]).uci()]
+        position.push_san(san)
+    drops = {ply: ("mistake", loss) for ply, loss in (losses or {}).items()}
+    return game(number, sans, best=best, lines=lines, drops=drops)
+
+
+def tempting_games(count):
+    # Every game has a loose knight on d4, and other pawn moves before it: no position comes twice.
+    pawns = itertools.product(("a3", "a4", "b3", "b4", "g3", "g4", "h3", "h4"), ("a6", "a5", "b6", "b5", "g6", "g5", "h6", "h5"))
+    return [night_game(number, [*LATE, *pair, *LOOSE[12:], "d3"], {19: "c3"})
+            for number, pair in enumerate(itertools.islice(pawns, count), start=1)]
+
+
+def _targets(*games):
+    return [(target["game_id"], target["ply"]) for target in ps.prepare_targets(games)]
+
+
+def _store(*records):
+    for record in records:
+        ps.append_record(tactic_cards.refutations_path(), record)
+
+
+def _stored(number, sans, ply, **fields):
+    return {**refute_record(f"scn-g{number}-{ply}", f"g{number}", ply, sans[:ply - 1], best="c3"), **fields}
+
+
+@pytest.mark.parametrize(("sans", "best", "loss", "line", "mate", "taken"), [
+    pytest.param([*SHUFFLE[:8], *LOOSE[12:], "d3"], "c3", 0.0, None, None, True, id="move-7"),
+    pytest.param([*SHUFFLE[:4], "a3", "a6", *LOOSE[12:], "d3"], "c3", 0.0, None, None, False, id="move-6"),
+    pytest.param([*LOOSE, "d3", "Nxf3+", "Ke2"], "Ke2", 0.0, None, None, False, id="in-check"),
+    pytest.param([*LOOSE, "d3"], "c3", 0.0, [], None, False, id="no-stored-line"),
+    # Nxd4 c5 Qf3 cxd4 wins nothing, and neither does Bb5+ c6. But they are no quiet moves.
+    pytest.param([*LOOSE, "d3"], "Nxd4", 0.0, ["f3d4", "c7c5", "d1f3", "c5d4"], None, False, id="best-is-a-capture"),
+    pytest.param([*LATE, "e4", "f6", "d4", "d6", "Qh5+"], "Bb5+", 20.0, ["f1b5", "c7c6"], None, False, id="best-is-a-check"),
+    pytest.param([*LATE, "e4", "f6", "d4", "d6", "Qh5+"], "Nf3", 20.0, None, None, True, id="best-is-quiet"),
+    pytest.param([*LOOSE, "d3"], "c3", 0.0, None, 3, False, id="best-line-mates"),
+    pytest.param([*LOOSE, "d3"], "c3", 0.0, None, -3, True, id="they-mate"),
+    pytest.param([*CALM, "Nxe5"], "Bb5", 20.0, WINS_TWO_PAWNS, None, False, id="best-line-wins-two-pawns"),
+    pytest.param([*CALM, "Nxe5"], "Bb5", 20.0, WINS_ONE_PAWN, None, True, id="best-line-wins-one-pawn"),
+    # The knight on d4 hangs, but the e2 knight that attacks it is pinned.
+    pytest.param([*SHUFFLE[:4], "e4", "d5", "exd5", "Qxd5", "Ne2", "Qe6", "a3", "Nc6", "a4", "Nd4", "h3"], "c3", 0.0, None, None,
+                 False, id="no-check-or-capture"),
+    pytest.param([*LATE, "e4", "Nc6", "d4", "e6", "d5", "a6", "h3"], "c4", 0.0, None, None, True, id="score-3"),
+    pytest.param([*LATE, "e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "h3"], "d3", 0.0, None, None, False, id="score-2"),
+    # A check, a capture of a knight and the line to the queen on d8 give one point each.
+    pytest.param([*LATE, "d4", "d5", "c4", "e6", "Nc3", "Nf6", "Bg5", "h6", "a3"], "e3", 0.0, None, None, True, id="score-3-with-a-sign"),
+    # A failed check or capture needs no score, but it must have cost 12.
+    pytest.param([*CALM, "Nxe5"], "Bb5", 12.0, None, None, True, id="a-capture-that-cost-12"),
+    pytest.param([*CALM, "Nxe5"], "Bb5", 11.9, None, None, False, id="a-capture-that-cost-less"),
+    pytest.param([*CALM, "a3"], "Bb5", 30.0, None, None, False, id="a-quiet-mistake"),
+])
+def test_the_night_run_takes_a_position_only_when(sans, best, loss, line, mate, taken):
+    ply = len(sans)
+    played = night_game(1, sans, {ply: best}, {ply: loss})
+    if line is not None:
+        tactic_cards.review_at(played, ply).best_line_uci = line
+    if mate is not None:
+        played.session.timeline[ply - 1]["mate_white"] = mate
+    assert _targets(played) == ([("g1", ply)] if taken else [])
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_a_position_is_taken_once_and_never_again_after_it_was_stored(clean):
+    # The same position on move 7 of the older game and on move 9 of the newer one.
+    games = [night_game(1, [*SHUFFLE[:8], *LOOSE[12:], "d3"], {13: "c3"}), night_game(2, [*LOOSE, "d3"], {17: "c3"})]
+    assert _targets(*games) == [("g2", 17)]
+    # The stored record is from a third game, which is not among the given ones.
+    _store(_stored(9, LOOSE + ["d3"], 17, clean=clean))
+    assert _targets(*games) == []
+
+
+@pytest.mark.parametrize(("card_id", "history", "taken"), [
+    ("saf-g1-17", [{"at": "2026-12-01T12:00:00Z", "ok": True}], False),
+    ("saf-g1-17", [], True),
+    ("saf-g1-15", [{"at": "2026-12-01T12:00:00Z", "ok": True}], True),
+], ids=["answered", "not-answered", "another-ply"])
+def test_a_position_answered_in_safety_is_left_out(card_id, history, taken):
+    puzzle_rating.update_state(lambda state: state.update(quizzes={"safety": {card_id: {"history": history}}}))
+    assert _targets(night_game(1, [*LOOSE, "d3"], {17: "c3"})) == ([("g1", 17)] if taken else [])
+
+
+def test_failed_tries_come_first_whatever_their_score_and_however_many_a_game_has():
+    # In g1 White tries a capture, a capture with check and a check.
+    tries = [*CALM, "Nxe5", "Nxe5", "Bc4", "Nf6", "Bxf7+", "Kxf7", "Qh5+"]
+    games = [
+        night_game(1, tries, {17: "Bb5", 21: "d3", 23: "d3"}, {17: 12.0, 21: 30.0, 23: 15.0}),
+        night_game(2, [*LATE, "e4", "f6", "d4", "d6", "Qh5+"], {17: "Nf3"}, {17: 13.0}),
+        night_game(3, [*LOOSE, "d3"], {17: "c3"}),
+        night_game(4, [*LATE, "b3", "b6", *LOOSE[12:], "d3"], {19: "c3"}),
+    ]
+    assert _targets(*games) == [("g2", 17), ("g1", 17), ("g1", 21), ("g1", 23), ("g4", 19), ("g3", 17)]
+
+
+@pytest.mark.parametrize(("moves", "losses", "plies"), [
+    (9, {}, [25, 17]),
+    (9, {19: 6.0}, [25, 19]),
+    (7, {}, [17, 19]),
+    (7, {21: 6.0}, [21, 17]),
+    (7, {19: 5.9, 21: 6.0}, [21, 17]),
+    (7, {19: 6.0, 21: 11.0}, [19, 21]),
+], ids=["score-first", "then-loss", "then-ply", "an-inaccuracy", "less-is-none", "loss-does-not-rank"])
+def test_a_game_gives_its_two_best_other_positions(moves, losses, plies):
+    # The knight stays loose while White moves pawns. After 24...d6 White can also give check: the score is 5.
+    sans = [*LOOSE, "a3", "a6", "a4", "a5", "h3", "h6", "h4", "d6", "g3"][:16 + moves]
+    best = {ply: "c3" for ply in range(17, len(sans) + 1, 2)}
+    assert _targets(night_game(1, sans, best, losses)) == [("g1", ply) for ply in plies]
+
+
+@pytest.mark.parametrize(("stored", "losses", "plies"), [
+    ([], {}, [17, 19]),
+    ([{}], {}, [17]),
+    ([{"clean": False}], {}, [17]),
+    ([{}, {"clean": False}], {}, []),
+    ([{"id": "scn-100000000001-13", "game": "100000000001"}], {}, [17]),
+    ([], {23: 12.0}, [23, 17]),
+    ([{}], {23: 12.0}, [23]),
+    ([{}, {}], {23: 12.0}, [23]),
+], ids=["none", "a-card", "rejected", "both", "named-by-the-site", "a-failed-try", "a-card-and-a-failed-try", "two-and-a-failed-try"])
+def test_a_game_has_at_most_two_records_but_every_failed_try(stored, losses, plies):
+    sans = [*LOOSE, "a3", "a6", "a4", "a5", "h3", "h6", "Nxd4"]
+    _store(*[_stored(1, sans, ply, **fields) for ply, fields in zip((13, 15), stored)])
+    played = night_game(1, sans, {17: "c3", 19: "c3", 21: "c3", 23: "c3"}, losses)
+    assert _targets(played) == [("g1", ply) for ply in plies]
+
+
+def _stored_last(played, best="c3", **fields):
+    # The stored record of the last position of a game.
+    sans = [node["move_san"] for node in played.session.timeline[:-1]]
+    return {**_stored(played.game_id[1:], sans, len(sans), **fields), "sweep_best_san": best}
+
+
+def test_the_other_positions_stop_when_sixty_cards_wait():
+    games = tempting_games(64)
+    assert _targets(*games) == [(f"g{number}", 19) for number in range(64, 4, -1)]
+    # Three of these records are waiting cards. The others are answered, rejected, not tempting, or a failed try.
+    calm = night_game(65, [*CALM, "a3"], {17: "Bb5"})
+    tried = night_game(66, [*LATE, "c3", "d6", *LOOSE[12:], "Nxd4"], {19: "d3"}, {19: 20.0})
+    _store(*[_stored_last(played) for played in games[:4]], _stored_last(games[4], clean=False),
+           _stored_last(calm, best="Bb5"), _stored_last(tried, best="d3"))
+    answer = {"at": "2026-12-01T12:00:00Z", "ok": False}
+    puzzle_rating.update_state(lambda state: state.update(quizzes={"scan": {"scn-g4-19": {"history": [answer]}}}))
+    assert _targets(*games, calm, tried) == [(f"g{number}", 19) for number in range(64, 7, -1)]
+
+
+def test_a_failed_try_is_taken_even_when_sixty_cards_wait():
+    games = tempting_games(61)
+    _store(*[_stored_last(played) for played in games[:60]])
+    tried = night_game(62, [*CALM, "Nxe5"], {17: "Bb5"}, {17: 20.0})
+    assert _targets(*games, tried) == [("g62", 17)]
+
+
+# --- the night run: the engine check and the record ------------------------------------------------
+
+QUIET_LINE = (0, None, [])
+
+
+def _searches(monkeypatch, fen, tries, own=QUIET_LINE):
+    """The engine's line after each check or capture of `fen`, and its line for `fen` itself."""
+    answers = {_after(fen, uci): line for uci, line in tries.items()} | {fen: own}
+    search = Mock(side_effect=lambda asked, **limits: engine.AnalysisResult(
+        asked, limits["depth"], [engine.EngineLine(*answers[asked])]))
+    monkeypatch.setattr(engine, "analyse", search)
+    return search
+
+
+def test_a_checked_position_is_stored_with_every_try_and_becomes_a_card(board, monkeypatch):
+    client, _, _ = board
+    played = night_game(1, [*CALM, "Nxe5"], {17: "Bb5"}, {17: 43.0})
+    (target,) = ps.prepare_targets([played])
+    fen = played.session.timeline[16]["fen"]
+    reply = ["c6e5", "d2d4", "e5c6", "d4d5", "c6e7", "b1c3", "e7g6"]
+    search = _searches(monkeypatch, fen, {"f3e5": (-250, None, reply)})
+    with monkeypatch.context() as patch:
+        patch.setattr(ps.time, "monotonic", Mock(side_effect=itertools.count(100.0, 2.5)))
+        assert ps.check_target(target) is True
+    # One line for the only try, then one for the position itself. Neither goes to the store of the board's searches.
+    assert search.mock_calls == [
+        call(_after(fen, "f3e5"), depth=config.PREPARE_DEPTH, multipv=1), call(fen, depth=config.DEFAULT_DEPTH, multipv=1)]
+    (record,) = tactic_cards.read_refutations()
+    assert record == {
+        "seconds": 2.5, "id": "scn-g1-17", "game": "g1", "date": "2026-11-02", "ply": 17, "move_number": 9, "color": "white", "fen": fen,
+        "sweep_best_san": "Bb5", "balanced": True, "clean": True, "depth": config.PREPARE_DEPTH,
+        "tries": [{
+            "uci": "f3e5", "san": "Nxe5", "check": False, "capture": True, "recapture": False, "refutation_uci": reply,
+            "line_uci": ["f3e5", *reply[:5]], "line_san": ["Nxe5", "Nxe5", "d4", "Nc6", "d5", "Nce7"],
+        }],
+    }
+    (card,) = tactic_cards.decoy_pool(tactic_cards.read_refutations(), [played])
+    _serve(board, card)
+    result = _call(client, card["id"], NO_TACTIC).json()
+    assert result["phase"] == "prove"
+    result = _show(client, card).json()["result"]
+    assert [tried["text"] for tried in result["tries"]] == ["Nxe5: loses your knight for their pawn"]
+    assert result["note"] == "In the game you played Nxe5, and your win chance fell from 55% to 12%."
+
+
+def test_a_position_of_a_game_with_black_is_stored_from_blacks_side(monkeypatch):
+    # After 9.Nd4 Black can take the loose knight in two ways. Both let White mate, so neither is a tactic.
+    sans = [*CALM, "Nd4", "a6"]
+    played = synthetic_game(1, "black", sans, best={18: "d6"})
+    played.url = "https://www.chess.com/game/live/100000000001"
+    played.session.all_moves[-1].best_line_uci = ["d7d6"]
+    (target,) = ps.prepare_targets([played])
+    fen = played.session.timeline[17]["fen"]
+    _searches(monkeypatch, fen, {"c6d4": (None, 2, ["c2c3"]), "e5d4": (None, 2, ["c2c3"])}, own=(None, -3, []))
+    ps.check_target(target)
+    (record,) = tactic_cards.read_refutations()
+    assert {key: record[key] for key in ("id", "game", "ply", "move_number", "color")} == {
+        "id": "scn-100000000001-18", "game": "100000000001", "ply": 18, "move_number": 9, "color": "black"}
+    assert [(tried["san"], tried["check"], tried["capture"]) for tried in record["tries"]] == [
+        ("Nxd4", False, True), ("exd4", False, True)]
+
+
+@pytest.mark.parametrize(("before", "now", "balanced"), [
+    (55.0, 55.0, True), (75.1, 55.0, False), (24.9, 55.0, False), (55.0, 75.1, False), (55.0, 24.9, False), (75.0, 25.0, True),
+])
+def test_a_record_is_balanced_when_the_last_move_and_this_one_began_even(before, now, balanced):
+    played = night_game(1, [*LOOSE, "d3"], {17: "c3"})
+    tactic_cards.review_at(played, 15).win_after = before
+    tactic_cards.review_at(played, 17).win_before = now
+    (target,) = ps.prepare_targets([played])
+    assert target["balanced"] is balanced
+
+
+LOST_QUEEN = {"h5h7": (900, None, ["h8h7"]), "h5e5": (900, None, ["c6e5"]), "c4f7": (300, None, ["e8e7"])}
+BISHOP_TOOK = [*LATE, "e4", "e5", "Nf3", "d6", "Be2", "Bg4", "O-O", "Bxf3"]
+
+
+@pytest.mark.parametrize(("sans", "best", "tries", "own", "clean", "searched_itself"), [
+    # Qxf7# ends the game, so the fake has no line for it: asking for one would fail the test.
+    pytest.param([*LATE, "e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6"], "d3", LOST_QUEEN, QUIET_LINE, False, False, id="a-try-mates"),
+    pytest.param(CALM, "Bb5", {"f3e5": (None, -3, ["c6e5"])}, QUIET_LINE, False, False, id="a-try-mates-later"),
+    pytest.param(CALM, "Bb5", {"f3e5": (None, 3, ["c6e5"])}, QUIET_LINE, True, True, id="a-try-gets-mated"),
+    # 9.Nxd4 e5 10.Nb3 d6 11.Bb5+
+    pytest.param(LOOSE, "c3", {"f3d4": (0, None, ["e7e5", "d4b3", "d7d6", "f1b5"])}, QUIET_LINE, False, False, id="a-try-wins-a-knight"),
+    pytest.param(LOOSE, "c3", {"f3d4": (0, None, ["e7e5", "d2d3", "e5d4"])}, QUIET_LINE, True, True, id="the-knight-falls-too"),
+    # 9.Nxd4 e5 10.Nb3 Qh4 11.a3 Bc5 12.a4 Qxf2# wins a knight and loses the game.
+    pytest.param(LOOSE, "c3", {"f3d4": (None, 4, ["e7e5", "d4b3", "d8h4", "a2a3", "f8c5", "a3a4", "h4f2"])}, QUIET_LINE, True, True,
+                 id="a-try-wins-a-knight-and-gets-mated"),
+    pytest.param(CALM, "Bb5", {"f3e5": (0, None, ["a7a6"])}, QUIET_LINE, True, True, id="a-try-wins-one-pawn"),
+    pytest.param(BISHOP_TOOK, "d3", {"e2b5": (0, None, ["c7c6"]), "e2f3": (0, None, ["a7a6"]), "g2f3": (0, None, ["a7a6"])},
+                 QUIET_LINE, True, True, id="taking-back-is-no-win"),
+    pytest.param(CALM, "Bb5", {"f3e5": (0, None, ["c6e5"])}, (None, 4, []), False, True, id="the-position-mates"),
+    pytest.param(CALM, "Bb5", {"f3e5": (0, None, ["c6e5"])}, (None, -4, []), True, True, id="the-position-gets-mated"),
+    pytest.param(CALM, "Bb5", {"f3e5": (0, None, ["c6e5"])}, (0, None, WINS_TWO_PAWNS), False, True, id="the-position-wins-two-pawns"),
+    pytest.param(CALM, "Bb5", {"f3e5": (0, None, ["c6e5"])}, (0, None, WINS_ONE_PAWN), True, True, id="the-position-wins-one-pawn"),
+])
+def test_a_position_is_rejected_when_a_try_or_the_position_itself_wins(monkeypatch, sans, best, tries, own, clean, searched_itself):
+    # The last move is a failed check or capture, so that every position is taken whatever its score.
+    fen = night_game(1, [*sans, best], {}).session.timeline[len(sans)]["fen"]
+    position = chess.Board(fen)
+    played = night_game(1, [*sans, position.san(ps.forcing_moves(position)[0])], {len(sans) + 1: best}, {len(sans) + 1: 20.0})
+    (target,) = ps.prepare_targets([played])
+    search = _searches(monkeypatch, fen, tries, own)
+    assert ps.check_target(target) is clean
+    assert (search.call_args.args == (fen,)) is searched_itself and search.call_count == len(tries) + searched_itself
+    # A rejected position is stored too. It makes no card, and no later night asks for it again.
+    (record,) = tactic_cards.read_refutations()
+    assert record["clean"] is clean and len(record["tries"]) == len(ps.forcing_moves(position))
+    assert len(tactic_cards.decoy_pool([record], [played])) == clean
+    assert ps.prepare_targets([played]) == []
+    assert [tried["san"] for tried in record["tries"] if tried["recapture"]] == (["Bxf3", "gxf3"] if sans == BISHOP_TOOK else [])
+
+
+def test_a_record_after_a_torn_line_starts_on_a_line_of_its_own(tmp_path):
+    path = tmp_path / "puzzles" / "tactic-refutations.jsonl"
+    path.parent.mkdir()
+    path.write_text('{"id": "scn-g1-5", "tr', encoding="utf-8")
+    _store(_stored(1, [*LOOSE, "d3"], 17), _stored(2, [*LOOSE, "d3"], 17))
+    assert [record["id"] for record in tactic_cards.read_refutations()] == ["scn-g1-17", "scn-g2-17"]
+    assert len(path.read_text(encoding="utf-8").splitlines()) == 3

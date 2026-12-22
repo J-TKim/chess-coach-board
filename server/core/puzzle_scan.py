@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import datetime
+import json
 import math
+import os
 import random
 import statistics
 import threading
@@ -14,7 +16,15 @@ import chess
 from server import config
 from server.insights import dataset, explainer, filters, principles, tactic_cards
 from server.insights.tactic_cards import NO_TACTIC, TACTIC
-from server.insights.tagger import CONDITION_LABELS, NET_LOSS_MIN, TACTIC_CONDITIONS, captured_value, legal_prefix, play
+from server.insights.tagger import (
+    CONDITION_LABELS,
+    NET_LOSS_MIN,
+    TACTIC_CONDITIONS,
+    captured_value,
+    condition_count,
+    legal_prefix,
+    play,
+)
 
 from . import engine
 from . import lines
@@ -34,6 +44,11 @@ RIGHT = (LINE_MOVE, MATE, KEEPS)
 RETRIES = 1
 CHECK_SECONDS = 3.0
 TRIES_SHOWN = 3
+SKIP_FIRST_MOVES = 6
+TEMPT_MIN = 3
+RECORDS_PER_GAME = 2
+WAITING_MAX = 60
+RECORD_FIELDS = ("id", "game", "date", "ply", "move_number", "color", "fen", "sweep_best_san", "balanced")
 MISS_HEADLINES = {SAFE: "Safe, but it misses the tactic.", WRONG: "Not the tactic."}
 HIT, MISS, CORRECT_NO = "hit", "miss", "correct_no"
 OUTCOME_HEADLINES = {
@@ -92,12 +107,129 @@ def cached_pool(
 
 
 def pool(*, refresh: bool = False) -> dict:
-    return cached_pool(SOURCE, _POOL, _POOL_LOCK, config.TACTIC_REFUTATIONS, _build_pool, refresh)
+    return cached_pool(SOURCE, _POOL, _POOL_LOCK, tactic_cards.refutations_path(), _build_pool, refresh)
 
 
 def histories(state: dict, mode: str) -> dict[str, list]:
     docs = (state.get("quizzes") or {}).get(mode) or {}
     return {card_id: list(doc.get("history") or []) for card_id, doc in docs.items()}
+
+
+def forcing_moves(board: chess.Board) -> list[chess.Move]:
+    return [move for move in board.legal_moves if board.gives_check(move) or board.is_capture(move)]
+
+
+def _usable(user_move) -> bool:
+    return (
+        user_move.move_number > SKIP_FIRST_MOVES
+        and not user_move.board.is_check()
+        and bool(user_move.best_line)
+        and principles.quiet(user_move.best_san)
+        and not principles.mating(user_move)
+        and principles.line_gain(user_move.board, user_move.best_line) < NET_LOSS_MIN
+        and bool(forcing_moves(user_move.board))
+    )
+
+
+def _candidates(games, state: dict) -> tuple[list[dict], list[dict]]:
+    from . import puzzle_safety
+
+    safety = histories(state, puzzle_safety.SOURCE)
+    failed, others = [], []
+    for game in sorted(games, key=lambda game: game.played, reverse=True):
+        ref, side = tactic_cards.game_ref(game), game.session.player
+        rows = [dataset.review_row(game, review) for review in game.session.all_moves]
+        by_ply = {row["ply"]: row for row in rows}
+        tempting = []
+        for user_move in principles.user_moves(game, rows):
+            board, ply = user_move.board, user_move.ply
+            if not _usable(user_move) or safety.get(puzzle_safety.card_id(game, ply)):
+                continue
+            target = {
+                "game_id": game.game_id, "side": side, "id": tactic_cards.card_id(ref, ply), "game": ref,
+                "date": user_move.date, "ply": ply, "move_number": user_move.move_number, "color": side,
+                "fen": board.fen(), "sweep_best_san": user_move.best_san, "balanced": tactic_cards.balanced_at(by_ply, ply),
+                "recapture": user_move.recapture, "failed_try": principles.failed_try(user_move),
+            }
+            if target["failed_try"]:
+                failed.append(target)
+            elif (score := tactic_cards.scan_tempt(board, condition_count(tactic_cards.chip_conditions(board)))) >= TEMPT_MIN:
+                tempting.append((-score, user_move.loss < game.thresholds[0], ply, target))
+        others += [target for *_, target in sorted(tempting)]
+    return failed, others
+
+
+def prepare_targets(games) -> list[dict]:
+    state = puzzle_rating.load_state(read_only=True)
+    records, attempts = tactic_cards.read_refutations(), histories(state, SOURCE)
+    waiting = sum(
+        not attempts.get(card["id"]) and card["tempt"] >= TEMPT_MIN and not card["failed_try"]
+        for card in tactic_cards.decoy_pool(records, games)
+    )
+    taken = {tactic_cards.position_key(record["fen"]) for record in records}
+    per_game = Counter(game.game_id for game in tactic_cards.joined_games(records, games).values())
+    failed, others = _candidates(games, state)
+    targets = []
+    for target in failed + others:
+        key, game_id = tactic_cards.position_key(target["fen"]), target["game_id"]
+        if key in taken:
+            continue
+        if not target["failed_try"]:
+            if waiting >= WAITING_MAX or per_game[game_id] >= RECORDS_PER_GAME:
+                continue
+            waiting += 1
+        taken.add(key)
+        per_game[game_id] += 1
+        targets.append(target)
+    return targets
+
+
+def _wins(board: chess.Board, mates: bool, line: list[chess.Move]) -> bool:
+    return mates or (not play(board, line).is_checkmate() and principles.line_gain(board, line) >= NET_LOSS_MIN)
+
+
+def engine_tries(target: dict) -> tuple[list[dict], bool]:
+    board = chess.Board(target["fen"])
+    tries, clean = [], True
+    for move in forcing_moves(board):
+        san, after = board.san(move), play(board, [move])
+        mates, reply = after.is_checkmate(), []
+        if not after.is_game_over():
+            best = engine.analyse(after.fen(), depth=config.PREPARE_DEPTH, multipv=1).best
+            mates, reply = best.mate is not None and best.mate < 0, best.pv_uci
+        line = [move] + legal_prefix(after, reply)
+        recapture = principles.takes_back(target["recapture"], san)
+        clean = clean and (recapture or not _wins(board, mates, line))
+        shown = [m.uci() for m in line[: principles.FOUND_PLIES]]
+        tries.append({
+            "uci": move.uci(), "san": san, "check": board.gives_check(move), "capture": board.is_capture(move),
+            "recapture": recapture, "refutation_uci": reply, "line_uci": shown, "line_san": lines.pv_to_san(board, shown),
+        })
+    if clean:
+        best = engine.analyse(target["fen"], depth=config.DEFAULT_DEPTH, multipv=1).best
+        clean = not _wins(board, best.mate is not None and best.mate > 0, legal_prefix(board, best.pv_uci))
+    return tries, clean
+
+
+def append_record(path: str, record: dict) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    encoded = json.dumps(record, ensure_ascii=False) + "\n"
+    with open(path, "a", encoding="utf-8") as fh:
+        if fh.tell():
+            with open(path, "rb") as existing:
+                existing.seek(-1, os.SEEK_END)
+                if existing.read(1) != b"\n":
+                    encoded = "\n" + encoded
+        fh.write(encoded)
+
+
+def check_target(target: dict) -> bool:
+    started = time.monotonic()
+    tries, clean = engine_tries(target)
+    record = {key: target[key] for key in RECORD_FIELDS}
+    record.update(tries=tries, clean=clean, depth=config.PREPARE_DEPTH, seconds=time.monotonic() - started)
+    append_record(tactic_cards.refutations_path(), record)
+    return clean
 
 
 def _first_today(history: list, today: datetime.date) -> Optional[dict]:
@@ -441,6 +573,7 @@ def _attempt(prog, at: str) -> dict:
         "ok": ok,
         "expected": puzzle["expected"],
         "tempt": puzzle["tempt"],
+        "failed_try": puzzle["failed_try"],
         "call": puzzle["call"],
         "detected": [name for name in TACTIC_CONDITIONS if puzzle["conditions"].get(name)],
         "moves": steps,
@@ -627,6 +760,7 @@ def result(prog) -> dict:
         "line": _line_block(puzzle) if tactic else None,
         **({"tries": [], "tries_shown": TRIES_SHOWN, "tries_more": None, "tries_note": None} if tactic else _tries(puzzle)),
         "your_move": puzzle["your_move"],
+        "note": puzzle["note"],
         "proof_note": puzzle["proof_note"],
         "best": {"ucis": [puzzle["best"]], "sans": [puzzle["best_san"]]} if puzzle["proof_note"] else None,
         "times": _times(attempt),
@@ -687,6 +821,9 @@ def stats(state: dict) -> dict:
     proved = [a["found"] for a in decoys if isinstance(a.get("found"), bool)]
     if proved:
         lines_out.append(f"No tactic, then a good move: {_share(sum(proved), len(proved))}")
+    failed = [bool(a.get("ok")) for a in decoys if a.get("failed_try")]
+    if failed:
+        lines_out.append(f"Checks and captures that failed in your games: {_share(sum(failed), len(failed))} called right")
     secs, calls = _median([a.get("secs") for a in attempts]), _median([a.get("call_secs") for a in attempts])
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s" + (f", call {calls:.1f} s" if calls is not None else "") + f" (n={len(attempts)})")

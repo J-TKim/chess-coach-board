@@ -1376,7 +1376,7 @@ def test_the_scan_result_and_stats_show_only_server_text():
     assert "verdict.textContent = result.headline;" in finish and "renderScanResult(result, extra);" in finish
     render = _body(training_js, "function renderScanResult(")
     assert 'wrong.why ? `: ${wrong.why}` : ""' in render
-    for text in ("result.credit.text", "result.free", "result.odds", "result.times.text", "t.text"):
+    for text in ("result.credit.text", "result.free", "result.note", "result.odds", "result.times.text", "t.text"):
         assert f"escapeHtml({text})" in render, text
     assert "chipRows(result.chips)" in render and 'data-scan-play="line"' in render
     # Three tries in the server's order, the rest behind the server's "Show all (N)" label.

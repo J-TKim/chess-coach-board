@@ -35,7 +35,6 @@ def streak_clock(monkeypatch):
 @pytest.fixture(autouse=True)
 def _temporary_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
-    monkeypatch.setattr(config, "TACTIC_REFUTATIONS", str(tmp_path / "puzzles" / "tactic-refutations.jsonl"))
 
 
 @pytest.fixture(autouse=True)
