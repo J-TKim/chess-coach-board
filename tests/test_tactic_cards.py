@@ -311,6 +311,34 @@ def test_a_decoy_whose_best_move_takes_back_on_their_capture_square_is_left_out(
     assert not tactic_cards.plain_recapture(records[1], games[1])
 
 
+@pytest.mark.parametrize(("line", "kept"), [
+    pytest.param(["f1b5", "c6b4", "c2c3", "b4d3", "b5d3"], False, id="wins-a-knight"),
+    pytest.param(["f1b5", "g8e7", "f3e5", "h7h6", "e5f7"], False, id="wins-two-pawns"),
+    pytest.param(["f1b5", "a7a6", "b5c6", "d7c6", "f3e5"], True, id="wins-one-pawn"),
+])
+def test_a_decoy_whose_quiet_best_move_wins_material_is_left_out(line, kept):
+    # No check or capture works here, but "No tactic" would be the wrong answer when 3.Bb5 wins a piece.
+    record = refute_record("scn-g3-5", "g3", 5, QUIET[:4])
+    assert ids(decoy_pool([record], [game(3, QUIET, lines={5: line})])) == (["scn-g3-5"] if kept else [])
+
+
+@pytest.mark.parametrize(("side", "mate_white", "kept"), [
+    ("white", 4, False), ("white", -4, True), ("black", -4, False), ("black", 4, True),
+])
+def test_a_decoy_with_a_mate_for_the_side_to_move_is_left_out(side, mate_white, kept):
+    sans = QUIET if side == "white" else QUIET[:4]
+    played = synthetic_game(3, side, sans)
+    played.session.timeline[len(sans) - 1]["mate_white"] = mate_white
+    record = {**refute_record("scn-g3", "g3", len(sans), sans[:-1], best=sans[-1]), "color": side, "tries": []}
+    assert ids(decoy_pool([record], [played])) == (["scn-g3"] if kept else [])
+
+
+def test_a_decoy_of_a_game_reviewed_from_the_other_side_has_no_line_to_check():
+    record = refute_record("scn-g3-5", "g3", 5, QUIET[:4])
+    (decoy,) = decoy_pool([record], [synthetic_game(3, "black", QUIET)])
+    assert decoy["loss"] is None
+
+
 def test_a_game_without_a_link_joins_its_decoy_by_position_when_only_it_has_that_position():
     # The night run names the game by its Chess.com id; this board game has no link, so the id can't match.
     record = refute_record("scn-100000000002-5", "100000000002", 5, QUIET[:4])
