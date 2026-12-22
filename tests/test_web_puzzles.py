@@ -263,12 +263,12 @@ def test_wrong_move_retry_then_giveup_scores_only_once(client, monkeypatch):
     retry = client.post("/api/puzzle/move", json={"id": prog.id, "uci": "c1e3"}).json()
     assert retry["can_retry"] and retry["rating"] is None
     assert (prog.scored, prog.failed, prog.finished, prog.attempts) == (True, True, False, 2)
-    assert puzzle_rating.load_state() == state
+    assert puzzle_rating.load_state() == {**state, "history": [{**entry, "tries": 2}]}
 
     shown = client.post("/api/puzzle/giveup", json={"id": prog.id}).json()
     assert shown["solution_uci"] == ["c4f7", "e8f7", "d1d8"]
     assert (prog.scored, prog.failed, prog.finished, prog.attempts) == (True, True, True, 2)
-    assert puzzle_rating.load_state() == state
+    assert puzzle_rating.load_state() == {**state, "history": [{**entry, "tries": 2, "solved": False}]}
 
 
 def test_show_solution_reveals_line(client):

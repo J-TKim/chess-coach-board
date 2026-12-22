@@ -410,7 +410,8 @@ one clear prompt, and a slim rail.
   sliced into rating-banded, theme-stratified shards. Each solve or miss moves your rating with a
   faithful **Glicko-2** update (the same system Lichess uses), and a quiet rating curve tracks your
   progress. A per-user seed means two players of the same rating get different, non-repeating
-  streams from identical files.
+  streams from identical files. After a wrong move the puzzle stays open and gives one clue, such as
+  "a check that wins a rook".
 - **The AI coach teaches the pattern.** Press **✨ Explain why** and the coach names the motif and
   walks the forced line, grounded in the puzzle's verified solution and its theme tags. On a miss it
   first shows concretely **why your move failed** (the engine refutation), then teaches the winning

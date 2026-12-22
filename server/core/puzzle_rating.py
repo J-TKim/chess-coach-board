@@ -358,3 +358,12 @@ def record_result(
         "rated": rated,
         "streak": state["streak"],
     }
+
+
+def record_tries(state: dict, puzzle_id: str, tries: int, solved: Optional[bool] = None) -> None:
+    for entry in reversed(state["history"]):
+        if entry["id"] == puzzle_id:
+            entry["tries"] = tries
+            if solved is not None:
+                entry["solved"] = solved
+            return
