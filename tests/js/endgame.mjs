@@ -349,7 +349,7 @@ for (const [tip, label, win, draw = win] of [
 Object.assign(card, black);
 
 // The first slip on a move stays on the board with the engine's line. The better move waits for a second slip or "Show the move".
-const nav = $("pz-review-nav"), back = $("pz-review-prev"), forth = $("pz-review-next");
+const nav = $("pz-review-nav"), back = $("pz-review-prev"), forth = $("pz-review-next"), label = $("pz-review-label");
 const button = '<button type="button" class="pz-ghost" data-endgame-show>Show the move</button>';
 const view = () => {
   const done = !$("pz-result").hidden;
@@ -395,7 +395,10 @@ assert.equal(help.hidden, true);
 const steps = [wrong, ...["a2a4", "h7h6", "a4a5"].map((move, i) => ({
   ...wrong, fen: after("g7g5", ...line.ucis.slice(0, i + 1)), move, arrows: "green " + move, bar: `Move ${i + 1} / 3: ${line.sans[i]}`,
 }))];
-for (const [button, index] of [[forth, 1], [forth, 2], [forth, 3], [back, 2], [back, 1], [back, 0], [forth, 1], [forth, 2]]) {
+for (const [button, index] of [
+  [forth, 1], [forth, 2], [forth, 3], [back, 2], [back, 1], [back, 0], [forth, 1], [forth, 2],
+  [back, 1], [back, 0], [label, 1], [label, 1], // "See why" itself steps like ›, but only from the start
+]) {
   button.onclick();
   assert.deepEqual(view(), steps[index]);
   assert.equal(back.disabled, index === 0);
@@ -436,7 +439,10 @@ for (const [answer, move, end] of [
 ]) {
   await $("pz-next").onclick();
   await slip(["g7g5"], { ...answer, line: { ucis: [], sans: [] } });
-  assert.deepEqual(view(), { ...asked(end, 31, "g5", ""), move });
+  const still = { ...asked(end, 31, "g5", ""), move };
+  assert.deepEqual(view(), still);
+  label.onclick();
+  assert.deepEqual(view(), still);
   retry.onclick();
   assert.deepEqual(view(), retried(card.fen, ""));
 }

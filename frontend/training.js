@@ -3066,6 +3066,7 @@ export function initTraining() {
   $("pz-storm-summary-btn").addEventListener("click", summarizeStormRun);
   $("pz-review-prev").addEventListener("click", () => solutionStep(-1));
   $("pz-review-next").addEventListener("click", () => solutionStep(1));
+  $("pz-review-label").addEventListener("click", () => { if (solutionPlay?.idx === 0) solutionStep(1); });
 }
 
 export function setPuzzleSettings(s) {
