@@ -322,7 +322,10 @@ def test_five_moves_no_drop_only_files_at_finish_and_leaves_rating_alone(
     assert response["result"]["day"] == client.get(f"/api/puzzle/day?day={NOW.date()}").json()["endgame"]
     assert _move(client, "b3b4").json()["error"]
     assert _attempts() == [attempt]
-    assert _next(client).status_code == 404
+    done = _next(client)
+    assert done.status_code == 200
+    assert done.json()["empty"] == "No endgames due. Analyse more rapid games or try again later."
+    assert "error" not in done.json()
     assert client.get("/api/puzzle/state").json()["endgame"] == {
         "n": 1, "lines": ["Endgames: kept 1/1 · median 3.5 s/move"],
     }

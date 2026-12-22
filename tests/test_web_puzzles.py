@@ -50,6 +50,21 @@ def test_next_returns_a_solvable_puzzle_without_the_solution(client):
     assert "moves" not in nx  # the solution is never sent to the client
 
 
+def test_next_when_puzzles_are_disabled(client, monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", False)
+    response = client.get("/api/puzzle/next")
+    assert response.status_code == 404
+    assert response.json() == {"error": "Puzzle mode is disabled."}
+
+
+def test_next_when_curated_puzzles_are_missing(client, monkeypatch):
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [])
+    response = client.get("/api/puzzle/next")
+    assert response.status_code == 404
+    assert response.json() == {"error": "No puzzles available."}
+
+
 def test_has_engine_detects_a_windows_style_managed_path(monkeypatch):
     """On Windows the managed engine is C:\\...\\stockfish.exe (backslashes); the old '/'-only check
     read that as "no engine" and disabled From-your-games + interleave. Simulate a Windows path."""

@@ -602,7 +602,7 @@ async function loadNextPuzzle() {
   let p;
   try {
     p = await cardRequest("/api/puzzle/next?" + q.toString());
-    if (src === "lines" && p && !p.error && (
+    if (src === "lines" && p && !p.empty && !p.error && (
       !p.id || !validateFen(p.fen).ok || !["hanging", "reply"].includes(p.kind) ||
       !Array.isArray(p.words) || ![2, 3].includes(p.words.length) || !p.question
     )) throw new Error();
@@ -626,7 +626,7 @@ async function loadNextPuzzle() {
     const emptyDrill = src === "scan" ? p?.day?.total === 0 :
       src === "threats" ? p?.day?.goal === 0 : src === "safety" && !!p?.day;
     $("pz-import").hidden = !emptyDrill && p?.deck?.cards !== 0;
-    pzStatus(p?.error || "No puzzles available.");
+    pzStatus(p?.empty || p?.error || "No puzzles available.");
     return;
   }
   applyPuzzle(p);

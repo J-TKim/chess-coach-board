@@ -102,7 +102,9 @@ const ctx = {
   isPhone: () => true,
   lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop,
   async fetch(url, options) {
-    if (url.startsWith("/api/puzzle/next?")) return { json: () => ({ ...card }) };
+    if (url.startsWith("/api/puzzle/next?")) {
+      return { ok: !card.error, status: card.error ? 404 : 200, json: () => ({ ...card }) };
+    }
     if (!options) return { json: () => ({}) };
     posts.push([url, options.method, JSON.parse(options.body)]);
     return { json: () => response };
@@ -597,5 +599,45 @@ assert.equal(surface.style.visibility, "hidden");
 await failed;
 paint();
 assert.equal(surface.style.visibility, "hidden");
+assert.equal($("pz-status").textContent, "Try again");
 await ctx.setPuzzleMode(false);
 assert.equal(surface.style.visibility, "");
+
+for (const [source, fields, hidden] of [
+  ["your_games", { empty: "No mistake puzzles yet - analyse some of your games first.", deck: { cards: 0, due: 0, new: 0 } }, false],
+  ["your_games", { empty: "Nothing is due today. The next card comes back on 2026-12-11.", deck: { cards: 1, due: 0, new: 0 } }, true],
+  ["scan", { empty: "No Tactic or not? cards yet - analyse some of your rapid games first.", day: { total: 0, text: "Today 0/0" } }, false],
+  ["scan", {
+    empty: "Today's 3 cards are done. Today 3/3 · right first try 1/3. New cards come tomorrow.",
+    day: { total: 3, text: "Today 3/3 · right first try 1/3" },
+  }, true],
+  ["safety", { empty: "No Safety cards yet - analyse some of your rapid games first.", day: { goal: 0, text: "Today 0/0" } }, false],
+  ["threats", { empty: "No Threats cards yet - analyse some of your rapid games first.", day: { goal: 0, text: "Today 0/0" } }, false],
+  ["threats", {
+    empty: "Today's free-piece limit is reached. New cards come tomorrow.",
+    day: { goal: 3, text: "Today 2/3 · right first try 0/2" },
+  }, true],
+  ["endgame", { empty: "No endgames due. Analyse more rapid games or try again later." }, true],
+  ["lines", { empty: "No Line vision cards are ready. Try again later or analyse more rapid games." }, true],
+]) {
+  // The new page can still get a 404 from the old server until it restarts.
+  for (card of [fields, { error: fields.empty, deck: fields.deck, day: fields.day }]) {
+    await ctx.setPuzzleMode(true, ctx.trainingChoice(source));
+    paint();
+    assert.notEqual($("pz-status").textContent, "Couldn't load a puzzle.");
+    assert.equal($("pz-status").textContent, fields.empty);
+    assert.equal($("pz-retry").hidden, false);
+    assert.equal($("pz-retry").onclick, ctx.loadNextPuzzle);
+    assert.equal($("pz-import").hidden, hidden);
+    assert.equal($("pz-source").hidden, !card.deck);
+    if (card.deck) {
+      assert.equal($("pz-deck").hidden, false);
+      assert.equal($("pz-deck").textContent, "0 due · 0 new");
+    }
+    assert.equal($("pz-quiz-day").hidden, !card.day);
+    if (card.day) assert.equal($("pz-quiz-day").textContent, card.day.text);
+    assert.equal(surface.style.visibility, "hidden");
+    assert.equal(surface.inert, false);
+    assert.equal($("pz-solve").inert, false);
+  }
+}

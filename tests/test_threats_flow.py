@@ -225,9 +225,10 @@ def test_one_am_in_seoul_counts_toward_yesterday_and_the_latest_serve_sets_its_g
 def test_empty_pool_returns_the_threats_message(board, games):
     games.clear()
     missing = _next(board)
-    assert missing.status_code == 404
-    assert missing.json() == {"error": "No Threats cards yet - analyse some of your rapid games first.",
-                              "day": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"}}
+    assert missing.status_code == 200
+    assert missing.json()["empty"] == "No Threats cards yet - analyse some of your rapid games first."
+    assert "error" not in missing.json()
+    assert missing.json()["day"] == {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"}
 
 
 def test_stats_count_first_tries_and_time_every_answer(board, monkeypatch):
@@ -438,7 +439,10 @@ def test_retries_of_a_free_card_use_one_daily_slot(board, monkeypatch):
     cards.extend([dict(free, id="second"), dict(free, id="third")])
     assert _next(board).json()["id"] == "second"
     assert _answer(board, "second", "none").json()["day"]["done"] == 2
-    assert "free-piece limit" in _next(board).json()["error"]
+    done = _next(board)
+    assert done.status_code == 200
+    assert done.json()["empty"] == "Today's free-piece limit is reached. New cards come tomorrow."
+    assert "error" not in done.json()
 
 
 def test_capped_free_cards_yield_to_none_then_wait_for_tomorrow(board, monkeypatch):
@@ -451,6 +455,9 @@ def test_capped_free_cards_yield_to_none_then_wait_for_tomorrow(board, monkeypat
         kinds.append(_answer(board, served["id"], "threat", "a1").json()["expected"])
     assert kinds == ["free", "none", "free", "none", "none", "none"]
     cards[:] = [c for c in cards if c["expected"] == threats.FREE]
-    assert "free-piece limit" in _next(board).json()["error"]
+    done = _next(board)
+    assert done.status_code == 200
+    assert done.json()["empty"] == "Today's free-piece limit is reached. New cards come tomorrow."
+    assert "error" not in done.json()
     monkeypatch.setattr(threats, "_now", lambda: datetime(2026, 12, 5, 12).astimezone())
     assert _next(board).json()["id"] == "free-2"

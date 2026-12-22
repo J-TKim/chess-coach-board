@@ -274,7 +274,10 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
         "goals": {"endgame": 0, "tactics": 10, "defense": 10},
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
-    assert client.get("/api/puzzle/next?source=lines").status_code == 404
+    done = client.get("/api/puzzle/next?source=lines")
+    assert done.status_code == 200
+    assert done.json()["empty"] == "No Line vision cards are ready. Try again later or analyse more rapid games."
+    assert "error" not in done.json()
 
 
 def test_fresh_before_due_then_deck_intervals_and_retirement(client, monkeypatch):
