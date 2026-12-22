@@ -216,6 +216,7 @@ def _invalidate_pool() -> None:
     try:
         from . import puzzles
         puzzles._downloaded_pool.cache_clear()
+        puzzles._merged_pool.cache_clear()
         puzzles.available_themes.cache_clear()
     except Exception:  # noqa: BLE001 - cache invalidation must never break a download
         pass

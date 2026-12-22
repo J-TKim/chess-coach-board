@@ -16,6 +16,7 @@ so history is essentially free to record and trivial to backfill when the heuris
 from __future__ import annotations
 
 import copy
+import functools
 import json
 import os
 import re
@@ -875,14 +876,8 @@ def append_record(record: dict, data_dir: Optional[str] = None) -> None:
         fh.write(line)
 
 
-def load_records(
-    player_id: Optional[str] = None, data_dir: Optional[str] = None
-) -> list[dict]:
-    """All games, deduped to the latest record per (game_id, reviewed_side).
-
-    Optionally filtered to one `player_id`. Bad/blank lines are skipped, not fatal.
-    """
-    path = _history_path(data_dir)
+@functools.lru_cache(maxsize=1)
+def _load_records(path: str, file_key: tuple[int, int] | None) -> list[dict]:
     latest: dict[tuple, dict] = {}
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -900,7 +895,20 @@ def load_records(
                     latest[key] = rec
     except FileNotFoundError:
         return []
-    records = list(latest.values())
+    return list(latest.values())
+
+
+def load_records(
+    player_id: Optional[str] = None, data_dir: Optional[str] = None
+) -> list[dict]:
+    """All games, deduped to the latest record per (game_id, reviewed_side).
+
+    Optionally filtered to one `player_id`. Bad/blank lines are skipped, not fatal.
+    """
+    from server.insights import dataset
+
+    path = _history_path(data_dir)
+    records = list(_load_records(path, dataset._file_key(path)))
     if player_id is not None:
         pid_lc = player_id.strip().lower()
         records = [r for r in records if str(r.get("player_id") or "").strip().lower() == pid_lc]
