@@ -543,19 +543,30 @@ def daily_goal() -> int:
     return min(DAILY_GOAL, len(pool()["cards"]))
 
 
-def pick_daily(cards: list[dict], attempts: dict[str, list], today: datetime.date) -> dict | None:
+def pick_daily(
+    cards: list[dict], attempts: dict[str, list], today: datetime.date, every: list[dict] | None = None,
+) -> dict | None:
+    by_id = {card["id"]: card for card in every or cards}
+    due = puzzle_mistakes.missed_due(list(by_id), attempts, today.isoformat())
+    capped = [cid for cid in due if by_id[cid]["expected"] == FREE][DAILY_FREE_LIMIT:]
+    kinds = {cid: NONE if by_id[cid]["expected"] == NONE else THREAT for cid in due if cid not in capped}
+    missed = puzzle_mistakes.missed_today(list(kinds), kinds)
+    side, returning = puzzle_mistakes.next_place(SOURCE, (THREAT, NONE), missed, attempts, today.isoformat())
+    if returning:
+        return by_id[returning]
     firsts = {
         cid: first["expected"] for cid, tries in attempts.items()
         if (first := puzzle_scan._first_today(tries, today))
     }
-    counts = Counter(firsts.values())
+    to_come = [by_id[cid] for cid in missed if cid not in firsts]
+    counts = Counter([*firsts.values(), *(card["expected"] for card in to_come)])
     allow_free = counts[FREE] < DAILY_FREE_LIMIT
     eligible = [card for card in cards if allow_free or card["expected"] != FREE]
     waiting = [card for card in eligible if card["id"] not in firsts]
-    choices = waiting or eligible
+    choices = waiting or to_come or eligible
     threats = [card for card in choices if card["expected"] != NONE]
     quiet = [card for card in choices if card["expected"] == NONE]
-    if not quiet or (threats and counts[THREAT] + counts[FREE] <= counts[NONE]):
+    if not quiet or (threats and side == THREAT):
         return puzzle_safety.pick_next(threats, attempts)
 
     def none_key(indexed: tuple[int, dict]) -> tuple:
@@ -570,7 +581,8 @@ def pick_daily(cards: list[dict], attempts: dict[str, list], today: datetime.dat
 
 def next_card(state: dict) -> dict | None:
     today = config.training_day(_now())
-    card = pick_daily(pool()["cards"], puzzle_scan.histories(state, SOURCE), today)
+    found = pool()
+    card = pick_daily(found["cards"], puzzle_scan.histories(state, SOURCE), today, found["all_cards"])
     if card is None:
         return None
     goal = daily_goal()

@@ -15,7 +15,7 @@ from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_sessio
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
 from server.web.app import create_app
-from test_deck_flow import _mistake, _record
+from test_deck_flow import _mistake, _record, play_fourteen_days
 from test_english_only import HANGUL
 from test_insights_openings import synthetic_game
 
@@ -295,6 +295,71 @@ def test_fresh_before_due_then_deck_intervals_and_retirement(client, monkeypatch
     monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=90))
     assert pl.next_card(puzzle_rating.load_state()) is None
     assert pl.stats(puzzle_rating.load_state())["n"] == 4
+
+
+def deck_cards(count):
+    return [{**deck_card(), "id": f"lines-{n}"} for n in range(count)]
+
+
+def play(monkeypatch, state, day, count=10, ok=True):
+    """Serve and answer `count` cards on a day counted from NOW and return their ids."""
+    served = []
+    for minute in range(count):
+        now = NOW + timedelta(days=day, minutes=minute)
+        monkeypatch.setattr(pm, "_now", lambda: now)
+        card = pl.next_card(state)
+        puzzle_scan._file(state, pl.SOURCE, card["id"], {"at": now.isoformat(), "ok": ok})
+        served.append(card["id"])
+    return served
+
+
+def test_a_missed_card_comes_back_until_two_right_answers(client, monkeypatch):
+    cards = deck_cards(100)
+    days = []
+    for day in (0, 1, 2, 3, 4, 5, 11, 30):
+        for minute in range(10):
+            now = NOW + timedelta(days=day, minutes=minute)
+            monkeypatch.setattr(pm, "_now", lambda: now)
+            card = serve(client, monkeypatch, *cards)
+            if card["id"] == "lines-0":
+                days.append(day)
+            assert answer(client, card, "b1c3" if card["id"] == "lines-0" and day == 0 else "g1f3").status_code == 200
+    assert days == [0, 1, 4]
+
+
+def test_a_returning_card_is_served_like_a_new_one(client, monkeypatch):
+    cards = deck_cards(20)
+    new = serve(client, monkeypatch, *cards)
+    assert not answer(client, new, "b1c3").json()["ok"]
+    # The first place of 23 October is for a returning card.
+    monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=8))
+    assert serve(client, monkeypatch, *cards) == new
+
+
+def test_without_a_miss_the_cards_come_in_pool_order(monkeypatch):
+    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(40)})
+    state = {}
+    # Four days later the first ten would be due again if a right answer alone brought a card back.
+    assert play(monkeypatch, state, 0) + play(monkeypatch, state, 4) == [f"lines-{n}" for n in range(20)]
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_six_of_ten_missed_cards_come_back_among_four_new_ones_whatever_the_answers(monkeypatch, ok):
+    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(40)})
+    state = {}
+    assert play(monkeypatch, state, 0, ok=False) == [f"lines-{n}" for n in range(10)]
+    assert play(monkeypatch, state, 1, ok=ok) == [f"lines-{n}" for n in (0, 10, 11, 12, 13, 1, 2, 3, 4, 5)]
+
+
+def test_fourteen_days_of_returning_line_vision_cards(monkeypatch):
+    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(160)})
+    state = {}
+
+    def serve_one(day, turn, ok):
+        card_id, = play(monkeypatch, state, day, count=1, ok=ok)
+        return card_id, pl.SOURCE
+
+    play_fourteen_days(serve_one, (pl.SOURCE,))
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

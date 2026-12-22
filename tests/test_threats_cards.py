@@ -113,6 +113,8 @@ def test_free_piece_is_left_out_when_a_piece_of_the_player_hangs_too():
     (card,) = threats.threats_pool([loose_knight_on_h5("Be3")], {})
     assert (card["id"], card["expected"], card["squares"]) == ("thr-g2-7", "free", ["h5"])
     assert threats.threats_pool([loose_knight_on_h5("Bf4")], {}) == []
+    # On h6 the bishop hangs to the g7 pawn already before 3...Nh5.
+    assert threats.threats_pool([loose_knight_on_h5("Bh6")], {}) == []
 
 
 def test_dropped_none_pick_does_not_come_back_as_a_free_piece():

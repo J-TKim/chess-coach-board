@@ -22,11 +22,13 @@ from fastapi.testclient import TestClient
 from server import config
 from server.core import puzzle_rating
 from server.core import puzzle_safety as ps
+from server.core import puzzle_scan
 from server.core import puzzle_session
 from server.insights import __main__ as insights_cli
 from server.insights import explainer
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
+from test_deck_flow import play_fourteen_days
 from test_insights_openings import synthetic_game
 
 ITALIAN = ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3", "Nf6", "d3", "d6", "O-O", "O-O", "h3", "h6", "Nbd2", "a6",
@@ -712,6 +714,108 @@ def test_default_pick_next_and_serve_key_keep_the_same_order():
         card = ps.pick_next(cards, attempts)
         assert card["id"] == expected
         cards.remove(card)
+
+
+# --- missed cards come back ------------------------------------------------------------------------
+
+def _pool_of(monkeypatch, kinds, deciding=()):
+    """Copies of one unsafe and one safe card in the order of `kinds`: "usu" is the pool u0, s0, u1."""
+    copies = {"u": _card(MATED), "s": _card(BEST)}
+    cards = [dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", pair=None) for n, kind in enumerate(kinds)]
+    recent = {card_id: "2026-12-09" for card_id in deciding}
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": cards, "deciding": recent})
+
+
+def _missed(kind, count, day):
+    # The first `count` cards of a kind, missed on a day of December 2026.
+    attempt = {"at": datetime(2026, 12, day, 10).astimezone().isoformat(), "ok": False}
+    return {f"{kind}{n}": {"history": [attempt]} for n in range(count)}
+
+
+def _solve(client, card_id, ok=True):
+    if ok == card_id.startswith("u"):
+        _answer(client, card_id, "unsafe", "e8" if ok else "f3")
+    else:
+        _answer(client, card_id, "safe")
+    assert _history(card_id)[-1]["ok"] is ok
+
+
+def _play(monkeypatch, docs, day, count=10, ok=True):
+    """Serve and answer `count` cards on a day of December 2026 and return their ids."""
+    state = {"quizzes": {"safety": docs}}
+    served = []
+    for minute in range(count):
+        now = datetime(2026, 12, day, 10, minute).astimezone()
+        monkeypatch.setattr(ps, "_now", lambda: now)
+        card_id = ps.next_card(state)["id"]
+        puzzle_scan._file(state, ps.SOURCE, card_id, {"at": now.isoformat(), "ok": ok})
+        served.append(card_id)
+    return served
+
+
+def test_missed_cards_come_back_until_two_right_answers(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 50)
+    days = {"u1": [], "s2": []}
+    for day in (1, 2, 3, 4, 5, 6, 12, 31):
+        for minute in range(10):
+            now = datetime(2026, 12, day, 10, minute).astimezone()
+            monkeypatch.setattr(ps, "_now", lambda: now)
+            card_id = _next(board).json()["id"]
+            if card_id in days:
+                days[card_id].append(day)
+            _solve(board, card_id, ok=day > 1 or card_id not in days)
+    assert days == {"u1": [1, 2, 5], "s2": [1, 2, 5]}
+
+
+def test_a_returning_card_is_served_like_a_new_one(board, monkeypatch):
+    _pool_of(monkeypatch, "us" * 10)
+    new = _next(board).json()
+    _solve(board, new["id"], ok=False)
+    # The first place of 14 December is for a returning unsafe card.
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 10).astimezone())
+    assert _next(board).json() == new
+
+
+def test_without_a_miss_the_cards_come_in_pool_order_after_the_recent_ones(board, monkeypatch):
+    # Seven unsafe cards to one safe card: a draw would give five of each. s3 is from a game lost this week.
+    kinds = "uuuuuuus" * 5
+    _pool_of(monkeypatch, kinds, deciding=["s3"])
+    docs = {}
+    order = ["s3"] + [f"{kind}{kinds[:n].count(kind)}" for n, kind in enumerate(kinds)]
+    assert _play(monkeypatch, docs, 10) + _play(monkeypatch, docs, 14) == order[:20]
+
+
+@pytest.mark.parametrize("ok", [True, False])
+@pytest.mark.parametrize(("safe_missed", "served"), [
+    (0, "s15 s0 u8 s1 s2 u0 u1 s3 u2 u3"),
+    (8, "s15 s8 u8 s9 s0 u0 u1 s1 u2 u3"),
+], ids=["only-unsafe-misses", "misses-of-both-kinds"])
+def test_a_day_with_returning_cards_has_five_of_each_answer(board, monkeypatch, safe_missed, served, ok):
+    # Eight unsafe cards are due and only four of them return, so one unsafe card is new. The oldest are first,
+    # and of the new cards s15, from a game lost this week.
+    _pool_of(monkeypatch, "us" * 20, deciding=["s15"])
+    docs = _missed("u", 8, day=8) | _missed("s", safe_missed, day=9)
+    assert _play(monkeypatch, docs, 10, ok=ok) == served.split()
+
+
+def test_a_day_with_returning_cards_serves_each_card_once_before_any_again(board, monkeypatch):
+    # The draw asks for five safe cards and this pool has one.
+    _pool_of(monkeypatch, "s" + "u" * 11)
+    for day in range(10, 15):
+        served = _play(monkeypatch, _missed("u", 1, day=9), day, count=13)
+        assert len(set(served[:12])) == 12
+
+
+def test_fourteen_days_of_returning_safety_cards(board, monkeypatch):
+    # The first ten cards of the pool, served while nothing is due yet, have five of each kind.
+    _pool_of(monkeypatch, "ussu" * 40)
+    docs = {}
+
+    def serve(day, turn, ok):
+        card_id, = _play(monkeypatch, docs, 1 + day, count=1, ok=ok)
+        return card_id, card_id[0]
+
+    play_fourteen_days(serve, "us")
 
 
 def test_the_day_line_counts_toward_ten_and_says_done_at_ten(monkeypatch):
