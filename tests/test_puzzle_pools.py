@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from server import config
 from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
 from server.insights import dataset
-from server.web import jobs, runner
+from server.web import jobs, routes_puzzles, runner
 from server.web.app import create_app
 from test_safety_flow import italian_game, scholar_game
 from test_tactic_cards import LOOSE_KNIGHT_TAKEN, found_mate, game, missed_knight
@@ -299,7 +299,7 @@ def test_threats_next_card_and_daily_goal_use_only_the_stratified_pool(mixed_gam
 @pytest.mark.parametrize(("mode", "first", "extra", "answer"), [
     (puzzle_scan, missed_knight, found_mate, {"call": "no_tactic"}),
     (puzzle_threats, missed_knight, extra_threat_game, {"call": "threat", "square": "d4"}),
-    (puzzle_safety, scholar_game, italian_game, {"call": "unsafe", "square": "e8"}),
+    (puzzle_safety, scholar_game, italian_game, {"call": "safe"}),
 ], ids=["scan", "threats", "safety"])
 def test_answer_from_old_pool_matches_no_swap(mode, first, extra, answer, workers, monkeypatch):
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
@@ -308,6 +308,7 @@ def test_answer_from_old_pool_matches_no_swap(mode, first, extra, answer, worker
     monkeypatch.setattr(puzzle_session, "time", SimpleNamespace(time=lambda: 100.0))
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     monkeypatch.setattr(puzzle_scan, "pool_refresher", jobs._start_pool)
+    monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: True)
     initial_state = puzzle_rating.load_state()
     client = TestClient(create_app())
 

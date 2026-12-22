@@ -10,7 +10,6 @@ from collections import Counter
 from typing import Optional
 
 import chess
-import chess.engine
 
 from server import config
 from server.core.session import format_seconds
@@ -24,7 +23,6 @@ from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzle_scan
-from . import puzzles
 
 SOURCE = "safety"
 QUEUE = "safety_queue"
@@ -59,6 +57,7 @@ HEADLINES = {
     WRONG_PIECE: "Unsafe, yes, but not that piece. See the marked squares",
     FALSE_ALARM: "This move was safe",
 }
+PROVE_LEADS = {MISSED: "Not safe.", WRONG_PIECE: "Not that piece."}
 
 _POOL: dict = {}
 _POOL_LOCK = threading.Condition()
@@ -668,7 +667,7 @@ def pickable(puzzle: dict, square: Optional[str]) -> bool:
     return (piece is not None and piece.color == board.turn) or square == puzzle["move"][2:4]
 
 
-def answer(prog, call: str, square: Optional[str]) -> dict:
+def answer(prog, call: str, square: Optional[str], *, engine_ok: bool) -> dict:
     puzzle = prog.puzzle
     if puzzle["phase"] != ASK:
         return {"error": "This card is already answered."}
@@ -677,7 +676,9 @@ def answer(prog, call: str, square: Optional[str]) -> dict:
     if call == UNSAFE and not pickable(puzzle, square):
         return {"error": PICK_ERROR}
     puzzle["answer"] = SAFE if call == SAFE else square
-    return finish(prog)
+    attempts = puzzle_scan.histories(puzzle_rating.load_state(), SOURCE).get(puzzle["id"], [])
+    missed_today = puzzle_scan._first_today([a for a in attempts if not a.get("ok")], config.training_day(_now()))
+    return finish(prog, prove=engine_ok and not missed_today)
 
 
 def _attempt(prog, at: str) -> dict:
@@ -698,7 +699,7 @@ def _attempt(prog, at: str) -> dict:
     }
 
 
-def finish(prog) -> dict:
+def finish(prog, *, prove: bool = False) -> dict:
     puzzle = prog.puzzle
     puzzle["phase"] = DONE
     if not prog.scored:
@@ -708,7 +709,7 @@ def finish(prog) -> dict:
         prog.scored = True
         if not puzzle.get("line"):
             puzzle.update(line=[], line_san=[])
-        elif outcome_of(attempt) == CAUGHT and not puzzle.get("held"):
+        elif prove and (lead := PROVE_LEADS.get(outcome_of(attempt))) and not puzzle.get("held"):
             after = play(chess.Board(puzzle["fen"]), [chess.Move.from_uci(puzzle["move"])])
             puzzle["proof_fen"] = after.fen()
             puzzle["legal_moves"] = [move.uci() for move in after.legal_moves]
@@ -716,7 +717,7 @@ def finish(prog) -> dict:
             puzzle["phase"] = PROVE
             return {
                 "phase": PROVE, "fen": puzzle["proof_fen"], "legal_moves": puzzle["legal_moves"],
-                "prompt": "Right, it's unsafe. Now play their reply that punishes it.",
+                "prompt": f"{lead} You are the opponent now: play the move that punishes it.",
             }
     prog.finished = True
     return result(prog)
@@ -731,24 +732,11 @@ def apply_move(prog, uci: str, *, engine_ok: bool) -> dict:
     puzzle["phase"] = DONE
     secs = round(time.time() - puzzle["proof_started_at"], 1)
     card = {"fen": puzzle["proof_fen"], "moves": puzzle["line"][:1], "accept_swing": puzzle["accept_swing"]}
-    found = puzzles.validate_step(card, 0, uci)["correct"]
-    if not found and engine_ok:
-        try:
-            verdict = puzzle_flow._mistake_verdict(card, uci, engine_ok=engine_ok)
-        except (OSError, RuntimeError, chess.engine.EngineError):
-            verdict = None
-        found = bool(verdict) and puzzle_mistakes.is_solved(card, verdict)
-    proof = {"found": found, "proof_uci": uci, "proof_secs": secs}
+    proof = {"found": puzzle_flow.judge_reply(card, uci, engine_ok=engine_ok), "proof_uci": uci, "proof_secs": secs}
     attempt = puzzle["attempt"]
-
-    def record(state: dict) -> None:
-        history = state["quizzes"][SOURCE][puzzle["id"]]["history"]
-        for saved in reversed(history):
-            if saved.get("id") == attempt["id"]:
-                saved.update(proof)
-                return
-
-    puzzle_rating.update_state(record)
+    puzzle_rating.update_state(
+        lambda state: puzzle_flow.store_reply(state["quizzes"][SOURCE][puzzle["id"]]["history"], attempt, proof)
+    )
     attempt.update(proof)
     return finish(prog)
 
@@ -805,13 +793,7 @@ def result(prog) -> dict:
         "day": day_status(puzzle_rating.load_state()),
     }
     if "found" in attempt:
-        reveal["found"] = attempt["found"]
-        if attempt["found"]:
-            reveal["headline"] = "Found it."
-        else:
-            reveal["expected_uci"] = puzzle["line"][0]
-            reveal["expected_san"] = puzzle["line_san"][0]
-            reveal["headline"] = f"Their reply was {reveal['expected_san']}."
+        reveal.update(puzzle_flow.reply_result(attempt["found"], puzzle["line"][0], puzzle["line_san"][0]))
     return reveal
 
 
@@ -851,13 +833,9 @@ def stats(state: dict) -> dict:
     secs = puzzle_scan._median([a.get("secs") for a in attempts])
     if secs is not None:
         lines_out.append(f"Time per card: median {secs:.1f} s (n={len(attempts)})")
-    called = [a for a in attempts if a.get("expected") == UNSAFE and a.get("ok")]
-    if called:
-        proved = [a["found"] for a in called if isinstance(a.get("found"), bool)]
-        line = f"Unsafe: called {len(called)}"
-        if proved:
-            line += f" · called + found {puzzle_scan._share(sum(proved), len(proved))}"
-        lines_out.append(line)
+    proved = [a["found"] for a in unsafe if not a.get("ok") and isinstance(a.get("found"), bool)]
+    if proved:
+        lines_out.append(f"After a miss, found their reply {puzzle_scan._share(sum(proved), len(proved))}")
     return {"n": len(firsts), "lines": lines_out}
 
 

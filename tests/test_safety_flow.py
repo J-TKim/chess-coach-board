@@ -29,13 +29,15 @@ from server.insights import __main__ as insights_cli
 from server.insights import explainer
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
-from test_deck_flow import play_fourteen_days
+from test_deck_flow import play_fourteen_days, set_engine
 from test_insights_openings import synthetic_game
 
 ITALIAN = ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3", "Nf6", "d3", "d6", "O-O", "O-O", "h3", "h6", "Nbd2", "a6",
            "Ng5", "hxg5"]
 SCHOLAR = ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"]
 HUNG, BEST, PLAYED, MATED = "saf-g1-17", "saf-g1-13", "saf-g1-15", "saf-g2-6"
+NOT_SAFE = "Not safe. You are the opponent now: play the move that punishes it."
+NOT_THAT_PIECE = "Not that piece. You are the opponent now: play the move that punishes it."
 
 
 def italian_game():
@@ -92,6 +94,10 @@ def _answer(client, card_id, call, square=None):
 
 def _proof(client, card_id, uci):
     return client.post("/api/puzzle/move", json={"id": card_id, "uci": uci})
+
+
+def _show(client, card_id):
+    return client.post("/api/puzzle/giveup", json={"id": card_id})
 
 
 def _history(card_id):
@@ -472,7 +478,8 @@ def test_a_served_card_says_nothing_new(board):
 def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board):
     client = board
     _next(client)
-    res = _answer(client, MATED, "safe").json()
+    _answer(client, MATED, "safe")
+    res = _show(client, MATED).json()
     assert (res["ok"], res["outcome"], res["headline"]) == (False, "missed", "This move was unsafe. See the marked squares")
     assert res["title"] == "Unsafe move: Nf6" and res["tags"] == [
         "allowed mate", "their threat was already there", "their reply was a check", "was winning"]
@@ -492,16 +499,16 @@ def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board
 def test_unsafe_and_the_lost_piece_is_right_and_another_piece_is_half_right(board):
     client = board
     _next(client)
-    assert _answer(client, MATED, "unsafe", "e8").json()["phase"] == "prove"
-    res = _proof(client, MATED, "h5f7").json()
-    assert (res["ok"], res["outcome"], res["headline"]) == (True, "caught", "Found it.")
+    res = _answer(client, MATED, "unsafe", "e8").json()
+    assert (res["ok"], res["outcome"], res["headline"]) == (True, "caught", "Correct. You spotted the danger")
     assert res["marks"]["pick"] == "e8" and res["marks"]["pick_ok"] is True
     served = _next(client).json()
     assert served["id"] == BEST
     res = _answer(client, BEST, "unsafe", "f3").json()
     assert (res["ok"], res["outcome"], res["headline"]) == (False, "false_alarm", "This move was safe")
     assert _next(client).json()["id"] == HUNG
-    res = _answer(client, HUNG, "unsafe", "c4").json()
+    _answer(client, HUNG, "unsafe", "c4")
+    res = _show(client, HUNG).json()
     assert (res["ok"], res["outcome"]) == (False, "wrong_piece")
     assert res["tags"] == ["hung a piece", "your move created it"]
     assert _history(HUNG)[0]["origin"] == "created"
@@ -514,17 +521,15 @@ def test_the_arrows_end_square_counts_as_the_moved_piece(board):
         _next(client)
         _answer(client, card_id, "safe")
     assert _next(client).json()["id"] == HUNG
-    assert _answer(client, HUNG, "unsafe", "g5").json()["phase"] == "prove"
-    assert _proof(client, HUNG, "h6g5").json()["outcome"] == "caught"
+    assert _answer(client, HUNG, "unsafe", "g5").json()["outcome"] == "caught"
 
 
-def test_the_pawn_a_mate_takes_is_a_right_answer_and_gets_the_reply_step(board):
+def test_the_pawn_a_mate_takes_is_a_right_answer(board):
     _next(board)
-    assert _answer(board, MATED, "unsafe", "f7").json()["phase"] == "prove"
+    res = _answer(board, MATED, "unsafe", "f7").json()
     attempt, = _history(MATED)
     assert (attempt["answer"], attempt["ok"]) == ("f7", True)
-    res = _proof(board, MATED, "h5f7").json()
-    assert (res["ok"], res["outcome"], res["headline"]) == (True, "caught", "Found it.")
+    assert (res["ok"], res["outcome"], res["headline"]) == (True, "caught", "Correct. You spotted the danger")
     assert res["marks"] == {"move": "g8f6", "threat": "h5f7", "squares": ["e8", "f7"], "pick": "f7", "pick_ok": True}
 
 
@@ -551,7 +556,7 @@ def test_a_tap_that_is_not_your_piece_or_the_arrows_end_is_refused_and_the_card_
         refused = _answer(client, MATED, "unsafe", square)
         assert refused.status_code == 400 and refused.json()["error"] == "Tap the piece you lose, or the arrow's end square."
     assert _answer(client, MATED, "maybe").status_code == 400
-    assert _answer(client, MATED, "unsafe", "f6").json()["outcome"] == "wrong_piece"
+    assert _answer(client, MATED, "unsafe", "f6").json()["prompt"] == NOT_THAT_PIECE
     again = _answer(client, MATED, "safe")
     assert again.status_code == 400 and again.json()["error"] == "This card is already answered."
     assert len(_history(MATED)) == 1
@@ -571,10 +576,10 @@ def test_prove_only_returns_the_opponents_position_moves_and_prompt(board):
     served = _next(board).json()
     after = chess.Board(served["solve_fen"])
     after.push_uci(served["move"])
-    response = _answer(board, MATED, "unsafe", "e8").json()
+    response = _answer(board, MATED, "safe").json()
     assert response == {
         "phase": "prove", "fen": after.fen(), "legal_moves": [move.uci() for move in after.legal_moves],
-        "prompt": "Right, it's unsafe. Now play their reply that punishes it.",
+        "prompt": NOT_SAFE,
     }
     current = puzzle_session.get_current()
     assert after.turn == chess.WHITE and current.scored and not current.finished
@@ -588,24 +593,88 @@ def test_prove_only_returns_the_opponents_position_moves_and_prompt(board):
     assert _answer(board, BEST, "safe").json()["phase"] == "done"
 
 
+@pytest.mark.parametrize("engine", ["free", "missing", "analysis", "prepare"])
+@pytest.mark.parametrize(("card_id", "call", "square", "headline", "prompt"), [
+    (MATED, "unsafe", "e8", "Correct. You spotted the danger", None),
+    (MATED, "safe", None, "This move was unsafe. See the marked squares", NOT_SAFE),
+    (MATED, "unsafe", "f6", "Unsafe, yes, but not that piece. See the marked squares", NOT_THAT_PIECE),
+    (BEST, "safe", None, "Correct. It's a safe move", None),
+    (BEST, "unsafe", "f3", "This move was safe", None),
+], ids=["right", "said-safe", "wrong-piece", "safe-trusted", "safe-doubted"])
+def test_only_a_miss_on_an_unsafe_card_asks_for_the_reply_and_only_while_the_engine_is_free(
+        board, monkeypatch, engine, card_id, call, square, headline, prompt):
+    card = _card(card_id)
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [card], "deciding": {}})
+    set_engine(monkeypatch, engine)
+    _next(board)
+    response = _answer(board, card_id, call, square).json()
+    current = puzzle_session.get_current()
+    if prompt and engine == "free":
+        after = chess.Board(card["fen"])
+        after.push_uci(card["move"])
+        assert response == {
+            "phase": "prove", "fen": after.fen(), "legal_moves": [move.uci() for move in after.legal_moves], "prompt": prompt}
+        assert not current.finished
+    else:
+        assert (response["phase"], response["headline"]) == ("done", headline) and "found" not in response
+        assert current.finished and _proof(board, card_id, "h5f7").status_code == 400
+    assert "found" not in _history(card_id)[0]
+
+
+@pytest.mark.parametrize(("call", "square", "outcome"), [("safe", None, "missed"), ("unsafe", "f6", "wrong_piece")])
+def test_show_it_ends_the_step_with_the_result_of_a_miss_and_stores_nothing(board, call, square, outcome):
+    _next(board)
+    refused = _show(board, MATED)
+    assert refused.status_code == 400 and refused.json() == {"error": "Answer with Safe or Unsafe."}
+    assert _answer(board, MATED, call, square).json()["phase"] == "prove"
+    state = puzzle_rating.load_state()
+    shown = _show(board, MATED)
+    result = shown.json()
+    assert shown.status_code == 200 and puzzle_session.get_current().finished
+    assert (result["phase"], result["ok"], result["outcome"]) == ("done", False, outcome)
+    assert result["headline"] == ps.HEADLINES[outcome] and result["marks"]["threat"] == "h5f7"
+    assert not {"found", "expected_uci", "expected_san"} & result.keys()
+    # The page may send it twice. A move after it comes too late.
+    assert _show(board, MATED).json() == result
+    assert _proof(board, MATED, "h5f7").status_code == 400
+    assert puzzle_rating.load_state() == state and "found" not in _history(MATED)[0]
+
+
+@pytest.mark.parametrize(("first", "phases"), [
+    (("safe", None), ["prove", "done", "done", "prove"]),
+    (("unsafe", "e8"), ["done", "prove", "done", "prove"]),
+], ids=["missed-first", "right-first"])
+def test_a_card_asks_for_the_reply_at_most_once_a_training_day(board, monkeypatch, first, phases):
+    # A pool with one card serves it again on the same day. 02:00 still belongs to the day before.
+    card = _card(MATED)
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [card], "deciding": {}})
+    seen = []
+    for at, answer in zip(((13, 10), (13, 20), (14, 2), (14, 3)), [first] + [("safe", None)] * 3):
+        now = datetime(2026, 12, *at).astimezone()
+        monkeypatch.setattr(ps, "_now", lambda: now)
+        _next(board)
+        seen.append(_answer(board, MATED, *answer).json()["phase"])
+    assert seen == phases
+
+
 @pytest.mark.parametrize(("uci", "found"), [("h5f7", True), ("h5f3", False)])
 def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_path, monkeypatch, uci, found, streak_clock):
-    monkeypatch.setattr(rp, "_has_engine", lambda: False)
     streak_clock("2026-12-14T02:59")
     _next(board)
     current = puzzle_session.get_current()
     clock = Mock()
     monkeypatch.setattr(ps, "time", clock)
     clock.time.return_value = current.started_at + 4.26
-    _answer(board, MATED, "unsafe", "e8")
+    _answer(board, MATED, "safe")
+    monkeypatch.setattr(rp, "_has_engine", lambda: False)
     call, = _history(MATED)
     at = ps._now().isoformat(timespec="seconds")
     assert call == {
-        "id": f"{MATED}@{at}", "at": at, "ok": True, "expected": "unsafe", "answer": "e8",
+        "id": f"{MATED}@{at}", "at": at, "ok": False, "expected": "unsafe", "answer": "safe",
         "kind": "allowed_mate", "origin": "already", "move": "g8f6", "move_san": "Nf6", "secs": 4.3,
     }
     day = board.get("/api/puzzle/day?day=2026-12-13").json()
-    assert day["safety"] == {"done": 1, "goal": 3, "clean": 1, "text": "Today 1/3 · right first try 1/1"}
+    assert day["safety"] == {"done": 1, "goal": 3, "clean": 0, "text": "Today 1/3 · right first try 0/1"}
     before = _attempts_output(str(tmp_path), "safety")
     assert before["docs"][MATED]["history"] == [call]
     clock.time.return_value += 2.64
@@ -615,13 +684,13 @@ def test_proof_updates_only_the_call_and_preserves_day_and_export(board, tmp_pat
     assert state["daily_streak"] == state["best_daily_streak"] == 1
     assert state["last_active_date"] == "2026-12-13"
     assert current.finished and reveal["phase"] == "done"
-    assert reveal["ok"] is True and reveal["found"] is found
+    assert reveal["ok"] is False and reveal["found"] is found
     assert reveal["headline"] == ("Found it." if found else "Their reply was Qxf7#.")
     if found:
         assert "expected_san" not in reveal and "expected_uci" not in reveal
     else:
         assert (reveal["expected_san"], reveal["expected_uci"]) == ("Qxf7#", "h5f7")
-    assert reveal["marks"]["threat"] == "h5f7" and reveal["marks"]["pick_ok"] is True
+    assert reveal["marks"]["threat"] == "h5f7" and reveal["marks"]["pick_ok"] is False
     assert reveal["line"] == {"base": _card(MATED)["fen"], "ucis": ["g8f6", "h5f7"], "sans": ["Nf6", "Qxf7#"]}
     assert reveal["steps"] and reveal["explain"] and reveal["note"] and reveal["why"] == []
     assert reveal["times"]["card"] == 4.3 and reveal["day"] == day["safety"]
@@ -639,12 +708,12 @@ def test_stored_capture_skips_the_engine_and_updates_the_matching_attempt(board,
     check = Mock(side_effect=AssertionError("The stored capture needs no engine verdict"))
     monkeypatch.setattr(ps.puzzle_flow, "_mistake_verdict", check)
     _next(board)
-    prompt = _answer(board, HUNG, "unsafe", "f3").json()
+    prompt = _answer(board, HUNG, "safe").json()
     assert chess.Board(prompt["fen"]).turn == chess.BLACK
     state = puzzle_rating.load_state()
     history = state["quizzes"]["safety"][HUNG]["history"]
     call, = history
-    later = {**call, "id": f"{HUNG}@later", "at": "2026-12-13T10:01:00", "answer": "safe", "ok": False}
+    later = {**call, "id": f"{HUNG}@later", "at": "2026-12-13T10:01:00", "answer": "f3", "ok": True}
     history.append(later)
     puzzle_rating.save_state(state)
     reveal = _proof(board, HUNG, "h6g5").json()
@@ -657,7 +726,6 @@ def test_stored_capture_skips_the_engine_and_updates_the_matching_attempt(board,
 
 @pytest.mark.parametrize("engine_ok", [True, False])
 def test_an_alternative_mate_skips_the_engine_and_keeps_the_stored_line(board, monkeypatch, engine_ok):
-    monkeypatch.setattr(rp, "_has_engine", lambda: engine_ok)
     check = Mock(side_effect=AssertionError("Mate needs no engine verdict"))
     monkeypatch.setattr(ps.puzzle_flow, "_mistake_verdict", check)
     game = scholar_game()
@@ -666,7 +734,8 @@ def test_an_alternative_mate_skips_the_engine_and_keeps_the_stored_line(board, m
     cards, _, _ = ps.game_cards(game, {(game.game_id, "black", 6): line})
     monkeypatch.setattr(ps, "pool", lambda: {"cards": cards, "deciding": {}})
     _next(board)
-    assert _answer(board, MATED, "unsafe", "g8").json()["phase"] == "prove"
+    assert _answer(board, MATED, "safe").json()["phase"] == "prove"
+    monkeypatch.setattr(rp, "_has_engine", lambda: engine_ok)
     reveal = _proof(board, MATED, "h5f7").json()
     assert reveal["found"] is True and reveal["line"]["ucis"][1:] == line
     assert _history(MATED)[0]["proof_uci"] == "h5f7"
@@ -678,23 +747,21 @@ def test_other_replies_use_the_deck_verdict_after_the_questioned_move(board, mon
     check = Mock(return_value={"move": {"win_swing": swing}})
     monkeypatch.setattr(ps.lines, "engine_line", check)
     _next(board)
-    prompt = _answer(board, MATED, "unsafe", "e8").json()
+    prompt = _answer(board, MATED, "safe").json()
     reveal = _proof(board, MATED, "h5f3").json()
     check.assert_called_once_with(prompt["fen"], move="h5f3")
-    assert reveal["found"] is found and reveal["ok"] is True
+    assert reveal["found"] is found and reveal["ok"] is False
     assert _history(MATED)[0]["found"] is found
     assert reveal["headline"] == ("Found it." if found else "Their reply was Qxf7#.")
 
 
 @pytest.mark.parametrize("unavailable", ["missing", "analysis", "prepare", "failed"])
 def test_engine_unavailable_still_finishes_a_missed_proof(board, monkeypatch, unavailable):
-    monkeypatch.setattr(rp, "_has_engine", lambda: unavailable != "missing")
-    monkeypatch.setattr(rp.jobs, "status", lambda: {"status": "pending" if unavailable == "analysis" else "idle"})
-    monkeypatch.setattr(rp.jobs, "prepare_status", lambda: {"status": "pending" if unavailable == "prepare" else "idle"})
     check = Mock(side_effect=RuntimeError("engine unavailable"))
     monkeypatch.setattr(ps.puzzle_flow, "_mistake_verdict", check)
     _next(board)
-    _answer(board, MATED, "unsafe", "e8")
+    _answer(board, MATED, "safe")
+    set_engine(monkeypatch, unavailable)
     reveal = _proof(board, MATED, "h5f3").json()
     assert reveal["phase"] == "done" and reveal["found"] is False
     assert reveal["expected_uci"] == "h5f7" and reveal["marks"]["threat"] == "h5f7"
@@ -718,33 +785,55 @@ def test_correct_unsafe_without_a_refutation_reveals_immediately(board, held):
     assert _proof(board, MATED, "h5f7").status_code == 400
 
 
-def test_proof_split_counts_all_correct_unsafe_calls_including_unfinished_and_legacy():
-    called = {"at": "2026-12-10T10:00:00", "expected": "unsafe", "answer": "e8", "ok": True}
-    history = [
-        {**called, "id": "old"}, {**called, "id": "abandoned"}, {**called, "id": "miss", "found": False},
-        {**called, "id": "hit", "found": True}, {**called, "id": "repeat", "found": True},
-        {**called, "id": "safe", "expected": "safe", "answer": "safe"},
-        {**called, "id": "wrong", "ok": False, "answer": "f6"},
-    ]
-    stats = ps.stats({"quizzes": {"safety": {MATED: {"history": history}}}})
-    assert stats["n"] == 1
-    assert "Unsafe: called 5 · called + found 2/3 (67%)" in stats["lines"]
-
-
-def test_proof_split_uses_only_boolean_results():
-    called = {"at": "2026-12-10T10:00:00", "expected": "unsafe", "answer": "e8", "ok": True}
-    history = [{**called, "id": f"old-{i}"} for i in range(16)]
-    for i, found in enumerate([None, 1, "false", True, False]):
-        history.append({**called, "id": f"call-{i}", "found": found})
-    stats = ps.stats({"quizzes": {"safety": {MATED: {"history": history}}}})
-    assert "Unsafe: called 21 · called + found 1/2 (50%)" in stats["lines"]
-
-
-def test_unfinished_proof_shows_only_the_call_count(board):
+@pytest.mark.parametrize(("line", "held"), [([], None), (None, "engine"), (None, "long"), (["h5f7"], "engine")])
+def test_a_miss_without_a_settled_refutation_ends_at_once(board, line, held):
     _next(board)
-    assert _answer(board, MATED, "unsafe", "e8").json()["phase"] == "prove"
+    puzzle = puzzle_session.get_current().puzzle
+    if line is None:
+        del puzzle["line"], puzzle["line_san"]
+    else:
+        puzzle.update(line=line, line_san=["Qxf7#"] * len(line))
+    if held:
+        puzzle["held"] = held
+    reveal = _answer(board, MATED, "safe").json()
+    assert (reveal["phase"], reveal["outcome"], reveal["line"]["ucis"]) == ("done", "missed", ["g8f6", *(line or [])])
+    assert "found" not in reveal and _proof(board, MATED, "h5f7").status_code == 400
+
+
+def _reply_lines(*histories):
+    docs = {f"saf-{n}": {"history": history} for n, history in enumerate(histories)}
+    return [line for line in ps.stats({"quizzes": {"safety": docs}})["lines"] if "found" in line or "called" in line]
+
+
+def test_the_reply_line_counts_only_first_answers_that_were_wrong():
+    miss = {"at": "2026-12-13T10:00:00", "expected": "unsafe", "answer": "safe", "ok": False}
+    right = {**miss, "answer": "e8", "ok": True, "found": True}
+    later = {"at": "2026-12-14T10:00:00"}
+    not_counted = [
+        [right], [{**right, "found": False}],  # old answers: the reply came after a right answer
+        [miss],  # "Show it" or no engine
+        [right, {**miss, **later, "found": True}], [miss, {**miss, **later, "found": True}],  # not the first answer
+        [{**miss, "expected": "safe", "answer": "f3", "found": True}],
+    ]
+    assert _reply_lines(*not_counted) == []
+    counted = [
+        [{**miss, "found": True}], [{**miss, "answer": "f6", "found": True}],
+        [{**miss, "found": False}, {**right, **later}],
+    ]
+    assert _reply_lines(*not_counted, *counted) == ["After a miss, found their reply 2/3 (67%)"]
+
+
+def test_the_reply_line_uses_only_boolean_results():
+    miss = {"at": "2026-12-10T10:00:00", "expected": "unsafe", "answer": "safe", "ok": False}
+    assert _reply_lines(*[[{**miss, "found": found}] for found in (None, 1, "false", True, False)]) == [
+        "After a miss, found their reply 1/2 (50%)"]
+
+
+def test_an_unfinished_reply_adds_no_line(board):
+    _next(board)
+    assert _answer(board, MATED, "safe").json()["phase"] == "prove"
     stats = board.get("/api/puzzle/state").json()["safety"]
-    assert "Unsafe: called 1" in stats["lines"]
+    assert stats["n"] == 1 and not any("After a miss" in line or "called" in line for line in stats["lines"])
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -774,7 +863,8 @@ def test_recent_deciding_pair_leads_the_unseen_cards(board):
     games[0].played = ps._now()
     assert [card["id"] for card in ps.pool()["cards"]] == [MATED, BEST, HUNG]
     assert _next(board).json()["id"] == HUNG
-    assert not _answer(board, HUNG, "safe").json()["ok"]
+    _answer(board, HUNG, "safe")
+    assert not _history(HUNG)[0]["ok"]
     assert _next(board).json()["id"] == BEST
     assert _answer(board, BEST, "safe").json()["ok"]
     assert _next(board).json()["id"] == MATED
@@ -1034,7 +1124,8 @@ def test_an_answer_at_one_in_the_morning_counts_toward_the_previous_training_day
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 1, 0).astimezone())
     served = _next(client).json()
     assert served["day"]["text"] == "Today 0/3"
-    assert _answer(client, MATED, "safe").json()["day"]["text"] == "Today 1/3 · right first try 0/1"
+    _answer(client, MATED, "safe")
+    assert _show(client, MATED).json()["day"]["text"] == "Today 1/3 · right first try 0/1"
     state = puzzle_rating.load_state()
     assert ps.day_status(state, datetime(2026, 12, 13).date())["done"] == 1
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 14, 3, 0).astimezone())

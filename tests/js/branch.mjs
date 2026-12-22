@@ -55,6 +55,12 @@ const all = el => el.children.flatMap(child => [child, ...all(child)]);
 const requests = [];
 let served = 0, current = { active: false }, engine = true, empty = null;
 const deck = { due: 4, new: 10, cards: 40 };
+const tried = new Chess();
+tried.move("g4");
+const step = {
+  correct: false, is_complete: false, source: "your_games", repeat: "You tried this on 9 Dec too.", refutation_uci: ["d7d5"],
+  phase: "prove", fen: tried.fen(), legal_moves: tried.moves({ verbose: true }).map(m => m.lan), prompt: "You are the opponent now: punish it.",
+};
 const dayText = "Today 5/30 · right first try 4/5";
 const answers = {
   "/api/puzzle/config": () => ({ enabled: true, has_engine: engine, deck }),
@@ -63,7 +69,7 @@ const answers = {
     id: "card-" + ++served, source: "your_games", fen: start, solve_fen: start, side_to_move: "white", deck,
   },
   "/api/puzzle/current": () => current,
-  "/api/puzzle/move": ({ uci }) => uci === "e2e4" ?
+  "/api/puzzle/move": ({ uci, reply }) => reply ? { found: true, headline: "Found it." } : uci === "g2g4" ? step : uci === "e2e4" ?
     { correct: true, is_complete: true, source: "your_games", solution_uci: ["e2e4"] } :
     { correct: false, is_complete: false, source: "your_games" },
   "/api/puzzle/giveup": () => ({ solution_uci: ["e2e4"] }),
@@ -403,4 +409,24 @@ for (const from of [usual, app]) {
   assert.equal(from.history.state.branch, undefined);
   assert.deepEqual(requests.splice(0), [["/api/puzzle/move", { id: "card-" + served, uci: "e2e4" }], "/api/puzzle/day"]);
   assert.deepEqual(seen(from), normalView);
+}
+
+// The first wrong try on a card of a run asks for their reply. A reply and Show it end the step, and the card does not count yet.
+const asked = load({ ...app.history.state, branch });
+await asked.boot();
+await tick();
+for (const [end, sent, lead] of [
+  [() => play(asked, "d7d5"), [{ uci: "d7d5", reply: true }], "Found it."],
+  [() => press(asked, "pz-solution"), [], step.repeat],
+]) {
+  requests.length = 0;
+  await play(asked, "g2g4");
+  assert.equal(asked.$("pz-prompt-sub").textContent, step.prompt);
+  assert.deepEqual(seen(asked), { ...runView("1 of 3"), status: step.repeat });
+  await end();
+  assert.equal(asked.$("pz-prompt-sub").textContent, "Find the best move");
+  assert.deepEqual(seen(asked), { ...runView("1 of 3"), status: lead + " Try another move." });
+  assert.deepEqual(asked.history.state.branch, branch);
+  assert.deepEqual(requests, [{ uci: "g2g4" }, ...sent].map(fields => ["/api/puzzle/move", { id: "card-" + served, ...fields }]));
+  await press(asked, "pz-skip");
 }

@@ -861,13 +861,15 @@ def repeat_note(state: dict, card: dict, uci: str) -> Optional[str]:
 
 def record_practice_result(
     state: dict, key: str, solved: bool, *, played: Optional[str] = None, secs: Optional[float] = None,
-) -> None:
+) -> dict:
     """File one finished attempt under the card's dated history (caller persists). `solved` means a
     first-try solve with no hint; anything else is a miss. The review state is derived from it."""
     practiced = state.setdefault("practiced", {})
     entry = practiced.setdefault(key, {})
     history = _entry_history(key, entry)
     at = _now().isoformat(timespec="seconds")
-    history.append({"id": f"{key}@{at}", "at": at, "ok": bool(solved), "played": played, "secs": secs})
+    attempt = {"id": f"{key}@{at}", "at": at, "ok": bool(solved), "played": played, "secs": secs}
+    history.append(attempt)
     practiced[key] = {"history": history}
     puzzle_rating.touch_daily_streak(state)
+    return attempt

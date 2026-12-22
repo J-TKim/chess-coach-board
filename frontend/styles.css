@@ -1668,6 +1668,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 }
 #pz-take .pz-scan-btn, #pz-threats .pz-scan-btn { grid-column: 1 / -1; }
 #pz-threats[hidden] ~ #pz-threats-help { display: none; }
+#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }
 #pz-take-none, #pz-threats-none { background: var(--action); color: var(--surface); border: 0; }
 :is(#pz-take-none, #pz-threats-none):enabled:is(:hover, :active) { background: var(--ink); }
 :is(#pz-take-none, #pz-threats-none):focus-visible { outline-color: var(--surface); outline-offset: -5px; }
@@ -2626,7 +2627,6 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   [data-view="drill"] .pz-prompt-sub { font: var(--label); }
   #workspace:has(#pz-safety:not([hidden])) .pz-prompt-line,
   .pz-safety-instruction { min-height: 2lh; }
-  #pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }
   .puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }
   #pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }
   #pz-solve:has(#pz-scan-odds) .pz-ghosts { order: -1; }
