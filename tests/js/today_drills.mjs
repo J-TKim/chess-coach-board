@@ -367,6 +367,22 @@ for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home"
   assert.equal(requests.length, 2, "Today reselection makes one more default read");
 }
 
+// "Back to Today" on the finished screen of a drill: Today opens with fresh numbers, and Back returns to the drill.
+for (const from of ["home", "train"]) {
+  const { $, app, history, requests } = makeApp({ version: 1, id: "start", kind: from, root: from });
+  await app.boot();
+  app.navigate("drill", { source: "scan" });
+  await new Promise(setImmediate);
+  requests.length = 0;
+  $("pz-home").onclick();
+  await new Promise(setImmediate);
+  assert.equal(history.state.kind, "home");
+  assert.deepEqual(requests, ["/api/puzzle/day"]);
+  assert.deepEqual(labels(), initial);
+  history.back();
+  assert.equal(history.state.source, "scan");
+}
+
 // The training day starts at 03:00 in Seoul (18:00Z). Only the server supplies the day.
 const beforeStart = Date.parse("2026-12-15T17:59:58Z");
 const rolloverHint = Date.parse("2026-12-15T18:00:05Z");
