@@ -380,6 +380,9 @@ def threat_card(game: Game, review, pick: dict) -> dict | None:
     expected = pick.get("expected")
     if card is None or expected not in (THREAT, NONE):
         return None
+    board = chess.Board(card["fen"])
+    if expected == NONE and principles.en_prise(board, board.turn):
+        return None
     null_fen = critical.null_move_fen(card["fen"])
     if null_fen is None:
         return None
@@ -420,7 +423,7 @@ def threat_card(game: Game, review, pick: dict) -> dict | None:
         explain += f" Other threats: {joined}."
     pv_san = lines.pv_to_san(null_board, pv)
     return {
-        **card, "kind": threat_kind(chess.Board(card["fen"]), pv, mate), "pv": pv, "pv_san": pv_san,
+        **card, "kind": threat_kind(board, pv, mate), "pv": pv, "pv_san": pv_san,
         "title": f"Their threat: {pv_san[0]}", "explain": explain,
         "steps_lead": "Their line", "steps": steps, "why": [],
     }
@@ -430,7 +433,7 @@ def free_card(game: Game, user_move: principles.UserMove) -> dict | None:
     status = principles.free_piece_no_recapture(user_move)
     board = user_move.board
     moves = user_move.best_line[:LINE_PLIES]
-    if status is None or not moves or not board.is_capture(moves[0]):
+    if status is None or user_move.mine or not moves or not board.is_capture(moves[0]):
         return None
     review = tactic_cards.review_at(game, user_move.ply)
     if review is None or review.fen_before != board.fen():
