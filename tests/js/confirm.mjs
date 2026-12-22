@@ -1110,8 +1110,10 @@ for (const [source, fields, hidden] of [
     paint();
     assert.notEqual($("pz-status").textContent, "Couldn't load a puzzle.");
     assert.equal($("pz-status").textContent, fields.empty);
-    assert.equal($("pz-retry").hidden, false);
+    // Asking again helps after an error. With no card left, the way out is Today.
+    assert.equal($("pz-retry").hidden, !card.error);
     assert.equal($("pz-retry").onclick, ctx.loadNextPuzzle);
+    assert.equal($("pz-home").hidden, !card.empty);
     assert.equal($("pz-import").hidden, hidden);
     assert.equal($("pz-source").hidden, !card.deck);
     if (card.deck) {
@@ -1125,6 +1127,13 @@ for (const [source, fields, hidden] of [
     assert.equal($("pz-solve").inert, false);
   }
 }
+
+// "Back to Today" goes away with the next card.
+card = { empty: "Nothing is due today." };
+await ctx.setPuzzleMode(true, ctx.trainingChoice("your_games"));
+assert.equal($("pz-home").hidden, false);
+await enter("your_games");
+assert.equal($("pz-home").hidden, true);
 
 coarse.change(false);
 const day = $("pz-quiz-day");

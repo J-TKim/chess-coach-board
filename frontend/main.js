@@ -4298,6 +4298,7 @@ function initNavigation() {
   }
   $("today-import").addEventListener("click", importGame);
   $("pz-import").addEventListener("click", importGame);
+  $("pz-home").addEventListener("click", () => navigate("home"));
   $("today-return").addEventListener("click", () => {
     if (liveReview) navigate("review", liveReview);
   });
