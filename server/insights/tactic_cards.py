@@ -14,6 +14,7 @@ from server.insights.tagger import (
     captured_value,
     condition_count,
     conditions_on,
+    legal_prefix,
     settled,
     tactic_kind,
 )
@@ -266,6 +267,15 @@ def plain_recapture(record, game):
     return board.is_capture(best) and best.to_square == chess.parse_square(square)
 
 
+def best_line_wins(record, game):
+    mate = dataset.mate_for(game.session.timeline[record["ply"] - 1], record["color"])
+    if mate is not None and mate > 0:
+        return True
+    board = chess.Board(record["fen"])
+    review = review_at(game, record["ply"])
+    return review is not None and principles.line_gain(board, legal_prefix(board, review.best_line_uci)) >= NET_LOSS_MIN
+
+
 def joined_games(records, games):
     by_ref = {game_ref(game): game for game in games}
     unlinked = {}
@@ -286,11 +296,14 @@ def joined_games(records, games):
 
 def decoy_pool(records, games):
     joined = joined_games(records, games)
-    return [
-        decoy_card(record, joined[record["id"]])
-        for record in records
-        if record.get("clean") and record.get("id") in joined and not plain_recapture(record, joined[record["id"]])
-    ]
+    cards = []
+    for record in records:
+        game = joined.get(record.get("id"))
+        if not record.get("clean") or game is None:
+            continue
+        if not plain_recapture(record, game) and not best_line_wins(record, game):
+            cards.append(decoy_card(record, game))
+    return cards
 
 
 def attempt_day(attempt, zone):
