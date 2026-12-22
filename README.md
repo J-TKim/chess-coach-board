@@ -419,8 +419,9 @@ one clear prompt, and a slim rail.
   blundered** in a past game as practice. These are engine-checked (any move that holds the eval is
   accepted, so positional spots allow several answers), badged with the matchup and date, and carry
   a **"replay in the full game"** link back to the review board. They stay **unrated** so your own
-  losses never pollute the Glicko score, and space themselves out Anki-style as you get them right. In
-  the **Openings** tab, **Practise N positions** under a line opens only the mistakes from your rapid
+  losses never pollute the Glicko score, and space themselves out Anki-style as you get them right.
+  New ones start with the games of the last 7 days. In the **Openings** tab,
+  **Practise N positions** under a line opens only the mistakes from your rapid
   games that began with those moves (up to move 12, at most 20 at a time).
 - **Train my weaknesses.** A toggle that biases puzzle selection toward the motifs your coaching
   profile says you miss most (forks, back-rank, loose conversion…), closing the loop between the

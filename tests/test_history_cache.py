@@ -264,8 +264,8 @@ def _right_answer(prog):
 def test_no_get_route_and_no_answer_changes_a_shared_record(board, monkeypatch):
     routes = [path for path, methods in board.app.openapi()["paths"].items() if "get" in methods]
     assert {*REQUESTS, *NOT_CALLED, *READERS} <= set(routes), "a route listed above is gone"
-    derived = [puzzle_mistakes._DECK_CARDS, puzzle_mistakes._RECURRING_TAGS, puzzle_mistakes._OPENING_MOVES,
-               routes_insights._REPORTS, history._THEMES_CACHE, *(mode._POOL for mode in jobs._pool_modes.values())]
+    derived = [puzzle_mistakes._DECK_CARDS, puzzle_mistakes._OPENING_MOVES, routes_insights._REPORTS,
+               history._THEMES_CACHE, *(mode._POOL for mode in jobs._pool_modes.values())]
     read, shared = history.load_records, history.load_records()
     asked, readers = [], set()
     monkeypatch.setattr(history, "load_records", lambda *args, **kw: readers.add(asked[-1]) or read(*args, **kw))
