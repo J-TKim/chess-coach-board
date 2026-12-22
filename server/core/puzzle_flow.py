@@ -17,6 +17,7 @@ import time
 from typing import Optional
 
 import chess
+import chess.engine
 
 from .. import config
 from ..insights import explainer
@@ -24,6 +25,7 @@ from . import lines
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
+from .evaluation import MISTAKE_DROP
 
 
 def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
@@ -168,7 +170,7 @@ def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
     if prog.scored:
         return
     secs = round(time.time() - prog.started_at, 1)
-    puzzle_rating.update_state(lambda state: puzzle_mistakes.record_practice_result(
+    prog.puzzle["attempt"] = puzzle_rating.update_state(lambda state: puzzle_mistakes.record_practice_result(
         state, prog.puzzle["key"], solved=solved, played=played, secs=secs,
     ))
     prog.scored = True
@@ -215,6 +217,66 @@ def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dic
     return puzzle_mistakes._verdict(move)
 
 
+def judge_reply(card: dict, uci: str, *, engine_ok: bool) -> bool:
+    if puzzles_mod.validate_step(card, 0, uci)["correct"]:
+        return True
+    if not engine_ok:
+        return False
+    try:
+        verdict = _mistake_verdict(card, uci, engine_ok=engine_ok)
+    except (OSError, RuntimeError, chess.engine.EngineError):
+        return False
+    return bool(verdict) and puzzle_mistakes.is_solved(card, verdict)
+
+
+def store_reply(history: list[dict], attempt: dict, proof: dict) -> None:
+    for saved in reversed(history):
+        if saved.get("id") == attempt["id"]:
+            saved.update(proof)
+            return
+
+
+def reply_result(found: bool, uci: str, san: str) -> dict:
+    if found:
+        return {"found": True, "headline": "Found it."}
+    return {"found": False, "headline": f"Their reply was {san}.", "expected_uci": uci, "expected_san": san}
+
+
+def offer_reply(prog, answer: dict) -> dict:
+    puzzle = prog.puzzle
+    first_miss = prog.attempts == 1 and not prog.finished
+    if not first_miss or not answer.get("refutation_uci") or answer["win_swing"] < MISTAKE_DROP:
+        return {}
+    after = chess.Board(puzzle["fen"])
+    after.push_uci(prog.tried[-1]["uci"])
+    expected = chess.Move.from_uci(answer["refutation_uci"][0])
+    if not (after.is_capture(expected) or after.gives_check(expected)):
+        return {}
+    step = {"fen": after.fen(), "legal_moves": [move.uci() for move in after.legal_moves]}
+    puzzle["reply"] = {
+        **step, "moves": answer["refutation_uci"][:1], "san": answer["refutation_san"][0],
+        "accept_swing": puzzle["accept_swing"], "started_at": time.time(),
+    }
+    return {**step, "phase": "prove", "prompt": "You are the opponent now: punish it."}
+
+
+def apply_reply(prog, uci: str, *, engine_ok: bool) -> dict:
+    puzzle = prog.puzzle
+    step = puzzle.get("reply")
+    if not step:
+        return {"error": "This card is not waiting for a reply."}
+    if uci not in step["legal_moves"]:
+        return {"error": "Illegal or unparseable move."}
+    del puzzle["reply"]
+    secs = round(time.time() - step["started_at"], 1)
+    found = judge_reply(step, uci, engine_ok=engine_ok)
+    proof = {"found": found, "proof_uci": uci, "proof_secs": secs}
+    puzzle_rating.update_state(
+        lambda state: store_reply(state["practiced"][puzzle["key"]]["history"], puzzle["attempt"], proof)
+    )
+    return reply_result(found, step["moves"][0], step["san"])
+
+
 def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     """Validate one move for a 'from your games' deck card.
 
@@ -224,6 +286,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     with no hint is filed as a correct attempt; a retry, a hint or a reveal files a miss.
     """
     puzzle = prog.puzzle
+    puzzle.pop("reply", None)
     uci = puzzles_mod.to_uci(puzzle["fen"], token)
     if uci is None:
         return {"correct": False, "is_complete": False, "can_retry": True,
@@ -262,6 +325,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
 
 
 def reveal_mistake(prog) -> dict:
+    prog.puzzle.pop("reply", None)
     _record_attempt(prog, solved=False, played=None)
     prog.failed = True
     prog.finished = True

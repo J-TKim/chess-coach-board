@@ -381,6 +381,15 @@ for (const [mode, themes] of [["lichess", []], ["defense", ["defensiveMove"]]]) 
   }
 }
 
+// A wrong move later in the line keeps their last reply as the last move.
+await enter("lichess");
+response = reply;
+await ctx.onPuzzleMove("e2", "e4");
+response = { correct: false, can_retry: true };
+await ctx.onPuzzleMove("g1", "h3");
+assert.equal(posts.splice(0).length, 2);
+assert.equal($("pz-last").textContent, "e5");
+
 // The line about what had just turned comes with the result, as plain text. A card without it shows nothing
 // there, and an external card its solution line.
 ctx.escapeHtml = text => text.replaceAll("<", "&lt;");
@@ -598,6 +607,231 @@ ctx.onPuzzleMove("b2", "a1");
 await pending("bxa1=Q+");
 assert.equal(chess.get("a1").type, "q");
 await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
+
+// After a wrong answer their reply waits for Confirm too, and a tap elsewhere only drops it. Show it needs one tap, also over a waiting reply.
+for (const waiting of [false, true]) {
+  await enter("safety", { ...safety, solve_fen: safety.fen });
+  assert.deepEqual(["pz-safety-safe", "pz-safety-unsafe"].map(id => $(id).disabled), [false, false]);
+  response = { phase: "prove", fen: proof.fen(), prompt: "Punish it", legal_moves: ["b2a1q"] };
+  click("pz-safety-safe");
+  await tick();
+  assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "safety", call: "safe", square: null }]]);
+  ctx.onPuzzleMove("b2", "a1");
+  await pending("bxa1=Q+");
+  touch("e5");
+  await pending();
+  assert.equal(board.fen, proof.fen());
+  assert.equal(board.movable.color, "black");
+  assert.equal($("pz-prompt-line").textContent, "Punish it");
+  if (waiting) {
+    ctx.onPuzzleMove("b2", "a1");
+    await pending("bxa1=Q+");
+  }
+  response = { ...done, ok: false, outcome: "missed" };
+  click("pz-solution");
+  await tick();
+  assert.deepEqual(posts.splice(0), [["/api/puzzle/giveup", "POST", { id: "safety" }]]);
+  assert.equal(confirm.disabled, true);
+  assert.equal(board.fen, safety.fen);
+  assert.equal($("pz-verdict").className, "pz-verdict bad");
+}
+
+// From your games: after the first wrong try the player answers for the opponent, then goes on with the card.
+{
+  const question = $("pz-prompt-sub"), status = $("pz-status"), flashed = [], game = new Chess();
+  const blinkSquare = ctx.blinkSquare;
+  ctx.blinkSquare = (...flash) => flashed.push(flash);
+  for (const san of ["f3", "e5"]) game.move(san);
+  const own = { id: "own", source: "your_games", fen: game.fen(), solve_fen: game.fen(), played_uci: "b1c3" };
+  game.move("g4");
+  const miss = { correct: false, can_retry: true, source: "your_games", repeat: null, refutation_uci: ["d8h4"] };
+  const ask = {
+    ...miss, repeat: "You tried this on 9 Dec too.", phase: "prove", fen: game.fen(),
+    legal_moves: game.moves({ verbose: true }).map(m => m.lan), prompt: "You are the opponent now: punish it.",
+  };
+  const again = " Try another move.", offline = { then: (_, reject) => reject(new Error("offline")) };
+  const buttons = () => ["pz-hint", "pz-solution", "pz-skip"].filter(id => !$(id).hidden);
+
+  function fresh(text, shapes) {
+    assert.equal(board.fen, own.fen);
+    assert.equal(board.lastMove, undefined);
+    assert.equal(board.movable.color, "white");
+    assert.deepEqual(board.shapes, shapes);
+    assert.equal(question.textContent, "Find a better move than you played");
+    assert.equal(status.textContent, text);
+    assert.equal($("pz-side").textContent, "White to move");
+    assert.deepEqual(buttons(), ["pz-hint", "pz-solution", "pz-skip"]);
+    assert.equal($("pz-solution").textContent, "Show solution");
+  }
+  const unplayed = (text = "") => fresh(text, [{ orig: "b1", dest: "c3", brush: "grey" }]);
+  const takenBack = text => fresh(text, [{ orig: "d8", dest: "h4", brush: "red" }]);
+  function asking(text) {
+    assert.equal(board.fen, ask.fen);
+    assert.deepEqual([...board.lastMove], ["g2", "g4"]);
+    assert.equal(board.movable.color, "black");
+    assert.deepEqual(board.shapes, []);
+    assert.equal(question.textContent, ask.prompt);
+    assert.equal(status.textContent, text);
+    assert.equal($("pz-side").textContent, "Black to move");
+    assert.equal($("pz-last").textContent, "g4");
+    assert.deepEqual(buttons(), ["pz-solution"]);
+    assert.equal($("pz-solution").textContent, "Show it");
+  }
+  async function play(from, to, label, result, more) {
+    const expected = [move, "POST", { id: "own", uci: from + to, ...more }];
+    ctx.onPuzzleMove(from, to);
+    if (coarse.matches) {
+      await pending(label);
+      return submit(result, expected);
+    }
+    response = result;
+    await tick();
+    assert.deepEqual(posts.splice(0), [expected]);
+  }
+  const punish = result => play("d8", "h4", "Qh4#", result, { reply: true });
+  async function wrongTry(result = ask, source = "your_games") {
+    await enter(source, own);
+    unplayed();
+    await play("g2", "g4", "g4", result);
+    assert.deepEqual(flashed.splice(0), [["g4", "bad"]]);
+    asking(result.repeat || "Still drops too much.");
+  }
+
+  for (const touching of [false, true]) {
+    coarse.change(touching);
+
+    // Nothing of an open Safety step is left on a card of another drill.
+    await enter("safety", safety);
+    response = { phase: "prove", fen: proof.fen(), prompt: "Punish it", legal_moves: ["b2a1q"] };
+    click("pz-safety-safe");
+    await tick();
+    assert.equal($("pz-solution").textContent, "Show it");
+    assert.equal(posts.splice(0).length, 1);
+    await enter("your_games", own);
+    unplayed();
+    assert.equal($("pz-safety").hidden, true);
+
+    // Any reply brings the card back with the arrows of the wrong try. Another miss is taken back at once, and the solve is amber.
+    for (const [source, to, label, found, headline] of [
+      ["your_games", "h4", "Qh4#", true, "Found it."], ["your_games", "f6", "Qf6", false, "Their reply was Qh4#."],
+      ["lichess", "h4", "Qh4#", true, "Found it."],
+    ]) {
+      await wrongTry(ask, source);
+      await ctx.onPuzzleMove("a2", "a3");
+      assert.deepEqual(posts, []);
+      asking(ask.repeat);
+      let release;
+      await play("d8", to, label, new Promise(resolve => { release = resolve; }), { reply: true });
+      assert.equal(status.textContent, "Checking…");
+      click("pz-solution");
+      assert.equal(status.textContent, "Checking…");
+      release({ found, headline });
+      await tick();
+      takenBack(headline + again);
+      assert.deepEqual(flashed, []);
+      if (!found) {
+        await play("g2", "g4", "g4", miss);
+        assert.deepEqual(flashed.splice(0), [["g4", "bad"]]);
+        takenBack("Still drops too much — try another move.");
+      }
+      await play("e2", "e4", "e4", { ...solved, source: "your_games" });
+      assert.deepEqual(flashed.splice(0), [["e4", "part"]]);
+      assert.equal($("pz-verdict").className, "pz-verdict part");
+      assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_with_hints");
+    }
+
+    // Show it goes back to the card with one tap and no request. After it the button is Show solution again.
+    for (const [repeat, text] of [
+      [ask.repeat, ask.repeat + again], [null, "Still drops too much — try another move."],
+    ]) {
+      await wrongTry({ ...ask, repeat });
+      click("pz-solution");
+      await tick();
+      assert.deepEqual(posts, []);
+      assert.equal(confirm.disabled, true);
+      takenBack(text);
+    }
+    click("pz-solution");
+    if (touching) {
+      await pending("Show solution");
+      click("pz-confirm");
+    }
+    await tick();
+    assert.deepEqual(posts.splice(0), [["/api/puzzle/giveup", "POST", { id: "own" }]]);
+
+    // A reply that does not get through can be played again, and Show it still works.
+    await wrongTry();
+    for (const [failure, text] of [
+      [offline, "Move check failed — try again."], [{}, "Move check failed — try again."],
+      [{ error: "This card is not waiting for a reply." }, "This card is not waiting for a reply."],
+    ]) {
+      await punish(failure);
+      asking(text);
+    }
+    click("pz-solution");
+    takenBack(ask.repeat + again);
+
+    // The card can be left in the middle of the step, also while a reply is judged: nothing of it reaches the next one.
+    for (const judging of [false, true]) {
+      for (const [leave, text] of [
+        [() => ctx.loadNextPuzzle(), ""],
+        [async () => { await ctx.setPuzzleMode(false); await ctx.setPuzzleMode(true, ctx.route); }, ""],
+        [() => ctx.setPuzzleMode(true, { ...ctx.route, resume: true }), "Resumed — keep trying, or press Show solution."],
+      ]) {
+        await wrongTry();
+        let release = noop;
+        if (judging) await punish(new Promise(resolve => { release = resolve; }));
+        card = { ...card, active: true, failed: true };
+        const left = leave();
+        release({ found: true, headline: "Found it." });
+        await left;
+        paint();
+        unplayed(text);
+        await play("g2", "g4", "g4", miss);
+        takenBack("Still drops too much — try another move.");
+        flashed.length = 0;
+      }
+
+      // ‹ Previous shows the finished card before it, and Next a fresh one.
+      await enter("your_games", own);
+      await play("e2", "e4", "e4", { ...solved, source: "your_games" });
+      click("pz-next");
+      await tick();
+      paint();
+      await play("g2", "g4", "g4", ask);
+      asking(ask.repeat);
+      let release = noop;
+      if (judging) await punish(new Promise(resolve => { release = resolve; }));
+      click("pz-prev");
+      release({ found: true, headline: "Found it." });
+      await tick();
+      assert.equal($("pz-prompt").hidden, true);
+      assert.match(status.textContent, /^Reviewing your previous puzzle/);
+      click("pz-next");
+      await tick();
+      paint();
+      unplayed();
+      flashed.length = 0;
+    }
+  }
+
+  // On touch a tap elsewhere drops the waiting reply and the step goes on. A tap on Show it drops it and ends the step.
+  await wrongTry();
+  for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
+    ctx.onPuzzleMove("d8", "h4");
+    await pending("Qh4#");
+    assert.equal(status.textContent, ask.repeat);
+    elsewhere();
+    await pending();
+    asking(ask.repeat);
+  }
+  ctx.onPuzzleMove("d8", "h4");
+  await pending("Qh4#");
+  click("pz-solution");
+  await pending();
+  takenBack(ask.repeat + again);
+  ctx.blinkSquare = blinkSquare;
+}
 
 // Line vision keeps the starting position visible even for an imagined reply.
 for (const kind of ["hanging", "reply", "take"]) {

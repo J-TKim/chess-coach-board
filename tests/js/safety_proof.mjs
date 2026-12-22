@@ -26,13 +26,14 @@ let card = {
 position.move("Qh5");
 card.solve_fen = position.fen();
 position.move("Nf6");
-const prompt = "Right, it's unsafe. Now play their reply that punishes it.";
+const lead = " You are the opponent now: play the move that punishes it.";
+const prompts = { safe: "Not safe." + lead, unsafe: "Not that piece." + lead };
 let prove = {
-  phase: "prove", fen: position.fen(), prompt,
+  phase: "prove", fen: position.fen(), prompt: prompts.unsafe,
   legal_moves: position.moves({ verbose: true }).map(m => m.lan),
 };
 const reveal = {
-  phase: "done", ok: true, found: false, headline: "Their reply was Qxf7#.",
+  phase: "done", ok: false, outcome: "wrong_piece", found: false, headline: "Their reply was Qxf7#.",
   expected_san: "Qxf7#", expected_uci: "h5f7", title: "Unsafe move: Nf6", tags: ["allowed mate"],
   explain: "They mate in 1.", steps_lead: "What follows", steps: ["Qxf7#"], why: [], note: "",
   marks: { move: "g8f6", threat: "h5f7", squares: ["e8"] },
@@ -57,24 +58,34 @@ const context = {
 const api = runInNewContext((helpers + "\n" + training).replace(/^export /gm, "") + `
   puzzleMode = true;
   sources.set("safety", {});
-  ({ loadNextPuzzle, safetyUnsafe, onPuzzleSquare, onPuzzleMove, playAnswerLine, shapes: () => puzzleShapes })
+  ({ loadNextPuzzle, safetyUnsafe, onPuzzleSquare, onPuzzleMove, puzzleShowSolution, playAnswerLine, shapes: () => puzzleShapes })
 `, context);
 
-async function startProof() {
+async function startProof(call = "unsafe") {
+  prove.prompt = prompts[call];
   await api.loadNextPuzzle();
   assert.equal(board.fen, card.solve_fen);
   assert.equal(board.movable.color, undefined);
   assert.equal($("pz-safety-safe").disabled, false);
   assert.equal($("pz-safety-unsafe").disabled, false);
-  api.safetyUnsafe();
-  api.onPuzzleSquare("e8");
+  assert.equal($("pz-solution").hidden, true);
+  if (call === "unsafe") {
+    api.safetyUnsafe();
+    assert.equal($("pz-safety-safe").disabled, true);
+    api.onPuzzleSquare("c6");
+  } else context.sendAnswer("safe");
   await tick();
-  assert.deepEqual(posts.pop(), ["/api/puzzle/answer", "POST", { id: card.id, call: "unsafe", square: "e8" }]);
-  assert.equal($("pz-safety-safe").disabled, true);
+  assert.deepEqual(posts.pop(), ["/api/puzzle/answer", "POST", { id: card.id, call, square: call === "unsafe" ? "c6" : null }]);
   assert.equal($("pz-safety-unsafe").disabled, true);
-  assert.equal($("pz-prompt-line").textContent, prompt);
+  assert.equal($("pz-prompt-line").textContent, prompts[call]);
+  assert.equal($("pz-side").textContent, "White to move");
+  assert.equal($("pz-last").textContent, "3…Nf6");
   assert.equal($("pz-result").hidden, true);
-  assert.equal($("pz-skip").hidden, false);
+  assert.equal($("pz-skip").hidden, true);
+  assert.equal($("pz-hint").hidden, true);
+  assert.equal($("pz-prev").hidden, true);
+  assert.equal($("pz-solution").hidden, false);
+  assert.equal($("pz-solution").textContent, "Show it");
   assert.equal(api.shapes().length, 0);
   assert.equal(board.orientation, "black");
   assert.equal(board.fen, prove.fen);
@@ -87,18 +98,18 @@ async function startProof() {
   assert.deepEqual(moves.sort(), [...prove.legal_moves].sort());
 }
 
-await api.loadNextPuzzle();
-await context.sendAnswer("safe");
-assert.deepEqual(posts.pop(), ["/api/puzzle/answer", "POST", { id: "saf-g2-6", call: "safe", square: null }]);
-
+await startProof("safe");
 await startProof();
 await api.onPuzzleMove("f6", "g8");
 assert.equal(posts.length, 0);
-for (reply of [() => { throw new Error("offline"); }, () => ({ error: "Stale card" }), () => ({})]) {
+for (reply of [() => { throw new Error("offline"); }, () => ({ error: "Stale card" }), () => ({}), () => ({ found: true })]) {
   await api.onPuzzleMove("h5", "f3");
   assert.equal(board.fen, prove.fen);
+  assert.deepEqual([...board.lastMove], ["g8", "f6"]);
   assert.equal(board.movable.color, "white");
   assert.equal($("pz-result").hidden, true);
+  assert.equal($("pz-solution").hidden, false);
+  assert.notEqual($("pz-status").textContent, "Checking…");
   assert.deepEqual(posts.pop(), ["/api/puzzle/move", "POST", { id: card.id, uci: "h5f3" }]);
 }
 reply = () => reveal;
@@ -106,6 +117,7 @@ await api.onPuzzleMove("h5", "f3");
 assert.equal(board.movable.color, undefined);
 assert.equal(board.fen, prove.fen);
 assert.equal($("pz-verdict").textContent, reveal.headline);
+assert.equal($("pz-verdict").className, "pz-verdict bad");
 assert.equal($("pz-result").hidden, false);
 assert.match($("pz-quiz-result").innerHTML, /They mate in 1\.[\s\S]*Play line/);
 const [arrow] = api.shapes();
@@ -122,19 +134,51 @@ let release;
 reply = () => new Promise(resolve => { release = resolve; });
 const stale = api.onPuzzleMove("h5", "f3");
 await tick();
-const next = startProof();
+assert.equal($("pz-status").textContent, "Checking…");
+const next = startProof("safe");
 release(reveal);
 await Promise.all([stale, next]);
 assert.equal(posts.pop()[2].uci, "h5f3");
-reply = () => ({ ...reveal, found: true, headline: "Found it." });
+reply = () => ({ ...reveal, outcome: "missed", found: true, headline: "Found it." });
 await api.onPuzzleMove("h5", "f7");
 assert.deepEqual(posts.pop(), ["/api/puzzle/move", "POST", { id: card.id, uci: "h5f7" }]);
 assert.equal($("pz-verdict").textContent, "Found it.");
+assert.equal($("pz-verdict").className, "pz-verdict part");
 assert.equal($("pz-prompt").hidden, true);
 assert.equal($("pz-status").textContent, "");
 assert.equal(board.orientation, "black");
 assert.equal(board.movable.color, undefined);
 assert.equal(context.chess.isCheckmate(), true);
+
+// "Show it" ends the step on the position of the card, with the whole explanation and the colour of the first answer.
+const { found, expected_san, expected_uci, ...shown } = reveal;
+for (const [call, outcome, colour] of [["safe", "missed", "bad"], ["unsafe", "wrong_piece", "part"]]) {
+  await startProof(call);
+  for (reply of [() => { throw new Error("offline"); }, () => ({ error: "Stale card" })]) {
+    await api.puzzleShowSolution();
+    assert.equal(board.fen, prove.fen);
+    assert.equal(board.movable.color, "white");
+    assert.equal($("pz-solution").hidden, false);
+    assert.equal($("pz-result").hidden, true);
+    assert.deepEqual(posts.pop(), ["/api/puzzle/giveup", "POST", { id: card.id }]);
+  }
+  reply = () => ({ ...shown, outcome, headline: "This move was unsafe." });
+  await api.puzzleShowSolution();
+  assert.deepEqual(posts.splice(0), [["/api/puzzle/giveup", "POST", { id: card.id }]]);
+  assert.equal(board.fen, card.solve_fen);
+  assert.deepEqual([...board.lastMove], ["d1", "h5"]);
+  assert.equal(board.movable.color, undefined);
+  assert.equal($("pz-side").textContent, "Black to move");
+  assert.equal($("pz-last").textContent, "3.Qh5");
+  assert.equal($("pz-status").textContent, "");
+  assert.equal($("pz-result").hidden, false);
+  assert.equal($("pz-verdict").textContent, "This move was unsafe.");
+  assert.equal($("pz-verdict").className, "pz-verdict " + colour);
+  assert.match($("pz-quiz-result").innerHTML, /They mate in 1\.[\s\S]*Play line/);
+  assert.deepEqual(structuredClone([...api.shapes()]), [
+    { orig: "g8", dest: "f6", brush: "blue" }, { orig: "h5", dest: "f7", brush: "red" }, { orig: "e8", brush: "red" },
+  ]);
+}
 
 // Safety replies promote automatically to a queen.
 position.load("7k/8/8/8/8/8/Rp6/7K w - - 0 1");
@@ -151,6 +195,7 @@ await tick();
 assert.equal(posts.pop()[2].square, "a2");
 assert.equal(board.orientation, "white");
 assert.equal(board.movable.color, "black");
+assert.equal($("pz-last").textContent, "1.Ra1");
 reply = () => ({
   ...reveal, found: true, headline: "Found it.", title: "Unsafe move: Ra1", tags: ["hung a piece"],
   explain: "You lose a rook.", steps: ["bxa1=Q+"], marks: { move: "a2a1", threat: "b2a1q" },
@@ -159,3 +204,21 @@ reply = () => ({
 await api.onPuzzleMove("b2", "a1");
 assert.deepEqual(posts.pop(), ["/api/puzzle/move", "POST", { id: card.id, uci: "b2a1q" }]);
 assert.equal(context.chess.get("a1").type, "q");
+
+// A card without a move before it has none to go back to.
+await api.loadNextPuzzle();
+await context.sendAnswer("safe");
+reply = () => ({ ...shown, outcome: "missed" });
+await api.puzzleShowSolution();
+assert.equal(board.fen, card.solve_fen);
+assert.equal(board.lastMove, undefined);
+
+// Without the step the first answer ends the card, and only a right one is green.
+for (const [ok, outcome, colour] of [[true, "trusted", "ok"], [false, "missed", "bad"]]) {
+  prove = { ...shown, ok, outcome };
+  await api.loadNextPuzzle();
+  await context.sendAnswer("safe");
+  assert.equal($("pz-result").hidden, false);
+  assert.equal($("pz-ghosts").hidden, true);
+  assert.equal($("pz-verdict").className, "pz-verdict " + colour);
+}
