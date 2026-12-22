@@ -124,7 +124,7 @@ runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "")
   initTraining();
   initBoardResizer();
   observeBoardLayout();
-  for (const source of ["lichess", "defense", "your_games", "threats", "scan", "safety", "lines", "endgame"]) sources.set(source, {});
+  for (const source of ["lichess", "defense", "your_games", "scan", "safety", "lines", "endgame"]) sources.set(source, {});
   setPuzzleConfig({ enabled: true, has_engine: true });
 `, ctx);
 
@@ -187,7 +187,7 @@ async function submit(result, expected) {
 
 // A card finishes loading while the workspace has no width.
 surface.offsetWidth = 0;
-await enter("threats");
+await enter("scan");
 assert.equal($("workspace").style["--board-extras"], undefined);
 assert.deepEqual(board.bounds, { width: 0, height: 0 });
 
@@ -330,12 +330,13 @@ response = reply;
 await ctx.onPuzzleMove("e2", "e4");
 const desktopMove = posts[0];
 assert.deepEqual(posts.splice(0), [[move, "POST", { id: "lichess", uci: "e2e4" }]]);
-await enter("threats");
+const safety = { fen: "7k/8/8/8/8/8/Rp6/7K w - - 0 1", move: "a2a1", move_san: "Ra1" };
+await enter("safety", safety);
 response = done;
-click("pz-threats-none");
+click("pz-safety-safe");
 await tick();
 const desktopButton = posts[0];
-assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "threats", call: "none" }]]);
+assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "safety", call: "safe", square: null }]]);
 await enter("lichess");
 const hint = ["/api/puzzle/hint", "POST", { id: "lichess" }];
 const giveup = ["/api/puzzle/giveup", "POST", { id: "lichess" }];
@@ -495,10 +496,8 @@ for (const source of ["defense", "your_games"]) {
 }
 
 // A complete answer posts on the first tap. Neither a second tap while waiting nor review posts again.
-const safety = { fen: "7k/8/8/8/8/8/Rp6/7K w - - 0 1", move: "a2a1", move_san: "Ra1" };
 for (const [id, expected, fields] of [
-  ["pz-threats-none", desktopButton, {}],
-  ["pz-safety-safe", [answer, "POST", { id: "safety", call: "safe", square: null }], safety],
+  ["pz-safety-safe", desktopButton, safety],
   ["pz-scan-no", [answer, "POST", { id: "scan", call: "no_tactic" }], {}],
 ]) {
   await enter(expected[2].id, fields);
@@ -532,23 +531,7 @@ for (const [id, expected, fields] of [
   assert.deepEqual(posts.splice(0), [expected]);
 }
 
-// A one-tap answer cancels a pending square instead of also sending the square.
-await enter("threats");
-ctx.onPuzzleSquare("e2");
-await pending("e2");
-response = { ...done, ok: false };
-click("pz-threats-none");
-click("pz-confirm");
-await tick();
-assert.deepEqual(posts.splice(0), [desktopButton]);
-assert.equal(ctx.trainingSnapshot().result.data._outcome, "failed");
-assert.equal($("board").inert, false);
-await enter("threats");
-ctx.onPuzzleSquare("e2");
-await pending("e2");
-await submit(done, [answer, "POST", { id: "threats", call: "threat", square: "e2" }]);
-
-// No tactic cancels a pending Tactic. The detector found nothing in this position.
+// No tactic cancels a pending Tactic instead of also sending it. The detector found nothing in this position.
 await enter("scan");
 assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
 click("pz-scan-yes");
@@ -557,9 +540,11 @@ response = { ok: true, tries: [], odds: "", chips: [
   { name: "line", label: "On one line", detector: false, finds: [], text: "" },
 ] };
 click("pz-scan-no");
+click("pz-confirm");
 await tick();
 assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic" }]]);
 assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
+assert.equal(surface.inert, false);
 assert.match($("pz-quiz-result").innerHTML, /No conditions detected\./);
 assert.doesNotMatch($("pz-quiz-result").innerHTML, /data-scan-chip|On one line/);
 
@@ -608,6 +593,17 @@ await pending("bxa1=Q");
 assert.equal(chess.get("a1").type, "q");
 await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
 
+// Nothing answers a take card only: on a Safety card it sends nothing, neither before Unsafe nor while a square is asked for.
+await enter("safety", safety);
+click("pz-take-none");
+await pending();
+click("pz-safety-unsafe");
+click("pz-take-none");
+await pending();
+ctx.onPuzzleSquare("a2");
+await pending("a2");
+await submit(done, [answer, "POST", { id: "safety", call: "unsafe", square: "a2" }]);
+
 // After a wrong answer their reply waits for Confirm too, and a tap elsewhere only drops it. Show it needs one tap, also over a waiting reply.
 for (const waiting of [false, true]) {
   await enter("safety", { ...safety, solve_fen: safety.fen });
@@ -634,6 +630,7 @@ for (const waiting of [false, true]) {
   assert.equal(confirm.disabled, true);
   assert.equal(board.fen, safety.fen);
   assert.equal($("pz-verdict").className, "pz-verdict bad");
+  assert.equal(ctx.trainingSnapshot().result.data._outcome, "failed");
 }
 
 // A waiting move tells nothing about itself: no + or # in the label and no red king. Dropped, the player's own check is back. Confirmed, theirs shows.
@@ -889,11 +886,13 @@ for (const kind of ["hanging", "reply", "take"]) {
     [answer, "POST", { id: "lines", call: kind, ...pick }]);
 }
 
-// Threats and Line vision one after the other: each card shows its own button only.
+// Cards of three drills one after the other: each one shows its own buttons only.
 const take = { kind: "take", words: ["e4", "d5"], question: "They just took on d5. What can take back?" };
-for (const [source, fields, button] of [["lines", take, "pz-take"], ["threats", {}, "pz-threats"], ["lines", take, "pz-take"]]) {
+for (const [source, fields, buttons] of [
+  ["lines", take, "pz-take"], ["safety", safety, "pz-safety"], ["scan", {}, "pz-scan"], ["lines", take, "pz-take"],
+]) {
   await enter(source, fields);
-  for (const id of ["pz-take", "pz-threats"]) assert.equal($(id).hidden, id !== button, `${source}: ${id}`);
+  for (const id of ["pz-take", "pz-safety", "pz-scan"]) assert.equal($(id).hidden, id !== buttons, `${source}: ${id}`);
 }
 
 // While a square waits the board is out of reach, so a swipe on it scrolls the page and the square stays. A tap on it is a click
@@ -909,7 +908,7 @@ const rings = () => board.shapes.filter(shape => !shape.dest);
 const asked = { words: ["e4", "d5"], question: "Which square?" };
 const answered = { ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } };
 for (const [source, call, fields] of [
-  ["threats", "threat", {}], ["safety", "unsafe", safety],
+  ["safety", "unsafe", safety],
   ["lines", "hanging", { kind: "hanging", ...asked }], ["lines", "take", take], ["lines", "reply", { kind: "reply", ...asked }],
 ]) {
   const from = call === "reply" ? ["e4"] : [];
@@ -1061,7 +1060,7 @@ await tick();
 paint();
 await pending();
 assert.equal(board.fen, start);
-await enter("threats");
+await enter("lines", take);
 ctx.onPuzzleSquare("e2");
 await pending("e2");
 await ctx.setPuzzleMode(false);
@@ -1071,9 +1070,9 @@ assert.deepEqual(posts, []);
 assert.equal(confirm.disabled, true);
 assert.equal($("pz-ghosts").hidden, true);
 
-// A late Threats frame and a failed Safety load must both leave the board blank.
-card = { source: "threats", id: "old", fen: start };
-await ctx.setPuzzleMode(true, ctx.trainingChoice("threats"));
+// A late Tactic or not? frame and a failed Safety load must both leave the board blank.
+card = { source: "scan", id: "old", fen: start };
+await ctx.setPuzzleMode(true, ctx.trainingChoice("scan"));
 card = { error: "Try again" };
 const failed = ctx.setPuzzleMode(true, ctx.trainingChoice("safety"));
 paint();
@@ -1094,11 +1093,6 @@ for (const [source, fields, hidden] of [
     day: { total: 3, text: "Today 3/3 · right first try 1/3" },
   }, true],
   ["safety", { empty: "No Safety cards yet - analyse some of your rapid games first.", day: { goal: 0, text: "Today 0/0" } }, false],
-  ["threats", { empty: "No Threats cards yet - analyse some of your rapid games first.", day: { goal: 0, text: "Today 0/0" } }, false],
-  ["threats", {
-    empty: "Today's free-piece limit is reached. New cards come tomorrow.",
-    day: { goal: 3, text: "Today 2/3 · right first try 0/2" },
-  }, true],
   ["endgame", { empty: "No endgames due. Analyse more rapid games or try again later." }, true],
   ["lines", { empty: "No Line vision cards are ready. Try again later or analyse more rapid games." }, true],
 ]) {
@@ -1131,7 +1125,6 @@ const played = { ok: true, json: () => ({ tactics }) };
 
 // Quiz drills hide the day line while the next card loads.
 for (const [source, fields] of [
-  ["threats", {}],
   ["scan", {}],
   ["safety", safety],
   ["lines", { kind: "hanging", words: ["e4", "d5"], question: "Which square?" }],
@@ -1228,8 +1221,8 @@ paint();
   assert.equal(day.textContent, defense.text);
 }
 
-// Neither Threats nor Storm can inherit a pending Tactics count.
-for (const source of ["threats", "storm"]) {
+// Neither Tactic or not? nor Storm can inherit a pending Tactics count.
+for (const source of ["scan", "storm"]) {
   days.push(played);
   await enter("lichess");
   await tick();
