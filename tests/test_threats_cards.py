@@ -104,6 +104,23 @@ def test_free_piece_requires_a_cached_capture_line():
     assert threats.threats_pool([game(2, LOOSE_KNIGHT_TAKEN)], {}) == []
 
 
+def loose_knight_on_h5(bishop):
+    # 3...Nh5 leaves the knight loose to 4.Qxh5. It attacks a bishop on f4, but nothing when the bishop is on e3.
+    return game(2, ["e4", "Nf6", "d3", "a6", bishop, "Nh5", "Qxh5"], lines={7: ["d1h5"]})
+
+
+def test_free_piece_is_left_out_when_a_piece_of_the_player_hangs_too():
+    (card,) = threats.threats_pool([loose_knight_on_h5("Be3")], {})
+    assert (card["id"], card["expected"], card["squares"]) == ("thr-g2-7", "free", ["h5"])
+    assert threats.threats_pool([loose_knight_on_h5("Bf4")], {}) == []
+
+
+def test_dropped_none_pick_does_not_come_back_as_a_free_piece():
+    g = loose_knight_on_h5("Bf4")
+    pick = {"ply": 7, "expected": threats.NONE}
+    assert threats.threats_pool([g], {(g.game_id, "white"): {"picks": [pick]}}) == []
+
+
 def test_older_pick_lists_other_first_moves(games):
     _, judged = games
     review = tactic_cards.review_at(judged, 6)
@@ -196,6 +213,34 @@ def test_stale_ply_or_fen_drops_a_pick(games):
     judged.session.timeline[5]["fen"] = chess.STARTING_FEN
     threats.append_verdicts({"game_id": judged.game_id, "side": "black", "picks": [pick, {**pick, "ply": 8}]})
     assert threats.threats_pool([judged], threats.read_verdicts()) == []
+
+
+def card_before_last_move(side, moves, expected, pv):
+    g = synthetic_game(5, side, moves)
+    pick = {"ply": len(moves), "expected": expected, "pv": pv}
+    return threats.threat_card(g, tactic_cards.review_at(g, len(moves)), pick)
+
+
+@pytest.mark.parametrize(("side", "moves", "pv", "kind"), [
+    pytest.param("black", ["e4", "e5", "Nc3", "Qg5", "Nb5", "Kd8"], ["b5c7"], "fork", id="unguarded-pawn-attacked"),
+    pytest.param("white", ["e4", "d5", "Nf3", "dxe4", "Nc3"], ["e4f3"], "hanging", id="guarded-knight-attacked-by-a-pawn"),
+    pytest.param("white", ["e4", "d5", "a3", "a6", "exd5"], ["d5e4"], "hanging", id="pawn-hanging-before-their-last-move"),
+])
+def test_hanging_piece_of_the_side_to_move_drops_a_none_pick_but_not_a_threat_pick(side, moves, pv, kind):
+    assert card_before_last_move(side, moves, threats.NONE, pv) is None
+    card = card_before_last_move(side, moves, threats.THREAT, pv)
+    assert card is not None
+    assert (card["expected"], card["kind"], card["pv"]) == ("threat", kind, pv)
+
+
+@pytest.mark.parametrize(("side", "moves"), [
+    pytest.param("black", ["e4", "Nc6", "Bb5", "a6"], id="guarded-knight-attacked-by-a-bishop"),
+    pytest.param("white", ["e4", "e5", "Nc3", "Qh4", "Nf3"], id="guarded-pawn-attacked-by-the-queen"),
+    pytest.param("white", ["e4", "e5", "Nf3", "a6", "Nxe5"], id="only-their-pawn-hangs"),
+])
+def test_none_pick_keeps_its_card_when_nothing_of_the_side_to_move_hangs(side, moves):
+    card = card_before_last_move(side, moves, threats.NONE, [])
+    assert card is not None and card["expected"] == "none"
 
 
 def phase_cards(expected, opening, middlegame, endgame):
@@ -387,7 +432,7 @@ def test_setup_tempt_terms(fen, setup, previous_capture, score):
 
 @pytest.mark.parametrize(("moves", "score"), [
     (["e4", "d5", "exd5", "Qxd5", "Nc3"], 0),
-    (["e4", "d5", "Nf3", "dxe4", "Nc3"], 5),
+    (["f4", "e5", "Nc3", "exf4", "d4"], 1),  # The fresh capture is the whole score.
 ])
 def test_none_card_uses_the_actual_preceding_capture(moves, score):
     g = game(5, moves)
