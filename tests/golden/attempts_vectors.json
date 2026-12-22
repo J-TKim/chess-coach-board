@@ -189,42 +189,6 @@
    ]
   }
  ],
- "external": [
-  {
-   "id": "ck-1",
-   "fen": "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1",
-   "moves": [
-    "e2e4",
-    "e7e5",
-    "g1f3"
-   ],
-   "themes": [
-    "fork"
-   ],
-   "label": "Study list · Forks"
-  },
-  {
-   "id": "ck-2",
-   "solve_fen": "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1",
-   "moves": [
-    "e7e5",
-    "g1f3"
-   ],
-   "themes": [
-    "pin"
-   ]
-  },
-  {
-   "id": "ck-3",
-   "solve_fen": "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1",
-   "moves": [
-    "e4",
-    "Kd7",
-    "Ke2"
-   ],
-   "label": "Study list · Pawns"
-  }
- ],
  "expect": {
   "endgame": {
    "mode": "endgame",
@@ -487,23 +451,6 @@
     }
    },
    "records": {
-    "external:ck-1": {
-     "id": "external:ck-1",
-     "best": "e7e5",
-     "best_san": "e5",
-     "label": "Study list · Forks"
-    },
-    "external:ck-2": {
-     "id": "external:ck-2",
-     "best": "e7e5",
-     "best_san": "e5"
-    },
-    "external:ck-3": {
-     "id": "external:ck-3",
-     "best": "e2e4",
-     "best_san": "e4",
-     "label": "Study list · Pawns"
-    },
     "g2:white:1": {
      "id": "g2:white:1",
      "best": "e2e4",

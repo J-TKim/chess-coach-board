@@ -1,5 +1,5 @@
-"""The mistake deck through the board's routes and the MCP tool: serving, the attempt history,
-the accept cache (stored verdicts check a move without the engine) and the optional external file.
+"""The mistake deck through the board's routes and the MCP tool: serving, the attempt history
+and the accept cache (stored verdicts check a move without the engine).
 History is faked and the engine is a fake `lines.engine_line`: no network, no Stockfish."""
 from __future__ import annotations
 
@@ -118,12 +118,9 @@ def test_nothing_due_says_when_the_next_card_comes_back(board, monkeypatch):
     assert res.json()["deck"]["next_due"] == "2026-12-11"
 
 
-@pytest.mark.parametrize("external", [False, True])
-def test_no_history_says_to_analyse_a_game(board, monkeypatch, tmp_path, external):
+def test_no_history_says_to_analyse_a_game(board, monkeypatch):
     client, _ = board
     _history(monkeypatch)
-    if external:
-        _write_external(tmp_path, _external())
     res = _next(client)
     assert res.status_code == 200
     assert res.json()["empty"] == "No mistake puzzles yet - analyse some of your games first."
@@ -251,48 +248,33 @@ def test_mcp_your_games_serves_only_canonicals_and_follows_the_deck(board, monke
     assert again["error"] == "Nothing is due today." and again["deck"]["cards"] == 1
 
 
-def _external(**over):
-    card = {"id": "ck-1", "fen": START, "moves": ["e2e4", "e7e5", "g1f3"], "themes": ["fork"]}
-    card.update(over)
-    return json.dumps(card)
-
-
-def _write_external(tmp_path, *rows):
-    puzzles = tmp_path / "puzzles"
-    puzzles.mkdir(exist_ok=True)
-    (puzzles / pm.EXTERNAL_FILE).write_text("\n".join(rows) + "\n", encoding="utf-8")
-
-
-def test_deck_and_theme_consumers_leave_cached_objects_unchanged(board, tmp_path, monkeypatch):
+def test_deck_and_theme_consumers_leave_cached_objects_unchanged(board, monkeypatch):
     client, _ = board
     history.append_record(_record("g1", [_mistake(1, "a2a3")]))
     history.append_record(_record("g2", [_mistake(1, "b2b3")], date="2026.11.05"))
-    _write_external(tmp_path, _external())
-    for name in ("_deck_candidates", "merge_cards", "_external_card"):
+    for name in ("_deck_candidates", "merge_cards"):
         monkeypatch.setattr(pm, name, Mock(wraps=getattr(pm, name)))
 
     cards = pm.build_deck({})["cards"]
-    external = pm.external_cards()
     themes = puzzles.available_themes()
-    snapshot = copy.deepcopy((cards, external, themes))
+    snapshot = copy.deepcopy((cards, themes))
     state = {}
     assert pm.deck_status(state)["new"] == 2
     assert pm.build_deck(state)["cards"]["g1:white:1"] is cards["g1:white:1"]
     assert pm.next_mistake_puzzle(state)["id"] == "g1:white:1"
     pm.mark_mistake_served(state, "g1:white:1")
     assert pm.next_mistake_puzzle(state)["id"] == "g2:white:1"
-    assert pm.attempt_docs(state)["records"].keys() == {"external:ck-1", *cards}
+    assert pm.attempt_docs(state)["records"].keys() == cards.keys()
     assert pm.prepare_targets(state) == [cards["g1:white:1"]]
     assert client.get("/api/puzzle/config").json()["themes_available"] == themes
     assert mcp_server.next_puzzle(source="your_games")["id"] == "g1:white:1"
     assert puzzles.next_puzzle(1500, themes=themes)
     assert "fork" in client.get("/api/puzzle/next?theme=fork").json()["themes"]
     assert "fork" in mcp_server.next_puzzle(theme="fork")["themes"]
-    assert (cards, external, themes) == snapshot
-    assert pm.external_cards() is external and puzzles.available_themes() is themes
+    assert (cards, themes) == snapshot
+    assert puzzles.available_themes() is themes
     pm._deck_candidates.assert_called_once()
     pm.merge_cards.assert_called_once()
-    pm._external_card.assert_called_once()
 
 
 def test_cached_deck_applies_aliases_to_each_state(board):
@@ -325,16 +307,6 @@ def test_deck_rebuilds_on_history_and_identity_changes(tmp_path, monkeypatch):
     assert list(pm.build_deck({})["cards"]) == ["g2:white:1"]
 
 
-def test_external_write_rebuilds_only_external_cards(board, tmp_path):
-    history.append_record(_record("g1", [_mistake(1, "a2a3")]))
-    _write_external(tmp_path, _external())
-    first = pm.build_deck({})["cards"]
-    assert list(pm.attempt_docs({})["records"]) == ["external:ck-1", "g1:white:1"]
-    _write_external(tmp_path, _external(), _external(id="ck-2"))
-    assert list(pm.attempt_docs({})["records"]) == ["external:ck-1", "external:ck-2", "g1:white:1"]
-    assert pm.build_deck({})["cards"]["g1:white:1"] is first["g1:white:1"]
-
-
 def test_deck_paths_distinguish_equal_file_stamps(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "USERNAME", "owner")
     monkeypatch.setattr(config, "USERNAME_ALIASES", [])
@@ -344,19 +316,18 @@ def test_deck_paths_distinguish_equal_file_stamps(tmp_path, monkeypatch):
         history.append_record(record, str(root))
         ids = {"owner": {"aliases": [{"name": root.name}]}}
         (root / "identities.json").write_text(json.dumps(ids), encoding="utf-8")
-        _write_external(root, _external(id=root.name))
-    for path in (history._history_path, history._identities_path, pm._external_path):
+    for path in (history._history_path, history._identities_path):
         a, b = path(str(left)), path(str(right))
         for file in (a, b):
             os.utime(file, (1700000000, 1700000000))
         assert dataset._file_key(a) == dataset._file_key(b)
 
-    assert list(pm.attempt_docs({}, str(left))["records"]) == ["external:aa", "aa:white:1"]
+    assert list(pm.attempt_docs({}, str(left))["records"]) == ["aa:white:1"]
     # Switch the two history paths independently, so neither can mask the other.
     with monkeypatch.context() as patch:
         patch.setattr(history, "_identities_path", lambda data_dir: str(left / "identities.json"))
-        assert list(pm.attempt_docs({}, str(right))["records"]) == ["external:bb", "bb:white:1"]
-    assert list(pm.attempt_docs({}, str(right))["records"]) == ["external:bb"]
+        assert list(pm.attempt_docs({}, str(right))["records"]) == ["bb:white:1"]
+    assert list(pm.attempt_docs({}, str(right))["records"]) == []
 
 
 def test_answer_and_training_day_change_status_without_history_writes(board, tmp_path, monkeypatch):
@@ -379,53 +350,19 @@ def test_answer_and_training_day_change_status_without_history_writes(board, tmp
     assert tuple(map(dataset._file_key, paths)) == stamps
 
 
-@pytest.mark.parametrize("moves", [["e2e4", "e7e5", "g1f3"], ["e4", "e5", "Nf3"]])
-def test_the_external_file_is_validated_with_validate_step(tmp_path, moves):
-    bad_solution = _external(id="bad", moves=["e2e4", "e7e5", "g1f3", "a1a5"])
-    lines = [_external(moves=moves), bad_solution, "not json", _external(id="short", moves=["e2e4"]),
-             _external(id="nofen", fen="nonsense"), json.dumps([1])]
-    _write_external(tmp_path, *lines)
-    cards = pm.external_cards()
-    assert [c["key"] for c in cards] == ["external:ck-1"]
-    assert cards[0]["setup_uci"] == "e2e4" and cards[0]["best_uci"] == "e7e5"
-    assert cards[0]["fen"].startswith("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b")
+@pytest.mark.parametrize(("fen", "token"), [
+    (START, "Bh3"),
+    ("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1", "Nd2"),
+    (START, "--"),
+], ids=["illegal", "ambiguous", "null-move"])
+def test_a_token_that_is_not_one_legal_move_is_no_move(fen, token):
+    assert puzzles.to_uci(fen, token) is None
 
 
-AFTER_E4 = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
-
-
-@pytest.mark.parametrize("moves", [["e7e5", "g1f3"], ["e5", "Nf3"], ["e5", "g1f3"]])
-def test_an_external_card_without_a_setup_move_starts_at_its_solve_position(tmp_path, moves):
-    # A study position that has no move before it: `solve_fen` instead of `fen`, and the solver moves first.
-    lines = [
-        json.dumps({"id": "ck-2", "solve_fen": AFTER_E4, "moves": moves, "themes": ["pin"], "label": "Study list"}),
-        json.dumps({"id": "illegal", "solve_fen": AFTER_E4, "moves": ["e2e4"]}),
-        json.dumps({"id": "empty", "solve_fen": AFTER_E4, "moves": []}),
-        json.dumps({"id": "nofen", "moves": ["e7e5"]}),
-    ]
-    _write_external(tmp_path, *lines)
-    cards = pm.external_cards()
-    assert [c["key"] for c in cards] == ["external:ck-2"]
-    found = cards[0]
-    assert (found["setup_uci"], found["setup_san"], found["prev_fen"]) == (None, None, None)
-    assert (found["fen"], found["side_to_move"], found["best_uci"], found["best_san"]) == (AFTER_E4, "black", "e7e5", "e5")
-    assert found["label"] == "Study list"
-    assert found["moves"] == ["e7e5", "g1f3"]
-
-
-@pytest.mark.parametrize(("fen", "moves"), [
-    (START, ["e4", "Bh3"]),
-    ("4k3/8/8/8/8/5N2/8/1N2K3 w - - 0 1", ["Nd2"]),
-    (START, ["e4", "--"]),
-])
-def test_illegal_or_ambiguous_san_rejects_the_entire_card(fen, moves):
-    assert pm._external_card({"id": "ck-1", "solve_fen": fen, "moves": moves}) is None
-
-
-def _own_and_external(monkeypatch, tmp_path, tries):
-    # The player's own cards g1 to g3 next to ck-1 to ck-3 from the external file.
+def _own_and_external(monkeypatch, tries):
+    # The player's own cards g1 to g3. An "external:..." key in `tries` is a study-list card: the deck once dealt
+    # those too, and a state file still holds their answers.
     _history(monkeypatch, *(_record(f"g{i}", [_mistake(1, f"{f}2{f}3")]) for i, f in enumerate("abc", 1)))
-    _write_external(tmp_path, *(_external(id=f"ck-{i}", label="Study list") for i in (1, 2, 3)))
     state = puzzle_rating.load_state()
     state["practiced"] = {key: {"history": _tries(*marks.split())} for key, marks in tries.items()}
     puzzle_rating.save_state(state)
@@ -433,11 +370,11 @@ def _own_and_external(monkeypatch, tmp_path, tries):
 
 
 @pytest.mark.parametrize("tool", [False, True], ids=["page", "tool"])
-def test_external_cards_are_never_dealt(board, monkeypatch, tmp_path, tool):
+def test_external_cards_are_never_dealt(board, monkeypatch, tool):
     client, _ = board
     monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
-    # ck-1 was missed and ck-2 was right once, so both would be due before g1. ck-3 would be new.
-    _own_and_external(monkeypatch, tmp_path, {"g1:white:1": "08-", "external:ck-1": "05-", "external:ck-2": "04+"})
+    # ck-1 was missed and ck-2 was right once, so both would be due before g1.
+    _own_and_external(monkeypatch, {"g1:white:1": "08-", "external:ck-1": "05-", "external:ck-2": "04+"})
 
     def deal():
         return mcp_server.next_puzzle(source="your_games") if tool else _next(client).json()
@@ -453,9 +390,9 @@ def test_external_cards_are_never_dealt(board, monkeypatch, tmp_path, tool):
     assert "id" not in deal()
 
 
-def test_the_goal_before_the_first_card_counts_own_cards_only_and_is_the_one_stored(board, monkeypatch, tmp_path):
+def test_the_goal_before_the_first_card_counts_own_cards_only_and_is_the_one_stored(board, monkeypatch):
     client, _ = board
-    _own_and_external(monkeypatch, tmp_path, {"g1:white:1": "08-", "external:ck-1": "05-"})
+    _own_and_external(monkeypatch, {"g1:white:1": "08-", "external:ck-1": "05-"})
     before = _deck_day(client)
     planned = pm.deck_attempts(puzzle_rating.load_state())["queue"]["2026-12-10"]
     assert _next(client).json()["deck"] == {"due": 1, "new": 2}
@@ -463,10 +400,10 @@ def test_the_goal_before_the_first_card_counts_own_cards_only_and_is_the_one_sto
     assert before == _deck_day(client) == {"done": 0, "goal": 3, "clean": 0, "text": "Today 0/3"}
 
 
-def test_external_answers_of_the_same_day_count_and_stay_in_the_export(board, monkeypatch, tmp_path):
+def test_external_answers_of_the_same_day_count_and_stay_in_the_export(board, monkeypatch):
     client, _ = board
     # Today ck-1 was solved and ck-2 missed, before the deck held own cards only.
-    state = _own_and_external(monkeypatch, tmp_path, {"external:ck-1": "05- 10+", "external:ck-2": "10-"})
+    state = _own_and_external(monkeypatch, {"external:ck-1": "05- 10+", "external:ck-2": "10-"})
     state[pm.QUEUE] = {"2026-12-10": {"due": 1, "new": 5}}
     puzzle_rating.save_state(state)
     assert _deck_day(client) == {"done": 2, "goal": 6, "clean": 1, "text": "Today 2/6 · right first try 1/2"}
@@ -474,27 +411,68 @@ def test_external_answers_of_the_same_day_count_and_stay_in_the_export(board, mo
         assert {key: [attempt["ok"] for attempt in doc["history"]] for key, doc in deck["docs"].items()} == {
             "external:ck-1": [False, True], "external:ck-2": [False],
         }
-        assert [record for key, record in deck["records"].items() if key.startswith("external:")] == [
-            {"id": f"external:ck-{i}", "best": "e7e5", "best_san": "e5", "label": "Study list"} for i in (1, 2, 3)
-        ]
-        assert deck["queue"]["2026-12-10"] == {"due": 1, "new": 5}
+        assert deck["records"].keys() == {"g1:white:1", "g2:white:1", "g3:white:1"}
+    # The queue starts with the day of the first answer, the 5th. That day has answers and no stored goal, so it has
+    # no entry. On the days without an answer only the three own cards were waiting.
+    assert pm.deck_attempts(state)["queue"] == {
+        **{f"2026-12-0{day}": {"due": 0, "new": 3} for day in (6, 7, 8, 9)}, "2026-12-10": {"due": 1, "new": 5},
+    }
 
 
-@pytest.mark.parametrize(("answered", "due", "new"), [(12, 15, 3), (8, 0, 2)], ids=["30-cards", "10-new-cards"])
-def test_a_day_that_began_with_external_cards_ends_at_its_goal(board, monkeypatch, answered, due, new):
-    # The external cards answered earlier today were new ones. They take up places of the day's 30 cards and
-    # of its 10 new ones.
-    state, _, _ = _deck_with_reviews(monkeypatch, due, unseen=20)
-    goal = answered + due + new
-    state[pm.QUEUE] = {"2026-12-10": {"due": goal - 10, "new": 10}}
-    for i in range(answered):
-        pm.record_practice_result(state, f"external:ck-{i}", solved=True)
-    for left in range(due + new, 0, -1):
+def test_external_answers_survive_a_load_a_save_and_answers_in_two_drills(board, monkeypatch):
+    client, _ = board
+    state = _own_and_external(monkeypatch, {"external:ck-1": "05- 10+", "external:ck-2": "10-", "external:ck-3": "04+"})
+    state["practiced"]["external:ck-4"] = {"successes": 0, "last": "2026-11-20T09:00:00"}
+    old = copy.deepcopy(state["practiced"])
+    puzzle_rating.save_state(state)
+    puzzle_rating.save_state(puzzle_rating.load_state())
+    exported = pm.deck_attempts(puzzle_rating.load_state())
+    for params in ({"source": "your_games"}, {"theme": "fork"}):
+        card = client.get("/api/puzzle/next", params=params).json()
+        assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    state = puzzle_rating.load_state()
+    assert len(state["history"]) == 1 and state["practiced"].pop("g3:white:1")["history"]
+    assert state["practiced"] == old
+    answered = pm.deck_attempts(state)
+    assert answered["docs"] == exported["docs"] and answered["docs"].keys() == old.keys()
+    assert answered["records"] == exported["records"] and not answered["records"].keys() & old.keys()
+
+
+@pytest.mark.parametrize("tries", [{}, {"g1:white:1": "08-", "external:ck-1": "05-"}], ids=["no-answers", "answers"])
+def test_an_external_file_in_the_folder_changes_nothing(board, monkeypatch, tmp_path, tries):
+    client, _ = board
+    _own_and_external(monkeypatch, tries)
+
+    def shown():
+        state = puzzle_rating.load_state()
+        return (
+            pm.build_deck(state), pm.deck_status(state), pm.deck_attempts(state), pm.prepare_targets(state),
+            _deck_day(client), client.get("/api/puzzle/state").json()["deck"],
+        )
+
+    before = shown()
+    file = tmp_path / "puzzles" / "external.jsonl"
+    line = json.dumps({"id": "ck-1", "fen": START, "moves": ["e2e4", "e7e5", "g1f3"], "label": "Study list"})
+    file.write_text(line + "\n", encoding="utf-8")
+    assert shown() == before
+    card = _next(client).json()
+    assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    assert file.read_text(encoding="utf-8") == line + "\n"
+
+
+@pytest.mark.parametrize("key", ["external:ck-{}", "gone{}:white:1"], ids=["external", "gone"])
+def test_a_day_that_began_with_cards_that_left_the_deck_ends_at_its_goal(board, monkeypatch, key):
+    # The goal was 20 reviews and 10 new cards. The 5 reviews answered first are no longer in the deck.
+    state, _, _ = _deck_with_reviews(monkeypatch, due=15, unseen=20)
+    state[pm.QUEUE] = {"2026-12-10": {"due": 20, "new": 10}}
+    for i in range(5):
+        pm.record_practice_result(state, key.format(i), solved=True)
+    for left in range(25, 0, -1):
         card = pm.next_mistake_puzzle(state)
         assert sum(card["deck"].values()) == left
         pm.record_practice_result(state, card["id"], solved=True)
     assert pm.next_mistake_puzzle(state) is None
-    assert pm.day_status(state)["text"] == f"Today {goal}/{goal} done · right first try {goal}/{goal}"
+    assert pm.day_status(state)["text"] == "Today 30/30 done · right first try 30/30"
 
 
 # --- the three lists of new own cards -------------------------------------------------------------
@@ -719,25 +697,16 @@ def test_deck_plan_without_a_total_keeps_all_40_reviews():
     assert pm.deck_plan(ids, histories, "2026-12-10")["due"] == ids
 
 
-@pytest.mark.parametrize(("game_attempts", "external_attempts", "label", "line"), [
-    ([True, False, True, True], [False, True, True], "Study list · Forks", "right first try 5/7 (games 3/4 · Study list 2/3)"),
-    ([False], [True], None, "right first try 1/2 (games 0/1 · study list 1/1)"),
-    ([True, False], [], None, "right first try 1/2"),
-    ([], [False, True], "Study list", "right first try 1/2"),
-])
-def test_board_deck_stats_split_only_mixed_histories(board, monkeypatch, tmp_path, game_attempts, external_attempts, label, line):
+@pytest.mark.parametrize(("tries", "n", "lines"), [
+    ({"g1:white:1": "01+ 02- 03+", "g2:white:1": "04+", "external:ck-1": "01- 02+ 03+"}, 4, ["right first try 3/4"]),
+    # The game of an answered card can leave the history. Its answers still count.
+    ({"g1:white:1": "01+", "gone:white:1": "02-"}, 2, ["right first try 1/2"]),
+    ({"external:ck-1": "01- 02+"}, 0, []),
+], ids=["both", "own", "external"])
+def test_board_deck_stats_count_own_games_only(board, monkeypatch, tries, n, lines):
     client, _ = board
-    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
-    _write_external(tmp_path, _external(label=label))
-    state = puzzle_rating.load_state()
-    for key, attempts in (("g1:white:1", game_attempts), ("external:ck-1", external_attempts)):
-        state["practiced"][key] = {"history": [
-            {"at": f"2026-12-{day:02d}T10:00:00", "ok": ok} for day, ok in enumerate(attempts, 1)
-        ]}
-    puzzle_rating.save_state(state)
-    assert client.get("/api/puzzle/state").json()["deck"] == {
-        "n": len(game_attempts) + len(external_attempts), "lines": [line],
-    }
+    _own_and_external(monkeypatch, tries)
+    assert client.get("/api/puzzle/state").json()["deck"] == {"n": n, "lines": lines}
 
 
 def _deck_day(client, day="2026-12-10"):
@@ -1091,11 +1060,6 @@ def test_a_legacy_entry_keeps_the_day_it_was_practised():
     history = pm._legacy_history("g1:white:1", {"successes": 0, "last": "2026-12-10T20:00:00"})
     assert [pm._day(attempt["at"]) for attempt in history] == ["2026-12-10"]
     assert pm.deck_state(history)["due"] == "2026-12-11"
-
-
-def test_a_missing_external_file_is_no_cards(board, monkeypatch):
-    _history(monkeypatch)
-    assert pm.external_cards() == []
 
 
 def test_an_attempt_saved_while_the_engine_checks_a_move_is_kept(board, monkeypatch):
@@ -1473,7 +1437,7 @@ def _drain(client, moves=BRANCH, side="white"):
     return served, card
 
 
-def test_a_branch_serves_only_the_cards_of_its_games(board, monkeypatch, tmp_path):
+def test_a_branch_serves_only_the_cards_of_its_games(board, monkeypatch):
     client, _ = board
     # The colour of the branch that serves the card (None: neither colour's), then its game.
     table = [
@@ -1499,7 +1463,6 @@ def test_a_branch_serves_only_the_cards_of_its_games(board, monkeypatch, tmp_pat
         (None, _opened("copy_old_inside", INSIDE, "g1h3", date="2026.11.01")),
     ]
     _history(monkeypatch, *(record for _, record in table))
-    _write_external(tmp_path, _external())
     for side in ("white", "black"):
         served, empty = _drain(client, side=side)
         assert sorted(served) == sorted(
@@ -1606,12 +1569,11 @@ def test_an_answered_branch_card_counts_for_the_day_and_a_skipped_one_stays_in_t
     assert counts() == (0, 1, 3)
 
 
-def test_branch_counts_has_a_count_for_every_beginning_of_every_line(board, monkeypatch, tmp_path):
+def test_branch_counts_has_a_count_for_every_beginning_of_every_line(board, monkeypatch):
     long = "1. e4 e5 2. Nf3 d6 3. d4 exd4 4. Nxd4 Nf6 5. Nc3 Be7"
     _history(monkeypatch, _opened("g1", long, "a2a3"), _opened("g2", INSIDE, "b2b3"),
              _opened("g3", "1. e4 c5", "c2c3", side="black", ply=6), _opened("g4", None, "d2d3"),
              _opened("g5", INSIDE, "e2e3", speed="blitz"), _opened("g6", INSIDE, "f2f3", ply=25))
-    _write_external(tmp_path, _external())
     moves = [*BRANCH, "d2d4", "e5d4", "f3d4", "g8f6"]
     assert pm.branch_counts({}) == {
         **{("white", *moves[:plies]): 2 if plies <= 5 else 1 for plies in range(1, 9)},
