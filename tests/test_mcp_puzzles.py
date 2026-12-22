@@ -81,6 +81,29 @@ def test_wrong_move_fails_without_revealing_solution():
     assert "expected" not in res and "solution" not in res
 
 
+def test_a_wrong_move_answers_without_the_clue_that_the_board_gives():
+    puzzle_session.set_current({
+        "id": "fork", "fen": "r4k2/8/8/3N4/8/8/8/6K1 b - - 0 1", "moves": ["f8e8", "d5c7", "e8d7", "c7a8"],
+        "rating": 1500, "rd": 50, "themes": ["fork"],
+    })
+    answer = {
+        "steps": [{"move": "g1h1", "correct": False}], "correct": False, "is_complete": False, "failed": True,
+        "opponent_replies": [], "outcome": "failed",
+        "rating": {"rating_before": 1500.0, "rating_after": 1324.9, "delta": -175.1, "rated": True, "streak": 0},
+    }
+    assert mcp_server.solve_puzzle("g1h1", explain=False) == answer
+    explained = mcp_server.solve_puzzle("g1h1")
+    facts = explained["coach_facts"]
+    assert explained == {
+        **answer, "rating": None, "coach_facts": facts,
+        "note": "Explain the result to the user grounded in coach_facts: name the motif on a solve, "
+                "or refute their move then teach the idea on a miss. Then offer next_puzzle.",
+    }
+    assert "clue" not in facts.lower() and "wins a rook" not in facts
+    (entry,) = puzzle_rating.load_state()["history"]
+    assert set(entry) == {"id", "puzzle_rating", "result", "rated", "rating_after", "date"}
+
+
 def test_solve_without_active_puzzle_errors():
     puzzle_session.clear_current()
     res = mcp_server.solve_puzzle("e2e4")

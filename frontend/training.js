@@ -1556,8 +1556,8 @@ export async function onPuzzleMove(orig, dest) {
         ? `${res.repeat} Try another move.`
         : res.source === "your_games" && puzzleData.played_uci
         ? "Still drops too much — try another move."
-        : res.rating && res.rating.rated
-        ? "Not quite — that cost some rating. Try again."
+        : res.clue
+        ? `Not quite. Clue: ${res.clue}.`
         : "Not quite — try again."
     );
     puzzleBusy = false;
