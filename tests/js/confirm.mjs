@@ -41,10 +41,12 @@ const surface = $("board");
 surface.offsetWidth = 375;
 let svh = 844, top = 124, controls = 222, layout;
 const size = () => surface.parentElement.style["--board-user"];
-surface.getBoundingClientRect = () => ({ top: top - ctx.window.scrollY, bottom: top - ctx.window.scrollY + surface.offsetWidth });
+surface.getBoundingClientRect = () => ({ left: 12, top: top - ctx.window.scrollY, bottom: top - ctx.window.scrollY + surface.offsetWidth });
 const belowBoard = distance => ({ bottom: surface.getBoundingClientRect().bottom + distance });
 const files = { offsetHeight: 14, getBoundingClientRect: () => belowBoard(14) };
-surface.parentElement = {
+const wrap = surface.parentElement = {
+  contains: el => el === wrap || el === surface,
+  addEventListener(type, handler) { this["on" + type] = handler; },
   get clientWidth() { return ctx.window.innerWidth - 12; },
   style: {
     setProperty(name, value) { this[name] = value; },
@@ -72,7 +74,7 @@ const ctx = {
     constructor(callback) { this.callback = callback; }
     observe(el) { if (el === $("puzzle-rail")) layout = this.callback; }
   },
-  positionResizer: noop, resetBoardSize: noop,
+  positionResizer: noop, resetBoardSize: noop, reviewReady: false, openingsMode: false,
   document: {
     body: { classList: { toggle: noop, remove: noop } }, createElement: () => ({}),
     querySelector: () => ({}),
@@ -85,6 +87,12 @@ const ctx = {
   ground: {
     state: { dom: { bounds: { clear() { board.bounds = null; } } } },
     set: opts => Object.assign(board, opts), cancelMove: noop, stop: noop, setShapes: noop,
+    getKeyAtDomPos([x, y]) {
+      assert.equal(confirm.disabled, false, "the page changed before the square was read");
+      const at = board.bounds ??= { ...surface.getBoundingClientRect(), width: surface.offsetWidth, height: surface.offsetWidth };
+      const file = "abcdefgh"[Math.floor(8 * (x - at.left) / at.width)], rank = "87654321"[Math.floor(8 * (y - at.top) / at.height)];
+      return file && rank && file + rank;
+    },
     setAutoShapes(shapes) {
       board.bounds ??= { width: surface.offsetWidth, height: surface.offsetWidth };
       if (shapes.length) assert.ok(Number.isFinite(board.bounds.width / board.bounds.height));
@@ -150,10 +158,11 @@ async function enter(source, fields = {}) {
   assert.equal(confirm.disabled, true);
   assert.equal(confirm.textContent, "Confirm");
 }
-function click(id, target = $(id)) {
-  const event = { target };
+function click(id, target = $(id), at = {}) {
+  const event = { target, ...at };
   for (const listener of clicks) if (listener.capture) listener.fn(event);
-  $(id).onclick?.(event);
+  if (target !== wrap) $(id).onclick?.(event);
+  if (wrap.contains(target)) wrap.onclick?.(event);
   for (const listener of clicks) if (!listener.capture) listener.fn(event);
 }
 async function pending(label) {
@@ -573,7 +582,7 @@ assert.equal(chess.get("a1").type, "q");
 await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
 
 // Line vision keeps the starting position visible even for an imagined reply.
-for (const kind of ["hanging", "reply"]) {
+for (const kind of ["hanging", "reply", "take"]) {
   await enter("lines", { kind, words: ["e4", "d5"], question: "Which square?" });
   if (kind === "reply") {
     ctx.onPuzzleSquare("e4");
@@ -590,6 +599,152 @@ for (const kind of ["hanging", "reply"]) {
   const pick = kind === "reply" ? { uci: "e4d5" } : { square: "d5" };
   await submit({ ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } },
     [answer, "POST", { id: "lines", call: kind, ...pick }]);
+}
+
+// Threats and Line vision one after the other: each card shows its own button only.
+const take = { kind: "take", words: ["e4", "d5"], question: "They just took on d5. What can take back?" };
+for (const [source, fields, button] of [["lines", take, "pz-take"], ["threats", {}, "pz-threats"], ["lines", take, "pz-take"]]) {
+  await enter(source, fields);
+  for (const id of ["pz-take", "pz-threats"]) assert.equal($(id).hidden, id !== button, `${source}: ${id}`);
+}
+
+// While a square waits the board is out of reach, so a swipe on it scrolls the page and the square stays. A tap on it is a click
+// on the wrapper: another square takes the place of the waiting one.
+function touch(square) {
+  const at = surface.getBoundingClientRect(), side = surface.offsetWidth / 8, reachable = !surface.inert;
+  click("board", reachable ? surface : wrap, {
+    clientX: at.left + (square.charCodeAt(0) - 96.5) * side, clientY: at.top + (8.5 - square[1]) * side,
+  });
+  if (reachable) ctx.onPuzzleSquare(square);
+}
+const rings = () => board.shapes.filter(shape => !shape.dest);
+const asked = { words: ["e4", "d5"], question: "Which square?" };
+const answered = { ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } };
+for (const [source, call, fields] of [
+  ["threats", "threat", {}], ["safety", "unsafe", safety],
+  ["lines", "hanging", { kind: "hanging", ...asked }], ["lines", "take", take], ["lines", "reply", { kind: "reply", ...asked }],
+]) {
+  const from = call === "reply" ? ["e4"] : [];
+  const expected = [answer, "POST", { id: source, call, ...(from.length ? { uci: "e4c6" } : { square: "c6" }) }];
+  const open = async () => {
+    await enter(source, fields);
+    if (source === "safety") click("pz-safety-unsafe");
+    from.forEach(touch);
+  };
+  const change = async () => {
+    for (const square of ["d5", "b7", "c6"]) {
+      touch(square);
+      ctx.window.scrollY += 40;
+      await pending([...from, square].join(" → "));
+      assert.equal(surface.inert, true);
+      assert.deepEqual([...board.lastMove], [...from, square]);
+      assert.deepEqual(rings(), from.map(orig => ({ orig, brush: "blue" })));
+    }
+  };
+  await open();
+  await change();
+  await submit(answered, expected);
+
+  // The waiting square clears the pick, on a reply card the start square too. So does a tap beside the squares or the board.
+  for (const drop of [
+    () => touch("c6"), ...from.map(square => () => touch(square)),
+    () => click("board", wrap, { clientX: 0, clientY: 0 }), () => click("task-title"),
+  ]) {
+    await open();
+    await change();
+    drop();
+    await pending();
+    assert.equal(surface.inert, false);
+    assert.equal(board.lastMove, undefined);
+    assert.deepEqual(rings(), []);
+    click("pz-confirm");
+    await pending();
+  }
+
+  // Leaving the drill sends nothing, and neither does leaving the card. Safety has no Previous while it asks for a square.
+  await open();
+  await change();
+  await ctx.setPuzzleMode(false);
+  assert.equal(confirm.disabled, true);
+  click("pz-confirm");
+  await tick();
+  assert.deepEqual(posts, []);
+  if (source !== "safety") {
+    await open();
+    touch("c6");
+    await submit(answered, expected);
+    card = { ...card, id: "next" };
+    click("pz-next");
+    await tick();
+    paint();
+    from.forEach(touch);
+    await change();
+    click("pz-prev");
+    click("pz-confirm");
+    await tick();
+    assert.deepEqual(posts, []);
+    assert.equal(ctx.trainingSnapshot().id, source);
+  }
+
+  // A mouse still answers with one click.
+  coarse.change(false);
+  await open();
+  touch("c6");
+  await tick();
+  assert.deepEqual(posts.splice(0), [expected]);
+  coarse.change(true);
+}
+ctx.window.scrollY = 0;
+
+// On a take card Nothing waits for Confirm too, also after a failed answer. One tap leads from Nothing to a square and back.
+const none = [answer, "POST", { id: "lines", call: "none" }];
+const nothing = async () => {
+  click("pz-take-none");
+  await pending("Nothing");
+  assert.equal($("pz-take-none")["aria-pressed"], "true");
+};
+await enter("lines", take);
+for (const drop of [
+  () => click("pz-take-none"), () => click("task-title"), () => click("board", wrap, { clientX: 0, clientY: 0 }),
+]) {
+  await nothing();
+  drop();
+  await pending();
+  assert.equal($("pz-take-none")["aria-pressed"], undefined);
+  assert.equal($("pz-prompt-sub").textContent, "Tap it, or tap Nothing.");
+}
+await nothing();
+touch("e7");
+await pending("e7");
+await nothing();
+await submit({ error: "Try again" }, none);
+await nothing();
+await submit(answered, none);
+assert.equal($("pz-verdict").textContent, done.headline);
+assert.equal($("pz-take").hidden, true);
+
+// With a mouse Nothing is one click.
+coarse.change(false);
+await enter("lines", take);
+click("pz-take-none");
+await tick();
+assert.deepEqual(posts.splice(0), [none]);
+coarse.change(true);
+
+// A tap on the board cancels a waiting move or button and picks nothing.
+for (const [source, wait, label] of [
+  ["lichess", () => ctx.onPuzzleMove("e2", "e4"), "e4"], ["lichess", () => click("pz-hint"), "Hint"],
+  ["lichess", () => click("pz-solution"), "Show solution"], ["scan", () => click("pz-scan-yes"), "Tactic"],
+]) {
+  await enter(source);
+  wait();
+  await pending(label);
+  assert.equal(surface.inert, true);
+  touch("d4");
+  await pending();
+  assert.equal(surface.inert, false);
+  assert.equal(board.fen, start);
+  assert.equal(board.lastMove, undefined);
 }
 
 // Cancelling keeps the turn clock running, but waiting to confirm adds no move time.

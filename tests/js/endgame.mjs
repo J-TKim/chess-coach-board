@@ -16,7 +16,7 @@ const noop = () => {};
 const nodes = new Map();
 function element(id) {
   return {
-    id, dataset: {}, style: {}, parentElement: {}, hidden: true, textContent: "",
+    id, dataset: {}, style: {}, parentElement: { addEventListener: noop }, hidden: true, textContent: "",
     classList: { add: noop, remove: noop, toggle: noop },
     scrollIntoView: noop,
     addEventListener(event, fn) { this["on" + event] = fn; },
