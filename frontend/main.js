@@ -1339,7 +1339,7 @@ function descriptor(kind, opts = {}) {
     parent: opts.replace ? null : route?.id || null,
     root: task ? opts.root || route?.root || (kind === "review" ? "games" : "train") : kind,
     kind, source: opts.source, game: opts.game, side: opts.side, node: opts.node,
-    practice: !!opts.practice, returnKey: focusKey,
+    practice: !!opts.practice, branch: opts.branch, returnKey: focusKey,
   };
 }
 
@@ -1348,7 +1348,7 @@ function validRoute(value) {
     (value.kind === value.root || ["solve", "drill", "storm", "review"].includes(value.kind));
 }
 
-function setRoute(changes) {
+export function setRoute(changes) {
   route = { ...route, ...changes };
   history.replaceState(route, "", "/");
 }
@@ -1584,7 +1584,7 @@ export function navigate(kind, opts = {}) {
   const activity = kind === "openings" ? "openings" : ["solve", "drill", "storm"].includes(kind) ? "puzzles" : "analyze";
   const ready = opts.prepared ? Promise.resolve() : setActivity(activity, {
     kind, source: route.source, resume: opts.resume || opts.pop, traverse: opts.pop, snapshot: state.snapshot,
-    report: state.report,
+    report: state.report, branch: route.branch,
   });
   if (kind === "home" || kind === "train") renderTrain(state.statsOpen);
   applyBoardSize();

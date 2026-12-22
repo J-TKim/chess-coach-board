@@ -964,3 +964,198 @@ def test_a_miss_then_a_solve_or_a_reveal_adds_no_second_attempt(board, monkeypat
     client.post("/api/puzzle/move", json={"id": second["id"], "uci": "a2a4"})
     client.post("/api/puzzle/giveup", json={"id": second["id"]})
     assert [len(_practiced(k)) for k in (first["id"], second["id"])] == [1, 1]
+
+
+# --- one opening branch --------------------------------------------------------------------------
+
+BRANCH = ["e2e4", "e7e5", "g1f3", "d7d6"]
+INSIDE = "1. e4 e5 2. Nf3 d6 3. d4"
+OUTSIDE = "1. e4 e5 2. Nf3 Nc6 3. d4"
+
+
+def _opened(game_id, line, uci, *, ply=5, side="white", speed="rapid", date="2026.11.20", drop=30.0):
+    # A made-up game that opens with `line`; `uci` tells its one mistake apart from the other games'.
+    record = _record(game_id, [{**_mistake(ply, uci, drop=drop), "color": side}], date)
+    return {**record, "reviewed_side": side, "speed": speed, "pgn": line and f"{line} *"}
+
+
+def _next_in(client, moves=BRANCH, side="white"):
+    return client.get("/api/puzzle/next", params={"source": "your_games", "side": side, "moves": ",".join(moves)})
+
+
+def _drain(client, moves=BRANCH, side="white"):
+    # Every card the branch serves until it says it has none left; an answered card must not come back.
+    served = []
+    while "id" in (card := _next_in(client, moves, side).json()):
+        assert card["id"] not in served
+        served.append(card["id"])
+        assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    return served, card
+
+
+def test_a_branch_serves_only_the_cards_of_its_games(board, monkeypatch, tmp_path):
+    client, _ = board
+    # The colour of the branch that serves the card (None: neither colour's), then its game.
+    table = [
+        ("white", _opened("same_side", INSIDE, "a2a3")),
+        ("black", _opened("other_side", INSIDE, "b2b3", side="black", ply=6)),
+        # The opening is the first 12 moves of both colours: plies 23 and 24 are the two 12th moves.
+        ("white", _opened("ply_23", INSIDE, "c2c3", ply=23)),
+        ("black", _opened("ply_24", INSIDE, "d2d3", side="black", ply=24)),
+        (None, _opened("ply_25", INSIDE, "e2e3", ply=25)),
+        (None, _opened("ply_0", INSIDE, "f2f3", ply=0)),
+        (None, _opened("no_ply", INSIDE, "g2g3", ply=None)),
+        (None, _opened("other_branch", OUTSIDE, "h2h3")),
+        (None, _opened("transposed", "1. Nf3 d6 2. e4 e5 3. d4", "a2a4")),
+        (None, _opened("too_short", "1. e4 e5 2. Nf3", "b2b4")),
+        (None, _opened("blitz", INSIDE, "c2c4", speed="blitz")),
+        (None, _opened("unknown_speed", INSIDE, "d2d4", speed=None)),
+        (None, _opened("no_pgn", None, "f2f4")),
+        (None, _opened("empty_pgn", "", "g2g4")),
+        # The same mistake in two games is one card, filed under the newest game: its opening counts.
+        ("white", _opened("copy_new_inside", INSIDE, "h2h4", date="2026.11.25")),
+        (None, _opened("copy_old_outside", OUTSIDE, "h2h4", date="2026.11.01")),
+        (None, _opened("copy_new_outside", OUTSIDE, "g1h3", date="2026.11.25")),
+        (None, _opened("copy_old_inside", INSIDE, "g1h3", date="2026.11.01")),
+    ]
+    _history(monkeypatch, *(record for _, record in table))
+    _write_external(tmp_path, _external())
+    for side in ("white", "black"):
+        served, empty = _drain(client, side=side)
+        assert sorted(served) == sorted(
+            pm.practice_key(record["game_id"], side, record["mistakes"][0]["ply"])
+            for branch, record in table if branch == side
+        )
+        assert empty == {"empty": "No positions left in this branch today.",
+                         "deck": pm.deck_status(puzzle_rating.load_state())}
+
+
+def test_a_branch_serves_the_oldest_due_card_first_and_new_cards_in_the_decks_order(board, monkeypatch):
+    client, _ = board
+    dates = {"c": "2026.11.22", "a": "2026.11.20", "z": "2026.11.24", "k": "2026.11.23", "m": "2026.11.21",
+             "later": "2026.11.26", "retired": "2026.11.25"}
+    _history(monkeypatch, *(_opened(game, INSIDE, f"{file}2{file}3", date=date)
+                            for file, (game, date) in zip("abcdefg", dates.items())))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {f"{game}:white:5": {"history": [{"at": f"{day}T10:00", "ok": ok} for day in days]}
+                          for game, ok, days in (
+        ("k", False, ["2026-12-09"]), ("a", False, ["2026-12-09"]), ("m", False, ["2026-12-07"]),
+        ("later", True, ["2026-12-09"]), ("retired", True, ["2026-11-20", "2026-11-23", "2026-11-30"]))}
+    puzzle_rating.save_state(state)
+    # The deck lists the newest game first: neither the due dates, the names nor the history's order.
+    assert [key.split(":")[0] for key in pm.build_deck(state)["cards"]] == ["later", "retired", "z", "k", "c", "m", "a"]
+    # m was due on the 8th, k and a are due today, z and c are new. Skip walks through them.
+    assert [_next_in(client).json()["id"].split(":")[0] for _ in range(5)] == ["m", "k", "a", "z", "c"]
+    assert sorted(_drain(client)[0]) == [f"{game}:white:5" for game in "ackmz"]
+
+
+def test_a_branch_follows_the_decks_order_of_the_moment(board, monkeypatch):
+    # The deck puts big blunders first for a beginner and small ones for a strong player. The moves of
+    # the games are read once, in the order the deck had then.
+    _history(monkeypatch, _opened("big", INSIDE, "a2a3", drop=50.0), _opened("small", INSIDE, "b2b3", drop=11.0))
+    for rating, first in ((800, "big"), (2200, "small")):
+        assert pm.next_mistake_puzzle({"rating": rating}, branch=("white", BRANCH))["id"] == f"{first}:white:5"
+
+
+def test_the_first_branch_card_stores_the_same_day_queue_as_the_first_normal_card(board, monkeypatch):
+    client, _ = board
+    day = "2026-12-10"
+    _history(monkeypatch, _opened("due_in", INSIDE, "a2a3"), _opened("new_in", INSIDE, "b2b3"),
+             _opened("due_out", OUTSIDE, "c2c3"), _opened("new_out", OUTSIDE, "d2d3"), _opened("new_too", OUTSIDE, "e2e3"))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {f"{game}:white:5": {"history": [{"at": f"{at}T10:00", "ok": False}]}
+                          for game, at in (("due_in", "2026-12-06"), ("due_out", "2026-12-08"))}
+    puzzle_rating.save_state(state)
+    normal = _next(client).json()
+    queue = puzzle_rating.load_state()[pm.QUEUE]
+    assert queue == {day: {"due": 2, "new": 3}} and normal["deck"] == queue[day]
+    # The same state again, as it was before the first card. The same card comes with the same fields.
+    puzzle_rating.save_state(state)
+    assert _next_in(client).json() == normal
+    assert puzzle_rating.load_state()[pm.QUEUE] == queue
+    assert _drain(client)[0] == ["new_in:white:5", "due_in:white:5"]
+    after = puzzle_rating.load_state()
+    assert after[pm.QUEUE] == queue
+    assert pm.deck_attempts(after)["queue"][day] == queue[day]
+    assert _deck_day(client) == {"done": 2, "goal": 5, "clean": 0, "text": "Today 2/5 · right first try 0/2"}
+
+
+def test_a_branch_without_cards_still_stores_the_day_queue(board, monkeypatch):
+    client, _ = board
+    _history(monkeypatch, _opened("g1", OUTSIDE, "a2a3"))
+    empty = _next_in(client).json()
+    assert empty == {"empty": "No positions left in this branch today.",
+                     "deck": {"due": 0, "new": 1, "cards": 1, "retired": 0, "next_due": None}}
+    assert puzzle_rating.load_state()[pm.QUEUE] == {"2026-12-10": {"due": 0, "new": 1}}
+
+
+def test_a_branch_still_serves_after_the_days_30_cards(board, monkeypatch, tmp_path):
+    client, _ = board
+    _history(monkeypatch, _opened("due", INSIDE, "a2a3"), _opened("new", INSIDE, "b2b3"))
+    state, reviews, _ = _deck_with_reviews(tmp_path, due=30, unseen=0)
+    state["practiced"]["due:white:5"] = {"history": [{"at": "2026-12-09T10:00", "ok": False}]}
+    for key in reviews:
+        pm.record_practice_result(state, key, solved=True)
+    puzzle_rating.save_state(state)
+    assert _next(client).json()["empty"].startswith("Nothing is due today.")
+    card = _next_in(client).json()
+    assert (card["id"], card["deck"]) == ("due:white:5", {"due": 0, "new": 0})
+    assert _drain(client)[0] == ["new:white:5", "due:white:5"]
+    assert _next(client).json()["empty"].startswith("Nothing is due today.")
+
+
+def test_an_answered_branch_card_counts_for_the_day_and_a_skipped_one_stays_in_the_branch(board, monkeypatch):
+    client, _ = board
+    cards = [f"g{i}:white:5" for i in range(1, 4)]
+    _history(monkeypatch, *(_opened(key.split(":")[0], INSIDE, f"{file}2{file}3") for key, file in zip(cards, "abc")),
+             _opened("out", OUTSIDE, "d2d3"))
+
+    def counts():
+        found = pm.branch_counts(puzzle_rating.load_state())
+        return found[("white", *BRANCH)], found[("white", *BRANCH[:3])], _deck_day(client)["done"]
+
+    assert counts() == (3, 4, 0)
+    skipped = _next_in(client).json()["id"]
+    card = _next_in(client).json()["id"]
+    assert card != skipped and {card, skipped} < set(cards)
+    assert counts() == (3, 4, 0)
+    assert client.post("/api/puzzle/giveup", json={"id": card}).status_code == 200
+    assert counts() == (2, 3, 1)
+    assert sorted(_drain(client)[0]) == sorted(set(cards) - {card})
+    assert counts() == (0, 1, 3)
+
+
+def test_branch_counts_has_a_count_for_every_beginning_of_every_line(board, monkeypatch, tmp_path):
+    long = "1. e4 e5 2. Nf3 d6 3. d4 exd4 4. Nxd4 Nf6 5. Nc3 Be7"
+    _history(monkeypatch, _opened("g1", long, "a2a3"), _opened("g2", INSIDE, "b2b3"),
+             _opened("g3", "1. e4 c5", "c2c3", side="black", ply=6), _opened("g4", None, "d2d3"),
+             _opened("g5", INSIDE, "e2e3", speed="blitz"), _opened("g6", INSIDE, "f2f3", ply=25))
+    _write_external(tmp_path, _external())
+    moves = [*BRANCH, "d2d4", "e5d4", "f3d4", "g8f6"]
+    assert pm.branch_counts({}) == {
+        **{("white", *moves[:plies]): 2 if plies <= 5 else 1 for plies in range(1, 9)},
+        ("black", "e2e4"): 1, ("black", "e2e4", "c7c5"): 1,
+    }
+
+
+@pytest.mark.parametrize("params", [{}, {"side": "white"}, {"side": "white", "moves": ""}])
+def test_without_moves_the_deck_serves_the_cards_it_always_did(board, monkeypatch, tmp_path, params):
+    # What the deck served before branches: the due cards, then external and game cards in turn.
+    client, _ = board
+    _history(monkeypatch, _opened("g1", INSIDE, "a2a3", date="2026.11.01"),
+             _opened("g2", OUTSIDE, "b2b3", date="2026.11.02"), _opened("g3", INSIDE, "c2c3", speed="blitz", date="2026.11.03"),
+             _opened("g4", None, "d2d3", ply=31, date="2026.11.04"), _opened("g5", INSIDE, "e2e3", side="black", ply=6))
+    _write_external(tmp_path, _external(id="ck-1"), _external(id="ck-2"))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {key: {"history": [{"at": f"{at}T10:00", "ok": False}]}
+                          for key, at in (("g1:white:5", "2026-12-08"), ("g3:white:5", "2026-12-06"))}
+    puzzle_rating.save_state(state)
+    served = []
+    while "id" in (card := client.get("/api/puzzle/next", params={"source": "your_games", **params}).json()):
+        served.append((card["id"], card["deck"]["due"], card["deck"]["new"]))
+        assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    assert served == [
+        ("g3:white:5", 2, 5), ("g1:white:5", 1, 5), ("external:ck-1", 0, 5), ("g5:black:6", 0, 4),
+        ("external:ck-2", 0, 3), ("g4:white:31", 0, 2), ("g2:white:5", 0, 1),
+    ]
+    assert card["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
