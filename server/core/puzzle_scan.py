@@ -104,7 +104,12 @@ def _first_today(history: list, today: datetime.date) -> Optional[dict]:
 
 
 def today_cards(state: dict, today: Optional[datetime.date] = None) -> list[dict]:
-    return tactic_cards.daily_mix(pool()["cards"], histories(state, SOURCE), today or config.training_day(_now()))
+    today = today or config.training_day(_now())
+    cards = pool()["cards"]
+    attempts = histories(state, SOURCE)
+    kinds = {card["id"]: card["expected"] for card in cards}
+    due = puzzle_mistakes.missed_due(list(kinds), attempts, today.isoformat())
+    return tactic_cards.daily_mix(cards, attempts, today, missed=puzzle_mistakes.missed_today(due, kinds))
 
 
 def day_status(state: dict, today: Optional[datetime.date] = None) -> dict:
@@ -144,13 +149,12 @@ def serving_order(state: dict, cards: list[dict], today: datetime.date) -> list[
 
 def next_card(state: dict, today: Optional[datetime.date] = None) -> Optional[dict]:
     today = today or config.training_day(_now())
-    found = pool()
     attempts = histories(state, SOURCE)
-    mix = tactic_cards.daily_mix(found["cards"], attempts, today)
+    mix = today_cards(state, today)
     for card in serving_order(state, mix, today):
         if card["setup"] and not tactic_cards.answered_on(card, attempts, today, None):
             puzzle_rating.update_state(lambda fresh: _queue(fresh, QUEUE, today, len(mix)))
-            return _puzzle(card, found["odds"])
+            return _puzzle(card, pool()["odds"])
     return None
 
 

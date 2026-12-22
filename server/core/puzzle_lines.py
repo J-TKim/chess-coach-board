@@ -109,8 +109,12 @@ def daily_goal() -> int:
 def next_card(state: dict) -> dict | None:
     cards = {card["id"]: card for card in pool()["cards"]}
     today = config.training_day(puzzle_mistakes._now()).isoformat()
-    plan = puzzle_mistakes.deck_plan(list(cards), puzzle_scan.histories(state, SOURCE), today, cap=len(cards))
-    ready = plan["fresh"] or plan["due"]
+    histories = puzzle_scan.histories(state, SOURCE)
+    due = puzzle_mistakes.missed_due(list(cards), histories, today)
+    missed = puzzle_mistakes.missed_today(due, dict.fromkeys(due, SOURCE), per_kind=puzzle_mistakes.MISSED_PER_DAY)
+    _, returning = puzzle_mistakes.next_place(SOURCE, (SOURCE,), missed, histories, today)
+    plan = puzzle_mistakes.deck_plan(list(cards), histories, today, cap=len(cards))
+    ready = [returning] if returning else plan["fresh"] or plan["due"]
     if not ready:
         return None
     return {**cards[ready[0]], "source": SOURCE, "phase": puzzle_safety.ASK}

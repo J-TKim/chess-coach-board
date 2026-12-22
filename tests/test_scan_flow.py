@@ -28,6 +28,7 @@ from server.insights.tactic_cards import NO_TACTIC, TACTIC
 from server.insights.tagger import condition_count
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
+from test_deck_flow import play_fourteen_days
 
 ODDS = [{"conditions": 0, "positions": 7322, "forcing_wins": 365}, {"conditions": 1, "positions": 3400, "forcing_wins": 603},
         {"conditions": 2, "positions": 1070, "forcing_wins": 347}, {"conditions": 3, "positions": 114, "forcing_wins": 65}]
@@ -499,6 +500,117 @@ def test_the_cards_come_in_a_seeded_order_that_mixes_tactics_and_decoys(board):
     today = ps._now().date()
     again = [card["id"] for card in ps.serving_order(state, tactic_cards.daily_mix(cards, {}, today), today)]
     assert again == order
+
+
+# --- missed cards come back ----------------------------------------------------------------------
+
+def _fill(cards, count):
+    # Copies of the fork, t00 up, every second one fresh, and as many copies of the decoy, d00 up.
+    cards[:] = [dict(FORK, id=f"t{n:02d}", fresh=n % 2 == 0) for n in range(count)]
+    cards += [dict(DECOY, id=f"d{n:02d}") for n in range(count)]
+
+
+def _solve(client, card_id, ok=True):
+    tactic = card_id.startswith("t")
+    if ok == tactic:
+        _call(client, card_id, TACTIC)
+        for uci in ("b5c7", "c7a8") if tactic else ("f3e5",):
+            _move(client, card_id, uci)
+    else:
+        _call(client, card_id, NO_TACTIC)
+    assert _history(card_id)[-1]["ok"] is ok
+
+
+def _tried(card_ids, day, ok=False):
+    attempt = {"at": datetime(2026, 12, day, 10).astimezone().isoformat(), "ok": ok}
+    return {card_id: {"history": [attempt]} for card_id in card_ids}
+
+
+def _play_day(monkeypatch, docs, day, count=10, ok=lambda minute: True):
+    """Serve and answer `count` cards on a day of December 2026 and return their ids."""
+    state = {"quizzes": {"scan": docs}}
+    ten = None
+    served = []
+    for minute in range(count):
+        now = datetime(2026, 12, day, 10, minute).astimezone()
+        monkeypatch.setattr(ps, "_now", lambda: now)
+        ten = ten or [card["id"] for card in ps.today_cards(state)]
+        card_id = ps.next_card(state)["id"]
+        ps._file(state, ps.SOURCE, card_id, {"at": now.isoformat(), "ok": ok(minute)})
+        assert [card["id"] for card in ps.today_cards(state)] == ten
+        served.append(card_id)
+    return served
+
+
+def test_missed_cards_come_back_until_two_right_answers(board, monkeypatch):
+    client, cards, _ = board
+    _fill(cards, 60)
+    days = {"t01": [], "d02": []}
+    for day in (1, 2, 3, 4, 5, 6, 12, 31):
+        monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, day, 10).astimezone())
+        for _ in range(10):
+            card_id = _next(client).json()["id"]
+            if card_id in days:
+                days[card_id].append(day)
+            _solve(client, card_id, ok=day > 1 or card_id not in days)
+    assert days == {"t01": [1, 2, 5], "d02": [1, 2, 5]}
+
+
+def test_a_returning_card_is_served_like_a_new_one(board, monkeypatch):
+    client, _, _ = board
+    new = _serve(board, FORK)
+    _call(client, FORK["id"], NO_TACTIC)
+    monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 10).astimezone())
+    assert _next(client).json() == new
+
+
+def test_without_a_miss_each_day_has_the_cards_and_the_order_of_the_plain_mix(board, monkeypatch):
+    _, cards, _ = board
+    _fill(cards, 40)
+    docs = {}
+    for day in (10, 14):
+        today = datetime(2026, 12, day).date()
+        mix = tactic_cards.daily_mix(cards, {card_id: list(doc["history"]) for card_id, doc in docs.items()}, today)
+        assert _play_day(monkeypatch, docs, day) == [card["id"] for card in ps.serving_order({}, mix, today)]
+
+
+@pytest.mark.parametrize(("tactics", "decoys", "returning"), [
+    (8, 0, "t00 t01 t02 t03"), (0, 8, "d00 d01 d02 d03"), (8, 8, "d00 d01 t00 t01 t02 t03"), (2, 1, "d00 t00 t01"),
+])
+def test_the_ten_cards_with_returning_ones_stay_the_same_after_every_answer(
+    board, monkeypatch, tactics, decoys, returning,
+):
+    # Every tactic was missed a day before the decoys, so the tactics are due first.
+    _, cards, _ = board
+    _fill(cards, 40)
+    due = [f"t{n:02d}" for n in range(tactics)], [f"d{n:02d}" for n in range(decoys)]
+    days = [_play_day(monkeypatch, _tried(due[0], 8) | _tried(due[1], 9), 10, ok=ok)
+            for ok in (lambda minute: True, lambda minute: minute % 2 == 0)]
+    assert days[0] == days[1]
+    assert sorted(card_id for card_id in days[0] if card_id in due[0] + due[1]) == returning.split()
+    assert sorted(card_id[0] for card_id in days[0]) == ["d"] * 5 + ["t"] * 5
+
+
+def test_ten_cards_answered_before_the_missed_ones_returned_stay_ten_of_ten(board):
+    _, cards, _ = board
+    _fill(cards, 40)
+    done = [f"{kind}{n}" for kind in "dt" for n in range(20, 25)]
+    state = {"quizzes": {"scan": _tried(["t00", "t01", "d00", "d01"], 9) | _tried(done, 10, ok=True)}}
+    assert [card["id"] for card in ps.today_cards(state)] == done
+    assert ps.day_status(state)["text"] == "Today 10/10 · right first try 10/10"
+    assert ps.next_card(state) is None
+
+
+def test_fourteen_days_of_returning_tactic_or_not_cards(board, monkeypatch):
+    _, cards, _ = board
+    _fill(cards, 120)
+    docs = {}
+
+    def serve(day, turn, ok):
+        card_id, = _play_day(monkeypatch, docs, 1 + day, count=1, ok=lambda minute: ok)
+        return card_id, card_id[0]
+
+    play_fourteen_days(serve, "td")
 
 
 def test_hints_and_resume_are_off(board):

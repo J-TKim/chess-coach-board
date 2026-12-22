@@ -544,6 +544,22 @@ def pick_next(
     return found
 
 
+def pick_daily(
+    cards: list[dict], attempts: dict[str, list], today: datetime.date,
+    recent: set[str] | frozenset[str] = frozenset(),
+) -> Optional[dict]:
+    kinds = {card["id"]: card["expected"] for card in cards}
+    due = puzzle_mistakes.missed_due(list(kinds), attempts, today.isoformat())
+    missed = puzzle_mistakes.missed_today(due, kinds)
+    if not missed:
+        return pick_next(cards, attempts, recent)
+    side, returning = puzzle_mistakes.next_place(SOURCE, (UNSAFE, SAFE), missed, attempts, today.isoformat())
+    if returning:
+        return next(card for card in cards if card["id"] == returning)
+    waiting = [card for card in cards if not tactic_cards.answered_on(card, attempts, today, None)] or cards
+    return pick_next([card for card in waiting if card["expected"] == side] or waiting, attempts, recent)
+
+
 def next_card(state: dict) -> Optional[dict]:
     today = config.training_day(_now())
     data = pool()
@@ -552,7 +568,7 @@ def next_card(state: dict) -> Optional[dict]:
         if 0 <= (today - datetime.date.fromisoformat(day)).days < RECENT_DAYS
     }
     attempts = puzzle_scan.histories(state, SOURCE)
-    found = pick_next(data["cards"], attempts, recent)
+    found = pick_daily(data["cards"], attempts, today, recent)
     if found is None:
         return None
     goal = daily_goal()

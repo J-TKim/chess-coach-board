@@ -16,6 +16,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import random
 import threading
 from collections import Counter
 from datetime import date, datetime, timedelta
@@ -45,6 +46,9 @@ _CARDS_PER_DAY = 30
 BRANCH_CARDS = 20
 _OPENING_PLIES = 24
 _LEGACY_RETIRE_SUCCESSES = 2
+_MISSED_RETIRE_SUCCESSES = 2
+MISSED_PER_DAY = 6
+_MISSED_PER_KIND = 4
 _DECK_CLASSES = ("mistake", "blunder")
 EXTERNAL_FILE = "external.jsonl"
 DECK = "deck"
@@ -137,7 +141,7 @@ def deck_state(history: list[dict]) -> dict:
     return _ordered_state(_ordered_history(history), _day)
 
 
-def _ordered_state(ordered: list[dict], day_of: Callable[[str], str]) -> dict:
+def _ordered_state(ordered: list[dict], day_of: Callable[[str], str], retire: int = _RETIRE_SUCCESSES) -> dict:
     streak, due, retired = 0, None, False
     for attempt in ordered:
         day = day_of(attempt["at"])
@@ -147,7 +151,7 @@ def _ordered_state(ordered: list[dict], day_of: Callable[[str], str]) -> dict:
             streak, due = 0, _add_days(day, 1)
             continue
         streak += 1
-        if streak >= _RETIRE_SUCCESSES:
+        if streak >= retire:
             retired, due = True, None
         else:
             due = _add_days(day, _REVIEW_GAPS[streak - 1])
@@ -161,6 +165,7 @@ def is_due(state: dict, today: str) -> bool:
 def deck_plan(
     ids: list[str], histories: dict[str, list], today: str, cap: int = _NEW_PER_DAY,
     *, total: Optional[int] = None, ordered: bool = False, day_of: Callable[[str], str] = _day,
+    retire: int = _RETIRE_SUCCESSES,
 ) -> dict:
     due: list[tuple[str, int, str]] = []
     introduced: list[str] = []
@@ -173,7 +178,7 @@ def deck_plan(
             continue
         if not ordered:
             history = _ordered_history(history)
-        state = _ordered_state(history, day_of)
+        state = _ordered_state(history, day_of, retire)
         retired += state["retired"]
         answered += day_of(history[-1]["at"]) == today
         if day_of(history[0]["at"]) == today:
@@ -193,6 +198,39 @@ def deck_plan(
         "unseen": len(unseen),
         "retired": retired,
     }
+
+
+def missed_due(ids: list[str], histories: dict[str, list], today: str) -> list[str]:
+    before = {
+        card_id: [attempt for attempt in histories.get(card_id, []) if _day(attempt["at"]) < today]
+        for card_id in ids
+    }
+    missed = [card_id for card_id in ids if any(not attempt["ok"] for attempt in before[card_id])]
+    return deck_plan(missed, before, today, retire=_MISSED_RETIRE_SUCCESSES)["due"]
+
+
+def missed_today(due: list[str], kinds: dict[str, str], per_kind: int = _MISSED_PER_KIND) -> dict[str, str]:
+    taken: dict[str, str] = {}
+    for card_id in due:
+        if len(taken) < MISSED_PER_DAY and list(taken.values()).count(kinds[card_id]) < per_kind:
+            taken[card_id] = kinds[card_id]
+    return taken
+
+
+def next_place(
+    source: str, sides: tuple[str, ...], missed: dict[str, str], histories: dict[str, list], today: str,
+) -> tuple[str, Optional[str]]:
+    answered = {
+        card_id for card_id, history in histories.items() if any(_day(attempt["at"]) == today for attempt in history)
+    }
+    block, place = divmod(len(answered), puzzles_mod.DAILY_GOAL)
+    share = puzzles_mod.DAILY_GOAL // len(sides)
+    returning = Counter(missed.values())
+    places = [(kind, not block and index < returning[kind]) for kind in sides for index in range(share)]
+    random.Random(f"{source}:{today}:{block}").shuffle(places)
+    kind, marked = places[place]
+    waiting = (card_id for card_id in missed if missed[card_id] == kind and card_id not in answered)
+    return kind, next(waiting, None) if marked else None
 
 
 def _target_percentile(skill: float) -> float:
