@@ -16,6 +16,7 @@ from server.core.evaluation import win_percent
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles
 from server.web.app import create_app
+from test_deck_flow import REVIEW_DAYS
 
 
 ROOK = "6k1/5ppp/8/8/8/8/PPP5/1R4K1 w - - 0 31"
@@ -188,11 +189,11 @@ def test_due_before_slips_before_other_new_cards_with_ten_new_per_day(monkeypatc
     assert endgame.next_card(state, date(2026, 12, 5))["id"] == "card-10"
 
 
-def test_review_gaps_reset_after_miss_and_third_success_retires(monkeypatch):
+def test_review_gap_resets_after_miss_and_second_success_retires(monkeypatch):
     monkeypatch.setattr(endgame, "pool", lambda: {"cards": [_card()]})
     attempts = []
     state = {"quizzes": {"endgame": {"end-test": {"history": attempts}}}}
-    for day, ok, due in [(1, True, 4), (4, False, 5), (5, True, 8), (8, True, 15), (15, True, None)]:
+    for day, ok, due in REVIEW_DAYS:
         assert endgame.next_card(state, date(2026, 12, day))
         attempts.append({"at": datetime(2026, 12, day, 12).isoformat(), "ok": ok})
         assert endgame.next_card(state, date(2026, 12, (due or 32) - 1)) is None

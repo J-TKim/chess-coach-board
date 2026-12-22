@@ -1552,7 +1552,9 @@ export async function onPuzzleMove(orig, dest) {
       updatePuzzleStats(res.rating.rating_after, res.rating.streak);
     }
     pzStatus(
-      res.source === "your_games" && puzzleData.played_uci
+      res.repeat
+        ? `${res.repeat} Try another move, or press Show solution.`
+        : res.source === "your_games" && puzzleData.played_uci
         ? "Still drops too much — try another move, or press Show solution."
         : res.rating && res.rating.rated
         ? "Not quite — that cost some rating. Try again, or press Show solution."
@@ -1576,6 +1578,7 @@ export async function onPuzzleMove(orig, dest) {
       ucis: res.solution_uci || [uci],
       sans: res.solution_san || [mv.san],
       steps: res.solution_steps,
+      turned: res.turned,
     } : null;
     finishPuzzle(outcome, res.rating, null, revealedLine);
     puzzleBusy = false;
@@ -2541,7 +2544,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   if (isMine) {
     $("pz-theme").innerHTML = revealedLine?.steps?.length
       ? '<h3 class="pz-scan-h">Solution line</h3>' + wordsList(revealedLine.steps)
-      : "";
+      : escapeHtml(revealedLine?.turned || "");
     $("pz-replay").hidden = !puzzleData.game_id;
   } else {
     const themes = (puzzleData.themes || []).filter((t) => !/^mateIn\d|^oneMove$|^short$|^long$/.test(t));
@@ -2703,7 +2706,7 @@ async function puzzleShowSolution() {
   // revealed move — use it so the step-through still works (curated ones fetch their own line).
   const revealedLine =
     puzzleData.source === "your_games" && line.length
-      ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], steps: res.solution_steps }
+      ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], steps: res.solution_steps, turned: res.turned }
       : null;
   finishPuzzle("failed", null, null, revealedLine);
 }
