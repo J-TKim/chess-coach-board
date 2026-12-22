@@ -291,6 +291,7 @@ def test_attempts_share_the_training_day_and_refresh_without_new_games(client, m
     _store(scholar_game(), WHEN + timedelta(weeks=1), 807)
     state = puzzle_rating.load_state()
     monday = datetime(2026, 12, 14, 3)
+    # Threats is a drill the board no longer has. Its stored answers still count in their week.
     for mode, minute, ok in [("threats", -3, True), ("scan", -2, False), ("safety", -1, True), ("scan", 0, True)]:
         puzzle_scan._file(state, mode, "card", {"at": (monday + timedelta(minutes=minute)).isoformat(), "ok": ok})
     puzzle_rating.save_state(state)

@@ -21,7 +21,6 @@ from server.core import engine
 from server.core import puzzle_rating
 from server.core import puzzle_scan as ps
 from server.core import puzzle_session
-from server.core import puzzle_threats
 from server.insights import __main__ as insights_cli
 from server.insights import tactic_cards
 from server.insights.tactic_cards import NO_TACTIC, TACTIC
@@ -676,31 +675,24 @@ def test_no_attempts_means_no_stats(board):
     assert client.get("/api/puzzle/state").json()["scan"] == {"n": 0, "lines": [], "motifs": None}
 
 
-@pytest.mark.parametrize(("module", "expected", "label", "bands"), [
-    (ps, NO_TACTIC, "Scan decoys T", [
-        ("0–1", "1/2 (50%)", "9.5%–90.5%"), ("2", "0/1 (0%)", "0.0%–79.3%"),
-        ("3", "1/1 (100%)", "20.7%–100.0%"), ("4+", "1/2 (50%)", "9.5%–90.5%"),
-    ]),
-    (puzzle_threats, "none", "No-threat cards U", [
-        ("0–1", "1/2 (50%)", "9.5%–90.5%"), ("2", "0/1 (0%)", "0.0%–79.3%"),
-        ("3+", "2/3 (67%)", "20.8%–93.9%"),
-    ]),
-])
-def test_tempt_band_stats_use_each_cards_first_attempt_with_a_wilson_interval(module, expected, label, bands):
-    first = {"expected": expected, "at": "2026-12-02T12:00:00Z"}
+def test_tempt_band_stats_use_each_cards_first_attempt_with_a_wilson_interval():
+    first = {"expected": NO_TACTIC, "at": "2026-12-02T12:00:00Z"}
     docs = {}
     for score, ok in enumerate([False, True, False, True, False, True]):
         attempt = dict(first, tempt=score, ok=ok)
         retry = dict(attempt, at="2026-12-03T12:00:00Z", ok=not ok)
         docs[str(score)] = {"history": [retry, attempt]}
     docs["legacy"] = {"history": [dict(first, ok=False), dict(first, at="2026-12-04T12:00:00Z", tempt=2, ok=True)]}
-    docs["positive"] = {"history": [dict(first, expected="tactic" if module == ps else "threat", tempt=2, ok=True)]}
-    state = {"quizzes": {module.SOURCE: docs}}
-    assert [s for s in module.stats(state)["lines"] if s.startswith(label)] == [
-        f"{label} {band}: right first try {share} · 95% Wilson {interval}" for band, share, interval in bands
+    docs["positive"] = {"history": [dict(first, expected=TACTIC, tempt=2, ok=True)]}
+    state = {"quizzes": {ps.SOURCE: docs}}
+    assert [s for s in ps.stats(state)["lines"] if s.startswith("Scan decoys T")] == [
+        "Scan decoys T 0–1: right first try 1/2 (50%) · 95% Wilson 9.5%–90.5%",
+        "Scan decoys T 2: right first try 0/1 (0%) · 95% Wilson 0.0%–79.3%",
+        "Scan decoys T 3: right first try 1/1 (100%) · 95% Wilson 20.7%–100.0%",
+        "Scan decoys T 4+: right first try 1/2 (50%) · 95% Wilson 9.5%–90.5%",
     ]
     del docs["2"]
-    assert not any(s.startswith(f"{label} 2:") for s in module.stats(state)["lines"])
+    assert not any(s.startswith("Scan decoys T 2:") for s in ps.stats(state)["lines"])
 
 
 def _attempts_output(data_dir):

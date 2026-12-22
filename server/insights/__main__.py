@@ -29,7 +29,6 @@ from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_safety
 from server.core import puzzle_scan
-from server.core import puzzle_threats
 from server.core import settings
 from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS, time_control_clock
 from server.core.game_analysis import move_clocks
@@ -43,7 +42,6 @@ FORK = "allowed_fork"
 ATTEMPT_MODES = {
     puzzle_scan.SOURCE: puzzle_scan.attempt_docs,
     puzzle_safety.SOURCE: puzzle_safety.attempt_docs,
-    puzzle_threats.SOURCE: puzzle_threats.attempt_docs,
     puzzle_mistakes.DECK: puzzle_mistakes.deck_attempts,
     puzzle_endgame.SOURCE: puzzle_endgame.attempt_docs,
     puzzle_lines.SOURCE: puzzle_lines.attempt_docs,
@@ -175,15 +173,14 @@ def build_parser():
             '"records", "queue"} for the chosen mode. For all modes except deck, "docs" maps each answered card id to {"pid", "set", '
             '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
             '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
-            '(safety). For threats, "records" maps each pool card id to {"id", "expected", "kind", "kind_label", '
-            '"pv", "pv_san", "missed"}. For endgame and lines, "records" maps each answered card id to {"id", "expected", '
+            '(safety). For endgame and lines, "records" maps each answered card id to {"id", "expected", '
             '"kind"}. Endgame uses the position goal for both "expected" and "kind". For deck, "docs" maps '
             'each practiced card id, copies merged into their canonical card, to '
             '{"streak", "due", "retired", "n", "lastOk", "history"}; "records" maps every deck card id to {"id", '
             '"best", "best_san"}, plus "played" and "played_san" for a card from a game and "label" for an external '
             'card that has one. For deck, "queue" gives the starting {"due", "new"} for each training day served '
             'and the planned counts for days without a serve or attempt from the first deck activity through today. '
-            'For scan, safety and threats, "queue" gives the "Today x/N" N of the latest serve each training day. '
+            'For scan and safety, "queue" gives the "Today x/N" N of the latest serve each training day. '
             'For endgame and lines, "queue" covers every training day from the first attempt in that mode or deck '
             'through today. For lines it gives the daily goal. For endgame it gives the daily goal if the current '
             'pool has any due or new cards at the start of that day, otherwise 0. '
@@ -193,11 +190,9 @@ def build_parser():
     )
     attempts.add_argument("--mode", choices=tuple(ATTEMPT_MODES), default=puzzle_scan.SOURCE, help="the puzzle mode to print")
     attempts.add_argument("--data-dir", metavar="PATH", help="the data folder to read (default: the board's own)")
-    prepare = commands.add_parser("prepare", help="judge pending Threats games or check held Safety cards on AC power")
-    prepare.add_argument("--mode", choices=(puzzle_threats.SOURCE, puzzle_safety.SOURCE), required=True)
-    prepare.add_argument(
-        "--max", type=int, metavar="N", help="maximum games (Threats, default 15) or cards (Safety, default 100)"
-    )
+    prepare = commands.add_parser("prepare", help="check held Safety cards on AC power")
+    prepare.add_argument("--mode", choices=(puzzle_safety.SOURCE,), required=True)
+    prepare.add_argument("--max", type=int, metavar="N", help="maximum cards (default 100)")
     prepare.add_argument("--dry-run", action="store_true", help="list pending work and estimate its duration")
     add_data_dir(prepare)
     build = commands.add_parser(
@@ -968,23 +963,17 @@ def attempts(args):
     return 0
 
 
-def estimate_seconds(mode, count):
-    threats = mode == puzzle_threats.SOURCE
-    path = puzzle_threats.verdicts_path() if threats else puzzle_safety.replies_path()
+def estimate_seconds(count):
     timings = []
     try:
-        with open(path, "rb") as fh:
+        with open(puzzle_safety.replies_path(), "rb") as fh:
             for raw in fh:
                 try:
-                    line = json.loads(raw)
-                    seconds = line["seconds"]
-                    candidates = line["candidates"] if threats else 1
+                    seconds = json.loads(raw)["seconds"]
                 except (ValueError, KeyError, TypeError):
                     continue
-                if type(seconds) not in (int, float) or not 0 <= seconds < float("inf"):
-                    continue
-                if type(candidates) is int and candidates > 0:
-                    timings.append(seconds / candidates)
+                if type(seconds) in (int, float) and 0 <= seconds < float("inf"):
+                    timings.append(seconds)
     except FileNotFoundError:
         return None
     return statistics.median(timings) * count if timings else None
@@ -997,58 +986,34 @@ def prepare(args):
     try:
         cached, _ = dataset.load_games()
         games = filters.select(cached)
-        if args.mode == puzzle_threats.SOURCE:
-            pending = puzzle_threats.pending_games(games, puzzle_threats.read_verdicts())
-            chosen = pending[:15 if args.max is None else args.max]
-            if args.dry_run:
-                result["units"] = [
-                    f"{game.game_id}:{game.session.player} {game.played.date().isoformat()}" for game in chosen
-                ]
-                result["positions"] = sum(len(puzzle_threats.candidates(game)) for game in chosen)
-            else:
-                judged = positions = 0
-                picks = Counter({puzzle_threats.THREAT: 0, puzzle_threats.NONE: 0})
-                for game in chosen:
-                    if power.on_battery() is not False:
-                        stopped = "power"
-                        break
-                    line = puzzle_threats.judge_game(game)
-                    puzzle_threats.append_verdicts(line)
-                    judged += 1
-                    positions += line["candidates"]
-                    picks.update(pick["expected"] for pick in line["picks"])
-                    log(f"judged {judged}/{len(chosen)}: {game.game_id}:{game.session.player}")
-                result.update(judged=judged, positions=positions, picks=picks)
+        replies = puzzle_safety.read_replies()
+        pending = puzzle_safety.prepare_targets(games, replies)
+        targets = pending[:100 if args.max is None else args.max]
+        if args.dry_run:
+            result["units"] = [f"{target['game_id']}:{target['side']}:{target['ply']}" for target in targets]
         else:
-            replies = puzzle_safety.read_replies()
-            pending = puzzle_safety.prepare_targets(games, replies)
-            targets = pending[:100 if args.max is None else args.max]
-            if args.dry_run:
-                result["units"] = [f"{target['game_id']}:{target['side']}:{target['ply']}" for target in targets]
-            else:
-                by_game = {(game.game_id, game.session.player): game for game in games}
-                checked = kept = 0
-                for target in targets:
-                    if power.on_battery() is not False:
-                        stopped = "power"
-                        break
-                    mark = time.monotonic()
-                    reply = puzzle_safety.engine_reply(target)
-                    puzzle_safety.append_reply(target, reply, time.monotonic() - mark)
-                    game = by_game[target["game_id"], target["side"]]
-                    ply = target["ply"]
-                    replies[game.game_id, game.session.player, ply] = reply
-                    unsafe, _, _ = puzzle_safety.game_cards(game, replies)
-                    kept += any(card["ply"] == ply for card in unsafe)
-                    checked += 1
-                result.update(checked=checked, kept=kept, dropped=checked - kept)
+            by_game = {(game.game_id, game.session.player): game for game in games}
+            checked = kept = 0
+            for target in targets:
+                if power.on_battery() is not False:
+                    stopped = "power"
+                    break
+                mark = time.monotonic()
+                reply = puzzle_safety.engine_reply(target)
+                puzzle_safety.append_reply(target, reply, time.monotonic() - mark)
+                game = by_game[target["game_id"], target["side"]]
+                ply = target["ply"]
+                replies[game.game_id, game.session.player, ply] = reply
+                unsafe, _, _ = puzzle_safety.game_cards(game, replies)
+                kept += any(card["ply"] == ply for card in unsafe)
+                checked += 1
+            result.update(checked=checked, kept=kept, dropped=checked - kept)
     finally:
         if not args.dry_run:
             engine.shutdown()
     if args.dry_run:
         this_run = len(result["units"])
-        seconds = estimate_seconds(args.mode, result.get("positions", this_run))
-        result.update(pending=len(pending), this_run=this_run, estimate_seconds=seconds)
+        result.update(pending=len(pending), this_run=this_run, estimate_seconds=estimate_seconds(this_run))
     else:
         result.update(seconds=round(time.monotonic() - started, 1), stopped=stopped)
     print(json.dumps(result))
