@@ -7,7 +7,7 @@ import random
 
 import pytest
 
-from server.insights import critical, openings, sessions
+from server.insights import critical, openings, sessions, stats
 from server.insights.dataset import iso_week, opening_family, opponent_line, time_bucket, week_bounds
 from server.insights.stats import (
     BOOTSTRAP_SAMPLES,
@@ -18,8 +18,10 @@ from server.insights.stats import (
     bootstrap,
     cost_table,
     interval,
+    level_stats,
     planner_inputs,
     resample,
+    weighted,
     window,
 )
 from server.insights.tagger import BELOW_THRESHOLD, PRIMARY_TAGS, SIMPLE_CAPTURE, SUB_TYPES
@@ -55,6 +57,38 @@ def _uncached_draws(n_games, samples, seed):
     return draws
 
 
+def _counts(draws):
+    return [list(row) for row in draws]
+
+
+# The bootstrap sums as they were first written: the new ones must give the same floats, bit by bit.
+def _old_weighted(weights, values):
+    return sum(w * v for w, v in zip(weights, values))
+
+
+def _old_level_samples(loss_by_game, moves_by_game, n_games, draws, boot_totals):
+    games = list(loss_by_game)
+    shares, per_game, per_move = [], [], []
+    for weights, boot_total in zip(draws, boot_totals):
+        boot_loss = sum(weights[g] * loss_by_game[g] for g in games)
+        boot_moves = sum(weights[g] * moves_by_game[g] for g in games)
+        per_game.append(boot_loss / n_games)
+        if boot_total > 0:
+            shares.append(100.0 * boot_loss / boot_total)
+        if boot_moves:
+            per_move.append(boot_loss / boot_moves)
+    return shares, per_game, per_move
+
+
+# Made-up losses per game. The last set adds up to 2 ** 53 in this order, but to 2 ** 53 + 2 from the other end or with
+# an exact sum (math.fsum, math.sumprod), so it shows any other way of adding.
+GAME_LOSSES = [
+    pytest.param([61.80339887498949], id="one-game"),
+    pytest.param([12.345678901234567, 0.1234567890123, 88.76543210987654, 33.333333333333336], id="many-decimals"),
+    pytest.param([2.0**53, 1.0, 2.0**-53, 2.0**-53], id="order-matters"),
+]
+
+
 # --- cost table ----------------------------------------------------------------------------------
 
 def test_resampling_is_seeded_and_keeps_the_game_count():
@@ -65,8 +99,31 @@ def test_resampling_is_seeded_and_keeps_the_game_count():
 @pytest.mark.parametrize(("n_games", "samples", "seed"), [(1, 5, 0), (6, 10000, BOOTSTRAP_SEED), (37, 40, 7)])
 def test_resample_matches_uncached_draws(n_games, samples, seed):
     draws = resample(n_games=n_games, samples=samples, seed=seed)
-    assert draws == _uncached_draws(n_games, samples, seed)
+    assert _counts(draws) == _uncached_draws(n_games, samples, seed)
     assert all(type(count) is int for row in draws for count in row)
+
+
+@pytest.mark.parametrize("samples", [1, 25])
+@pytest.mark.parametrize("seed", [7, BOOTSTRAP_SEED])
+@pytest.mark.parametrize("n_games", [0, 1, 2, 3, 7, 8, 100, 490])
+def test_resample_draws_what_randrange_draws(n_games, seed, samples):
+    draws = resample(n_games, samples, seed)
+    expected = _uncached_draws(n_games, samples, seed)
+    assert [len(row) for row in draws] == [n_games] * samples
+    assert [[row[g] for g in range(n_games)] for row in draws] == expected
+    assert [[count for count, _ in zip(row, range(n_games))] for row in draws] == expected
+
+
+@pytest.mark.parametrize("n_games", [255, 256, 490])
+def test_a_row_can_count_every_draw_on_one_game(n_games, monkeypatch):
+    class FirstGame(random.Random):
+        def getrandbits(self, k):
+            return 0
+
+    monkeypatch.setattr(stats.random, "Random", FirstGame)
+    # Not through the cache, which would keep these draws for the other tests.
+    row, = _resample.__wrapped__(n_games, 1, BOOTSTRAP_SEED)
+    assert list(row) == [n_games] + [0] * (n_games - 1)
 
 
 def test_resample_shares_one_entry_for_default_arguments():
@@ -82,16 +139,16 @@ def test_resample_distinguishes_samples_and_seed(samples, seed):
     draws = resample(6, 20, 7)
     other = resample(6, samples, seed)
     assert draws != other
-    assert draws == _uncached_draws(6, 20, 7)
-    assert other == _uncached_draws(6, samples, seed)
+    assert _counts(draws) == _uncached_draws(6, 20, 7)
+    assert _counts(other) == _uncached_draws(6, samples, seed)
     assert resample(6, samples=samples, seed=seed) is other
 
 
-def test_resample_keeps_at_most_32_matrices():
+def test_resample_keeps_at_most_64_matrices():
     _resample.cache_clear()
-    for n_games in range(1, 34):
+    for n_games in range(1, 66):
         resample(n_games, samples=2)
-    assert _resample.cache_info().currsize == 32
+    assert _resample.cache_info().currsize == 64
 
 
 def test_board_callers_leave_cached_draws_unchanged():
@@ -108,8 +165,37 @@ def test_board_callers_leave_cached_draws_unchanged():
 
     assert _resample.cache_info().currsize == 2
     for n_games in (2, 3):
-        assert resample(n_games) == _uncached_draws(n_games, BOOTSTRAP_SAMPLES, BOOTSTRAP_SEED)
+        assert _counts(resample(n_games)) == _uncached_draws(n_games, BOOTSTRAP_SAMPLES, BOOTSTRAP_SEED)
     assert _resample.cache_info().misses == 2
+
+
+@pytest.mark.parametrize("values", GAME_LOSSES)
+def test_weighted_sums_keep_every_bit(values):
+    draws = resample(len(values), 300, 7)
+    assert [weighted(weights, values) for weights in draws] == [_old_weighted(weights, values) for weights in draws]
+    moves = [round(value) % 50 for value in values]
+    sums = [weighted(weights, moves) for weights in draws]
+    assert sums == [_old_weighted(weights, moves) for weights in draws] and all(type(total) is int for total in sums)
+
+
+@pytest.mark.parametrize("game_loss", GAME_LOSSES)
+def test_bootstrap_totals_keep_every_bit(game_loss):
+    draws, totals = bootstrap(game_loss)
+    assert draws is resample(len(game_loss))
+    assert totals == [_old_weighted(weights, game_loss) for weights in draws]
+
+
+@pytest.mark.parametrize("losses", GAME_LOSSES)
+def test_level_samples_keep_every_bit(losses, monkeypatch):
+    # Twelve games: the level has the last ones, listed from the latest to the earliest, and is missing in some draws.
+    monkeypatch.setattr(stats, "interval", lambda values, digits=1: values)
+    loss_by_game = {11 - i: loss for i, loss in enumerate(losses)}
+    moves_by_game = {g: 3 * g + 1 for g in sorted(loss_by_game)}
+    draws, boot_totals = bootstrap([loss_by_game.get(g, 0.7 * g) for g in range(12)])
+    level = level_stats("x", loss_by_game, moves_by_game, 12, sum(losses), draws, boot_totals)
+    found = level["share_pct_ci"], level["loss_per_game_ci"], level["loss_per_move_ci"]
+    assert found == _old_level_samples(loss_by_game, moves_by_game, 12, draws, boot_totals)
+    assert 0 < len(level["loss_per_move_ci"]) < len(draws)
 
 
 def test_interval_brackets_the_middle_95_percent():

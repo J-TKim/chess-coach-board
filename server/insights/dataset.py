@@ -250,65 +250,67 @@ def move_loss(win_before, win_after):
     return round(max(0.0, win_before - win_after), 1)
 
 
-def move_rows(game):
+def move_row(game, review):
     sess = game.session
     mistake_threshold = game.thresholds[1]
     day = game.played.date()
-    rows = []
-    for review in sess.all_moves:
-        clock_before = None
-        if review.clock_after is not None and review.seconds_spent is not None:
-            clock_before = round(review.clock_after + review.seconds_spent - game.increment, 1)
-        row = {
-            "game_id": game.game_id,
-            "date": day.isoformat(),
-            "week": iso_week(day),
-            "ply": review.ply,
-            "move_number": review.move_number,
-            "color": sess.player,
-            "san": review.move_san,
-            "best_san": review.best_move_san,
-            "fen_before": review.fen_before,
-            "win_before": review.win_before,
-            "win_after": review.win_after,
-            "loss": move_loss(review.win_before, review.win_after),
-            "classification": review.classification,
-            "flagged": review.classification in FLAGGED,
-            "miss": review.classification in MISSES,
-            "seconds_spent": review.seconds_spent,
-            "clock_after": review.clock_after,
-            "clock_after_pct": percent_of(review.clock_after, game.base),
-            "clock_before": clock_before,
-            "clock_before_pct": percent_of(clock_before, game.base),
-            "time_bucket": time_bucket(review.seconds_spent),
-            "phase": history._phase(review.fen_before, review.move_number),
-            "opening": game.opening_family,
-            "opening_name": game.opening_name,
-            "mistake_threshold": mistake_threshold,
-            "tag": BELOW_THRESHOLD,
-            "sub": None,
-            "thrown_win": thrown_win(review.win_before, review.win_after),
-            "old_tags": None,
-            "reply_is_fork": None,
-        }
-        if row["flagged"]:
-            flagged = flagged_move(sess, review, mistake_threshold)
-            tag = tag_move(flagged)
-            row.update(
-                tag=tag.primary,
-                sub=tag.sub,
-                thrown_win=tag.thrown_win,
-                old_tags=old_tags(review, game.base),
-                reply_is_fork=reply_is_fork(flagged),
-            )
-        rows.append(row)
-    return rows
+    clock_before = None
+    if review.clock_after is not None and review.seconds_spent is not None:
+        clock_before = round(review.clock_after + review.seconds_spent - game.increment, 1)
+    row = {
+        "game_id": game.game_id,
+        "date": day.isoformat(),
+        "week": iso_week(day),
+        "ply": review.ply,
+        "move_number": review.move_number,
+        "color": sess.player,
+        "san": review.move_san,
+        "best_san": review.best_move_san,
+        "fen_before": review.fen_before,
+        "win_before": review.win_before,
+        "win_after": review.win_after,
+        "loss": move_loss(review.win_before, review.win_after),
+        "classification": review.classification,
+        "flagged": review.classification in FLAGGED,
+        "miss": review.classification in MISSES,
+        "seconds_spent": review.seconds_spent,
+        "clock_after": review.clock_after,
+        "clock_after_pct": percent_of(review.clock_after, game.base),
+        "clock_before": clock_before,
+        "clock_before_pct": percent_of(clock_before, game.base),
+        "time_bucket": time_bucket(review.seconds_spent),
+        "phase": history._phase(review.fen_before, review.move_number),
+        "opening": game.opening_family,
+        "opening_name": game.opening_name,
+        "mistake_threshold": mistake_threshold,
+        "tag": BELOW_THRESHOLD,
+        "sub": None,
+        "thrown_win": thrown_win(review.win_before, review.win_after),
+        "old_tags": None,
+        "reply_is_fork": None,
+    }
+    if row["flagged"]:
+        flagged = flagged_move(sess, review, mistake_threshold)
+        tag = tag_move(flagged)
+        row.update(
+            tag=tag.primary,
+            sub=tag.sub,
+            thrown_win=tag.thrown_win,
+            old_tags=old_tags(review, game.base),
+            reply_is_fork=reply_is_fork(flagged),
+        )
+    return row
+
+
+def move_rows(game):
+    return [move_row(game, review) for review in game.session.all_moves]
 
 
 def deciding_row(game):
     if history._player_result(game.session.result, game.session.player) != "loss":
         return None
-    return max(move_rows(game), key=lambda row: row["loss"], default=None)
+    review = max(game.session.all_moves, key=lambda review: move_loss(review.win_before, review.win_after), default=None)
+    return None if review is None else move_row(game, review)
 
 
 def build_rows(games):

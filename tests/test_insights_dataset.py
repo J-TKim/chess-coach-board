@@ -148,6 +148,27 @@ def test_deciding_row_without_player_moves():
     assert dataset.deciding_row(game) is None
 
 
+@pytest.mark.parametrize(
+    ("sans", "outcome", "drops"),
+    [
+        pytest.param(ITALIAN, "loss", {4: ("mistake", 17.0), 6: ("mistake", 17.0), 8: ("inaccuracy", 8.0)}, id="tie"),
+        # The rows round the loss to one decimal, so these two are a tie as well.
+        pytest.param(ITALIAN, "loss", {4: ("mistake", 17.01), 6: ("mistake", 17.04)}, id="tie-when-rounded"),
+        pytest.param(["e4", "e5"], "loss", {2: ("blunder", 30.0)}, id="one-move"),
+        pytest.param(["e4"], "loss", {}, id="no-move"),
+        pytest.param(ITALIAN, "win", {4: ("mistake", 17.0)}, id="won"),
+    ],
+)
+def test_deciding_row_equals_the_costliest_of_all_rows_and_tags_one_move(sans, outcome, drops, monkeypatch):
+    game = synthetic_game(1, "black", sans, outcome=outcome, drops=drops)
+    rows = dataset.move_rows(game) if outcome == "loss" else []
+    calls = []
+    real = dataset.tag_move
+    monkeypatch.setattr(dataset, "tag_move", lambda flagged: calls.append(1) or real(flagged))
+    assert dataset.deciding_row(game) == max(rows, key=lambda row: row["loss"], default=None)
+    assert len(calls) == (1 if rows else 0)
+
+
 def test_record_sums_hold_per_game_tag_clock_and_phase_costs():
     records = [
         {
