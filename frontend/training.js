@@ -456,7 +456,7 @@ function clearCard() {
   if (!isQuizSource() && puzzleSource !== "endgame") $("pz-quiz-stats").hidden = true;
   $("board").classList.remove("shake");
   renderPuzzleBadge(null);
-  for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats", "pz-lines",
+  for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats", "pz-take", "pz-lines",
     "pz-endgame-help", "pz-endgame-retry",
     "pz-quiz-result", "pz-game-source", "pz-position", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
@@ -617,8 +617,8 @@ async function loadNextPuzzle() {
     p = complete ? { empty: "This run is finished.", deck: deckStatus } :
       await cardRequest("/api/puzzle/next?" + q.toString());
     if (src === "lines" && p && !p.empty && !p.error && (
-      !p.id || !validateFen(p.fen).ok || !["hanging", "reply"].includes(p.kind) ||
-      !Array.isArray(p.words) || ![2, 3].includes(p.words.length) || !p.question
+      !p.id || !validateFen(p.fen).ok || !["hanging", "reply", "take"].includes(p.kind) ||
+      !Array.isArray(p.words) || ![2, 3, 4, 5].includes(p.words.length) || !p.question
     )) throw new Error();
   } catch (_) {
     p = { error: "Couldn't load a puzzle." };
@@ -679,6 +679,7 @@ function applyPuzzle(p) {
     $("pz-next").textContent = "Next card →";
     renderPuzzleBadge(p);
     setQuizPrompt(p.question);
+    $("pz-take").hidden = p.kind !== "take";
     setGhosts("call");
     renderQuizDay(p.day);
     chess.load(p.fen);
@@ -1169,7 +1170,8 @@ function setLineOrigin(square) {
   puzzleData._from = square;
   puzzleShapes = square ? [{ orig: square, brush: "blue" }] : [];
   drawArrows();
-  $("pz-prompt-sub").textContent = puzzleData.kind === "hanging" ? "Tap one square." :
+  $("pz-prompt-sub").textContent = puzzleData.kind === "take" ? "Tap it, or tap Nothing." :
+    puzzleData.kind === "hanging" ? "Tap one square." :
     square ? `From ${square}. Tap ${square} again to clear.` : "Tap the start square, then the destination.";
   pzStatus("");
 }
@@ -1194,15 +1196,16 @@ export function onPuzzleSquare(square) {
 
 async function sendAnswer(call, square = null) {
   if (puzzleBusy || puzzleDone) return;
-  if (call === "threat" || call === "none") {
+  if (isLines()) {
+    if ((call === "none" ? "take" : call) !== puzzleData.kind || answerPhase !== "ask") return;
+    $("pz-retry").hidden = true;
+  } else if (call === "threat" || call === "none") {
     if (!isThreats() || answerPhase !== "ask") return;
-  } else if (isLines()) {
-    if (call !== puzzleData.kind || answerPhase !== "ask") return;
   } else if (!isSafety() || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
-  if (square && isCoarsePointer()) {
+  if (isCoarsePointer() && (square || isLines())) {
     const squares = call === "reply" ? [puzzleData._from, square] : [square];
-    if (!await waitForConfirm({ squares }) || myGen !== puzzleGen) return;
+    if (!await waitForConfirm(square ? { squares } : { button: $("pz-take-none"), squares: [] }) || myGen !== puzzleGen) return;
   }
   puzzleBusy = true;
   syncSafetyPick();
@@ -1284,6 +1287,7 @@ function finishAnswer(result) {
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
   $("pz-threats").hidden = true;
+  $("pz-take").hidden = true;
   $("pz-safety").hidden = true;
   $("pz-result").hidden = false;
   const verdict = $("pz-verdict");
@@ -2445,6 +2449,7 @@ function restorePrevPuzzle({ returning = false } = {}) {
   $("pz-chat-messages").innerHTML = s.chatHTML;
   $("pz-scan").hidden = true;
   $("pz-threats").hidden = true;
+  $("pz-take").hidden = true;
   $("pz-safety").hidden = true;
   $("pz-quiz-result").innerHTML = s.quizResultHTML;
   $("pz-quiz-result").hidden = s.quizResultHidden;
@@ -2884,9 +2889,21 @@ export function initTraining() {
     $("pz-confirm").hidden = !e.matches;
   });
   $("pz-confirm").addEventListener("click", () => finishConfirmation(true));
+  const wrap = $("board").parentElement;
   document.addEventListener("click", e => {
-    if (pendingAnswer && e.target !== $("pz-confirm") && e.target !== pendingAnswer.button) finishConfirmation();
+    if (pendingAnswer && e.target !== $("pz-confirm") && e.target !== pendingAnswer.button &&
+      !(pendingAnswer.squares && wrap.contains(e.target))) finishConfirmation();
   }, true);
+  wrap.addEventListener("click", e => {
+    const squares = pendingAnswer?.squares;
+    if (!squares) return;
+    ground.state.dom.bounds.clear();
+    const square = ground.getKeyAtDomPos([e.clientX, e.clientY]);
+    finishConfirmation();
+    if (!square || squares.includes(square)) return;
+    if (puzzleData.kind === "reply") setLineOrigin(squares[0]);
+    onPuzzleSquare(square);
+  });
   const badge = $("pz-source-badge");
   badge.addEventListener("click", () => {
     const expanded = badge.classList.toggle("expanded");
@@ -2923,6 +2940,7 @@ export function initTraining() {
   $("train-stats").addEventListener("toggle", refreshCatalogue);
   $("train-stats-retry").addEventListener("click", refreshCatalogue);
   $("pz-threats-none").addEventListener("click", () => sendAnswer("none"));
+  $("pz-take-none").addEventListener("click", () => sendAnswer("none"));
   $("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));
   $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
   $("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));

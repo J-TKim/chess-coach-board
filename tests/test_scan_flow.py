@@ -651,6 +651,26 @@ def test_the_stats_report_hits_false_alarms_line_credit_motifs_and_time(board):
     assert scan["motifs"] == "Motifs (called/seen): fork 1/1 · free piece 0/1"
 
 
+def test_the_stats_count_the_first_answer_on_each_card():
+    # Both cards went wrong at first and right the next day, the second time faster.
+    fork = {"at": "2026-12-02T12:00:00Z", "ok": False, "expected": TACTIC, "call": NO_TACTIC, "motif": "fork",
+            "moves": [], "line_moves": 2, "secs": 20.0, "call_secs": 8.0}
+    decoy = {"at": "2026-12-02T12:01:00Z", "ok": False, "expected": NO_TACTIC, "call": TACTIC, "secs": 10.0, "call_secs": 4.0}
+    again = {"at": "2026-12-03T12:00:00Z", "ok": True, "secs": 2.0, "call_secs": 1.0}
+    docs = {"fork": {"history": [fork, {**fork, **again, "call": TACTIC, "moves": [{"ok": True}, {"ok": True}]}]},
+            "decoy": {"history": [decoy, {**decoy, **again, "call": NO_TACTIC}]}}
+    assert ps.stats({"quizzes": {"scan": docs}}) == {
+        "n": 2,
+        "lines": [
+            "Hit rate: 0/1 (0%) tactic cards called a tactic",
+            "False alarms: 1/1 (100%) no-tactic cards called a tactic",
+            "Line credit: 0/2 (0%) moves right first time",
+            "Time per card: median 15.0 s, call 6.0 s (n=2)",
+        ],
+        "motifs": "Motifs (called/seen): fork 0/1",
+    }
+
+
 def test_no_attempts_means_no_stats(board):
     client, _, _ = board
     assert client.get("/api/puzzle/state").json()["scan"] == {"n": 0, "lines": [], "motifs": None}
