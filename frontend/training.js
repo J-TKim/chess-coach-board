@@ -991,11 +991,8 @@ function showScanChip(name) {
 
 function scanLine(result, which) {
   if (which === "line" && result.line) return result.line;
-  if (which === "yours" && result.your_move) {
-    return { base: puzzleData.solve_fen, ucis: result.your_move.ucis, sans: result.your_move.sans };
-  }
-  const tried = result.tries[Number(which)];
-  return tried ? { base: puzzleData.solve_fen, ucis: tried.ucis, sans: tried.sans } : null;
+  const played = { yours: result.your_move, best: result.best }[which] || result.tries[Number(which)];
+  return played ? { base: puzzleData.solve_fen, ucis: played.ucis, sans: played.sans } : null;
 }
 
 function playScanLine(which) {
@@ -1073,7 +1070,7 @@ function finishScan(result, extra = {}) {
   renderQuizDay(result.day);
   presentResult();
   loadPuzzleStatCard();
-  const which = result.line ? "line" : result.your_move ? "yours" : "0";
+  const which = result.line ? "line" : result.your_move ? "yours" : result.best ? "best" : "0";
   const line = scanLine(result, which);
   if (line && line.ucis && line.ucis.length) {
     startSolutionPlayback({ solved: result.ok, animate: result.outcome !== "hit", line });

@@ -675,7 +675,9 @@ def test_the_result_after_the_step_is_todays_with_one_more_line(board, quiet, mo
         "bad": f"{quiet.other_san} loses 14%: {quiet.reply}. The engine plays {quiet.best_san}.",
         "show-it": f"The engine plays {quiet.best_san}.",
     }[end]
-    assert done == {**plain, "proof_note": note}
+    # The board shows the engine's move. Without the step it plays the first line of why nothing works.
+    assert plain["best"] is None
+    assert done == {**plain, "proof_note": note, "best": {"ucis": [quiet.best], "sans": [quiet.best_san]}}
 
 
 @pytest.mark.parametrize(("end", "found"), [("best", True), ("bad", False)])
