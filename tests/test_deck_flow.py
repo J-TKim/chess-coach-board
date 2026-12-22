@@ -1672,16 +1672,15 @@ def test_missed_due_starts_with_the_oldest_due_date_and_ignores_todays_answers()
     assert pm.missed_due(ids, histories, "2026-12-13") == ["a", "b", "unseen"]
 
 
-@pytest.mark.parametrize(("due", "limit", "taken"), [
-    ("n1 t1 t2", {}, "n1 t1 t2"),
-    ("t1 n1 t2 n2 t3 n3 t4 n4", {}, "t1 n1 t2 n2 t3 n3"),
-    ("t1 t2 t3 t4 t5", {}, "t1 t2 t3 t4"),
-    ("t1 t2 t3 t4 t5 n1 n2 n3", {}, "t1 t2 t3 t4 n1 n2"),
-    ("t1 t2 t3 t4 t5 t6 t7", {"per_kind": 6}, "t1 t2 t3 t4 t5 t6"),
-], ids=["few", "six-in-all", "four-of-one-kind", "the-other-kind-fills-up", "one-kind-alone"])
-def test_a_day_takes_six_returning_cards_and_four_of_one_kind(due, limit, taken):
+@pytest.mark.parametrize(("due", "taken"), [
+    ("n1 t1 t2", "n1 t1 t2"),
+    ("t1 n1 t2 n2 t3 n3 t4 n4", "t1 n1 t2 n2 t3 n3"),
+    ("t1 t2 t3 t4 t5", "t1 t2 t3 t4"),
+    ("t1 t2 t3 t4 t5 n1 n2 n3", "t1 t2 t3 t4 n1 n2"),
+], ids=["few", "six-in-all", "four-of-one-kind", "the-other-kind-fills-up"])
+def test_a_day_takes_six_returning_cards_and_four_of_one_kind(due, taken):
     kinds = {key: key[0] for key in due.split()}
-    found = pm.missed_today(due.split(), kinds, **limit)
+    found = pm.missed_today(due.split(), kinds)
     assert list(found.items()) == [(key, key[0]) for key in taken.split()]
 
 
@@ -1791,11 +1790,10 @@ def test_a_side_that_stands_several_times_has_that_many_shares_of_the_ten():
         assert {key is None for _, key in place} == {True, False}
 
 
-def play_fourteen_days(serve, sides, of_a_kind=4):
+def play_fourteen_days(serve, sides):
     """Play ten cards a day, right or wrong from a fixed seed, and check what comes back and when.
 
-    `serve(day, turn, ok)` serves the next card, answers it right or wrong and returns its id and kind.
-    A kind stands in `sides` once for each of its shares; at most `of_a_kind` cards of one kind come back a day."""
+    `serve(day, turn, ok)` serves the next card, answers it right or wrong and returns its id and kind."""
     rng = random.Random(14)
     kinds, missed, streak, due = {}, set(), Counter(), {}
     most = most_of_a_kind = 0
@@ -1806,9 +1804,7 @@ def play_fourteen_days(serve, sides, of_a_kind=4):
             key, kind = serve(day, turn, ok)
             assert key not in answers
             answers[key], kinds[key] = ok, kind
-        assert Counter(kinds[key] for key in answers) == {
-            kind: times * (10 // len(sides)) for kind, times in Counter(sides).items()
-        }
+        assert Counter(kinds[key] for key in answers) == dict.fromkeys(sides, 10 // len(sides))
         back = [key for key in answers if key in due]
         assert all(due[key] <= day for key in back)
         most = max(most, len(back))
@@ -1818,4 +1814,4 @@ def play_fourteen_days(serve, sides, of_a_kind=4):
                 missed.add(key)
             streak[key] = streak[key] + 1 if ok else 0
             due[key] = day + (3 if ok else 1) if key in missed and streak[key] < 2 else math.inf
-    assert (most, most_of_a_kind) == (6, of_a_kind)
+    assert (most, most_of_a_kind) == (6 if len(sides) > 1 else 4, 4)

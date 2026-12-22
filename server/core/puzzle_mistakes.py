@@ -199,10 +199,10 @@ def missed_due(ids: list[str], histories: dict[str, list], today: str) -> list[s
     return deck_plan(missed, before, today)["due"]
 
 
-def missed_today(due: list[str], kinds: dict[str, str], per_kind: int = _MISSED_PER_KIND) -> dict[str, str]:
+def missed_today(due: list[str], kinds: dict[str, str]) -> dict[str, str]:
     taken: dict[str, str] = {}
     for card_id in due:
-        if len(taken) < MISSED_PER_DAY and list(taken.values()).count(kinds[card_id]) < per_kind:
+        if len(taken) < MISSED_PER_DAY and list(taken.values()).count(kinds[card_id]) < _MISSED_PER_KIND:
             taken[card_id] = kinds[card_id]
     return taken
 
@@ -407,11 +407,6 @@ def _deck_aliases(state: dict, canonical: dict[str, str]) -> dict[str, str]:
     stored = state.setdefault("aliases", {})
     stored.update({key: head for key, head in canonical.items() if key != head})
     return {**stored, **canonical}
-
-
-def _canonical_cards(candidates: list[dict], state: dict) -> tuple[list[dict], dict[str, str]]:
-    cards, canonical = _merged_cards(candidates)
-    return cards, _deck_aliases(state, canonical)
 
 
 def _cached(cache, key, build):

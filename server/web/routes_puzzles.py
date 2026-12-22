@@ -239,9 +239,7 @@ def puzzle_next(
     if source == puzzle_lines.SOURCE:
         puzzle = puzzle_lines.next_card(state)
         if puzzle is None:
-            return JSONResponse(
-                {"empty": "No Line vision cards are ready. Try again later or analyse more rapid games."}
-            )
+            return JSONResponse({"empty": "No Line vision cards are ready. Try again later."})
         puzzle_session.set_current(puzzle)
         return JSONResponse(puzzle_lines.served(puzzle, state))
     # Occasionally swap a curated tactic for an own-game mistake puzzle (Settings-toggleable), so the
@@ -460,9 +458,7 @@ def puzzle_answer(body: AnswerBody) -> JSONResponse:
     elif source == puzzle_threats.SOURCE:
         result = puzzle_threats.answer(prog, body.call, body.square)
     elif source == puzzle_lines.SOURCE:
-        reply = body.call == puzzle_lines.REPLY
-        engine_ok = reply and _engine_free()
-        result = puzzle_lines.answer(prog, body.call, body.uci if reply else body.square, engine_ok=engine_ok)
+        result = puzzle_lines.answer(prog, body.call, body.uci)
     else:
         return JSONResponse(
             {"error": "No active Tactic or not?, Safety, Threats or Line vision card (load one first)."}, status_code=409,

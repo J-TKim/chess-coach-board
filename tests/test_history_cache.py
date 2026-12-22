@@ -144,7 +144,7 @@ def test_the_settings_and_the_identities_file_change_my_records_at_once(monkeypa
 
 DRILLS = [
     "", "?weakness=true", "?theme=defensiveMove", "?source=your_games", "?source=your_games&side=white&moves=e2e4",
-    *(f"?source={source}" for source in jobs._pool_modes),
+    "?source=lines", *(f"?source={source}" for source in jobs._pool_modes),
 ]
 # Every GET route gets one plain request, unless it is named here.
 REQUESTS = {
@@ -224,7 +224,6 @@ def board(monkeypatch):
         monkeypatch.setattr(mode, "_POOL", {})
 
     italian = italian_game()
-    italian.session.all_moves[8].best_line_uci = ["f1e1", "c5a7", "d2f1"]  # long enough for a Line vision card
     for game in (italian, scholar_game(), missed_knight()):
         _keep(game)
     judged = _keep(synthetic_game(4, "black", ["e4", "Nc6", "Nf3", "Nd4", "h3", "d6"]))
@@ -248,7 +247,7 @@ def _right_answer(prog):
     if source == "endgame":
         return "move", {"uci": min(move.uci() for move in puzzle["board"].legal_moves), "secs": 1.0}
     if source == "lines":
-        return "answer", {"call": puzzle["kind"], "square": square, "uci": puzzle["expected"]}
+        return "answer", {"call": puzzle["kind"], "uci": puzzle["expected"]}
     if source == "threats":
         return "answer", {"call": "threat" if square else "none", "square": square}
     if source == "safety":

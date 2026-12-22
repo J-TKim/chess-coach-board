@@ -17,7 +17,6 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
     monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 10)
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 8)
     monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": []})
-    monkeypatch.setattr(puzzle_lines, "pool", lambda: {"cards": [{}] * 4})
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": "a"}, {"id": "b"}])
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     current = puzzle_session.set_current({"id": "keep"})
@@ -42,7 +41,7 @@ def test_day_reads_histories_without_serving(monkeypatch, tmp_path):
         "threats": {"done": 2, "goal": 10, "clean": 2, "text": "Today 2/10 · right first try 2/2"},
         "scan": {"done": 1, "total": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1"},
         "safety": {"done": 0, "goal": 8, "clean": 0, "text": "Today 0/8"},
-        "goals": {"endgame": 0, "lines": 4, "tactics": 10, "defense": 10},
+        "goals": {"endgame": 0, "lines": 10, "tactics": 10, "defense": 10},
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
     assert puzzle_session.get_current() is current
@@ -173,11 +172,10 @@ def test_day_deck_mixed_offsets_at_the_training_boundary(monkeypatch):
         assert (status["done"], status["clean"]) == (done, clean)
 
 
-@pytest.mark.parametrize("drill", [puzzle_endgame, puzzle_lines])
 @pytest.mark.parametrize("size, goal", [(0, 0), (3, 3), (12, 10)])
-def test_drill_goal_caps_at_pool_size(monkeypatch, drill, size, goal):
-    monkeypatch.setattr(drill, "pool", lambda: {"cards": [{}] * size})
-    assert drill.daily_goal() == goal
+def test_drill_goal_caps_at_pool_size(monkeypatch, size, goal):
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{}] * size})
+    assert puzzle_endgame.daily_goal() == goal
 
 
 def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path):
@@ -187,7 +185,6 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 10)
     monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{}, {}]})
-    monkeypatch.setattr(puzzle_lines, "pool", lambda: {"cards": [{}] * 12})
     client = TestClient(create_app())
     url = "/api/puzzle/day?day=2026-12-01"
     original = client.get(url)
