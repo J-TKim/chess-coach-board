@@ -1110,7 +1110,7 @@ def test_external_cards_use_the_best_move_prompt_and_the_retry_and_solve_texts()
     assert f"isMine && p.played_uci {prompt}" in _body(js, "function applyPuzzle(")
     move = _body(js, "export async function onPuzzleMove(")
     assert 'res.source === "your_games" && puzzleData.played_uci\n        ? "Still drops too much' in move
-    assert ': "Not quite — try again, or press Show solution."' in move
+    assert ': "Not quite — try again."' in move
     finish = _body(js, "function finishPuzzle(")
     assert '"✓ Solved (after a miss)"' in finish and "if (isMine && solved && puzzleData.played_uci)" in finish
 

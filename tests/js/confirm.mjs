@@ -340,12 +340,12 @@ await tick();
 assert.deepEqual(posts.splice(0), [giveup]);
 
 // From your games: a wrong move the player has played before says so.
-const retry = " Try another move, or press Show solution.";
+const retry = " Try another move.";
 for (const [played_uci, repeat, text] of [
   ["d2d4", "You played this in the game too.", "You played this in the game too." + retry],
   [null, "You tried this on 9 Dec too.", "You tried this on 9 Dec too." + retry],
-  ["e2e4", null, "Still drops too much — try another move, or press Show solution."],
-  [null, null, "Not quite — try again, or press Show solution."],
+  ["e2e4", null, "Still drops too much — try another move."],
+  [null, null, "Not quite — try again."],
 ]) {
   await enter("your_games", { solve_fen: start, played_uci });
   response = { correct: false, source: "your_games", repeat };
