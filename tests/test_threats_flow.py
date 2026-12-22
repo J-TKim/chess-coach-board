@@ -12,7 +12,7 @@ from server import config
 from server.core import puzzle_rating, puzzle_session, puzzle_threats as threats
 from server.insights import __main__ as insights_cli
 from server.web import app as app_module
-from test_threats_cards import games, phase_cards
+from test_threats_cards import games, loose_knight_on_h5, phase_cards
 
 FREE, THREAT, QUIET = "thr-g0-5", "thr-g1-6", "thr-g1-2"
 QUESTION = "Tap what their last move threatens, or the piece it left loose. Neither? Tap No threat."
@@ -315,6 +315,30 @@ def test_export_keeps_a_missed_threat_after_it_leaves_the_selection(board, monke
         "id": THREAT, "expected": "threat", "kind": "hanging", "kind_label": "hanging piece",
         "pv": ["f3d4", "g8f6", "d4b5"], "pv_san": ["Nxd4", "Nf6", "Nb5"], "missed": True, "tempt": 0,
     }
+
+
+def test_stored_answer_outlives_a_card_that_left_the_pool(board, games):
+    # A No threat card answered the day before. White's bishop on f4 hangs in it, so the pool no longer has it.
+    left = "thr-g2-7"
+    games.append(loose_knight_on_h5("Bf4"))
+    threats.append_verdicts({"game_id": "g2", "side": "white", "picks": [{"ply": 7, "expected": "none"}]})
+    noon = datetime(2026, 12, 3, 12).astimezone()
+    at = noon.isoformat()
+    stored = {"id": f"{left}@{at}", "at": at, "ok": True, "expected": "none", "answer": "none"}
+    puzzle_rating.update_state(lambda state: state["quizzes"].update(threats={left: {"history": [stored]}}))
+    assert {c["id"] for c in threats.pool()["all_cards"]} == {FREE, THREAT, QUIET}
+
+    assert _next(board).json()["id"] == FREE
+    assert _answer(board, FREE, "none").json()["day"]["text"] == "Today 1/3 · right first try 0/1"
+    state = puzzle_rating.load_state()
+    assert state["quizzes"]["threats"][left] == {"history": [stored]}
+    assert threats.day_status(state, noon.date()) == {
+        "done": 1, "goal": 3, "clean": 1, "text": "Today 1/3 · right first try 1/1",
+    }
+    dump = threats.attempt_docs(state)
+    assert dump["docs"][left]["history"] == [stored]
+    assert set(dump["docs"]) == {FREE, left}
+    assert set(dump["records"]) == {FREE, THREAT, QUIET}
 
 
 def test_export_handles_old_and_missing_state(board, tmp_path):
