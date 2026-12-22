@@ -218,7 +218,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
             "correct": True, "is_complete": True, "source": "your_games",
             "win_swing": round(verdict["win_swing"], 1), "better_move_san": verdict["better_move_san"],
             "is_engine_best": verdict["is_engine_best"],
-            **(_external_solution(puzzle) if puzzle.get("external") else {}),
+            **(_external_solution(puzzle) if puzzle.get("external") else {"turned": puzzle.get("turned")}),
         }
 
     prog.attempts += 1
@@ -229,6 +229,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         "win_swing": None if verdict["win_swing"] is None else round(verdict["win_swing"], 1),
         "refutation_san": verdict["refutation_san"],
         "refutation_uci": verdict["refutation_uci"],
+        "repeat": puzzle_mistakes.repeat_note(puzzle_rating.load_state(), puzzle, uci),
     }
 
 
@@ -240,7 +241,10 @@ def reveal_mistake(prog) -> dict:
         return _external_solution(prog.puzzle)
     best_uci = prog.puzzle.get("best_uci")
     best_san = prog.puzzle.get("best_san")
-    return {"solution_uci": [best_uci] if best_uci else [], "solution_san": [best_san] if best_san else []}
+    return {
+        "solution_uci": [best_uci] if best_uci else [], "solution_san": [best_san] if best_san else [],
+        "turned": prog.puzzle.get("turned"),
+    }
 
 
 def _reply_san(puzzle: dict, ply_index: int, reply_uci: Optional[str]) -> Optional[str]:

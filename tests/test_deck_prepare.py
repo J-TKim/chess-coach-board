@@ -37,7 +37,6 @@ def prepared(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "PUZZLE_DOWNLOAD", False)
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
-    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: {})
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
     monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone())
     monkeypatch.setattr(rp, "_has_engine", lambda: True)

@@ -1,5 +1,5 @@
-"""Mistake puzzles from the user's own games (P3.5): skill-relative ordering, recurring-motif
-tie-break, spaced-repetition, multi-solution acceptance, and the guarantee they never touch Glicko.
+"""Mistake puzzles from the user's own games (P3.5): spaced repetition, the deck of merged cards,
+multi-solution acceptance, and the guarantee they never touch Glicko.
 History + engine are mocked — no network, no Stockfish."""
 from __future__ import annotations
 
@@ -19,20 +19,13 @@ _REAL_MY_PLAYER_ID = pm.history.my_player_id
 _REAL_IDENTITY_CONFIGURED = pm.history.identity_configured
 
 
-def _m(ply, uci, win_drop, best_uci=None, cls="mistake", color="white", motifs=None, tag=None):
+def _m(ply, uci, win_drop, best_uci=None, cls="mistake", color="white"):
     # Distinct default best move per mistake, so the (game_id, best_uci) dedup treats them as the
     # separate positions they're meant to be (real distinct mistakes have distinct best moves).
     best_uci = best_uci or ("b1" + uci[2:])
     return {"ply": ply, "fen_before": FEN, "uci": uci, "san": uci, "best_uci": best_uci,
             "best_san": best_uci, "win_drop": win_drop, "classification": cls,
-            "color": color, "motifs": motifs or [], "tag": tag}
-
-
-def _profile(*ranked_tags):
-    # A coaching profile whose recent window ranks these engine tags 1, 2, ... by cost per game.
-    return {"recent": {"top_motifs": [
-        {"motif": tag, "source": "engine", "rank": rank} for rank, tag in enumerate(ranked_tags, start=1)
-    ]}}
+            "color": color, "motifs": [], "tag": None}
 
 
 def _rec(game_id, side, mistakes, thresholds=(5, 10, 15)):
@@ -44,7 +37,6 @@ def _rec(game_id, side, mistakes, thresholds=(5, 10, 15)):
 @pytest.fixture(autouse=True)
 def _stub_identity(monkeypatch):
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
-    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile())
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
 
 
@@ -52,74 +44,6 @@ def _stub_identity(monkeypatch):
 def _fixed_clock(monkeypatch):
     # The deck's days are local dates: pin "now" so due dates do not depend on the real calendar.
     monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone())
-
-
-# --- skill-relative ordering --------------------------------------------------------------------
-
-def test_ordering_is_skill_relative(monkeypatch):
-    # Two clear clusters: big blunders vs subtle slips. A beginner should be fed the big cluster,
-    # a strong player the subtle one (skill-relative severity), independent of the exact percentile
-    # constants (_PCT_HI/_PCT_LO).
-    recs = [_rec("g1", "white", [
-        _m(3, "a2a3", 42),    # big-blunder cluster
-        _m(9, "d2d4", 38),
-        _m(11, "e2e4", 34),
-        _m(5, "b2b3", 6),     # subtle cluster
-        _m(7, "c2c3", 8),
-        _m(13, "f2f4", 5),
-    ])]
-    monkeypatch.setattr(pm.history, "load_records", lambda **k: recs)
-    low = pm.next_mistake_puzzle({"rating": 800})    # beginner -> big cluster
-    high = pm.next_mistake_puzzle({"rating": 2200})  # strong  -> subtle cluster
-    assert low["win_drop"] >= 34 and high["win_drop"] <= 8
-    assert high["win_drop"] < low["win_drop"]        # strong players get more subtle mistakes
-    # The single biggest blunder is served first to the beginner.
-    assert low["source"] == "your_games" and low["id"] == "g1:white:3"
-
-
-def test_recurring_engine_tag_breaks_ties(monkeypatch):
-    # Equal swings: the position whose engine tag is one of the top-5 costliest themes wins, even
-    # when the other one carries the static motif that used to count as "recurring".
-    recs = [_rec("g1", "white", [
-        _m(3, "a2a3", 20, motifs=["pawn_grab"], tag="hung_piece"),
-        _m(5, "b2b3", 20, motifs=["missed_fork"], tag="positional"),
-    ])]
-    monkeypatch.setattr(pm.history, "load_records", lambda **k: recs)
-    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile("missed_tactic", "hung_piece"))
-    assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 3
-    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile("positional"))
-    pm._RECURRING_TAGS.clear()
-    assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 5
-
-
-@pytest.mark.parametrize("setting", ["PROFILE_RECENT_WINDOW", "PROFILE_LIFETIME"])
-def test_profile_setting_rebuilds_cards_and_tags(monkeypatch, setting):
-    _deck(monkeypatch, [_rec("g1", "white", [
-        _m(3, "a2a3", 20, tag="hung_piece"), _m(5, "b2b3", 20, tag="allowed_fork"),
-    ])])
-    # Only recent tags break ties. Make a profile refresh observable for either setting.
-    def profile(data_dir):
-        return _profile("hung_piece" if getattr(pm.config, setting) == 1 else "allowed_fork")
-
-    monkeypatch.setattr(pm.history, "get_my_profile", profile)
-    monkeypatch.setattr(pm.config, setting, 1)
-    first = pm.build_deck({})
-    assert first["plan"]["fresh"] == ["g1:white:3", "g1:white:5"]
-    monkeypatch.setattr(pm.config, setting, 2)
-    second = pm.build_deck({})
-    assert second["plan"]["fresh"] == ["g1:white:5", "g1:white:3"]
-    assert second["cards"]["g1:white:3"] is not first["cards"]["g1:white:3"]
-
-
-def test_a_theme_ranked_below_the_top_five_does_not_break_ties(monkeypatch):
-    recs = [_rec("g1", "white", [
-        _m(3, "a2a3", 20, tag="king_safety"),
-        _m(5, "b2b3", 20, tag="allowed_fork"),
-    ])]
-    monkeypatch.setattr(pm.history, "load_records", lambda **k: recs)
-    ranked = ("missed_tactic", "hung_piece", "allowed_mate", "delayed_material", "king_safety", "allowed_fork")
-    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: _profile(*ranked))
-    assert pm.next_mistake_puzzle({"rating": 1500})["ply"] == 3
 
 
 # --- spaced repetition --------------------------------------------------------------------------
@@ -276,9 +200,9 @@ def test_an_attempt_filed_under_the_copy_counts_toward_the_canonical(monkeypatch
             {**_rec("g2", "black", [second]), "date": "2026.11.20"}]
     _deck(monkeypatch, recs)
     copy_key = pm.practice_key("g1", "black", 9)
-    history = [_attempt(1, "2026-12-01"), _attempt(2, "2026-12-04"), _attempt(3, "2026-12-11")]
+    history = [_attempt(1, "2026-12-01"), _attempt(2, "2026-12-04")]
     state = {"rating": 1500, "practiced": {copy_key: {"history": history}}}
-    assert pm.next_mistake_puzzle(state, today="2026-12-20") is None  # three in a row retired it
+    assert pm.next_mistake_puzzle(state, today="2026-12-20") is None  # two in a row retired it
 
 
 def test_an_alias_whose_game_left_the_history_still_counts(monkeypatch):
@@ -295,18 +219,6 @@ def test_an_alias_whose_game_left_the_history_still_counts(monkeypatch):
     _deck(monkeypatch, both[1:])
     pm._DECK_CARDS.clear()
     assert pm.next_mistake_puzzle(state, today=TODAY) is None  # filed under the vanished copy: not due
-
-
-def test_more_games_with_the_same_mistake_are_served_first_among_new_cards(monkeypatch):
-    repeated_a = {**_m(9, "g1f3", 10), "fen_before": _E4, "uci": "g8f6"}
-    repeated_b = {**_m(9, "g1f3", 10), "fen_before": _E4, "uci": "g8f6"}
-    single = _m(5, "b2b3", 40, best_uci="d1e2")
-    _deck(monkeypatch, [
-        {**_rec("g1", "black", [repeated_a, ]), "date": "2026.11.01"},
-        {**_rec("g2", "black", [repeated_b]), "date": "2026.11.02"},
-        {**_rec("g3", "white", [single]), "date": "2026.11.03"},
-    ])
-    assert pm.next_mistake_puzzle({"rating": 800}, today=TODAY)["games"] == 2
 
 
 def test_legacy_attempts_of_merged_copies_do_not_cancel_each_other(monkeypatch):

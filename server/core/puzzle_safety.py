@@ -40,7 +40,6 @@ SKIP_FIRST_MOVES = 6
 SAFE_SKIP_MOVES = 3
 TURNS = {UNSAFE: (True, False), SAFE: (True, False, False)}
 DAILY_GOAL = 10
-RECENT_DAYS = 7
 DECIDED_CP = 500
 SAFE_LOSS_MAX = 2.0
 ENGINE, LONG = "engine", "long"
@@ -597,7 +596,7 @@ def next_card(state: dict) -> Optional[dict]:
     data = pool()
     recent = {
         card_id for card_id, day in data["deciding"].items()
-        if 0 <= (today - datetime.date.fromisoformat(day)).days < RECENT_DAYS
+        if 0 <= (today - datetime.date.fromisoformat(day)).days < puzzle_mistakes.RECENT_DAYS
     }
     attempts = puzzle_scan.histories(state, SOURCE)
     found = pick_daily(data["cards"], attempts, today, recent)

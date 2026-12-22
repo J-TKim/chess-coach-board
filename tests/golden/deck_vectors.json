@@ -1,11 +1,8 @@
 {
- "comment": "Golden vectors for the mistake deck. Read by tests/test_deck_golden.py and tests/js/deck_golden.cjs. Times are local, and an attempt's day is the training day: its date part, or the day before when it falls before the day_start_hour.",
+ "comment": "Golden vectors for the mistake deck. Read by tests/test_deck_golden.py. Times are local, and an attempt's day is the training day: its date part, or the day before when it falls before the day_start_hour.",
  "constants": {
-  "review_gaps": [
-   3,
-   7
-  ],
-  "retire_streak": 3,
+  "review_gap": 3,
+  "retire_streak": 2,
   "new_per_day": 10,
   "day_start_hour": 3
  },
@@ -54,7 +51,7 @@
    }
   },
   {
-   "name": "second correct comes back after 7 days",
+   "name": "two correct in a row retire the card",
    "history": [
     {
      "id": "a1",
@@ -69,13 +66,13 @@
    ],
    "expect": {
     "streak": 2,
-    "due": "2026-12-11",
-    "retired": false,
+    "due": null,
+    "retired": true,
     "n": 2
    }
   },
   {
-   "name": "three correct in a row retire the card",
+   "name": "a correct attempt after retirement does not count",
    "history": [
     {
      "id": "a1",
@@ -94,7 +91,7 @@
     }
    ],
    "expect": {
-    "streak": 3,
+    "streak": 2,
     "due": null,
     "retired": true,
     "n": 3
@@ -143,7 +140,7 @@
    }
   },
   {
-   "name": "an attempt after retirement does not count",
+   "name": "a miss after retirement does not count",
    "history": [
     {
      "id": "a1",
@@ -167,7 +164,7 @@
     }
    ],
    "expect": {
-    "streak": 3,
+    "streak": 2,
     "due": null,
     "retired": true,
     "n": 4
@@ -189,8 +186,8 @@
    ],
    "expect": {
     "streak": 2,
-    "due": "2026-12-11",
-    "retired": false,
+    "due": null,
+    "retired": true,
     "n": 2
    }
   },
@@ -236,8 +233,8 @@
    ],
    "expect": {
     "streak": 2,
-    "due": "2026-12-11",
-    "retired": false,
+    "due": null,
+    "retired": true,
     "n": 2
    }
   },
@@ -595,8 +592,8 @@
    "expect": {
     "new": {
      "streak": 2,
-     "due": "2026-12-11",
-     "retired": false,
+     "due": null,
+     "retired": true,
      "n": 2
     }
    }

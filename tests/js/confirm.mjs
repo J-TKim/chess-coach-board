@@ -339,6 +339,43 @@ click("pz-solution");
 await tick();
 assert.deepEqual(posts.splice(0), [giveup]);
 
+// From your games: a wrong move the player has played before says so.
+const retry = " Try another move, or press Show solution.";
+for (const [played_uci, repeat, text] of [
+  ["d2d4", "You played this in the game too.", "You played this in the game too." + retry],
+  [null, "You tried this on 9 Dec too.", "You tried this on 9 Dec too." + retry],
+  ["e2e4", null, "Still drops too much — try another move, or press Show solution."],
+  [null, null, "Not quite — try again, or press Show solution."],
+]) {
+  await enter("your_games", { solve_fen: start, played_uci });
+  response = { correct: false, source: "your_games", repeat };
+  await ctx.onPuzzleMove("d2", "d4");
+  assert.deepEqual(posts.splice(0), [[move, "POST", { id: "your_games", uci: "d2d4" }]]);
+  assert.equal($("pz-status").textContent, text);
+}
+
+// The line about what had just turned comes with the result, as plain text. A card without it shows nothing
+// there, and an external card its solution line.
+ctx.escapeHtml = text => text.replaceAll("<", "&lt;");
+for (const [fields, shown] of [
+  [{ turned: "Their last move gave you <b>+19</b>." }, /^Their last move gave you &lt;b>\+19&lt;\/b>\.$/],
+  [{ turned: null }, /^$/],
+  [{ solution_steps: ["You: pawn to e4 (e4)"] }, /^<h3 class="pz-scan-h">Solution line<\/h3>.*pawn to e4/],
+]) {
+  await enter("your_games", { solve_fen: start });
+  response = { ...solved, source: "your_games", ...fields };
+  await ctx.onPuzzleMove("e2", "e4");
+  assert.match($("pz-theme").innerHTML, shown);
+  await enter("your_games", { solve_fen: start });
+  response = { solution_uci: ["e2e4"], solution_san: ["e4"], ...fields };
+  $("pz-theme").innerHTML = "the card before";
+  click("pz-solution");
+  await tick();
+  assert.match($("pz-theme").innerHTML, shown);
+  assert.equal(posts.splice(0).length, 2);
+}
+ctx.escapeHtml = String;
+
 // The board stays moved and locked until a click cancels or confirms each user move.
 await enter("lichess");
 coarse.change(true);

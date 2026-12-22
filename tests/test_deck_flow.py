@@ -11,7 +11,7 @@ import random
 from collections import Counter
 from datetime import date, datetime, timedelta
 from functools import partial
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 import chess
 import pytest
@@ -19,6 +19,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server import mcp_server
+from server.core import analysis_cache
 from server.core import history
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes as pm
@@ -29,6 +30,7 @@ from server.insights import __main__ as insights_cli
 from server.insights import dataset
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
+from test_insights_openings import ITALIAN, synthetic_game
 
 START = chess.STARTING_FEN
 
@@ -48,7 +50,6 @@ def board(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "PUZZLE_DOWNLOAD", False)
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
-    monkeypatch.setattr(pm.history, "get_my_profile", lambda *a, **k: {})
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
     monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 10, 10, 0).astimezone())
     monkeypatch.setattr(rp, "_has_engine", lambda: True)
@@ -255,7 +256,7 @@ def test_deck_and_theme_consumers_leave_cached_objects_unchanged(board, tmp_path
     client, _ = board
     history.append_record(_record("g1", [_mistake(1, "a2a3")]))
     _write_external(tmp_path, _external())
-    for name in ("_deck_candidates", "merge_cards", "_recurring_tags", "_external_card"):
+    for name in ("_deck_candidates", "merge_cards", "_external_card"):
         monkeypatch.setattr(pm, name, Mock(wraps=getattr(pm, name)))
 
     cards = pm.build_deck({})["cards"]
@@ -279,7 +280,6 @@ def test_deck_and_theme_consumers_leave_cached_objects_unchanged(board, tmp_path
     assert pm.external_cards() is external and puzzles.available_themes() is themes
     pm._deck_candidates.assert_called_once()
     pm.merge_cards.assert_called_once()
-    pm._recurring_tags.assert_called_once()
     pm._external_card.assert_called_once()
 
 
@@ -501,6 +501,161 @@ def test_old_reviews_do_not_take_a_turn_in_the_new_card_order(board, monkeypatch
     plan = pm.build_deck(state)["plan"]
     assert plan["due"] == ["external:ck-1"]
     assert plan["fresh"] == ["external:ck-2", "g2:white:1", "external:ck-3", "g1:white:1"]
+
+
+# --- the three lists of new own cards -------------------------------------------------------------
+
+def _reviewed(side="white", *, last=(60.0, 60.0), before=60.0, mate=None):
+    # A made-up review whose mistake is the player's third move. `last` is the win% before and after the
+    # player's move before it, `before` the win% when they made the mistake, and `mate` in how many moves the
+    # opponent mates after it (below zero: the player mates).
+    review = synthetic_game(1, side, ITALIAN[:6]).session
+    _, previous, mistake = review.all_moves
+    previous.win_before, previous.win_after = last
+    mistake.win_before = before
+    review.timeline[mistake.ply]["mate_white"] = mate and (mate if side == "black" else -mate)
+    return review
+
+
+def _card_of(monkeypatch, review):
+    # Store the review like an analysed game and return the deck's card for its mistake.
+    analysis_cache.store(review)
+    game_id, ply = history._game_id(review), 5 if review.player == "white" else 6
+    _history(monkeypatch, {**_record(game_id, [_mistake(ply, "a2a3")]), "reviewed_side": review.player})
+    return pm.build_deck({})["cards"][pm.practice_key(game_id, review.player, ply)]
+
+
+def _three_lists(monkeypatch):
+    # The first letter of a game tells the list of its card: m... a mate the player allowed, c... a chance the
+    # opponent had just given. The other games have no stored review.
+    reviews = {"m": _reviewed(mate=1), "c": _reviewed(last=(40.0, 40.0))}
+    monkeypatch.setattr(analysis_cache, "read", lambda game_id, side: reviews.get(game_id[0]))
+
+
+@pytest.mark.parametrize("side", ["white", "black"])
+@pytest.mark.parametrize(("last", "before", "mate", "kind", "turned"), [
+    pytest.param((60.0, 60.0), 60.0, 1, "mate", None, id="mate-in-1"),
+    pytest.param((60.0, 60.0), 60.0, 3, "mate", None, id="mate-in-3"),
+    pytest.param((60.0, 60.0), 60.0, 4, "rest", None, id="mate-in-4"),
+    pytest.param((60.0, 60.0), 60.0, -1, "rest", None, id="the-player-mates"),
+    pytest.param((45.0, 45.0), 45.0, 1, "mate", None, id="mate-from-45"),
+    pytest.param((44.9, 44.9), 44.9, 1, "rest", None, id="mate-from-44.9"),
+    pytest.param((45.0, 45.0), 60.0, None, "chance", "their last move gave you +15.", id="15-by-them"),
+    pytest.param((45.1, 45.1), 60.0, None, "rest", None, id="14.9-by-them"),
+    pytest.param((80.0, 60.0), 60.0, None, "rest", "your last move cost 20.", id="20-by-the-player"),
+    pytest.param((79.9, 60.0), 60.0, None, "rest", None, id="19.9-by-the-player"),
+    # In floating point 42.3 - 27.3 is less than 15 and 42.3 - 22.3 less than 20.
+    pytest.param((27.3, 27.3), 42.3, None, "chance", "their last move gave you +15.", id="15-in-decimals"),
+    pytest.param((42.3, 22.3), 22.3, None, "rest", "your last move cost 20.", id="20-in-decimals"),
+    pytest.param((41.4, 41.4), 60.0, None, "chance", "their last move gave you +19.", id="18.6-is-19"),
+    pytest.param((84.4, 60.0), 60.0, None, "rest", "your last move cost 24.", id="24.4-is-24"),
+    pytest.param((80.0, 45.0), 60.0, None, "chance", "their last move gave you +15.", id="both-at-once"),
+    pytest.param((40.0, 40.0), 60.0, 2, "mate", "their last move gave you +20.", id="mate-and-chance-at-once"),
+])
+def test_a_card_knows_its_list_and_what_had_just_turned(board, monkeypatch, side, last, before, mate, kind, turned):
+    card = _card_of(monkeypatch, _reviewed(side, last=last, before=before, mate=mate))
+    assert (card["kind"], card["turned"]) == (kind, turned and f"The game just turned: {turned}")
+
+
+@pytest.mark.parametrize(("field", "part", "mate", "kind"), [
+    pytest.param("all_moves", slice(2), None, "rest", id="no-such-move"),
+    pytest.param("timeline", slice(5), 1, "rest", id="the-timeline-is-too-short"),
+    pytest.param("all_moves", slice(2, None), None, "rest", id="no-move-before"),
+    pytest.param("all_moves", slice(2, None), 1, "mate", id="no-move-before-an-allowed-mate"),
+])
+def test_a_review_without_a_fact_gives_no_line(board, monkeypatch, field, part, mate, kind):
+    # The whole review has a line: their last move gave the player 20.
+    review = _reviewed(last=(40.0, 40.0), mate=mate)
+    setattr(review, field, getattr(review, field)[part])
+    card = _card_of(monkeypatch, review)
+    assert (card["kind"], card["turned"]) == (kind, None)
+
+
+def test_a_card_without_a_stored_review_is_in_the_last_list(board, monkeypatch):
+    _history(monkeypatch, _record("g1", [_mistake(5, "a2a3")]))
+    card = pm.build_deck({})["cards"]["g1:white:5"]
+    assert (card["kind"], card["turned"]) == ("rest", None)
+
+
+def test_the_deck_reads_one_review_per_game_of_its_merged_cards(board, monkeypatch):
+    read = Mock(return_value=None)
+    monkeypatch.setattr(analysis_cache, "read", read)
+    second = {**_mistake(7, "b2b3"), "best_uci": "d2d4"}
+    _history(monkeypatch, _record("g1", [_mistake(5, "a2a3"), second]),
+             _record("copy", [_mistake(5, "a2a3")], date="2026.11.01"))
+    for _ in range(2):
+        assert pm.build_deck({})["cards"].keys() == {"g1:white:5", "g1:white:7"}
+    assert read.call_args_list == [call("g1", "white")]
+
+
+def test_new_cards_take_turns_and_the_next_day_goes_on_where_the_last_one_ended(board, monkeypatch, tmp_path):
+    _three_lists(monkeypatch)
+    monkeypatch.setattr(pm, "deck_plan", partial(pm.deck_plan, cap=4))
+    games = ["r1", "r2", "c1", "c2", "m1", "m2", "m3", "r3", "r4"]
+    _history(monkeypatch, *(_record(game, [_mistake(5, move.uci(), drop=90.0 - 9 * i)])
+                            for i, (game, move) in enumerate(zip(games, chess.Board().legal_moves))))
+    _write_external(tmp_path, *(_external(id=key) for key in ("ck-1", "ck-2", "ck-3")))
+    # The deck itself lists the biggest loss first, whatever list a card is in.
+    assert [key.split(":")[0] for key in pm.build_deck({})["cards"]] == ["external"] * 3 + games
+    state = {}
+    for day, served in {
+        "2026-12-10": ["external:ck-1", "m1:white:5", "external:ck-2", "c1:white:5"],
+        "2026-12-11": ["external:ck-3", "r1:white:5", "m2:white:5", "c2:white:5"],
+        "2026-12-12": ["r2:white:5", "m3:white:5", "r3:white:5", "r4:white:5"],
+    }.items():
+        assert pm.build_deck(state, today=day)["plan"]["fresh"] == served
+        for minute, key in enumerate(served):
+            monkeypatch.setattr(pm, "_now", lambda: datetime.fromisoformat(f"{day}T10:0{minute}").astimezone())
+            assert pm.next_mistake_puzzle(state)["id"] == key
+            pm.record_practice_result(state, key, solved=True)
+        assert pm.next_mistake_puzzle(state) is None
+
+
+def test_a_skipped_card_does_not_move_the_turn(board, monkeypatch):
+    client, _ = board
+    _three_lists(monkeypatch)
+    games = [("r1", "a2a3", 40.0), ("c1", "b2b3", 30.0), ("m1", "c2c3", 20.0), ("m2", "d2d3", 10.0)]
+    _history(monkeypatch, *(_record(game, [_mistake(5, uci, drop=drop)]) for game, uci, drop in games))
+
+    def fresh():
+        return [key.split(":")[0] for key in pm.build_deck(puzzle_rating.load_state())["plan"]["fresh"]]
+
+    assert fresh() == ["m1", "c1", "r1", "m2"]
+    assert _next(client).json()["id"] == "m1:white:5"
+    assert _next(client).json()["id"] == "c1:white:5"
+    assert fresh() == ["m1", "c1", "r1", "m2"]
+    # The answered c1 moves the turn on to the rest, and the skipped m1 is still the first of its list.
+    assert client.post("/api/puzzle/giveup", json={"id": "c1:white:5"}).status_code == 200
+    assert fresh() == ["r1", "m1", "m2"]
+
+
+def test_the_last_7_days_come_first_by_loss_and_older_games_from_the_newest_day(board, monkeypatch):
+    games = [("no_date", None, 99.0), ("day_8", "2026.12.03", 60.0), ("same_day_small", "2026.11.20", 12.0),
+             ("today", "2026.12.10", 11.0), ("oldest", "2026.10.01", 90.0), ("same_day_big", "2026.11.20", 50.0),
+             ("day_7", "2026.12.04", 40.0), ("this_week", "2026.12.08", 25.0)]
+    _history(monkeypatch, *(_record(game, [_mistake(1, move.uci(), drop=drop)], date)
+                            for (game, date, drop), move in zip(games, chess.Board().legal_moves)))
+    deck = pm.build_deck({})
+    assert [key.split(":")[0] for key in deck["cards"]] == [
+        "day_7", "this_week", "today", "day_8", "same_day_big", "same_day_small", "oldest", "no_date",
+    ]
+    assert deck["plan"]["fresh"] == [*deck["cards"]]
+
+
+# One rule for the deck, Endgames and Line vision: the day of an answer, right or wrong, and the day the card
+# comes back. Two right answers in a row and it is done.
+REVIEW_DAYS = [(1, True, 4), (4, False, 5), (5, True, 8), (8, True, None)]
+
+
+def test_a_card_comes_back_after_3_days_and_is_done_after_two_right_answers_in_a_row(board, monkeypatch):
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
+    state = {}
+    for day, ok, due in REVIEW_DAYS:
+        monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, day, 12).astimezone())
+        assert pm.next_mistake_puzzle(state)["id"] == "g1:white:1"
+        pm.record_practice_result(state, "g1:white:1", solved=ok)
+        assert pm.next_mistake_puzzle(state, today=f"2026-12-{(due or 32) - 1:02d}") is None
+    assert pm.deck_status(state)["retired"] == 1
 
 
 def _deck_with_reviews(tmp_path, due, unseen):
@@ -797,6 +952,27 @@ def test_day_needs_all_25_reviews_and_5_new_cards_with_or_without_a_queue(board,
         assert ("done" in status["text"]) is complete
 
 
+@pytest.mark.parametrize("answered", [0, 5])
+def test_the_goal_of_a_day_stays_reachable_when_the_rule_changes_during_it(board, monkeypatch, tmp_path, answered):
+    # The goal was stored while a card needed three right answers in a row. 12 of its 28 due cards have two, so
+    # they are done now, and new cards take their places.
+    _history(monkeypatch, *(_record(f"g{i}", [_mistake(1, move.uci())])
+                            for i, move in enumerate(chess.Board().legal_moves)))
+    state, reviews, _ = _deck_with_reviews(tmp_path, due=28, unseen=20)
+    for key in reviews[-12:]:
+        state["practiced"][key] = {"history": [{"at": f"2026-{day}T10:00", "ok": True} for day in ("11-28", "12-01")]}
+    state[pm.QUEUE] = {"2026-12-10": {"due": 28, "new": 2}}
+    for key in reviews[:answered]:
+        pm.record_practice_result(state, key, solved=True)
+
+    for left in range(30 - answered, 0, -1):
+        card = pm.next_mistake_puzzle(state)
+        assert sum(card["deck"].values()) == left
+        pm.record_practice_result(state, card["id"], solved=True)
+    assert pm.next_mistake_puzzle(state) is None
+    assert pm.day_status(state)["text"] == "Today 30/30 done · right first try 30/30"
+
+
 def test_deck_attempts_fill_only_days_without_a_queue_or_an_attempt(board, monkeypatch, tmp_path, capsys):
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     state = puzzle_rating.load_state()
@@ -969,6 +1145,93 @@ def test_a_miss_then_a_solve_or_a_reveal_adds_no_second_attempt(board, monkeypat
     assert [len(_practiced(k)) for k in (first["id"], second["id"])] == [1, 1]
 
 
+IN_THE_GAME = "You played this in the game too."
+
+
+@pytest.mark.parametrize(("card_id", "tries", "move", "repeat"), [
+    pytest.param("g2:white:1", {}, "h2h3", None, id="tried-today-only"),
+    pytest.param("g2:white:1", {}, "a2a3", IN_THE_GAME, id="the-move-of-the-game"),
+    pytest.param("g2:white:1", {"g2:white:1": ["12-09T10:00 h2h3"]}, "h2h3",
+                 "You tried this on 9 Dec too.", id="tried-yesterday"),
+    # 02:30 still belongs to the training day before.
+    pytest.param("g2:white:1", {"g2:white:1": ["12-10T02:30 h2h3"]}, "h2h3",
+                 "You tried this on 9 Dec too.", id="tried-last-night"),
+    pytest.param("g2:white:1", {"g2:white:1": ["11-30T10:00 h2h3", "11-28T10:00 h2h3"]}, "h2h3",
+                 "You tried this on 30 Nov too.", id="tried-on-two-days"),
+    pytest.param("g2:white:1", {"g2:white:1": ["12-09T10:00 g2g3"]}, "h2h3", None, id="tried-another-move"),
+    pytest.param("g2:white:1", {"g2:white:1": ["12-05T10:00 h2h3 right"]}, "h2h3", None, id="solved-with-it"),
+    pytest.param("g2:white:1", {"g1:white:1": ["12-09T10:00 h2h3"]}, "h2h3",
+                 "You tried this on 9 Dec too.", id="filed-under-a-copy"),
+    pytest.param("g2:white:1", {"g2:white:1": ["12-09T10:00 a2a3"]}, "a2a3", IN_THE_GAME,
+                 id="the-move-of-the-game-tried-too"),
+    pytest.param("external:ck-1", {"external:ck-1": ["12-09T10:00 d7d5"]}, "d7d5",
+                 "You tried this on 9 Dec too.", id="an-external-card"),
+])
+def test_a_wrong_try_says_when_it_was_played_before(board, monkeypatch, tmp_path, card_id, tries, move, repeat):
+    client, _ = board
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")], date="2026.11.01"), _record("g2", [_mistake(1, "a2a3")]))
+    _write_external(tmp_path, _external())
+    state = puzzle_rating.load_state()
+    for key, attempts in tries.items():
+        state["practiced"][key] = {"history": [
+            {"at": f"2026-{at}", "ok": bool(right), "played": played}
+            for at, played, *right in map(str.split, attempts)
+        ]}
+    card = pm.build_deck(state)["cards"][card_id]
+    puzzle_rating.save_state(state)
+    puzzle_session.set_current({**card, "id": card_id, "source": "your_games"})
+    # The first try is filed at once. It is of today, so the second one gets the same answer.
+    for _ in range(2):
+        answer = client.post("/api/puzzle/move", json={"id": card_id, "uci": move}).json()
+        assert (answer["correct"], answer["repeat"]) == (False, repeat)
+
+
+# The fields of a card before it is answered. Nothing about the list of a card or the line may join them.
+NEXT_FIELDS = {
+    "id", "source", "fen", "solve_fen", "setup_move", "setup_san", "side_to_move", "themes", "your_rating",
+    "game_url", "played_uci", "played_san", "game_id", "reviewed_side", "ply", "win_drop", "games", "dates",
+    "deck", "label", "badge",
+}
+CURRENT_FIELDS = NEXT_FIELDS - {"solve_fen", "setup_move", "setup_san", "deck"} | {
+    "active", "finished", "failed", "hinted",
+}
+TOOL_FIELDS = {"id", "source", "fen", "side_to_move", "motifs", "your_rating", "unrated", "games", "deck", "note"}
+
+
+@pytest.mark.parametrize(("external", "wrong", "right"), [(False, "h2h3", "e2e4"), (True, "d7d5", "e7e5")])
+def test_what_had_just_turned_comes_after_the_answer_and_never_before(
+        board, monkeypatch, tmp_path, external, wrong, right):
+    client, _ = board
+    monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
+    monkeypatch.setattr(analysis_cache, "read", lambda game_id, side: _reviewed(last=(40.0, 40.0), mate=1))
+    if external:
+        _history(monkeypatch)
+        _write_external(tmp_path, _external(), _external(id="ck-2"))
+    else:
+        _history(monkeypatch, _record("m1", [_mistake(5, "a2a3")]), _record("m2", [_mistake(5, "b2b3")]))
+
+    assert _next(client).json().keys() == NEXT_FIELDS
+    assert client.get("/api/puzzle/current").json().keys() == CURRENT_FIELDS
+    card = mcp_server.next_puzzle(source="your_games")
+    assert card.keys() == TOOL_FIELDS | {"label" if external else "from_game"}
+    missed = client.post("/api/puzzle/move", json={"id": card["id"], "uci": wrong}).json()
+    assert missed.keys() == {"correct", "is_complete", "can_retry", "source", "win_swing", "refutation_san",
+                             "refutation_uci", "repeat"}
+    assert client.get("/api/puzzle/current").json().keys() == CURRENT_FIELDS
+
+    solved = client.post("/api/puzzle/move", json={"id": card["id"], "uci": right}).json()
+    shown = client.post("/api/puzzle/giveup", json={"id": _next(client).json()["id"]}).json()
+    result = {"correct", "is_complete", "source", "win_swing", "better_move_san", "is_engine_best"}
+    solution = {"solution_uci", "solution_san"}
+    if external:
+        assert solved.keys() == result | solution | {"solution_steps"}
+        assert shown.keys() == solution | {"solution_steps"}
+    else:
+        assert solved.keys() == result | {"turned"}
+        assert shown.keys() == solution | {"turned"}
+        assert solved["turned"] == shown["turned"] == "The game just turned: their last move gave you +20."
+
+
 # --- one opening branch --------------------------------------------------------------------------
 
 BRANCH = ["e2e4", "e7e5", "g1f3", "d7d6"]
@@ -1053,11 +1316,12 @@ def test_a_branch_serves_the_oldest_due_card_first_and_new_cards_in_the_decks_or
 
 
 def test_a_branch_follows_the_decks_order_of_the_moment(board, monkeypatch):
-    # The deck puts big blunders first for a beginner and small ones for a strong player. The moves of
-    # the games are read once, in the order the deck had then.
-    _history(monkeypatch, _opened("big", INSIDE, "a2a3", drop=50.0), _opened("small", INSIDE, "b2b3", drop=11.0))
-    for rating, first in ((800, "big"), (2200, "small")):
-        assert pm.next_mistake_puzzle({"rating": rating}, branch=("white", BRANCH))["id"] == f"{first}:white:5"
+    # The deck puts the big blunder first while both games are of the last week, and the newer game first
+    # later. The moves of the games are read once, in the order the deck had then.
+    _history(monkeypatch, _opened("big", INSIDE, "a2a3", date="2026.11.20", drop=50.0),
+             _opened("small", INSIDE, "b2b3", date="2026.11.25", drop=11.0))
+    for today, first in (("2026-11-26", "big"), ("2026-12-10", "small")):
+        assert pm.next_mistake_puzzle({}, today=today, branch=("white", BRANCH))["id"] == f"{first}:white:5"
 
 
 def test_the_first_branch_card_stores_the_same_day_queue_as_the_first_normal_card(board, monkeypatch):
@@ -1209,31 +1473,35 @@ def test_a_day_takes_six_returning_cards_and_four_of_one_kind(due, limit, taken)
     assert list(found.items()) == [(key, key[0]) for key in taken.split()]
 
 
-BY_TURNS, ONE_IN_THREE = (True, False), (True, False, False)
-
-
-@pytest.mark.parametrize(("turn", "ids", "tries", "order"), [
-    pytest.param(BY_TURNS, "o0 o1 c0 c1", {}, "c0 o0 c1 o1", id="nothing-answered-yet"),
-    pytest.param(BY_TURNS, "o0 o1 c0 c1 c2", {"c0": ["10+"]}, "o0 c1 o1 c2", id="after-a-check"),
-    pytest.param(BY_TURNS, "o0 o1 c0 c1", {"o0": ["10-"]}, "c0 o1 c1", id="after-another-card"),
-    pytest.param(BY_TURNS, "c0 o0 o1 c1", {"c0": ["12+"], "o0": ["11+"]}, "o1 c1", id="the-last-by-time-not-by-place"),
-    # c0 came first, on the 10th. Its answer on the 13th is not a new card.
-    pytest.param(BY_TURNS, "c0 o0 o1 c1", {"c0": ["13+", "10-"], "o0": ["11+"]}, "c1 o1", id="only-the-first-attempt-counts"),
-    pytest.param(BY_TURNS, "o0 o1 o2 c0", {}, "c0 o0 o1 o2", id="the-checks-run-out"),
-    pytest.param(BY_TURNS, "o0 o1", {}, "o0 o1", id="no-check-at-all"),
-    pytest.param(ONE_IN_THREE, "o0 o1 o2 o3 o4 c0 c1", {}, "c0 o0 o1 c1 o2 o3 o4", id="one-in-three"),
-    pytest.param(ONE_IN_THREE, "o0 o1 o2 c0 c1", {"c0": ["10+"]}, "o0 o1 c1 o2", id="one-in-three-after-a-check"),
-    pytest.param(ONE_IN_THREE, "o0 o1 o2 o3 c0 c1", {"c0": ["10+"], "o0": ["11+"]}, "o1 c1 o2 o3",
-                 id="one-in-three-after-one-other"),
-    pytest.param(ONE_IN_THREE, "o0 o1 o2 o3 c0 c1", {"c0": ["10+"], "o0": ["11+"], "o1": ["12+"]}, "c1 o2 o3",
-                 id="one-in-three-after-two-others"),
-    pytest.param(BY_TURNS, "o0 c0", {"c0": ["10+"], "o0": ["11-"]}, "", id="all-answered"),
+@pytest.mark.parametrize(("turn", "unseen", "answered", "order"), [
+    pytest.param("abc", "a1 a2 b1 b2 c1 c2", {}, "a1 b1 c1 a2 b2 c2", id="nothing-answered-yet"),
+    pytest.param("abc", "a1 b1 c1", {"a0": ["09T12:00:00"]}, "b1 c1 a1", id="after-an-a"),
+    pytest.param("abc", "a1 b1 c1", {"b0": ["09T12:00:00"]}, "c1 a1 b1", id="after-a-b"),
+    pytest.param("abc", "a1 b1 c1", {"c0": ["09T12:00:00"]}, "a1 b1 c1", id="after-a-c"),
+    # b0 is the last by time, not in the ids: 02:00 in London is 11:00 in Seoul. c0 has the time of a legacy
+    # entry, without an offset.
+    pytest.param("abc", "a1 b1 c1", {"b0": ["09T02:00:00+00:00"], "a0": ["09T10:00:00+09:00"], "c0": ["07T03:00:00"]},
+                 "c1 a1 b1", id="the-last-by-time"),
+    # a0 was answered before b0. That it came back later and was answered again changes nothing.
+    pytest.param("abc", "a1 b1 c1", {"a0": ["09T12:00:00", "05T12:00:00"], "b0": ["06T12:00:00"]},
+                 "c1 a1 b1", id="only-the-first-attempt"),
+    pytest.param("abc", "c1 b1 b2", {}, "b1 c1 b2", id="an-empty-list-at-the-start"),
+    pytest.param("abc", "a1 a2 c1", {"a0": ["09T12:00:00"]}, "c1 a1 a2", id="an-empty-list-in-the-middle"),
+    # There was no b at the time, so c0 came right after a0.
+    pytest.param("abc", "a1 b1 c1", {"a0": ["08T12:00:00"], "c0": ["09T12:00:00"]}, "a1 b1 c1",
+                 id="an-empty-list-back-then"),
+    pytest.param("abb", "a1 a2 b1 b2 b3 b4", {}, "a1 b1 b2 a2 b3 b4", id="twice-in-a-turn"),
+    pytest.param("abb", "a1 b1 b2 b3", {"a0": ["05T12:00:00"]}, "b1 b2 a1 b3", id="twice-in-a-turn-after-a"),
+    pytest.param("abb", "a1 b1 b2 b3", {"b8": ["06T12:00:00"], "a0": ["05T12:00:00"]},
+                 "b1 a1 b2 b3", id="twice-in-a-turn-after-a-b"),
+    pytest.param("abb", "a1 b1 b2 b3", {"b8": ["06T12:00:00"], "b9": ["07T12:00:00"], "a0": ["05T12:00:00"]},
+                 "a1 b1 b2 b3", id="twice-in-a-turn-after-a-b-b"),
+    pytest.param("abc", "", {"a0": ["05T12:00:00"], "b0": ["06T12:00:00"]}, "", id="all-answered"),
 ])
-def test_new_cards_take_turns_from_the_last_new_card(turn, ids, tries, order):
-    # c0, c1 ... are checks and o0, o1 ... the other cards.
-    kinds = {key: key[0] == "c" for key in ids.split()}
-    histories = {key: _tries(*marks) for key, marks in tries.items()}
-    assert [*pm.in_turn(ids.split(), kinds, turn, histories)] == order.split()
+def test_unseen_cards_take_turns_from_the_last_one_answered(turn, unseen, answered, order):
+    ids = [*answered, *unseen.split()]
+    histories = {key: [{"at": f"2026-12-{at}", "ok": True} for at in times] for key, times in answered.items()}
+    assert list(pm.in_turn(ids, {key: key[0] for key in ids}, tuple(turn), histories)) == order.split()
 
 
 SIX = {"t1": "t", "n1": "n", "t2": "t", "t3": "t", "n2": "n", "t4": "t"}
