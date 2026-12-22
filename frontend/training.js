@@ -456,7 +456,7 @@ function clearCard() {
   if (!isQuizSource() && puzzleSource !== "endgame") $("pz-quiz-stats").hidden = true;
   $("board").classList.remove("shake");
   renderPuzzleBadge(null);
-  for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-take", "pz-lines",
+  for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-lines",
     "pz-endgame-help", "pz-endgame-retry",
     "pz-quiz-result", "pz-game-source", "pz-position", "pz-retry", "pz-home", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
@@ -616,8 +616,8 @@ async function loadNextPuzzle() {
     p = complete ? { empty: "This run is finished.", deck: deckStatus } :
       await cardRequest("/api/puzzle/next?" + q.toString());
     if (src === "lines" && p && !p.empty && !p.error && (
-      !p.id || !validateFen(p.fen).ok || !["hanging", "reply", "take"].includes(p.kind) ||
-      !Array.isArray(p.words) || ![2, 3, 4, 5].includes(p.words.length) || !p.question
+      !p.id || !validateFen(p.fen).ok || p.kind !== "reply" ||
+      !Array.isArray(p.words) || ![3, 4, 5, 6, 7].includes(p.words.length) || !p.question
     )) throw new Error();
   } catch (_) {
     p = { error: "Couldn't load a puzzle." };
@@ -676,9 +676,7 @@ function applyPuzzle(p) {
   if (isLines()) {
     answerPhase = "ask";
     $("pz-next").textContent = "Next card →";
-    renderPuzzleBadge(p);
     setQuizPrompt(p.question);
-    $("pz-take").hidden = p.kind !== "take";
     setGhosts("call");
     renderQuizDay(p.day);
     chess.load(p.fen);
@@ -1154,8 +1152,7 @@ function setLineOrigin(square) {
   puzzleData._from = square;
   puzzleShapes = square ? [{ orig: square, brush: "blue" }] : [];
   drawArrows();
-  $("pz-prompt-sub").textContent = puzzleData.kind === "take" ? "Tap it, or tap Nothing." :
-    puzzleData.kind === "hanging" ? "Tap one square." :
+  $("pz-prompt-sub").textContent =
     square ? `From ${square}. Tap ${square} again to clear.` : "Tap the start square, then the destination.";
   pzStatus("");
 }
@@ -1165,10 +1162,8 @@ export function onPuzzleSquare(square) {
   if (!puzzleMode || stormShown || puzzleBusy || puzzleDone) return;
   if (isLines() && answerPhase === "ask") {
     $("pz-retry").hidden = true;
-    if (puzzleData.kind === "reply") {
-      if (!puzzleData._from) return setLineOrigin(square);
-      if (square === puzzleData._from) return setLineOrigin(null);
-    }
+    if (!puzzleData._from) return setLineOrigin(square);
+    if (square === puzzleData._from) return setLineOrigin(null);
     return sendAnswer(puzzleData.kind, square);
   } else if (isSafety()) {
     if (answerPhase === "pick") sendAnswer("unsafe", square);
@@ -1179,21 +1174,19 @@ export function onPuzzleSquare(square) {
 async function sendAnswer(call, square = null) {
   if (puzzleBusy || puzzleDone) return;
   if (isLines()) {
-    if ((call === "none" ? "take" : call) !== puzzleData.kind || answerPhase !== "ask") return;
-    $("pz-retry").hidden = true;
-  } else if (!isSafety() || call === "none" || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
+    if (call !== puzzleData.kind || answerPhase !== "ask") return;
+  } else if (!isSafety() || answerPhase !== (call === "safe" ? "ask" : "pick")) return;
   const myGen = puzzleGen;
-  if (isCoarsePointer() && (square || isLines())) {
+  if (square && isCoarsePointer()) {
     const squares = call === "reply" ? [puzzleData._from, square] : [square];
-    if (!await waitForConfirm(square ? { squares } : { button: $("pz-take-none"), squares: [] }) || myGen !== puzzleGen) return;
+    if (!await waitForConfirm({ squares }) || myGen !== puzzleGen) return;
   }
   puzzleBusy = true;
   syncSafetyPick();
   let res;
   try {
     res = await cardRequest("/api/puzzle/answer", () =>
-      call === "reply" ? { id: puzzleData.id, call, uci: puzzleData._from + square } :
-      call === "none" ? { id: puzzleData.id, call } : { id: puzzleData.id, call, square });
+      call === "reply" ? { id: puzzleData.id, call, uci: puzzleData._from + square } : { id: puzzleData.id, call, square });
     if (myGen !== puzzleGen) return;
     if (res?.phase === "prove" && isSafety() && !res.error) {
       if (!res.prompt || !Array.isArray(res.legal_moves) || !res.legal_moves.length) throw new Error("Incomplete reply position");
@@ -1271,7 +1264,6 @@ function finishAnswer(result) {
   puzzleData._yourMove = null;
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
-  $("pz-take").hidden = true;
   $("pz-safety").hidden = true;
   $("pz-result").hidden = false;
   const verdict = $("pz-verdict");
@@ -2287,12 +2279,6 @@ export function refreshDrillSource() {
   const badge = p.badge || {};
   const side = p.reviewed_side;
   const opponent = side === "white" ? badge.black : side === "black" ? badge.white : "";
-  if (isLines()) {
-    const source = $("pz-source-badge");
-    source.textContent = `From your game vs ${opponent || "opponent"} · move ${Math.ceil(p.ply / 2)}`;
-    source.hidden = false;
-    return;
-  }
   const speed = badge.speed && badge.speed !== "unknown" ? badge.speed : "";
   const time = p.game_id && side ? historyTimeControl(p.game_id, side) : "";
   const meta = [speed && speed[0].toUpperCase() + speed.slice(1), time,
@@ -2470,7 +2456,6 @@ function restorePrevPuzzle({ returning = false } = {}) {
   $("pz-chat").hidden = s.chatHidden;
   $("pz-chat-messages").innerHTML = s.chatHTML;
   $("pz-scan").hidden = true;
-  $("pz-take").hidden = true;
   $("pz-safety").hidden = true;
   $("pz-quiz-result").innerHTML = s.quizResultHTML;
   $("pz-quiz-result").hidden = s.quizResultHidden;
@@ -2977,7 +2962,6 @@ export function initTraining() {
   mountTodayPicker();
   $("train-stats").addEventListener("toggle", refreshCatalogue);
   $("train-stats-retry").addEventListener("click", refreshCatalogue);
-  $("pz-take-none").addEventListener("click", () => sendAnswer("none"));
   $("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));
   $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
   $("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));

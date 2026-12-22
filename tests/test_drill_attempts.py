@@ -16,7 +16,7 @@ from test_safety_flow import _attempts_output
 @pytest.fixture(autouse=True)
 def drill_days(monkeypatch):
     monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 12, 6, 2, 59).astimezone())
-    for drill in (puzzle_endgame, puzzle_lines, puzzle_safety):
+    for drill in (puzzle_endgame, puzzle_safety):
         monkeypatch.setattr(drill, "_POOL", {})
     monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
 
@@ -34,14 +34,13 @@ def test_no_drill_span_from_a_deck_serve_or_another_quiz(mode):
     assert ATTEMPT_MODES[mode](state)["queue"] == {}
 
 
-@pytest.mark.parametrize("mode", ["endgame", "lines"])
-def test_unopened_drill_uses_the_full_deck_attempt_span(tmp_path, monkeypatch, mode):
+# Endgames has one card here. The goal of Line vision is the same on every day.
+@pytest.mark.parametrize("mode, goal", [("endgame", 1), ("lines", 10)])
+def test_unopened_drill_uses_the_full_deck_attempt_span(tmp_path, monkeypatch, mode, goal):
     monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
     monkeypatch.setattr(config, "USERNAME", "")
     monkeypatch.setattr(config, "USERNAME_ALIASES", [])
-    session = _record(monkeypatch, line="b2b3", scores=(80, 80))
-    session.mistakes[0].best_line_uci.extend(["h7h6", "b2b3"])
-    analysis_cache.store(session)
+    analysis_cache.store(_record(monkeypatch, line="b2b3", scores=(80, 80)))
     puzzle_rating.save_state({
         pm.QUEUE: {"2026-11-30": {"due": 0, "new": 1}},
         "practiced": {"deck-card": {"history": [{"at": "2026-12-02T02:59", "ok": True}]}},
@@ -52,20 +51,21 @@ def test_unopened_drill_uses_the_full_deck_attempt_span(tmp_path, monkeypatch, m
     dump = _attempts_output(str(tmp_path), mode)
     assert _files(tmp_path) == before
     assert dump["docs"] == dump["records"] == {}
-    assert dump["queue"] == {f"2026-12-0{day}": 1 for day in range(1, 6)}
+    assert dump["queue"] == {f"2026-12-0{day}": goal for day in range(1, 6)}
 
 
-@pytest.mark.parametrize("drill", [puzzle_endgame, puzzle_lines], ids=["endgame", "lines"])
-def test_drill_queue_at_the_start_of_each_day(monkeypatch, drill):
-    monkeypatch.setattr(drill, "pool", lambda: {"cards": [{"id": "a"}, {"id": "b"}]})
+def test_drill_queue_at_the_start_of_each_day(monkeypatch):
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{"id": "a"}, {"id": "b"}]})
     state = {"practiced": {"deck-card": {"last": "2026-12-01T10:00", "successes": 1}}}
     for key, at in [
         ("a", "2026-12-05T09:00"), ("a", "2026-12-02T03:00"),
         ("b", "2026-12-04T02:59"), ("b", "2026-12-06T03:00"),
     ]:
-        puzzle_scan._file(state, drill.SOURCE, key, {"at": at, "ok": True})
+        for mode in ("endgame", "lines"):
+            puzzle_scan._file(state, mode, key, {"at": at, "ok": True})
+    assert ATTEMPT_MODES["lines"](state)["queue"] == {f"2026-12-0{day}": 10 for day in range(1, 6)}
     monkeypatch.setattr(pm, "deck_plan", Mock(wraps=pm.deck_plan))
-    assert ATTEMPT_MODES[drill.SOURCE](state)["queue"] == {
+    assert ATTEMPT_MODES["endgame"](state)["queue"] == {
         "2026-12-01": 2,
         "2026-12-02": 2,
         "2026-12-03": 2,
@@ -80,7 +80,7 @@ def test_drill_queue_at_the_start_of_each_day(monkeypatch, drill):
 
 @pytest.mark.parametrize("drill", [puzzle_endgame, puzzle_lines], ids=["endgame", "lines"])
 def test_drill_can_start_before_deck_and_use_its_own_goal(monkeypatch, drill):
-    monkeypatch.setattr(drill, "pool", lambda: {"cards": [{"id": str(i)} for i in range(12)]})
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{"id": str(i)} for i in range(12)]})
     state = {"practiced": {"deck-card": {"history": [{"at": "2026-12-05T12:00", "ok": True}]}}}
     puzzle_scan._file(state, drill.SOURCE, "0", {"at": "2026-12-04T12:00", "ok": True})
     assert ATTEMPT_MODES[drill.SOURCE](state)["queue"] == {"2026-12-04": 10, "2026-12-05": 10}
@@ -101,16 +101,20 @@ def test_drill_attempts_accept_a_held_draw_or_alternative_reply(mode, answer):
     assert doc["first"]["ok"] is True
 
 
-@pytest.mark.parametrize("mode, kind, expected, miss, hit", [
-    ("endgame", "win", "win", {
+@pytest.mark.parametrize("mode, goal, kind, expected, miss, hit", [
+    ("endgame", 0, "win", "win", {
         "goal": "win", "moves": [{"uci": "g6f7", "san": "Qf7", "secs": 4}],
         "slip": {"move_number": 31, "san": "Qf7", "better_san": "Qg7#", "better_uci": "g6g7"},
     }, {"goal": "win", "moves": [{"uci": "g6g7", "san": "Qg7#", "secs": 4}]}),
-    ("lines", "hanging", "d4",
+    # The answers to the old cards from the player's games stay in the export.
+    ("lines", 10, "hanging", "d4",
      {"kind": "hanging", "answer": "a1", "expected": "d4"},
      {"kind": "hanging", "answer": "e5", "expected": "d4"}),
+    ("lines", 10, "reply", "c1e1",
+     {"kind": "reply", "answer": "c1a1", "expected": "c1e1", "plies": 4},
+     {"kind": "reply", "answer": "c1e1", "expected": "c1e1", "plies": 4}),
 ])
-def test_drill_attempts_preserve_each_days_first_try(tmp_path, mode, kind, expected, miss, hit):
+def test_drill_attempts_preserve_each_days_first_try(tmp_path, mode, goal, kind, expected, miss, hit):
     first = {"at": "2026-12-01T12:00:00", "ok": False, "secs": 4, **miss}
     retry = {"at": "2026-12-01T12:05:00", "ok": True, "secs": 4, **hit}
     next_day = {**retry, "at": "2026-12-02T12:00:00"}
@@ -128,7 +132,7 @@ def test_drill_attempts_preserve_each_days_first_try(tmp_path, mode, kind, expec
     scan = puzzle_scan.attempt_docs(state)
     assert dump.keys() == scan.keys()
     assert dump["mode"] == mode
-    assert dump["queue"] == {f"2026-12-0{day}": 0 for day in range(1, 6)}
+    assert dump["queue"] == {f"2026-12-0{day}": goal for day in range(1, 6)}
     assert dump["records"] == {"test-card": {"id": "test-card", "kind": kind, "expected": expected}}
     assert list(dump["docs"]) == ["test-card"]
     doc = dump["docs"]["test-card"]

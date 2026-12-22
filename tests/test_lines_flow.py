@@ -1,10 +1,9 @@
 from collections import Counter
 from datetime import datetime, timedelta
-from itertools import cycle
+import json
 from pathlib import Path
 import shutil
 import subprocess
-import threading
 from types import SimpleNamespace
 
 import chess
@@ -12,31 +11,25 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config, mcp_server
-from server.core import analysis_cache, engine, puzzle_endgame, puzzle_flow, puzzle_lines as pl, puzzle_mistakes as pm
-from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
-from server.insights import dataset
+from server.core import engine, lines, puzzle_endgame, puzzle_lines as pl, puzzle_mistakes as pm, puzzle_rating
+from server.core import puzzle_safety, puzzle_scan, puzzle_session, puzzle_shards, puzzle_threats, puzzles
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
 from server.web.app import create_app
-from test_deck_flow import REVIEW_DAYS, _mistake, _record, play_fourteen_days
+from test_deck_flow import REVIEW_DAYS, play_fourteen_days
 from test_english_only import HANGUL
-from test_insights_openings import synthetic_game
 
 NOW = datetime(2026, 10, 15, 12).astimezone()
-LINE = ["e2e4", "e7e5", "g1f3", "b8c6", "f1b5"]
-BASE = {
-    "game_id": "synthetic", "reviewed_side": "white", "ply": 1, "speed": "rapid",
-    "white": "Player", "black": "Opponent", "game_url": None, "accept_swing": 4.0,
-}
-SAFETY = {
-    **BASE, "id": "saf-synthetic", "expected": "unsafe",
-    "fen": "r3k2r/8/3p4/4p3/8/5N2/8/R3K2R w - - 0 1",
-    "move": "f3e5", "line": ["h8h2", "a1a2", "h2h1"], "squares": ["h1"],
-}
 
 
-def deck_card(line=LINE[:3], fen=chess.STARTING_FEN):
-    return pl.line_card({**BASE, "key": "synthetic:white:1", "fen": fen}, line)
+def promotion(piece):
+    """A pawn that comes to c7 in the line takes a rook on d8 and becomes `piece`."""
+    return {"id": f"promotes-{piece}", "rating": 1000, "fen": "3r4/8/2P4k/8/8/8/8/4K3 b - - 0 1",
+            "moves": ["h6g6", "c6c7", "g6f6", f"c7d8{piece}"]}
+
+
+SHIPPED = {puzzle["id"]: puzzle for puzzle in puzzles._baseline()}
+PUZZLES = {**SHIPPED, **{puzzle["id"]: puzzle for puzzle in map(promotion, "qrbn")}}
 
 
 @pytest.fixture
@@ -45,78 +38,58 @@ def client(monkeypatch):
     monkeypatch.setattr(pm, "_now", lambda: NOW)
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     monkeypatch.setattr(routes, "_has_engine", lambda: False)
-    monkeypatch.setattr(pl, "_POOL", {})
     monkeypatch.setattr(puzzle_safety, "_POOL", {})
     monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
     return TestClient(create_app())
 
 
-def serve(client, monkeypatch, *cards):
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": list(cards)})
+def set_pool(monkeypatch, *rows):
+    monkeypatch.setattr(puzzles, "_merged_pool", lambda: list(rows))
+
+
+def serve(client):
     response = client.get("/api/puzzle/next?source=lines")
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def answer(client, card, value, call=None):
-    key = "uci" if card["kind"] == "reply" else "square"
-    return client.post("/api/puzzle/answer", json={"id": card["id"], "call": call or card["kind"], key: value})
+def answer(client, card, uci, call="reply"):
+    return client.post("/api/puzzle/answer", json={"id": card["id"], "call": call, "uci": uci})
 
 
-def test_pool_uses_safety_and_canonical_rapid_deck_with_cached_lines(client, monkeypatch):
-    game = synthetic_game(1, "white", ["a3"], drops={1: ("mistake", 20.0)}, best={1: "e4"})
-    review = game.session.all_moves[0]
-    review.best_line_uci = LINE
-    game.session.mistakes = [review]
-    record = {**_record(game.game_id, [_mistake(1, "a2a3")]), "speed": "rapid"}
-    blitz = _record("blitz", [_mistake(1, "b2b3")])
-    missing = {**record, "game_id": "uncached", "mistakes": [_mistake(1, "h2h3")]}
-    monkeypatch.setattr(pm.history, "my_records", lambda *args: [blitz, record, missing])
-    reads = []
-
-    def read(game_id, side):
-        reads.append((game_id, side))
-        return game.session if game_id == game.game_id else None
-
-    monkeypatch.setattr(analysis_cache, "read", read)
-    candidate = {
-        **dict.fromkeys(puzzle_safety.CARD_FIELDS), **SAFETY, "color": "white", "played": SAFETY["move"],
-        "played_san": "Nxe5", "secs": 12, "reply": SAFETY["line"],
-        "row": {"tag": "hung_piece", "win_before": 65, "win_after": 10, "loss": 55, "thrown_win": False},
-    }
-    unsafe, reason = puzzle_safety.unsafe_card(candidate)
-    assert reason is None and unsafe["squares"] == ["h1"]
-    monkeypatch.setattr(puzzle_safety, "_build_pool", lambda: {"cards": [unsafe, {**unsafe, "expected": "safe"}]})
-    monkeypatch.setattr(dataset, "load_games", lambda: ([], {}))
-    pool = pl.pool()
-    assert pl.pool() is pool and jobs._pool_modes["lines"] is pl
-    assert set(reads) == {(game.game_id, "white"), ("uncached", "white")}
-    assert {c["kind"]: c["line"] for c in pool["cards"]} == {"hanging": ["f3e5", "h8h2", "a1a2"], "reply": LINE[:3]}
-    assert len(pool["cards"]) == 2
-    assert puzzle_rating.load_state().get("aliases", {}) == {}
+def attempt(day, ok, plies, minute=0):
+    """An answer of the present drill on a day counted from NOW."""
+    at = (NOW + timedelta(days=day, minutes=minute)).isoformat()
+    return {"at": at, "ok": ok, "kind": "reply", "plies": plies}
 
 
-def test_only_legal_short_forcing_or_best_lines_with_a_question():
-    for change in ({"speed": "blitz"}, {"expected": "safe"}, {"line": []}, {"line": ["h8a6"]},
-                   {"move": "f3g1", "line": ["h8h2"]}):
-        assert pl.line_card({**SAFETY, **change}) is None
-    # Nothing hangs after the capture and there is no stored third move.
-    plain = {**SAFETY, "fen": "4k3/8/3p4/4p3/8/5N2/8/4K3 w - - 0 1", "line": ["d6e5"]}
-    assert pl.line_card(plain) is None
-    follow = pl.line_card({**plain, "line": ["d6e5", "e1f1"]})
-    assert (follow["kind"], follow["line"], follow["expected"]) == ("reply", ["f3e5", "d6e5"], "e1f1")
-    check = pl.line_card({**SAFETY, "fen": SAFETY["fen"].replace("r3k2r", "4k2r"), "move": "a1a8", "line": ["e8f7"]})
-    assert check["line"] == ["a1a8", "e8f7"]
-    moved = pl.line_card({**SAFETY, "squares": ["a1"]})
-    assert moved["expected"] == "a2"
-    assert deck_card(LINE[:2]) is None and deck_card([*LINE[:2], "e2e3"]) is None
-    assert deck_card()["line"] == LINE[:2] and deck_card()["question"].startswith("It's your move.")
-    assert deck_card(LINE)["line"] == LINE[:3] and deck_card(LINE)["question"].startswith("It's their move.")
+def state_at(plies):
+    """A player whose earlier answers, all on puzzles that are not in the pool, lead to new cards of `plies`."""
+    tens = [(4, False)] if plies == 3 else [(length, True) for length in range(4, plies)]
+    state = puzzle_rating.load_state()
+    state["quizzes"] = {"lines": {
+        f"lines-past-{length}-{n}": {"history": [attempt(length - 20, ok, length, n)]}
+        for length, ok in tens for n in range(10)
+    }}
+    return state
+
+
+def play(monkeypatch, state, day, count=10, ok=True):
+    """Serve and answer `count` cards on a day counted from NOW and return them. `ok` is for all or one by one."""
+    served = []
+    for minute in range(count):
+        now = NOW + timedelta(days=day, minutes=minute)
+        monkeypatch.setattr(pm, "_now", lambda: now)
+        card = pl.next_card(state)
+        right = ok if isinstance(ok, bool) else ok[minute]
+        puzzle_scan._file(state, pl.SOURCE, card["id"], attempt(day, right, card["plies"], minute))
+        served.append(card)
+    return served
 
 
 @pytest.mark.parametrize("fen,uci,us,words", [
-    (SAFETY["fen"], "f3e5", chess.WHITE, "You: Nxe5"),
-    (SAFETY["fen"], "a1a8", chess.BLACK, "They: Rxa8+"),
+    ("r3k2r/8/3p4/4p3/8/5N2/8/R3K2R w - - 0 1", "f3e5", chess.WHITE, "You: Nxe5"),
+    ("r3k2r/8/3p4/4p3/8/5N2/8/R3K2R w - - 0 1", "a1a8", chess.BLACK, "They: Rxa8+"),
     ("7k/8/5KQ1/8/8/8/8/8 w - - 0 1", "g6g7", chess.WHITE, "You: Qg7#"),
     ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", "e5d6", chess.BLACK, "They: exd6"),
     ("4k3/8/8/8/8/8/8/4K3 b - - 0 1", "e8d7", chess.BLACK, "You: Kd7"),
@@ -128,104 +101,327 @@ def test_move_text(fen, uci, us, words):
     assert pl.move_text(board, board.parse_uci(uci), us) == words
 
 
-@pytest.mark.parametrize("pick,ok", [("h1", True), ("a8", True), ("a2", True), ("h2", True), ("e5", True), ("a1", False)])
-def test_hanging_accepts_all_and_prefers_named_loss(client, monkeypatch, pick, ok):
-    card = serve(client, monkeypatch, pl.line_card(SAFETY))
-    assert card["kind"] == "hanging" and card["question"] == "Which piece is now hanging?"
-    assert card["words"] == ["You: Nxe5", "They: Rh2", "You: Ra2"]
-    assert card["fen"] == SAFETY["fen"]
-    assert not card.keys() & {"setup_move", "line", "expected", "squares", "final_fen", "moves"}
-    assert answer(client, card, "h9").status_code == 400
-    result = answer(client, card, pick).json()
-    assert result["expected"] == "h1" and result["ok"] is ok
-    assert result["headline"] == ("Right." if ok else "Not quite: Rh1.")
-    assert result["line"]["ucis"] == ["f3e5", "h8h2", "a1a2"]
-    assert result["marks"]["move"] is None
-    assert set(result["marks"]["squares"]) == {"h1", "h2", "a2", "a8", "e5"}
+def mirrored(puzzle):
+    """The same puzzle with the colours changed."""
+    moves, mirror = map(chess.Move.from_uci, puzzle["moves"]), chess.square_mirror
+    turned = [chess.Move(mirror(move.from_square), mirror(move.to_square), move.promotion) for move in moves]
+    return {**puzzle, "fen": chess.Board(puzzle["fen"]).mirror().fen(), "moves": [move.uci() for move in turned]}
 
 
-@pytest.mark.parametrize("uci,ok", [("g1f3", True), ("e2e3", False), ("b1c3", False)])
-def test_reply_without_engine_and_illegal_move(client, monkeypatch, uci, ok):
-    monkeypatch.setattr(puzzle_flow, "_mistake_verdict", lambda *a, **kw: pytest.fail("unexpected verdict"))
-    card = serve(client, monkeypatch, deck_card())
-    assert answer(client, card, "bad").status_code == 400
-    result = answer(client, card, uci).json()
-    assert result["ok"] is ok and result["expected"] == "g1f3"
-    assert result["line"] == {"base": chess.STARTING_FEN, "ucis": LINE[:3], "sans": ["e4", "e5", "Nf3"]}
-    assert result["marks"] == {"move": "g1f3", "squares": []}
-    assert result["headline"] == ("Right." if ok else "Not quite: Nf3.")
-    for text in [*card["words"], result["headline"]]:
-        assert not any(word in text.lower() for word in ("→", "×", *chess.PIECE_NAMES[1:]))
+# Every puzzle that is left out here breaks one rule only.
+@pytest.mark.parametrize("colours", ["as-they-are", "changed"])
+@pytest.mark.parametrize(("puzzle_id", "plies", "used"), [
+    # The two squares work on the shown board already, whatever stands on them there.
+    pytest.param("GJg1J", 3, False, id="there-already"),
+    pytest.param("rO94y", 3, False, id="there-already-for-the-queen-that-stood-there"),
+    pytest.param("WFVF3", 4, False, id="there-already-but-nothing-to-take-yet"),
+    pytest.param("WFVF3", 5, False, id="there-already-before-their-first-move"),
+    pytest.param("njDnN", 3, False, id="there-already-though-the-king-would-be-in-check"),
+    pytest.param("pR9SK", 3, True, id="the-start-square-is-empty"),
+    pytest.param("g5Hl4", 3, True, id="their-piece-is-on-the-start-square"),
+    pytest.param("6PlYd", 4, True, id="another-piece-that-cannot-go-there"),
+    pytest.param("68qmv", 3, True, id="the-way-is-blocked"),
+    pytest.param("8LqTT", 3, True, id="nothing-to-take-yet-for-a-pawn"),
+    pytest.param("VeMGm", 3, False, id="takes-back"),
+    pytest.param("OygL5", 3, False, id="takes-back-with-check"),
+    pytest.param("3icUJ", 3, True, id="takes-back-with-mate"),
+    pytest.param("9t37g", 4, True, id="takes-a-piece-that-took-nothing"),
+    pytest.param("lPCdo", 4, True, id="takes-on-another-square-than-they-did"),
+    pytest.param("3r3xU", 3, False, id="quiet"),
+    pytest.param("RofXu", 4, True, id="mate-alone"),
+    pytest.param("YPjQ7", 4, True, id="capture-alone"),
+    pytest.param("VmVN6", 4, True, id="check-alone"),
+    pytest.param("promotes-r", 3, False, id="promotes-to-a-rook"),
+    pytest.param("promotes-b", 3, False, id="promotes-to-a-bishop"),
+    pytest.param("promotes-n", 3, False, id="promotes-to-a-knight"),
+    pytest.param("promotes-q", 3, True, id="promotes-to-a-queen"),
+])
+def test_which_puzzles_make_a_card(puzzle_id, plies, used, colours):
+    puzzle = PUZZLES[puzzle_id] if colours == "as-they-are" else mirrored(PUZZLES[puzzle_id])
+    card = pl.line_card(puzzle, plies)
+    if used:
+        assert (card["plies"], card["expected"]) == (plies, puzzle["moves"][-1])
+    else:
+        assert card is None
 
 
-def test_line_vision_payloads_have_no_hangul(client, monkeypatch):
-    for puzzle, miss in ((deck_card(), "b1c3"), (pl.line_card(SAFETY), "a1")):
-        card = serve(client, monkeypatch, puzzle)
-        result = answer(client, card, miss).json()
-        assert not result["ok"]
-        for text in [*card["words"], result["headline"]]:
-            assert not HANGUL.search(text)
+@pytest.mark.parametrize(("puzzle_id", "plies", "fen", "side", "words", "reply"), [
+    ("nhtAa", 3, "8/5Rp1/7p/4Pk2/8/8/4rPKP/8 b - - 0 30", "white", "They: Kxe5 You: Re7+ They: Kf6", "Rxe2"),
+    ("V4BIJ", 3, "2B5/8/R5pk/5p1p/3r4/8/5K2/8 w - - 3 46", "black", "They: Bxf5 You: Rf4+ They: Kg3", "Rxf5"),
+    ("f9cbF", 4, "7k/6p1/6P1/4PK2/8/7p/8/8 w - - 0 57", "white", "You: e6 They: h2 You: e7 They: h1=Q", "e8=Q#"),
+    ("p7Os9", 4, "2Q5/q7/5k2/4R2p/8/1P3P2/6PP/7K b - - 2 33", "black",
+     "You: Qa1+ They: Qc1 You: Qxc1+ They: Re1", "Qxe1#"),
+    ("f9cbF", 5, "7k/6p1/6P1/4PK2/7p/8/8/8 b - - 1 56", "white",
+     "They: h3 You: e6 They: h2 You: e7 They: h1=Q", "e8=Q#"),
+    ("p7Os9", 5, "2Q5/q7/5k2/7p/8/1P3P2/6PP/4R2K w - - 1 33", "black",
+     "They: Re5 You: Qa1+ They: Qc1 You: Qxc1+ They: Re1", "Qxe1#"),
+    ("MePai", 6, "6r1/p1pp2pk/1p5r/2PPQ3/4Pp2/5q2/PB3PRP/7K w - - 0 26", "white",
+     "You: Qf5+ They: Kh8 You: Bxg7+ They: Rxg7 You: Qf8+ They: Rg8", "Qxh6#"),
+    ("h4zk9", 6, "8/8/7p/2p5/2P2p2/2k2P1P/B4K2/8 b - - 5 41", "black",
+     "You: Kb2 They: Ke2 You: Kxa2 They: Kd3 You: Kb3 They: Ke4", "Kxc4"),
+    ("MePai", 7, "6r1/p1pp2pk/1p5r/2PPQ3/4Pp2/5P1q/PB3PRP/7K b - - 0 25", "white",
+     "They: Qxf3 You: Qf5+ They: Kh8 You: Bxg7+ They: Rxg7 You: Qf8+ They: Rg8", "Qxh6#"),
+    ("h4zk9", 7, "8/8/7p/2p5/2P2p2/1Bk2P1P/5K2/8 w - - 4 41", "black",
+     "They: Ba2 You: Kb2 They: Ke2 You: Kxa2 They: Kd3 You: Kb3 They: Ke4", "Kxc4"),
+])
+def test_the_card_of_each_length(client, monkeypatch, puzzle_id, plies, fen, side, words, reply):
+    set_pool(monkeypatch, SHIPPED[puzzle_id])
+    puzzle_rating.save_state(state_at(plies))
+    card = serve(client)
+    said = card.pop("words")
+    # The whole card: the last move is nowhere in it.
+    assert card == {
+        "id": f"lines-{puzzle_id}", "source": "lines", "fen": fen, "kind": "reply", "side_to_move": side,
+        "question": "Your move. Where does the best move go?",
+        "day": {"done": 0, "goal": 10, "clean": 0, "text": "Today 0/10"},
+    }
+    assert len(said) == plies and " ".join(said) == words
+    result = answer(client, card, SHIPPED[puzzle_id]["moves"][-1]).json()
+    assert result["ok"] and result["line"]["base"] == fen
+    assert result["line"]["sans"] == [*(word.split()[1] for word in said), reply]
 
 
-def test_other_mate_and_queen_default(client, monkeypatch):
-    mate = deck_card(["a2a3", "a7a6", "g6h6"], "7k/p7/5KQ1/8/8/8/P7/8 w - - 0 1")
-    card = serve(client, monkeypatch, mate)
-    result = answer(client, card, "g6g7").json()
-    assert result["ok"] and result["expected"] == "g6h6" and result["line"]["sans"][-1] == "Qg7#"
-    assert result["marks"]["move"] == "g6g7"
-    promotion = deck_card(["h2h3", "h7g6", "a7a8q"], "8/P6k/8/8/8/8/7P/4K3 w - - 0 1")
-    card = serve(client, monkeypatch, {**promotion, "id": "promotion"})
-    result = answer(client, card, "a7a8").json()
-    assert result["ok"] and result["answer"] == result["marks"]["move"] == "a7a8q"
+@pytest.mark.parametrize(("rating", "lengths"), [
+    (799, []), (800, [3, 4, 5, 6, 7]), (1399, [3, 4, 5, 6, 7]), (1400, [6, 7]), (1599, [6, 7]), (1600, []),
+])
+def test_the_long_lines_take_harder_puzzles(monkeypatch, rating, lengths):
+    served = []
+    for plies, puzzle_id in ((3, "nhtAa"), (4, "f9cbF"), (5, "f9cbF"), (6, "MePai"), (7, "MePai")):
+        set_pool(monkeypatch, {**SHIPPED[puzzle_id], "rating": rating})
+        if card := pl.next_card(state_at(plies)):
+            served.append(card["plies"])
+    assert served == lengths
 
 
-@pytest.mark.parametrize("case,ok", [("close", True), ("threshold", False), ("failed", False),
-                                      ("pending", False), ("prepare", False), ("busy", False), ("illegal", False)])
-def test_deck_verdict_is_optional_and_uses_the_final_position(client, monkeypatch, case, ok):
-    monkeypatch.setattr(routes, "_has_engine", lambda: True)
-    if case in ("pending", "prepare"):
-        monkeypatch.setattr(jobs, "status" if case == "pending" else "prepare_status", lambda: {"status": "pending"})
-    if case == "busy":
-        monkeypatch.setattr(engine, "_POOL", engine._EnginePool())
-        engine._POOL._started = True
-    calls = []
+@pytest.mark.parametrize(("answers", "plies"), [
+    pytest.param([], 4, id="at-the-start"),
+    pytest.param([(4, "+++++++++")], 4, id="nine-right-answers"),
+    pytest.param([(4, "---------")], 4, id="nine-misses"),
+    pytest.param([(4, "++++++++--")], 5, id="8-of-10"),
+    pytest.param([(4, "+++++++---")], 4, id="7-of-10"),
+    pytest.param([(4, "++++++----")], 4, id="6-of-10"),
+    pytest.param([(4, "+++++-----")], 3, id="5-of-10"),
+    pytest.param([(4, "----------"), (3, "----------")], 3, id="not-below-3"),
+    pytest.param([(4, "----------"), (3, "++++++++++")], 4, id="up-from-3"),
+    pytest.param([(4, "++++++++++"), (5, "++++++++++"), (6, "++++++++++")], 7, id="up-to-7"),
+    pytest.param([(4, "++++++++++"), (5, "++++++++++"), (6, "++++++++++"), (7, "++++++++++")], 7, id="not-above-7"),
+    # Eight of the last ten are right, but the second ten has only begun.
+    pytest.param([(4, "---+++++++" "+")], 4, id="the-next-ten-start-afresh"),
+    pytest.param([(4, "---+++++++" "++++++++--")], 5, id="the-second-ten-decides-alone"),
+    pytest.param([(4, "++++++++++"), (5, "+++++++++")], 5, id="a-new-length-starts-afresh"),
+    # Cards of another length come when the present one has none left.
+    pytest.param([(4, "+++++++++"), (5, "++++++++++")], 4, id="another-length-does-not-count"),
+    pytest.param([(4, "+++++++++"), (3, "-----"), (4, "+")], 5, id="another-length-between-does-not-count"),
+])
+def test_ten_first_answers_decide_the_length(answers, plies):
+    marks = [(length, mark) for length, tries in answers for mark in tries]
+    histories = {f"lines-{n}": [attempt(0, mark == "+", length, n)] for n, (length, mark) in enumerate(marks)}
+    # The time of the answers decides, not their place in the file.
+    assert pl.level(dict(reversed(histories.items()))) == plies
 
-    def engine_line(fen, move):
-        calls.append((fen, move))
-        if case == "failed":
-            raise RuntimeError("unavailable")
-        return {"move": {"win_swing": 4.0 if case == "threshold" else 3.9}}
 
-    monkeypatch.setattr(puzzle_flow.lines, "engine_line", engine_line)
-    puzzle = deck_card(LINE)
-    card = serve(client, monkeypatch, puzzle)
-    result = answer(client, card, "g1f3" if case == "illegal" else "g8f6").json()
-    assert result["ok"] is ok
-    assert result["marks"]["move"] == ("g8f6" if ok else "b8c6")
-    assert calls == ([] if case in ("pending", "prepare", "busy", "illegal") else [(puzzle["final_fen"], "g8f6")])
+@pytest.mark.parametrize("old", [{"kind": "hanging"}, {"kind": "take", "plies": 4}, {"kind": "reply"}],
+                         ids=["hanging", "take", "reply"])
+def test_answers_to_the_old_cards_do_not_count_for_the_length(old):
+    histories = {
+        f"lines-old-{n}": [{"at": (NOW + timedelta(minutes=n)).isoformat(), "ok": True, **old}] for n in range(10)
+    }
+    histories |= {f"lines-{n}": [attempt(0, True, 4, n)] for n in range(9)}
+    assert pl.level(histories) == 4
+    histories["lines-tenth"] = [attempt(1, True, 4)]
+    assert pl.level(histories) == 5
 
 
-def test_timeout_does_not_hold_the_answer_or_start_more_checks(client, monkeypatch):
-    release = threading.Event()
-    calls = []
+def test_a_second_try_does_not_count_for_the_length():
+    histories = {f"lines-{n}": [attempt(day, True, 4, n) for day in (0, 1)] for n in range(9)}
+    assert pl.level(histories) == 4
+    histories["lines-tenth"] = [attempt(2, True, 4)]
+    assert pl.level(histories) == 5
 
-    def stalled(*a, **kw):
-        calls.append(1)
-        release.wait(3)
-        return {"win_swing": 0}
 
-    monkeypatch.setattr(puzzle_flow, "_mistake_verdict", stalled)
-    monkeypatch.setattr(routes, "_has_engine", lambda: True)
-    monkeypatch.setattr(puzzle_scan, "CHECK_SECONDS", 0.05)
-    try:
-        card = serve(client, monkeypatch, deck_card())
-        assert not answer(client, card, "b1c3").json()["ok"]
-        assert not pl._deck_accepts({}, "b1c3")
-    finally:
-        release.set()
-        assert pl._CHECK_LOCK.acquire(timeout=2)
-        pl._CHECK_LOCK.release()
-    assert calls == [1]
+@pytest.mark.parametrize(("plies", "lengths"), [
+    (3, [3, 4, 5, 6]), (4, [4, 3, 5, 6]), (5, [5, 4, 6, 3]), (6, [6, 5, 4, 3]), (7, [7, 5, 4, 3]),
+])
+def test_when_a_length_is_used_up_the_nearest_one_comes_and_no_puzzle_twice(monkeypatch, plies, lengths):
+    # nhtAa has a line of 3, r8qqw one of 4 only, iidbK one of 5 only, and MePai lines of 6 and 7.
+    set_pool(monkeypatch, *(SHIPPED[puzzle_id] for puzzle_id in ("nhtAa", "r8qqw", "iidbK", "MePai")))
+    state = state_at(plies)
+    assert [card["plies"] for card in play(monkeypatch, state, 0, count=4)] == lengths
+    assert pl.next_card(state) is None
+
+
+def test_new_puzzles_come_in_one_shuffled_order_that_a_larger_set_keeps(monkeypatch):
+    usable = [puzzle for puzzle in SHIPPED.values() if len(puzzle["moves"]) == 6 and 800 <= puzzle["rating"] <= 1399
+              and pl.line_card(puzzle, 4)]
+    order = [f"lines-{puzzle['id']}" for puzzle in sorted(usable, key=puzzle_safety.shuffle_key)]
+    assert order != [f"lines-{puzzle['id']}" for puzzle in usable]
+    for some in (usable[:60], usable[59::-1], usable):
+        set_pool(monkeypatch, *some)
+        ids = {f"lines-{puzzle['id']}" for puzzle in some}
+        served = [card["id"] for card in play(monkeypatch, puzzle_rating.load_state(), 0, count=9)]
+        assert served == [card_id for card_id in order if card_id in ids][:9]
+
+
+def test_a_puzzle_met_in_tactics_or_defense_is_not_new(monkeypatch):
+    set_pool(monkeypatch, SHIPPED["f9cbF"], SHIPPED["p7Os9"])
+    state = puzzle_rating.load_state()
+    first = pl.next_card(state)
+    state["seen_ids"].append(first["id"].removeprefix("lines-"))
+    second = pl.next_card(state)
+    assert {first["id"], second["id"]} == {"lines-f9cbF", "lines-p7Os9"}
+    state["seen_ids"].append(second["id"].removeprefix("lines-"))
+    assert pl.next_card(state) is None
+
+
+def test_a_card_comes_back_after_3_days_and_is_done_after_two_right_answers_in_a_row(monkeypatch):
+    set_pool(monkeypatch, SHIPPED["nhtAa"])
+    state = puzzle_rating.load_state()
+    card = pl.line_card(SHIPPED["nhtAa"], 3)
+    for day, ok, due in REVIEW_DAYS:
+        assert play(monkeypatch, state, day, count=1, ok=ok) == [card]
+        monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=(due or 32) - 1))
+        assert pl.next_card(state) is None
+
+
+@pytest.mark.parametrize("ok", [True, False])
+def test_four_of_ten_missed_cards_come_back_among_six_new_ones_whatever_the_answers(monkeypatch, ok):
+    set_pool(monkeypatch, *SHIPPED.values())
+    state = puzzle_rating.load_state()
+    missed = [card["id"] for card in play(monkeypatch, state, 0, ok=False)]
+    second = [card["id"] for card in play(monkeypatch, state, 1, ok=ok)]
+    assert len(set(missed)) == 10 and len(set(second)) == 10
+    assert [card_id for card_id in second if card_id in missed] == missed[:4]
+
+
+def test_fourteen_days_of_returning_line_vision_cards(monkeypatch):
+    set_pool(monkeypatch, *SHIPPED.values())
+    state = puzzle_rating.load_state()
+
+    def serve_one(day, turn, ok):
+        card, = play(monkeypatch, state, day, count=1, ok=ok)
+        return card["id"], pl.SOURCE
+
+    play_fourteen_days(serve_one, (pl.SOURCE,))
+
+
+@pytest.mark.parametrize(("right", "back", "new"), [
+    pytest.param(8, {4: 2}, {5: 8}, id="after-the-next-ones-got-longer"),
+    pytest.param(5, {4: 4}, {3: 6}, id="after-the-next-ones-got-shorter"),
+])
+def test_a_returning_card_keeps_its_length(monkeypatch, right, back, new):
+    set_pool(monkeypatch, *SHIPPED.values())
+    state = puzzle_rating.load_state()
+    first = play(monkeypatch, state, 0, ok=[turn < right for turn in range(10)])
+    assert Counter(card["plies"] for card in first) == {4: 10}
+    second = play(monkeypatch, state, 1)
+    assert Counter(card["plies"] for card in second if card in first) == back
+    assert Counter(card["plies"] for card in second if card not in first) == new
+
+
+def test_the_shipped_file_has_puzzles_for_every_length():
+    usable = Counter(plies for puzzle in SHIPPED.values() for plies in range(3, 8)
+                     if pl._fits(puzzle, plies) and pl.line_card(puzzle, plies))
+    assert usable == {3: 275, 4: 113, 5: 113, 6: 16, 7: 15}
+
+
+def test_the_same_card_comes_until_it_is_answered(monkeypatch):
+    set_pool(monkeypatch, *SHIPPED.values())
+    state = puzzle_rating.load_state()
+    play(monkeypatch, state, 0, ok=False)
+    # Ten cards of a day with four that come back and six new ones.
+    for _ in range(10):
+        monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=1))
+        waiting = pl.next_card(state)
+        assert play(monkeypatch, state, 1, count=1) == [waiting]
+
+
+def test_a_month_on_the_shipped_file_alone(monkeypatch):
+    set_pool(monkeypatch, *SHIPPED.values())
+    state = puzzle_rating.load_state()
+    served = [card for day in range(30) for card in play(monkeypatch, state, day)]
+    assert len({card["id"] for card in served}) == 300
+    # Every answer is right, so the lines get longer day by day. Only six more puzzles have a line of 7 then,
+    # none a line of 6, and the next shorter lengths go on.
+    lengths = [card["plies"] for card in served]
+    assert lengths[:36] == [4] * 10 + [5] * 10 + [6] * 10 + [7] * 6
+    assert lengths[36:] == sorted(lengths[36:], reverse=True) and {*lengths[36:]} == {5, 4, 3}
+
+
+OLD_CARDS = {
+    "lines-saf-synthetic": {"kind": "hanging", "answer": "a1", "expected": "h1"},
+    "lines-take-4-synthetic:white:9": {"kind": "take", "answer": "none", "expected": "c3", "plies": 4},
+    "lines-synthetic:white:1": {"kind": "reply", "answer": "b1c3", "expected": "g1f3"},
+}
+
+
+def test_the_day_of_the_switch(client, monkeypatch):
+    # The three old cards were missed yesterday and are due today. Three more were answered this morning.
+    docs = {
+        f"{card_id}{day}": {"history": [{
+            "at": (NOW + timedelta(days=day, hours=-3, minutes=n)).isoformat(timespec="seconds"),
+            "ok": day == 0 and n > 0, "secs": 5.0, **fields,
+        }]}
+        for day in (-1, 0) for n, (card_id, fields) in enumerate(OLD_CARDS.items())
+    }
+    puzzle_rating.save_state({**puzzle_rating.load_state(), "quizzes": {"lines": docs}})
+    set_pool(monkeypatch, *SHIPPED.values())
+    assert serve(client)["day"] == {"done": 3, "goal": 10, "clean": 2, "text": "Today 3/10 · right first try 2/3"}
+    for done in range(4, 11):
+        card = serve(client)
+        assert card["id"] not in docs and len(card["words"]) == 4
+        result = answer(client, card, SHIPPED[card["id"].removeprefix("lines-")]["moves"][-1]).json()
+        assert (result["ok"], result["day"]["done"]) == (True, done)
+    assert result["day"]["text"] == "Today 10/10 done · right first try 9/10"
+    state = puzzle_rating.load_state()
+    stored = state["quizzes"]["lines"]
+    assert len(stored) == 13 and {card_id: stored[card_id] for card_id in docs} == docs
+    export = pl.attempt_docs(state)
+    assert export["docs"].keys() == export["records"].keys() == stored.keys()
+    record = {"id": "lines-saf-synthetic0", "expected": "h1", "kind": "hanging"}
+    assert export["records"][record["id"]] == record
+    assert export["queue"] == {"2026-10-14": 10, "2026-10-15": 10}
+    assert pl.stats(state) == {"n": 7, "lines": ["Line vision: right 7/7 at 4 half-moves"]}
+    for day in range(1, 8):
+        assert not docs.keys() & {card["id"] for card in play(monkeypatch, state, day)}
+
+
+@pytest.mark.parametrize(("puzzle_id", "tapped", "given", "ok", "headline"), [
+    pytest.param("V4BIJ", "f4f5", "f4f5", True, "Right.", id="the-best-move"),
+    pytest.param("V4BIJ", "f4g4", "f4g4", False, "Not quite: Rxf5.", id="another-check"),
+    pytest.param("V4BIJ", "a1a2", "a1a2", False, "Not quite: Rxf5.", id="not-a-legal-move"),
+    pytest.param("mxU9w", "f8g7", "f8g7", True, "Right.", id="the-mate-of-the-puzzle"),
+    pytest.param("mxU9w", "g1g7", "g1g7", True, "Right.", id="another-mate"),
+    pytest.param("mxU9w", "f8g8", "f8g8", False, "Not quite: Qxg7#.", id="a-check-that-is-not-mate"),
+    pytest.param("promotes-q", "c7d8", "c7d8q", True, "Right.", id="a-pawn-becomes-a-queen"),
+    pytest.param("promotes-q", "c7c8", "c7c8q", False, "Not quite: cxd8=Q+.", id="another-new-queen"),
+])
+def test_only_the_best_move_or_another_mate_is_right(client, monkeypatch, puzzle_id, tapped, given, ok, headline):
+    moves = PUZZLES[puzzle_id]["moves"]
+    set_pool(monkeypatch, PUZZLES[puzzle_id])
+    result = answer(client, serve(client), tapped).json()
+    shown = given if ok else moves[-1]
+    assert (result["ok"], result["headline"]) == (ok, headline)
+    assert (result["answer"], result["expected"]) == (given, moves[-1])
+    assert result["marks"] == {"move": shown, "squares": []}
+    assert result["line"]["ucis"] == [*moves[:-1], shown]
+
+
+@pytest.mark.parametrize(("call", "uci", "error"), [
+    ("hanging", "f4f5", "Answer the question on this card."),
+    ("take", "f4f5", "Answer the question on this card."),
+    ("none", None, "Answer the question on this card."),
+    ("reply", None, "Answer the question on this card."),
+    ("reply", "f4", "Tap the starting square and then the destination."),
+    ("reply", "f4f9", "Tap the starting square and then the destination."),
+    ("reply", "0000", "Tap two different squares."),
+])
+def test_an_answer_that_does_not_fit_the_card_is_refused(client, monkeypatch, call, uci, error):
+    set_pool(monkeypatch, SHIPPED["V4BIJ"])
+    card = serve(client)
+    refused = answer(client, card, uci, call)
+    assert (refused.status_code, refused.json()) == (400, {"error": error})
+    assert puzzle_scan.histories(puzzle_rating.load_state(), "lines") == {}
+    assert answer(client, card, "f4f5").json()["ok"]
 
 
 def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_clock):
@@ -234,358 +430,54 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
     monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 0)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
     monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": []})
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": []})
     before = puzzle_rating.load_state()
     url = f"/api/puzzle/day?day={config.training_day(NOW)}"
     day = client.get(url).json()
     assert "lines" not in day and "lines" in ATTEMPT_MODES
-    assert day["goals"] == {"endgame": 0, "lines": 0, "tactics": 10, "defense": 10}
+    assert day["goals"] == {"endgame": 0, "lines": 10, "tactics": 10, "defense": 10}
     monkeypatch.setattr(puzzle_session, "time", SimpleNamespace(time=lambda: 100.0))
     monkeypatch.setattr(pl, "time", SimpleNamespace(time=lambda: 112.34))
-    cards = [deck_card(), pl.line_card(SAFETY)]
-    card = serve(client, monkeypatch, *cards)
-    assert card["day"] == {"done": 0, "goal": 2, "clean": 0, "text": "Today 0/2"}
+    set_pool(monkeypatch, SHIPPED["p7Os9"])
+    card = serve(client)
     assert client.get("/api/puzzle/current").json() == {"active": False}
     for route in ("move", "hint", "giveup"):
-        assert client.post("/api/puzzle/" + route, json={"id": card["id"], "uci": "e2e4"}).status_code == 400
-    assert "Line vision" in mcp_server.solve_puzzle("e4")["error"]
-    assert answer(client, {**card, "id": "old"}, "g1f3").status_code == 409
-    result = answer(client, card, "g1f3").json()
+        assert client.post("/api/puzzle/" + route, json={"id": card["id"], "uci": "c1e1"}).status_code == 400
+    assert "Line vision" in mcp_server.solve_puzzle("Qxe1#")["error"]
+    assert answer(client, {**card, "id": "old"}, "c1e1").status_code == 409
+    result = answer(client, card, "c1e1").json()
     assert result["ok"]
     assert result["day"] == client.get(url).json()["lines"] == {
-        "done": 1, "goal": 2, "clean": 1, "text": "Today 1/2 · right first try 1/1",
+        "done": 1, "goal": 10, "clean": 1, "text": "Today 1/10 · right first try 1/1",
     }
-    assert answer(client, card, "b1c3").status_code == 400
+    again = answer(client, card, "c1a1")
+    assert (again.status_code, again.json()) == (400, {"error": "This card is already answered."})
     state = puzzle_rating.load_state()
-    assert state.pop("quizzes") == {"lines": {card["id"]: {"history": [{
+    assert state.pop("quizzes") == {"lines": {"lines-p7Os9": {"history": [{
         "at": NOW.isoformat(timespec="seconds"), "ok": True, "kind": "reply",
-        "answer": "g1f3", "expected": "g1f3", "secs": 12.3,
+        "answer": "c1e1", "expected": "c1e1", "secs": 12.3, "plies": 4,
     }]}}}
     assert state == {k: v for k, v in before.items() if k != "quizzes"} | {
         "daily_streak": 1, "best_daily_streak": 1, "last_active_date": "2026-10-15",
     }
-    hanging = serve(client, monkeypatch, *cards)
-    assert hanging["day"] == result["day"]
-    result = answer(client, hanging, "a1").json()
+    set_pool(monkeypatch, SHIPPED["p7Os9"], SHIPPED["f9cbF"])
+    second = serve(client)
+    assert (second["id"], second["day"]) == ("lines-f9cbF", result["day"])
+    result = answer(client, second, "f5e6").json()
     assert not result["ok"]
+    assert result["day"] == {"done": 2, "goal": 10, "clean": 1, "text": "Today 2/10 · right first try 1/2"}
     assert puzzle_rating.load_state()["daily_streak"] == 1
     assert client.get("/api/puzzle/state").json()["lines"] == {
-        "n": 2, "lines": ["Line vision: right 1/2 (hanging 0/1 · reply 1/1)"],
+        "n": 2, "lines": ["Line vision: right 1/2 at 4 half-moves"],
     }
-    assert result["day"] == {"done": 2, "goal": 2, "clean": 1, "text": "Today 2/2 done · right first try 1/2"}
     assert client.get(url).json() == {
         **day, "lines": result["day"],
         "goals": {"endgame": 0, "tactics": 10, "defense": 10},
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
-    done = client.get("/api/puzzle/next?source=lines")
-    assert done.status_code == 200
-    assert done.json()["empty"] == "No Line vision cards are ready. Try again later or analyse more rapid games."
-    assert "error" not in done.json()
+    assert serve(client) == {"empty": "No Line vision cards are ready. Try again later."}
 
 
-def test_fresh_before_due_then_deck_intervals_and_retirement(client, monkeypatch):
-    cards = [deck_card(), pl.line_card(SAFETY)]
-    card = serve(client, monkeypatch, *cards)
-    assert not answer(client, card, "b1c3").json()["ok"]
-    monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=1))
-    fresh = serve(client, monkeypatch, *cards)
-    assert fresh["id"] != card["id"]
-    for day in (1, 4):
-        monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=day))
-        due = serve(client, monkeypatch, cards[0])
-        assert due["id"] == card["id"] and answer(client, due, "g1f3").json()["ok"]
-        assert pl.next_card(puzzle_rating.load_state()) is None
-    monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=90))
-    assert pl.next_card(puzzle_rating.load_state()) is None
-    assert pl.stats(puzzle_rating.load_state())["n"] == 1
-
-
-def deck_cards(count):
-    return [{**deck_card(), "id": f"lines-{n}"} for n in range(count)]
-
-
-def take_deck(looks, plies=2):
-    """Take cards named by look and length: m2-0 misleads (n is for nothing, s for shows) and has two half-moves."""
-    names = {"m": "misleads", "n": "nothing", "s": "shows"}
-    return [{"id": f"{look}{plies}-{n}", "kind": "take", "look": names[look], "plies": plies} for n, look in enumerate(looks)]
-
-
-def play(monkeypatch, state, day, count=10, ok=True):
-    """Serve and answer `count` cards on a day counted from NOW and return their ids."""
-    served = []
-    for minute in range(count):
-        now = NOW + timedelta(days=day, minutes=minute)
-        monkeypatch.setattr(pm, "_now", lambda: now)
-        card = pl.next_card(state)
-        attempt = {"at": now.isoformat(), "ok": ok, **{key: card[key] for key in ("kind", "plies") if key in card}}
-        puzzle_scan._file(state, pl.SOURCE, card["id"], attempt)
-        served.append(card["id"])
-    return served
-
-
-def test_a_card_comes_back_after_3_days_and_is_done_after_two_right_answers_in_a_row(client, monkeypatch):
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(1)})
-    state = puzzle_rating.load_state()
-    for day, ok, due in REVIEW_DAYS:
-        assert play(monkeypatch, state, day, count=1, ok=ok) == ["lines-0"]
-        monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=(due or 32) - 1))
-        assert pl.next_card(state) is None
-
-
-def test_a_missed_card_comes_back_until_two_right_answers(client, monkeypatch):
-    cards = deck_cards(100)
-    days = []
-    for day in (0, 1, 2, 3, 4, 5, 11, 30):
-        for minute in range(10):
-            now = NOW + timedelta(days=day, minutes=minute)
-            monkeypatch.setattr(pm, "_now", lambda: now)
-            card = serve(client, monkeypatch, *cards)
-            if card["id"] == "lines-0":
-                days.append(day)
-            assert answer(client, card, "b1c3" if card["id"] == "lines-0" and day == 0 else "g1f3").status_code == 200
-    assert days == [0, 1, 4]
-
-
-def test_a_returning_card_is_served_like_a_new_one(client, monkeypatch):
-    cards = deck_cards(20)
-    new = serve(client, monkeypatch, *cards)
-    assert not answer(client, new, "b1c3").json()["ok"]
-    # The first place of 24 October is for a returning card of the old kinds.
-    monkeypatch.setattr(pm, "_now", lambda: NOW + timedelta(days=9))
-    assert serve(client, monkeypatch, *cards) == new
-
-
-def test_without_a_miss_the_cards_come_in_pool_order(monkeypatch):
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(40)})
-    state = {}
-    # Four days later the first ten would be due again if a right answer alone brought a card back.
-    assert play(monkeypatch, state, 0) + play(monkeypatch, state, 4) == [f"lines-{n}" for n in range(20)]
-
-
-@pytest.mark.parametrize("ok", [True, False])
-def test_three_of_ten_missed_cards_come_back_among_seven_new_ones_whatever_the_answers(monkeypatch, ok):
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": deck_cards(40)})
-    state = {}
-    assert play(monkeypatch, state, 0, ok=False) == [f"lines-{n}" for n in range(10)]
-    assert play(monkeypatch, state, 1, ok=ok) == [f"lines-{n}" for n in (10, 11, 0, 1, 2, 12, 13, 14, 15, 16)]
-
-
-def test_fourteen_days_of_returning_line_vision_cards(monkeypatch):
-    cards = [*deck_cards(80), *(card for plies in (2, 3, 4, 5) for card in take_deck("ssnmnm" * 20, plies))]
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": cards})
-    state = {}
-
-    def serve_one(day, turn, ok):
-        card_id, = play(monkeypatch, state, day, count=1, ok=ok)
-        return card_id, "lines" if card_id.startswith("lines") else "take"
-
-    play_fourteen_days(serve_one, ("take", "take", "take", "lines", "lines"), of_a_kind=3)
-
-
-KNIGHT = "e4 e5 Nf3 Nc6 Bc4 d6 h3 Nf6 Nc3 Nxe4"
-KNIGHT_AND_PAWN = "e4 e5 Nf3 Nc6 d3 d6 Be2 Nf6 Nc3 Nxe4"
-PINNED = "d4 Nf6 c4 e6 Nc3 Bb4 Nf3 b6 e4 Nxe4"
-PINNED_IN_THE_LINE = "d4 Nf6 c4 e6 Nc3 b6 Nf3 Bb7 e4 Bb4 Bd3 Bxe4"
-KNIGHT_WAS_TAKEN = "d4 Nf6 c4 e6 Nc3 Bb4 e4 b6 Nf3 Bxc3+ bxc3 Nxe4"
-PROMOTES = "a4 b5 axb5 c5 b6 a6 b7 d6 g3 h6 Bh3 h5 Bxc8 Qxc8"
-BLACK_CASTLES = "e4 e5 Nf3 d6 Bc4 Nf6 d3 Be7 Ng5 O-O Nxf7"
-WHITE_TAKES = "e4 e5 Nf3 Nc6 a3 a6 h3 h6 c3 h5 Nxe5"
-STALEMATE = "e3 a5 Qh5 Ra6 Qxa5 h5 h4 Rah6 Qxc7 f6 Qxd7+ Kf7 Qxb7 Qd3 Qxb8 Qh7 Qb3+ Be6 a3 Kg6 Qxe6"
-
-
-def take_game(sans, side="white", wins=None, number=1, **options):
-    """A made-up game. `wins` maps a number of half-moves played to White's win% there; it is 50 everywhere else."""
-    game = synthetic_game(number, side, sans.split(), **options)
-    for played, node in enumerate(game.session.timeline):
-        node["win_white"] = (wins or {}).get(played, 50.0)
-    return game
-
-
-def last_takes(game):
-    """The cards whose line ends with the last move of the game, by the length of the line."""
-    cards = pl.take_cards(game)
-    return {card["plies"]: card for card in cards if card["ply"] + card["plies"] == len(game.session.timeline)}
-
-
-def test_a_take_card_has_the_fields_of_the_other_kinds_and_its_squares_look_and_length():
-    game = take_game(KNIGHT)
-    game.session.headers.update(White="Player", Black="Opponent")
-    game.url = "https://example.org/g1"
-    card, = pl.take_cards(game)
-    assert card == {
-        "id": "lines-take-2-g1:white:9",
-        "fen": "r1bqkb1r/ppp2ppp/2np1n2/4p3/2B1P3/5N1P/PPPP1PP1/RNBQK2R w KQkq - 1 5",
-        "final_fen": "r1bqkb1r/ppp2ppp/2np4/4p3/2B1n3/2N2N1P/PPPP1PP1/R1BQK2R w KQkq - 0 6",
-        "line": ["b1c3", "f6e4"], "kind": "take", "question": "They just took on e4. What can take back?",
-        "expected": "c3", "squares": ["c3"], "accepted": ["b1", "c3"], "look": "misleads", "plies": 2,
-        "game_id": "g1", "reviewed_side": "white", "ply": 9, "game_url": "https://example.org/g1",
-        "badge": {"white": "Player", "black": "Opponent"},
-    }
-    assert card.keys() - deck_card().keys() == {"accepted", "look", "plies"}
-
-
-@pytest.mark.parametrize(("side", "sans", "plies", "square", "look", "squares", "accepted"), [
-    pytest.param("white", KNIGHT, 2, "e4", "misleads", "c3", "b1 c3", id="a-knight-that-just-came"),
-    pytest.param("white", KNIGHT_AND_PAWN, 2, "e4", "shows", "c3 d3", "b1 c3 d3", id="two-takers"),
-    # The knight on c3 guards e4 until ...Bb4 pins it. The bishop that takes back comes from f1.
-    pytest.param("white", PINNED_IN_THE_LINE, 3, "e4", "misleads", "d3", "d3 f1", id="one-is-pinned-and-one-is-not"),
-    pytest.param("white", "d4 Nf6 c4 e6 Nc3 Bb4 f3 b6 e4 Nxe4", 2, "e4", "misleads", "f3", "f3", id="one-of-two-is-pinned"),
-    pytest.param("white", PINNED, 2, "e4", "nothing", "", "", id="pinned"),
-    pytest.param("white", KNIGHT_WAS_TAKEN, 3, "e4", "nothing", "", "", id="taken-in-the-line"),
-    pytest.param("white", "e3 Nf6 Nf3 Ne4 Be2 d6 a3 a6 h3 Nxf2", 2, "f2", "shows", "e1", "e1", id="king"),
-    pytest.param("white", "e4 e5 Nf3 Bc5 Be2 Nf6 a3 Nxe4 h3 Nxf2", 2, "f2", "nothing", "", "", id="king-but-protected"),
-    pytest.param("white", "e4 c5 d3 Nc6 a3 e5 b4 a6 Nf3 cxb4", 2, "b4", "shows", "a3", "a3", id="pawn"),
-    pytest.param("white", PROMOTES, 2, "c8", "misleads", "b7", "b7", id="pawn-that-promotes"),
-    # The pawn that just moved to d4 is gone, and the one that took it stands on d3.
-    pytest.param("white", "a3 e5 h3 e4 b3 a6 g3 h6 d4 exd3", 2, "d3", "shows", "d1 c2 e2", "c2 d1 e2", id="en-passant"),
-    pytest.param("white", "e4 e5 Nf3 Bc5 Bc4 Nf6 a3 Ng4 O-O Nxf2", 2, "f2", "misleads", "f1", "f1 h1", id="castled-rook"),
-    pytest.param("white", "e4 e5 Nf3 Nf6 Bc4 Ng4 a3 d6 O-O Nxf2", 2, "f2", "shows", "g1 f1", "e1 f1 g1 h1", id="castled-both"),
-    pytest.param("black", BLACK_CASTLES, 2, "f7", "misleads", "f8", "f8 h8", id="black-misleads"),
-    pytest.param("black", "Nf3 d5 e3 Nc6 a3 h6 h3 g6 Bb5 e5 Nxe5", 3, "e5", "nothing", "", "", id="black-nothing"),
-    pytest.param("black", "Nf3 d5 g3 Nf6 Bg2 e6 a3 a6 c4 h6 cxd5", 3, "d5", "shows", "d8 f6 e6", "d8 e6 f6", id="black-shows"),
-])
-def test_what_can_take_back_and_where_it_stood(side, sans, plies, square, look, squares, accepted):
-    card = last_takes(take_game(sans, side))[plies]
-    assert card["question"] == f"They just took on {square}. What can take back?"
-    assert (card["look"], card["squares"], card["accepted"]) == (look, squares.split(), accepted.split())
-    assert card["expected"] == (squares.split()[0] if squares else "none")
-
-
-@pytest.mark.parametrize(("side", "sans", "lengths"), [
-    pytest.param("white", KNIGHT, [2], id="a-longer-line-would-start-after-seven-half-moves"),
-    pytest.param("white", PROMOTES, [2, 3, 4, 5], id="two-to-five-half-moves"),
-    pytest.param("white", "e4 e5 Nf3 Nc6 Bc4 d6 h3 Nf6 Nc3 Nd5", [], id="nothing-was-taken"),
-    pytest.param("white", WHITE_TAKES, [], id="the-player-took"),
-    pytest.param("black", WHITE_TAKES, [2, 3], id="the-opponent-took"),
-    pytest.param("white", "e4 e5 Nf3 Bc5 Nc3 d6 a3 a6 h3 Bxf2+", [], id="check"),
-    pytest.param("black", "e4 e5 Bc4 Nc6 a3 a6 h3 h6 Qh5 Nf6 Qxf7#", [], id="mate"),
-    pytest.param("black", STALEMATE, [], id="stalemate"),
-    # Two half-moves before the end the knight that guarded e4 has gone already.
-    pytest.param("white", KNIGHT_WAS_TAKEN, [3, 4], id="nothing-can-and-nothing-seems-to"),
-    # The pawn that ends on c3 can take back. In the longer lines a knight that cannot stands on c3 first.
-    pytest.param("white", "d4 Nf6 c4 e6 Nc3 Bb4 Nf3 c5 h3 Bxc3+ bxc3 cxd4", [2], id="right-and-wrong-at-once"),
-    # The same with a bishop on c3, but the knight that stood there can take back from e2.
-    pytest.param("white", "d4 c5 e3 a6 Nc3 h6 Bd2 g6 Nce2 b6 Bc3 cxd4", [2, 3, 4], id="right-both-ways"),
-])
-def test_which_lines_make_a_take_card(side, sans, lengths):
-    assert sorted(last_takes(take_game(sans, side))) == lengths
-
-
-@pytest.mark.parametrize(("side", "sans", "wins", "lengths"), [
-    pytest.param("white", KNIGHT, {9: 40.1, 10: 40.1}, [2], id="white-player-9.9"),
-    pytest.param("white", KNIGHT, {9: 40.0, 10: 40.0}, [], id="white-player-10"),
-    pytest.param("white", KNIGHT, {8: 35.3, 9: 25.3, 10: 25.3}, [], id="white-player-10-that-floats-just-below"),
-    pytest.param("white", KNIGHT, {10: 59.9}, [2], id="black-opponent-9.9"),
-    pytest.param("white", KNIGHT, {10: 60.0}, [], id="black-opponent-10"),
-    pytest.param("black", BLACK_CASTLES, {10: 59.9, 11: 59.9}, [2, 3], id="black-player-9.9"),
-    pytest.param("black", BLACK_CASTLES, {10: 60.0, 11: 60.0}, [], id="black-player-10"),
-    pytest.param("black", BLACK_CASTLES, {11: 40.1}, [2, 3], id="white-opponent-9.9"),
-    pytest.param("black", BLACK_CASTLES, {11: 40.0}, [], id="white-opponent-10"),
-    pytest.param("black", BLACK_CASTLES, {9: 40.0, 10: 40.0, 11: 40.0}, [2], id="in-the-longer-line-alone"),
-    pytest.param("white", KNIGHT, {9: 80.0}, [2], id="a-gain-is-no-loss"),
-    pytest.param("white", KNIGHT, {7: 10.0}, [2], id="before-the-line"),
-])
-def test_a_line_with_a_move_that_lost_ten_is_left_out(side, sans, wins, lengths):
-    assert sorted(last_takes(take_game(sans, side, wins))) == lengths
-
-
-def test_a_loss_right_after_the_line_does_not_count():
-    game = take_game(KNIGHT + " a3", wins={11: 20.0})
-    assert [card["id"] for card in pl.take_cards(game)] == ["lines-take-2-g1:white:9"]
-
-
-@pytest.mark.parametrize(("played", "lengths"), [(7, [2]), (8, []), (9, []), (10, [])])
-def test_a_line_with_a_node_without_a_win_chance_is_left_out(played, lengths):
-    game = take_game(KNIGHT, wins={played: None})
-    assert sorted(last_takes(game)) == lengths
-    del game.session.timeline[played]["win_white"]
-    assert sorted(last_takes(game)) == lengths
-
-
-def test_the_pool_has_the_take_cards_of_rapid_games_in_an_order_that_stays(client, monkeypatch):
-    games = [take_game(KNIGHT), take_game(PINNED, number=2), take_game(BLACK_CASTLES, "black", number=3),
-             take_game(PROMOTES, number=4, speed="blitz", time_control="180")]
-    monkeypatch.setattr(pm.history, "my_records", lambda *args: [])
-    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
-    monkeypatch.setattr(puzzle_safety, "_build_pool", lambda: {"cards": [SAFETY]})
-    cards = pl.pool()["cards"]
-    assert [card["id"] for card in cards] == sorted(
-        ["lines-saf-synthetic", "lines-take-2-g1:white:9", "lines-take-2-g2:white:9",
-         "lines-take-3-g3:black:9", "lines-take-2-g3:black:10"],
-        key=lambda card_id: puzzle_safety.shuffle_key({"id": card_id}),
-    )
-    games.reverse()
-    monkeypatch.setattr(pl, "_POOL", {})
-    assert pl.pool()["cards"] == cards
-
-
-def test_a_served_take_card_shows_the_line_and_gives_nothing_away(client, monkeypatch):
-    puzzle = last_takes(take_game(PINNED_IN_THE_LINE))[3]
-    card = serve(client, monkeypatch, puzzle)
-    assert card == {
-        "id": "lines-take-3-g1:white:10", "source": "lines", "fen": puzzle["fen"], "kind": "take",
-        "question": "They just took on e4. What can take back?", "game_id": "g1", "reviewed_side": "white", "ply": 10,
-        "game_url": None, "badge": {"white": None, "black": None}, "side_to_move": "white",
-        "words": ["They: Bb4", "You: Bd3", "They: Bxe4"],
-        "day": {"done": 0, "goal": 1, "clean": 0, "text": "Today 0/1"},
-    }
-    for other in (deck_card(), pl.line_card(SAFETY)):
-        assert serve(client, monkeypatch, other).keys() == card.keys()
-    black = last_takes(take_game(BLACK_CASTLES, "black"))
-    assert serve(client, monkeypatch, black[2])["words"] == ["You: O-O", "They: Nxf7"]
-    assert serve(client, monkeypatch, black[3])["words"] == ["They: Ng5", "You: O-O", "They: Nxf7"]
-
-
-@pytest.mark.parametrize(("sans", "square", "ok", "headline"), [
-    pytest.param(KNIGHT, "c3", True, "Right.", id="where-it-stands-at-the-end"),
-    pytest.param(KNIGHT, "b1", True, "Right.", id="where-it-stands-on-the-board"),
-    pytest.param(KNIGHT, "c4", False, "Not quite: Nc3 takes back.", id="a-piece-that-cannot"),
-    pytest.param(KNIGHT, None, False, "Not quite: Nc3 takes back.", id="nothing-though-one-can"),
-    pytest.param(KNIGHT_AND_PAWN, "d3", True, "Right.", id="the-second-of-two"),
-    pytest.param(KNIGHT_AND_PAWN, "e4", False, "Not quite: Nc3 or d3 takes back.", id="neither-of-two"),
-    pytest.param(PINNED, None, True, "Right.", id="nothing-can"),
-    pytest.param(PINNED, "c3", False, "Not quite: nothing can take back.", id="a-pinned-piece"),
-])
-def test_the_answer_to_a_take_card(client, monkeypatch, sans, square, ok, headline):
-    monkeypatch.setattr(puzzle_session, "time", SimpleNamespace(time=lambda: 100.0))
-    monkeypatch.setattr(pl, "time", SimpleNamespace(time=lambda: 112.34))
-    puzzle = last_takes(take_game(sans))[2]
-    card = serve(client, monkeypatch, puzzle)
-    result = answer(client, card, square, "take" if square else "none").json()
-    given = square or "none"
-    assert result == {
-        "phase": "done", "ok": ok, "answer": given, "expected": puzzle["expected"], "headline": headline,
-        "line": {"base": puzzle["fen"], "ucis": puzzle["line"], "sans": sans.split()[-2:]},
-        "marks": {"move": None, "squares": puzzle["squares"]},
-        "day": {"done": 1, "goal": 1, "clean": int(ok), "text": f"Today 1/1 done · right first try {int(ok)}/1"},
-    }
-    assert puzzle_rating.load_state()["quizzes"] == {"lines": {puzzle["id"]: {"history": [{
-        "at": NOW.isoformat(timespec="seconds"), "ok": ok, "kind": "take", "answer": given,
-        "expected": puzzle["expected"], "secs": 12.3, "plies": 2,
-    }]}}}
-
-
-@pytest.mark.parametrize(("kind", "call", "value", "error"), [
-    ("take", "hanging", "c3", "Answer the question on this card."),
-    ("take", "reply", "c3e4", "Answer the question on this card."),
-    ("take", "take", None, "Answer the question on this card."),
-    ("take", "take", "h9", "Tap a square."),
-    ("take", "take", "none", "Tap a square."),
-    ("hanging", "take", "h1", "Answer the question on this card."),
-    ("hanging", "none", None, "Answer the question on this card."),
-    ("reply", "take", "g1", "Answer the question on this card."),
-    ("reply", "none", None, "Answer the question on this card."),
-])
-def test_an_answer_that_does_not_fit_the_card_is_refused(client, monkeypatch, kind, call, value, error):
-    puzzles = {"take": last_takes(take_game(KNIGHT))[2], "hanging": pl.line_card(SAFETY), "reply": deck_card()}
-    card = serve(client, monkeypatch, puzzles[kind])
-    response = client.post("/api/puzzle/answer", json={"id": card["id"], "call": call, "square": value, "uci": value})
-    assert (response.status_code, response.json()) == (400, {"error": error})
-    assert puzzle_scan.histories(puzzle_rating.load_state(), "lines") == {}
-
-
-def test_a_take_card_never_asks_the_engine(client, monkeypatch):
+def test_the_drill_never_asks_the_engine(client, monkeypatch):
     calls = []
 
     def refuse(*args, **kwargs):
@@ -593,128 +485,56 @@ def test_a_take_card_never_asks_the_engine(client, monkeypatch):
         raise RuntimeError("unexpected engine call")
 
     monkeypatch.setattr(engine._EnginePool, "analyse", refuse)
-    monkeypatch.setattr(puzzle_flow.lines, "engine_line", refuse)
+    monkeypatch.setattr(lines, "engine_line", refuse)
     monkeypatch.setattr(routes, "_has_engine", lambda: True)
-    card = serve(client, monkeypatch, *pl.take_cards(take_game(KNIGHT)))
-    assert answer(client, card, "c4").json()["ok"] is False
+    set_pool(monkeypatch, SHIPPED["V4BIJ"])
+    card = serve(client)
+    assert answer(client, card, "f4g4").json()["ok"] is False
     assert calls == []
 
 
-@pytest.mark.parametrize(("cards", "n", "lines"), [
+def test_only_the_next_card_reads_the_puzzle_files(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(puzzles, "_merged_pool", lambda: calls.append("files") or [SHIPPED["V4BIJ"]])
+    monkeypatch.setattr(puzzle_shards, "ensure_all_bands", lambda: calls.append("download"))
+    assert client.get("/api/puzzle/day").json()["goals"]["lines"] == 10
+    assert client.get("/api/puzzle/state").json()["lines"] == {"n": 0, "lines": []}
+    assert calls == [] and pl.SOURCE not in jobs._pool_modes
+    card = serve(client)
+    assert calls == ["download", "files"]
+    assert answer(client, card, "f4f5").json()["ok"]
+    assert client.get("/api/puzzle/day").status_code == 200
+    assert calls == ["download", "files"]
+
+
+def test_line_vision_payloads_have_no_hangul(client, monkeypatch):
+    set_pool(monkeypatch, SHIPPED["f9cbF"])
+    card = serve(client)
+    result = answer(client, card, "f5e6").json()
+    assert result["headline"] == "Not quite: e8=Q#."
+    for payload in (card, result, serve(client), client.get("/api/puzzle/state").json()["lines"]):
+        assert not HANGUL.search(json.dumps(payload, ensure_ascii=False))
+
+
+@pytest.mark.parametrize(("cards", "n", "text"), [
     pytest.param([], 0, [], id="no-answers"),
-    pytest.param(["hanging -+", "reply +-", "reply +"], 3, ["Line vision: right 2/3 (hanging 0/1 · reply 2/2)"],
-                 id="old-kinds-alone"),
-    pytest.param(["3 +-", "2 -+", "2 +"], 3, ["Take back: right 1/2 at 2 half-moves · 1/1 at 3"], id="take-alone"),
-    pytest.param(["hanging +", "4 -"], 2,
-                 ["Line vision: right 1/1 (hanging 1/1 · reply 0/0)", "Take back: right 0/1 at 4 half-moves"], id="both"),
+    pytest.param(["hanging +", "take +", "reply -"], 0, [], id="old-cards-alone"),
+    pytest.param(["4 +-", "4 -+", "4 +"], 3, ["Line vision: right 2/3 at 4 half-moves"], id="first-tries"),
+    pytest.param(["reply +", "take +", "7 +", "3 -", "4 -", "3 +"], 4,
+                 ["Line vision: right 1/2 at 3 half-moves · 0/1 at 4 · 1/1 at 7"], id="by-length"),
 ])
-def test_the_stats_count_the_first_answer_on_each_card(cards, n, lines):
-    # "2 -+" is a take card of two half-moves, missed at first and right the next day.
+def test_the_stats_count_the_first_answer_on_each_new_card(cards, n, text):
+    # "4 -+" is a card of four half-moves, missed at first and right the next day.
     docs = {}
     for key, tries in enumerate(cards):
         kind, marks = tries.split()
-        fields = {"kind": "take", "plies": int(kind)} if kind.isdigit() else {"kind": kind}
+        fields = {"kind": "reply", "plies": int(kind)} if kind.isdigit() else {"kind": kind}
+        if kind == "take":
+            fields["plies"] = 4
         docs[str(key)] = {"history": [
             {"at": f"2026-10-{15 + day}T12:00:00", "ok": mark == "+", **fields} for day, mark in enumerate(marks)
         ]}
-    assert pl.stats({"quizzes": {"lines": docs}}) == {"n": n, "lines": lines}
-
-
-def test_fourteen_days_have_six_take_cards_in_turn_and_four_of_the_old_kinds(monkeypatch):
-    takes = {plies: take_deck("ssnmnm" * 10, plies) for plies in (2, 3, 4, 5)}
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": [*deck_cards(60), *(card for deck in takes.values() for card in deck)]})
-    state = {}
-    days = [play(monkeypatch, state, day) for day in range(14)]
-    for day in days:
-        assert Counter(card_id[0] for card_id in day) == {"m": 2, "n": 2, "s": 2, "l": 4}
-    # Every answer is right, so ten cards of each length lead to the next, and the turn does not start again.
-    waiting = {(look, plies): iter([card["id"] for card in deck if card["id"][0] == look])
-               for plies, deck in takes.items() for look in "mns"}
-    lengths = [2] * 10 + [3] * 10 + [4] * 10 + [5] * 54
-    served = [card_id for day in days for card_id in day]
-    assert [card_id for card_id in served if card_id[0] != "l"] == [
-        next(waiting[look, plies]) for look, plies in zip(cycle("mns"), lengths)
-    ]
-    assert [card_id for card_id in served if card_id[0] == "l"] == [f"lines-{n}" for n in range(56)]
-
-
-def test_a_day_that_ends_in_the_middle_of_the_turn_goes_on_the_next_day(monkeypatch):
-    cards = [*take_deck("ssnmnm" * 5), *take_deck("ssnmnm" * 5, 3)]
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": cards})
-    state = {}
-    days = [play(monkeypatch, state, day, count) for day, count in enumerate((4, 1, 3, 7))]
-    assert ["".join(card_id[0] for card_id in day) for day in days] == ["mnsm", "n", "smn", "smnsmns"]
-
-
-@pytest.mark.parametrize("cards", ["old", "take"])
-def test_a_pool_of_one_side_still_serves_ten_a_day(monkeypatch, cards):
-    pool = {"old": deck_cards(40), "take": take_deck("ssnmnm" * 5) + take_deck("ssnmnm" * 5, 3)}[cards]
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": pool})
-    state = {}
-    assert len({card_id for day in range(3) for card_id in play(monkeypatch, state, day)}) == 30
-
-
-def test_when_new_cards_run_out_the_other_side_and_then_a_due_card_is_served(monkeypatch):
-    # Three take cards of the first length and one that is longer: it is served all the same.
-    cards = [*take_deck("mns"), *take_deck("m", 4), *deck_cards(8)]
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": cards})
-    state = {}
-    first = play(monkeypatch, state, 0)
-    assert [card_id for card_id in first if card_id[0] != "l"] == ["m2-0", "n2-1", "s2-2", "m4-0"]
-    assert [card_id for card_id in first if card_id[0] == "l"] == [f"lines-{n}" for n in range(6)]
-    # Right answers alone bring a card back after three days, when nothing new is left.
-    later = play(monkeypatch, state, 3)
-    assert later[:2] == ["lines-6", "lines-7"] and set(later[2:]) < set(first)
-
-
-@pytest.mark.parametrize(("answers", "plies"), [
-    pytest.param([], 2, id="at-the-start"),
-    pytest.param([(2, "+++++++++")], 2, id="nine-answers"),
-    pytest.param([(2, "++++++++--")], 3, id="8-of-10"),
-    pytest.param([(2, "+++++++---")], 2, id="7-of-10"),
-    pytest.param([(2, "++++++++++"), (3, "++++++----")], 3, id="6-of-10"),
-    pytest.param([(2, "++++++++++"), (3, "+++++-----")], 2, id="5-of-10"),
-    pytest.param([(2, "----------")], 2, id="not-below-2"),
-    pytest.param([(2, "++++++++++"), (3, "++++++++++"), (4, "++++++++++")], 5, id="up-to-5"),
-    pytest.param([(2, "++++++++++"), (3, "++++++++++"), (4, "++++++++++"), (5, "++++++++++")], 5, id="not-above-5"),
-    # Eight of the last ten are right, but the second ten has only begun.
-    pytest.param([(2, "---+++++++" "+")], 2, id="the-next-ten-start-afresh"),
-    pytest.param([(2, "---+++++++" "++++++++--")], 3, id="the-second-ten-decides-alone"),
-    pytest.param([(2, "++++++++++"), (3, "+++++++++")], 3, id="a-new-length-starts-afresh"),
-    pytest.param([(2, "+++++++++"), (3, "++++++++++")], 2, id="another-length-does-not-count"),
-    pytest.param([(2, "+++++++++"), (3, "-----"), (2, "+")], 3, id="another-length-between-does-not-count"),
-])
-def test_ten_first_answers_decide_the_length(answers, plies):
-    marks = [(length, mark) for length, tries in answers for mark in tries]
-    histories = {
-        f"take-{n}": [{"at": (NOW + timedelta(minutes=n)).isoformat(), "ok": mark == "+", "kind": "take", "plies": length}]
-        for n, (length, mark) in enumerate(marks)
-    }
-    histories["old"] = [{"at": NOW.isoformat(), "ok": True, "kind": "reply"}]
-    # The time of the answers decides, not their place in the file.
-    assert pl.take_plies(dict(reversed(histories.items()))) == plies
-
-
-def test_a_second_answer_on_a_card_does_not_count_for_the_length():
-    histories = {
-        f"take-{n}": [{"at": (NOW + timedelta(days=day, minutes=n)).isoformat(), "ok": True, "kind": "take", "plies": 2}
-                      for day in (0, 1)]
-        for n in range(9)
-    }
-    assert pl.take_plies(histories) == 2
-    histories["last"] = [{"at": (NOW + timedelta(days=2)).isoformat(), "ok": True, "kind": "take", "plies": 2}]
-    assert pl.take_plies(histories) == 3
-
-
-def test_a_returning_take_card_keeps_its_length_when_new_ones_are_shorter(monkeypatch):
-    cards = [card for plies in (2, 3, 4) for card in take_deck("ssnmnm" * 5, plies)]
-    monkeypatch.setattr(pl, "pool", lambda: {"cards": cards})
-    state = {}
-    first, second = (play(monkeypatch, state, day, ok=ok) for day, ok in enumerate((True, False)))
-    assert {card_id[1] for card_id in first} == {"2"} and {card_id[1] for card_id in second} == {"3"}
-    third = play(monkeypatch, state, 2)
-    back = [card_id for card_id in third if card_id in second]
-    assert len(back) == 3 and {card_id[1] for card_id in third if card_id not in back} == {"2"}
+    assert pl.stats({"quizzes": {"lines": docs}}) == {"n": n, "lines": text}
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
