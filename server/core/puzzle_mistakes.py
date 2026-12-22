@@ -40,6 +40,7 @@ from . import puzzles as puzzles_mod
 _RETIRE_SUCCESSES = 3
 _REVIEW_GAPS = (3, 7)
 _NEW_PER_DAY = 10
+_CARDS_PER_DAY = 30
 _LEGACY_RETIRE_SUCCESSES = 2
 _DECK_CLASSES = ("mistake", "blunder")
 EXTERNAL_FILE = "external.jsonl"
@@ -155,12 +156,12 @@ def is_due(state: dict, today: str) -> bool:
 
 def deck_plan(
     ids: list[str], histories: dict[str, list], today: str, cap: int = _NEW_PER_DAY,
-    *, ordered: bool = False, day_of: Callable[[str], str] = _day,
+    *, total: Optional[int] = None, ordered: bool = False, day_of: Callable[[str], str] = _day,
 ) -> dict:
     due: list[tuple[str, int, str]] = []
     introduced: list[str] = []
     unseen: list[str] = []
-    retired = 0
+    retired = answered = 0
     for index, card_id in enumerate(ids):
         history = histories.get(card_id)
         if not history:
@@ -170,13 +171,19 @@ def deck_plan(
             history = _ordered_history(history)
         state = _ordered_state(history, day_of)
         retired += state["retired"]
+        answered += day_of(history[-1]["at"]) == today
         if day_of(history[0]["at"]) == today:
             introduced.append(card_id)
         elif is_due(state, today):
             due.append((state["due"] or "", index, card_id))
+    due.sort()
     fresh = unseen[: max(0, cap - len(introduced))]
+    if total is not None:
+        total = max(0, total - answered)
+        due = due[:total]
+        fresh = fresh[:total - len(due)]
     return {
-        "due": [card_id for _, _, card_id in sorted(due)],
+        "due": [card_id for _, _, card_id in due],
         "introduced": introduced,
         "fresh": fresh,
         "unseen": len(unseen),
@@ -560,7 +567,7 @@ def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str]
     games = _serving_order(cards, state, data_dir)
     ordered = external + games
     histories = _deck_histories(state, canonical)
-    plan = deck_plan([c["key"] for c in ordered], histories, today)
+    plan = deck_plan([c["key"] for c in ordered], histories, today, total=_CARDS_PER_DAY)
     introduced = set(plan["introduced"])
 
     def new_today(source):
@@ -586,6 +593,7 @@ def prepare_targets(state: dict, data_dir: Optional[str] = None, today: Optional
 
 
 def deck_status(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
+    today = today or config.training_day(_now()).isoformat()
     deck = build_deck(state, data_dir, today)
     plan = deck["plan"]
     upcoming = sorted(
@@ -593,7 +601,7 @@ def deck_status(state: dict, data_dir: Optional[str] = None, today: Optional[str
     )
     return {
         "due": len(plan["due"]), "new": len(plan["fresh"]), "cards": len(deck["cards"]),
-        "retired": plan["retired"], "next_due": upcoming[0] if upcoming else None,
+        "retired": plan["retired"], "next_due": max(upcoming[0], _add_days(today, 1)) if upcoming else None,
     }
 
 
@@ -625,7 +633,7 @@ def _planned_queue(deck: dict, today: str, *, day_of: Callable[[str], str] = _da
         key: [attempt for attempt in doc["history"] if day_of(attempt["at"]) < today]
         for key, doc in deck["docs"].items()
     }
-    plan = deck_plan(list(deck["records"]), before, today, ordered=True, day_of=day_of)
+    plan = deck_plan(list(deck["records"]), before, today, total=_CARDS_PER_DAY, ordered=True, day_of=day_of)
     return {"due": len(plan["due"]), "new": len(plan["fresh"])}
 
 
