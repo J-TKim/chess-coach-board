@@ -222,6 +222,10 @@ assert.deepEqual(board.shapes.map(s => s.orig), ["e5"]);
 context.solutionStep(-1);
 context.solutionStep(1);
 assert.deepEqual(board.shapes.map(s => s.orig), ["e5"]);
+context.solutionStep(-3);
+assert.equal($("pz-review-label").textContent, "Start position");
+context.solutionStep(3);
+assert.equal($("pz-review-label").textContent, "Move 3 / 3: Ne5");
 assert.equal($("pz-verdict").textContent, "Not quite: Ne5.");
 
 // A single click after the second result must open only the current game.
