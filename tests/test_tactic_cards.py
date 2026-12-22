@@ -4,10 +4,8 @@ and the daily mix. Engine-free: every game is synthetic, built with the openings
 from __future__ import annotations
 
 import datetime
-import importlib
 import itertools
 import json
-import os
 
 import chess
 import pytest
@@ -23,6 +21,7 @@ from server.insights.tactic_cards import (
     game_ref,
     odds_line,
     read_refutations,
+    refutations_path,
     tactic_plies,
     tactic_pool,
 )
@@ -84,8 +83,10 @@ def refute_record(card, game_id, ply, sans, clean=True, dry_run=False, best="Bb5
     }
 
 
-def card(card_id, expected=TACTIC, fresh=False, balanced=False, missed=False):
-    return {"id": card_id, "expected": expected, "fresh": fresh, "balanced": balanced, "missed": missed}
+def card(card_id, expected=TACTIC, fresh=False, balanced=False, missed=False, failed_try=False):
+    return {
+        "id": card_id, "expected": expected, "fresh": fresh, "balanced": balanced, "missed": missed, "failed_try": failed_try,
+    }
 
 
 def ids(cards):
@@ -155,6 +156,13 @@ def test_a_missed_mate_is_a_mate_in_one_where_the_last_move_did_not_mate(side, s
     found.session.timeline[len(sans) - 1]["mate_white"] = mate_white
     (only,), _ = tactic_pool([found])
     assert (only["mate"], only["missed"], only["missed_mate"]) == (abs(mate_white), False, missed_mate)
+
+
+def test_a_tactic_card_is_no_failed_try_and_says_nothing_of_the_game_move():
+    # As White I played 4.Qxe5+ instead of 4.Qxf7# and lost the queen.
+    played = game(1, [*SCHOLAR[:6], "Qxe5+"], best={7: "Qxf7#"}, lines={7: ["h5f7"]}, drops={7: ("blunder", 40.0)})
+    (only,), _ = tactic_pool([played])
+    assert (only["missed"], only["failed_try"], only["note"]) == (True, False, None)
 
 
 def test_the_odds_count_every_position_by_its_chip_count(pool):
@@ -267,24 +275,20 @@ def night(tmp_path):
     return path
 
 
-def test_the_reader_skips_broken_lines_and_dry_runs(night, tmp_path, monkeypatch):
+def test_the_reader_skips_broken_lines_and_dry_runs(night, tmp_path):
     assert [record["id"] for record in read_refutations(str(night))] == ["scn-g3-5", "scn-g4-5", "scn-g9-5"]
     assert read_refutations(str(tmp_path / "missing.jsonl")) == []
-    monkeypatch.setattr(config, "TACTIC_REFUTATIONS", str(night))
+
+
+def test_the_refutations_file_follows_the_data_folder_of_the_run(night, tmp_path, monkeypatch):
+    # --data-dir changes the folder after the modules are imported.
+    copy = tmp_path / "copy" / "puzzles" / "tactic-refutations.jsonl"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(night.read_bytes())
+    assert read_refutations() == []
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "copy"))
+    assert refutations_path() == str(copy)
     assert len(read_refutations()) == 3
-
-
-def test_the_refutations_path_defaults_to_the_puzzle_folder_and_follows_the_environment(monkeypatch):
-    try:
-        with monkeypatch.context() as patch:
-            patch.delenv("CHESS_TACTIC_REFUTATIONS", raising=False)
-            importlib.reload(config)
-            assert config.TACTIC_REFUTATIONS == os.path.join(config.DATA_DIR, "puzzles", "tactic-refutations.jsonl")
-            patch.setenv("CHESS_TACTIC_REFUTATIONS", "/data/refute.jsonl")
-            importlib.reload(config)
-            assert config.TACTIC_REFUTATIONS == "/data/refute.jsonl"
-    finally:
-        importlib.reload(config)
 
 
 def test_only_clean_cards_of_loaded_games_become_decoys(night):
@@ -345,7 +349,21 @@ def test_a_decoy_with_a_mate_for_the_side_to_move_is_left_out(side, mate_white, 
 def test_a_decoy_of_a_game_reviewed_from_the_other_side_has_no_line_to_check():
     record = refute_record("scn-g3-5", "g3", 5, QUIET[:4])
     (decoy,) = decoy_pool([record], [synthetic_game(3, "black", QUIET)])
-    assert decoy["loss"] is None
+    assert (decoy["loss"], decoy["failed_try"], decoy["note"]) == (None, False, None)
+
+
+@pytest.mark.parametrize(("sans", "wins", "failed", "note"), [
+    ([*QUIET[:4], "Nxe5"], (70.0, 12.0), True, "In the game you played Nxe5, and your win chance fell from 70% to 12%."),
+    ([*QUIET[:4], "Nxe5"], (55.4, 43.4), True, "In the game you played Nxe5, and your win chance fell from 55% to 43%."),
+    ([*QUIET[:4], "Nxe5"], (55.0, 43.1), False, None),
+    (["e4", "f6", "d4", "d6", "Qh5+"], (70.0, 12.0), True, "In the game you played Qh5+, and your win chance fell from 70% to 12%."),
+    ([*QUIET[:4], "a3"], (62.0, 48.0), False, "In the game you played a3, and your win chance fell from 62% to 48%."),
+], ids=["a-capture", "just-12", "less-than-12", "a-check", "a-quiet-mistake"])
+def test_a_decoy_knows_the_real_mistake_of_the_game_and_whether_it_was_a_try(sans, wins, failed, note):
+    # The record is one of the old night runs, which knew nothing of the game move.
+    record = {**refute_record("scn-g3-5", "g3", 5, sans[:4], best="Be2"), "tries": []}
+    (decoy,) = decoy_pool([record], [game(3, sans, wins={5: wins})])
+    assert (decoy["failed_try"], decoy["note"]) == (failed, note)
 
 
 def test_a_game_without_a_link_joins_its_decoy_by_position_when_only_it_has_that_position():
@@ -427,6 +445,27 @@ def test_missed_cards_only_take_the_places_an_already_begun_day_has_left(answere
     attempts = {f"scn-{name}": [{"at": "2026-12-03T10:00:00Z", "ok": True}] for name in answered.split()}
     picked = ids(daily_mix(_mix_pool(), attempts, TODAY, KST, ["scn-r2", "scn-f3", "scn-f4", "scn-r1"]))
     assert [found for found in picked if found[4] in "fr"] == [f"scn-{name}" for name in tactics.split()]
+
+
+@pytest.mark.parametrize(("failed", "others", "dealt"), [
+    (5, 5, "t0 t1 t2 b0 b1"), (2, 5, "t0 t1 b0 b1 b2"), (0, 6, "b0 b1 b2 b3 b4"), (6, 1, "t0 t1 t2 t3 b0"), (6, 0, "t0 t1 t2 t3 t4"),
+], ids=["three-and-two", "two-are-left", "none", "one-other", "only-failed-tries"])
+def test_three_of_the_five_decoys_are_failed_tries(failed, others, dealt):
+    # Every other decoy tempts more, so by the score alone no failed try would come.
+    cards = [dict(card(f"scn-b{n}", NO_TACTIC), tempt=9 - n) for n in range(others)]
+    cards += [dict(card(f"scn-t{n}", NO_TACTIC, failed_try=True), tempt=0) for n in range(failed)]
+    assert ids(daily_mix(cards, {}, TODAY, KST)) == sorted(f"scn-{name}" for name in dealt.split())
+
+
+def test_the_three_failed_tries_stay_the_same_while_the_day_is_played():
+    cards = [dict(card(f"scn-b{n}", NO_TACTIC), tempt=9) for n in range(5)]
+    cards += [dict(card(f"scn-t{n}", NO_TACTIC, failed_try=True), tempt=0) for n in range(5)]
+    day = ids(daily_mix(cards, {}, TODAY, KST))
+    for order in itertools.permutations(day):
+        attempts = {}
+        for card_id in order:
+            attempts[card_id] = [{"at": "2026-12-02T19:00:00Z", "ok": True}]
+            assert ids(daily_mix(cards, attempts, TODAY, KST)) == day
 
 
 def _mate_pool(fresh=5):

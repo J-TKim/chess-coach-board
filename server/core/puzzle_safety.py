@@ -34,10 +34,10 @@ MATE_TAG = "allowed_mate"
 KIND_LABELS = {"hung_piece": "hung a piece", "allowed_mate": "allowed mate"}
 ORIGIN_LABELS = {"already": "their threat was already there", "created": "your move created it"}
 WAS_WINNING = "was winning"
-SKIP_FIRST_MOVES = 6
 SAFE_SKIP_MOVES = 3
 TURNS = {UNSAFE: (True, False), SAFE: (True, False, False)}
 DAILY_GOAL = 10
+REST_DAYS = 14
 DECIDED_CP = 500
 SAFE_LOSS_MAX = 2.0
 ENGINE, LONG = "engine", "long"
@@ -245,10 +245,6 @@ def threat_origin(before: chess.Board, move: chess.Move, line: list[str], square
     return "created"
 
 
-def win_text(win_before: float, win_after: float) -> str:
-    return f"{round(win_before)}% to {round(win_after)}%"
-
-
 def played_text(played_san: str, mated: bool, net: int, short: dict, extra: dict, row: dict) -> str:
     head = f"After your move in the game ({played_san})"
     if mated:
@@ -257,7 +253,7 @@ def played_text(played_san: str, mated: bool, net: int, short: dict, extra: dict
         if short and not extra:
             return f"{head} you lose {explainer.piece_counts(short)}."
         return f"{head} you end up {-net} points down."
-    return f"{head} your winning chances drop from {win_text(row['win_before'], row['win_after'])}."
+    return f"{head} your winning chances drop from {explainer.win_text(row['win_before'], row['win_after'])}."
 
 
 def played_note(secs: Optional[float], san: str) -> str:
@@ -324,7 +320,7 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
     if mated:
         explain += f" They mate in {len(moves) // 2 + 1}."
     else:
-        explain += f" Your winning chances drop from {win_text(row['win_before'], row['win_after'])}."
+        explain += f" Your winning chances drop from {explainer.win_text(row['win_before'], row['win_after'])}."
     if found["final"] is not None and found["final"] != net:
         explain += f" Played out, you end up {-found['final']} points down."
     ucis = [m.uci() for m in moves]
@@ -383,7 +379,7 @@ def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
     elif round(row["win_before"]) == round(win_after):
         explain = f"Safe. After this move {SAFE_REASON} Your winning chances stay at {round(win_after)}%."
     else:
-        explain = f"Safe. After this move {SAFE_REASON} Your winning chances barely move: {win_text(row['win_before'], win_after)}."
+        explain = f"Safe. After this move {SAFE_REASON} Your winning chances barely move: {explainer.win_text(row['win_before'], win_after)}."
     ucis = [m.uci() for m in moves]
     outcome = {
         "kind": None,
@@ -429,18 +425,9 @@ def read_replies() -> dict[tuple[str, str, int], list[str]]:
 
 
 def append_reply(target: dict, reply: list[str], seconds: float) -> None:
-    path = replies_path()
-    os.makedirs(os.path.dirname(path), exist_ok=True)
     record = {key: target[key] for key in ("game_id", "side", "ply")}
     record.update(depth=config.PREPARE_DEPTH, reply=reply, seconds=seconds)
-    encoded = json.dumps(record, ensure_ascii=False) + "\n"
-    with open(path, "a", encoding="utf-8") as fh:
-        if fh.tell():
-            with open(path, "rb") as existing:
-                existing.seek(-1, os.SEEK_END)
-                if existing.read(1) != b"\n":
-                    encoded = "\n" + encoded
-        fh.write(encoded)
+    puzzle_scan.append_record(replies_path(), record)
 
 
 def engine_reply(target: dict) -> list[str]:
@@ -502,10 +489,10 @@ def safety_pool(games, replies=None) -> tuple[list[dict], Counter]:
     for game in games:
         unsafe, safe, game_held = game_cards(game, replies)
         held.update(game_held)
-        early = [card for card in safe if card["move_number"] <= SKIP_FIRST_MOVES]
-        late = [card for card in safe if card["move_number"] > SKIP_FIRST_MOVES]
+        early = [card for card in safe if card["move_number"] <= puzzle_scan.SKIP_FIRST_MOVES]
+        late = [card for card in safe if card["move_number"] > puzzle_scan.SKIP_FIRST_MOVES]
         for found in unsafe:
-            partners = early if early and found["move_number"] <= SKIP_FIRST_MOVES else late
+            partners = early if early and found["move_number"] <= puzzle_scan.SKIP_FIRST_MOVES else late
             if partners:
                 partner = partners.pop(0)
                 partner["pair"] = found["id"]
@@ -593,6 +580,11 @@ def pick_daily(
     return pick_next([card for card in waiting if card["expected"] == side] or waiting, attempts, recent)
 
 
+def rests(card: dict, scanned: dict[str, list], today: datetime.date) -> bool:
+    answers = scanned.get(tactic_cards.card_id(card["game"], card["ply"]), [])
+    return any((today - tactic_cards.attempt_day(attempt, None)).days in range(REST_DAYS) for attempt in answers)
+
+
 def next_card(state: dict) -> Optional[dict]:
     today = config.training_day(_now())
     data = pool()
@@ -600,8 +592,11 @@ def next_card(state: dict) -> Optional[dict]:
         card_id for card_id, day in data["deciding"].items()
         if 0 <= (today - datetime.date.fromisoformat(day)).days < puzzle_mistakes.RECENT_DAYS
     }
-    attempts = puzzle_scan.histories(state, SOURCE)
-    found = pick_daily(data["cards"], attempts, today, recent)
+    attempts, scanned = puzzle_scan.histories(state, SOURCE), puzzle_scan.histories(state, puzzle_scan.SOURCE)
+    cards = [card for card in data["cards"] if attempts.get(card["id"]) or not rests(card, scanned, today)]
+    if all(tactic_cards.answered_on(card, attempts, today, None) for card in cards):
+        cards = data["cards"]
+    found = pick_daily(cards, attempts, today, recent)
     if found is None:
         return None
     goal = daily_goal()
