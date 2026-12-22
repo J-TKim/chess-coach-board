@@ -65,6 +65,7 @@ let puzzleResults = [];
 // leak its result (or a forced reply) onto the puzzle now on the board.
 export let puzzleGen = 0;
 let statGen = 0;
+let quizDayGen = 0;
 let cardQueue = Promise.resolve();
 let stormStarting = false;
 
@@ -455,7 +456,7 @@ function clearCard() {
   renderPuzzleBadge(null);
   for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-threats", "pz-lines",
     "pz-endgame-help", "pz-endgame-retry",
-    "pz-quiz-result", "pz-game-source", "pz-position", "pz-quiz-day", "pz-retry", "pz-import"]) $(id).hidden = true;
+    "pz-quiz-result", "pz-game-source", "pz-position", "pz-retry", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
   syncSafetyPick();
@@ -464,11 +465,13 @@ function clearCard() {
 export async function setPuzzleMode(on, opts = {}) {
   if (!on && !puzzleMode) return;
   puzzleGen++;
+  quizDayGen++;
   puzzleMode = on;
   $("board").style.visibility = "";
   lockCardInput(false);
   document.body.classList.toggle("puzzle-mode", on);
   clearCard();
+  renderQuizDay(null);
   clearPrevPuzzle();
   if (stormShown) setStormMode(false);
   syncSafetyPick();
@@ -562,6 +565,7 @@ async function resumeCurrentPuzzle(expectedId) {
   renderPositionInfo(puzzleData);
   renderSolveControls(puzzleData);
   renderDeckStatus(deckStatus);
+  refreshQuizDay();
   $("pz-prompt-sub").textContent = isMine && cur.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine ? puzzleData : null);
   $("pz-next").textContent = "Next puzzle →";
@@ -588,6 +592,7 @@ async function loadNextPuzzle() {
   if (puzzleDone) capturePrevPuzzle();
   else clearPrevPuzzle();
   clearCard();
+  if (isQuizSource() || puzzleSource === "endgame") renderQuizDay(null);
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
   syncSafetyPick();
@@ -623,6 +628,7 @@ async function loadNextPuzzle() {
     $("pz-retry").onclick = loadNextPuzzle;
     $("pz-retry").hidden = false;
     if (p?.day) renderQuizDay(p.day);
+    refreshQuizDay();
     const emptyDrill = src === "scan" ? p?.day?.total === 0 :
       src === "threats" ? p?.day?.goal === 0 : src === "safety" && !!p?.day;
     $("pz-import").hidden = !emptyDrill && p?.deck?.cards !== 0;
@@ -683,6 +689,7 @@ function applyPuzzle(p) {
   if (!isQuizSource()) {
     renderSolveControls(p);
     renderDeckStatus(p.deck);
+    refreshQuizDay();
   }
   $("pz-prompt-sub").textContent = isMine && p.played_uci ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine || scan || threats || safety ? p : null);
@@ -806,7 +813,7 @@ function renderSolveControls(p) {
 
 function renderQuizDay(day) {
   const el = $("pz-quiz-day");
-  const show = (isQuizSource() || (!stormShown && puzzleSource === "endgame")) && !!day?.text;
+  const show = !stormShown && !!day?.text;
   el.hidden = !show;
   el.textContent = show ? day.text : "";
   el.classList.toggle("long", el.textContent.includes(" · "));
@@ -2389,6 +2396,7 @@ function restorePrevPuzzle({ returning = false } = {}) {
   updateSolutionNav();
   $("pz-next").textContent = s.next;
   renderQuizDay(s.dayHidden ? null : { text: s.day });
+  refreshQuizDay();
   renderPositionInfo(puzzleData);
   if (!isQuizSource()) {
     renderSolveControls(puzzleData);
@@ -2474,6 +2482,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   pzStatus("");
   $("solve-difficulty").open = false;
   if (puzzleData.source === "your_games") refreshDeckStatus();
+  refreshQuizDay();
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
   $("pz-result").hidden = false;
@@ -2779,6 +2788,15 @@ async function refreshDeckStatus() {
   const gen = puzzleGen;
   const cfg = await fetch("/api/puzzle/config").then((r) => r.json()).catch(() => null);
   if (gen === puzzleGen && cfg && cfg.deck) renderDeckStatus(cfg.deck);
+}
+
+async function refreshQuizDay() {
+  if (isQuizSource() || puzzleSource === "endgame") return;
+  const gen = ++quizDayGen;
+  const key = puzzleSource === "lichess" ? "tactics" : puzzleSource;
+  const days = await fetch("/api/puzzle/day").then((r) => r.ok ? r.json() : null).catch(() => null);
+  if (gen !== quizDayGen || !days) return;
+  renderQuizDay(days[key] || (days.goals?.[key] != null ? { text: `Today 0/${days.goals[key]}` } : null));
 }
 
 async function setPuzzleSource(src, opts) {
