@@ -1,4 +1,4 @@
-import { ratingCurveSvg } from "/training.js";
+import { ratingCurveSvg, trainingChoice } from "/training.js";
 import { Chessground } from "/vendor/chessground.min.js";
 import {
   $,
@@ -45,6 +45,13 @@ treeBoardCaption.className = "op-board-caption";
 treeBoardCaption.setAttribute("aria-live", "polite");
 const treeLeaks = document.createElement("div");
 treeLeaks.className = "op-leaks";
+const treePractise = document.createElement("button");
+treePractise.type = "button";
+treePractise.className = "op-practise";
+treePractise.addEventListener("click", () => {
+  const { side, moves, line, positions } = selectedNode;
+  navigate("solve", { ...trainingChoice("your_games"), branch: { side, moves, label: line, total: positions, done: 0 } });
+});
 const leakWhy = document.createElement("div");
 let activeLeakButton = null;
 let treeBoard = null;
@@ -364,6 +371,7 @@ async function loadOpenings() {
 
 function resetTree() {
   treeObserver?.disconnect();
+  treePractise.remove();
   treeLeaks.remove();
   treeBoardElement.remove();
   treeBoardCaption.remove();
@@ -494,14 +502,27 @@ function selectTreeNode(node, clickEvent) {
     modifiers: { lineWidth: 4 + Math.floor(9 * child.games / node.games) },
   })));
   activeLeakButton = null;
+  treePractise.remove();
   treeLeaks.remove();
   treeLeaks.replaceChildren();
+  const practise = node.positions > 0 && trainingChoice("your_games").available;
+  if (practise) {
+    treePractise.textContent = `Practise ${count(node.positions, "position")}`;
+    treePractise.dataset.key = "practise-" + node.line;
+    row.after(treePractise);
+    if (selectionChanged && node.children.length) {
+      row.parentElement.open = true;
+      clickEvent?.preventDefault();
+    }
+    if (clickEvent && selectionChanged) treePractise.scrollIntoView({ block: "nearest" });
+  }
   if (!node.weak) return;
   const matches = openings.leaks.filter((leak) =>
     leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))
   );
   if (!matches.length) return;
-  row.after(treeLeaks);
+  if (practise) treePractise.after(treeLeaks);
+  else row.after(treeLeaks);
   if (selectionChanged && node.children.length) {
     row.parentElement.open = true;
     clickEvent?.preventDefault();

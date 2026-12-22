@@ -1,12 +1,14 @@
 """The Insights routes (server/web/routes_insights.py): /api/insights moved out of routes_history and gained
 the time-class filter; /api/insights/importance returns every factor's top 5 as the shared formatter's
-text; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged, the
-repeated leaks with each of their games, the costliest opening mistakes and the opening loss by mistake
-type, every row with the game and timeline node that opens its position. Both are computed once per
-filter, day and history content. Engine-free: games are analysed with a fake evaluator; every name and
+text; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged and the
+practice positions of every branch, the repeated leaks with each of their games, the costliest opening
+mistakes and the opening loss by mistake type, every row with the game and timeline node that opens its
+position. Both are computed once per filter, day and history content (the practice positions on every
+request). Engine-free: games are analysed with a fake evaluator; every name and
 game id is made up."""
 from __future__ import annotations
 
+import copy
 import datetime
 import re
 
@@ -16,10 +18,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import analysis_cache, game_analysis, history
+from server.core import analysis_cache, game_analysis, history, puzzle_mistakes, puzzle_rating, puzzle_session
 from server.insights import dataset, filters, openings, report, sessions, stats, tagger
 from server.web import app as app_module
 from server.web import routes_history, routes_insights
+from test_deck_flow import _mistake, _record
 from test_insights_cli import _fake_eval
 from test_insights_openings import synthetic_game
 
@@ -302,6 +305,97 @@ def test_no_raw_tag_key_reaches_the_board(client):
     assert texts and [text for text in texts if raw_key.search(text)] == []
     for response in (importance, openings_tab):
         assert tagger.BELOW_THRESHOLD not in response.text
+
+
+# --- the positions of a branch -------------------------------------------------------------------
+
+@pytest.fixture
+def repertoire(tmp_path, monkeypatch):
+    # Rapid games made up line by line, and the positions the tree should show at the end of each line.
+    # Every game of a line has one mistake until the line has as many cards as it should.
+    monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "repertoire"))
+    lines = {
+        ("white", "e4 e5 Nf3 d6"): 21, ("white", "e4 e5 Nf3 Nc6"): 2, ("white", "e4 c5"): 0,
+        ("white", "Nf3 d6 e4 e5"): 1, ("black", "e4 e5 Nf3 d6"): 1, ("black", "d4 d5"): 0,
+    }
+    played = [move.uci() for move in chess.Board().legal_moves if move.uci() != "e2e4"]
+    mistakes = [_mistake(5, uci, fen=fen) for fen in (chess.STARTING_FEN, chess.STARTING_FEN.replace("KQ", "Q")) for uci in played]
+    games = []
+    for (side, line), cards in lines.items():
+        for number in range(max(cards, 3)):
+            game = synthetic_game(len(games), side, line.split())
+            record = _record(game.game_id, [mistakes.pop()] if number < cards else [])
+            history.append_record({**record, "reviewed_side": side, "speed": "rapid", "pgn": f"{line} *"})
+            games.append(game)
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    yield
+    puzzle_session.clear_current()
+
+
+def _nodes(nodes: list[dict]):
+    for node in nodes:
+        yield node
+        yield from _nodes(node["children"])
+
+
+def _positions(client) -> dict:
+    sides = client.get("/api/insights/openings?time_class=rapid").json()["sides"]
+    return {(node["side"], node["line"]): node["positions"] for side in sides.values() for node in _nodes(side["tree"])}
+
+
+def _answered(client, node: dict) -> int:
+    # Practise the branch until it has no card left; no card comes twice.
+    served = set()
+    while "id" in (card := client.get(
+        "/api/puzzle/next", params={"source": "your_games", "side": node["side"], "moves": node["moves"]}
+    ).json()):
+        assert card["id"] not in served
+        served.add(card["id"])
+        state = puzzle_rating.load_state()
+        puzzle_mistakes.record_practice_result(state, card["id"], solved=True)
+        puzzle_rating.save_state(state)
+    return len(served)
+
+
+def test_every_node_shows_how_many_cards_its_branch_serves_up_to_20(client, repertoire):
+    sides = client.get("/api/insights/openings?time_class=rapid").json()["sides"]
+    state, served = puzzle_rating.load_state(), {}
+    for side in sides.values():
+        for node in _nodes(side["tree"]):
+            assert chess.Board().variation_san(map(chess.Move.from_uci, node["moves"].split(","))) == node["line"]
+            puzzle_rating.save_state(state)
+            served[(node["side"], node["line"])] = _answered(client, node)
+            assert node["positions"] == min(20, served[(node["side"], node["line"])])
+    assert served == {
+        ("white", "1. e4"): 23, ("white", "1. e4 e5"): 23, ("white", "1. e4 e5 2. Nf3"): 23,
+        ("white", "1. e4 e5 2. Nf3 d6"): 21, ("white", "1. e4 e5 2. Nf3 Nc6"): 2, ("white", "1. e4 c5"): 0,
+        # The same position as after 1. e4 e5 2. Nf3 d6, but another branch.
+        ("white", "1. Nf3"): 1, ("white", "1. Nf3 d6"): 1, ("white", "1. Nf3 d6 2. e4"): 1, ("white", "1. Nf3 d6 2. e4 e5"): 1,
+        ("black", "1. e4"): 1, ("black", "1. e4 e5"): 1, ("black", "1. e4 e5 2. Nf3"): 1, ("black", "1. e4 e5 2. Nf3 d6"): 1,
+        ("black", "1. d4"): 0, ("black", "1. d4 d5"): 0,
+    }
+
+
+def test_the_positions_follow_every_answer_while_the_cached_report_stays_the_same(client, repertoire):
+    client.get("/api/insights/importance?time_class=rapid")
+    built, kept = routes_insights._REPORTS, copy.deepcopy(routes_insights._REPORTS)
+    assert len(kept) == 1
+    before = _positions(client)
+    card = client.get("/api/puzzle/next?source=your_games&side=white&moves=e2e4,e7e5,g1f3,b8c6").json()
+    state = puzzle_rating.load_state()
+    puzzle_mistakes.record_practice_result(state, card["id"], solved=True)
+    puzzle_rating.save_state(state)
+    # Its own node loses one; the nodes above still have 22 cards, so they still show 20.
+    assert before[("white", "1. e4 e5 2. Nf3 Nc6")] == 2 and before[("white", "1. e4")] == 20
+    assert _positions(client) == {**before, ("white", "1. e4 e5 2. Nf3 Nc6"): 1}
+    assert built == kept
+
+
+def test_a_side_without_games_does_not_break_the_positions(client):
+    rapid = client.get("/api/insights/openings?time_class=rapid").json()
+    assert rapid["sides"]["black"] is None
+    assert [node["positions"] for node in _nodes(rapid["sides"]["white"]["tree"])] == [20] * 4
+    assert client.get("/api/insights/openings?time_class=bullet").json()["sides"] == {"white": None, "black": None}
 
 
 # --- caching -------------------------------------------------------------------------------------

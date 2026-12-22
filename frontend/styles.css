@@ -1135,6 +1135,7 @@ button.op-line { padding: 0; text-align: left; font: inherit; border: 0; backgro
 .op-card-text { flex: 1; min-width: 0; }
 .op-thumb.cg-wrap { flex: none; width: min(32%, 112px); height: auto; aspect-ratio: 1; overflow: hidden; border-radius: 6px; }
 .op-practise { display: block; width: 100%; margin: 12px 0 4px; min-height: 52px; font: 650 var(--body); }
+.op-node > .op-practise { width: calc(100% - 24px); margin: 4px 12px 12px; }
 .op-best { margin-top: 4px; }
 .op-games > summary, .op-best > summary {
   display: flex; align-items: center; min-height: var(--tap); padding: 6px 2px;
@@ -1626,6 +1627,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   font: 600 var(--label);
   font-variant-numeric: tabular-nums;
 }
+#pz-full-deck { margin-top: 12px; }
 
 #pz-quiz-day {
   justify-self: end;

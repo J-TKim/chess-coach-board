@@ -28,6 +28,7 @@ import chess.pgn
 
 from server import config
 from server.insights import dataset
+from server.insights.openings import LINE_PLIES
 from server.insights.report import TOP
 from server.insights.tactic_cards import position_key
 
@@ -41,6 +42,8 @@ _RETIRE_SUCCESSES = 3
 _REVIEW_GAPS = (3, 7)
 _NEW_PER_DAY = 10
 _CARDS_PER_DAY = 30
+BRANCH_CARDS = 20
+_OPENING_PLIES = 24
 _LEGACY_RETIRE_SUCCESSES = 2
 _DECK_CLASSES = ("mistake", "blunder")
 EXTERNAL_FILE = "external.jsonl"
@@ -50,6 +53,7 @@ _PREPARE_WIDTH = 8
 _DECK_CARDS: dict = {}
 _RECURRING_TAGS: dict = {}
 _EXTERNAL_CARDS: dict = {}
+_OPENING_MOVES: dict = {}
 _DECK_LOCK = threading.Lock()
 # How many recently-served mistake keys to remember and skip, so pressing "Skip" (or interleave)
 # gives a genuinely different position instead of re-serving the single top-ranked one.
@@ -711,7 +715,50 @@ def stats(state: dict, data_dir: Optional[str] = None) -> dict:
     return {"n": n, "lines": [line] if n else []}
 
 
-def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Optional[dict]:
+def _opening_moves(deck: dict, data_dir: Optional[str]) -> dict[str, list[str]]:
+    def build():
+        cards = {
+            key: card for key, card in deck["cards"].items()
+            if card["speed"] == "rapid" and 0 < (card["ply"] or 0) <= _OPENING_PLIES
+        }
+        games = {}
+        for pgn in {card["pgn"] for card in cards.values()}:
+            game = chess.pgn.read_game(io.StringIO(pgn or ""))
+            games[pgn] = [move.uci() for move in islice(game.mainline_moves(), LINE_PLIES)] if game else []
+        return {key: games[card["pgn"]] for key, card in cards.items()}
+
+    return _cached(_OPENING_MOVES, _deck_key(data_dir), build)
+
+
+def _branch_cards(
+    deck: dict, branch: tuple[Optional[str], list[str]], data_dir: Optional[str], today: str,
+) -> list[str]:
+    side, moves = branch
+    opening = _opening_moves(deck, data_dir)
+    keys = [
+        key for key, card in deck["cards"].items()
+        if card["reviewed_side"] == side and key in opening and opening[key][:len(moves)] == moves
+        and is_due(deck["states"][key], today)
+    ]
+    return sorted(keys, key=lambda key: (deck["states"][key]["due"] is None, deck["states"][key]["due"] or ""))
+
+
+def branch_counts(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Counter:
+    today = today or config.training_day(_now()).isoformat()
+    deck = build_deck(state, data_dir, today)
+    opening = _opening_moves(deck, data_dir)
+    return Counter(
+        (card["reviewed_side"], *opening[key][:plies])
+        for key, card in deck["cards"].items()
+        if key in opening and is_due(deck["states"][key], today)
+        for plies in range(1, len(opening[key]) + 1)
+    )
+
+
+def next_mistake_puzzle(
+    state: dict, data_dir: Optional[str] = None, today: Optional[str] = None,
+    *, branch: Optional[tuple[Optional[str], list[str]]] = None,
+) -> Optional[dict]:
     """Serve the next card of the mistake deck, or None when nothing is due or new today.
 
     Due cards come first (oldest due date first), then unseen cards: the same mistake repeated in
@@ -724,7 +771,7 @@ def next_mistake_puzzle(state: dict, data_dir: Optional[str] = None, today: Opti
     deck = build_deck(state, data_dir, today)
     plan = deck["plan"]
     state.setdefault(QUEUE, {}).setdefault(today, {"due": len(plan["due"]), "new": len(plan["fresh"])})
-    ordered = plan["due"] + plan["fresh"]
+    ordered = _branch_cards(deck, branch, data_dir, today) if branch else plan["due"] + plan["fresh"]
     if not ordered:
         return None
     recent = set(state.get("mistake_recent", []))
