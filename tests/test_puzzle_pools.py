@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import puzzle_endgame, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session
-from server.insights import dataset
+from server.insights import dataset, tactic_cards
 from server.web import jobs, routes_puzzles, runner
 from server.web.app import create_app
 from test_safety_flow import italian_game, scholar_game
@@ -122,7 +122,7 @@ def test_unhooked_pool_rebuilds_in_calling_thread(workers, monkeypatch):
 
 
 @pytest.mark.parametrize(("mode", "pool_path"), [
-    (puzzle_scan, lambda: config.TACTIC_REFUTATIONS),
+    (puzzle_scan, tactic_cards.refutations_path),
     (puzzle_safety, puzzle_safety.replies_path),
 ], ids=["refutations", "replies"])
 def test_pool_file_mtime_triggers_rebuild(mode, pool_path, monkeypatch):

@@ -33,7 +33,7 @@ from server.core import settings
 from server.core.evaluation import FAST_MOVE_SECONDS, RUSHED_SECONDS, time_control_clock
 from server.core.game_analysis import move_clocks
 from server.core.session import ReviewSession
-from server.insights import critical, dataset, explainer, filters, openings, report, sessions, stats, tagger
+from server.insights import critical, dataset, explainer, filters, openings, report, sessions, stats, tactic_cards, tagger
 from server.insights.openings import ALL
 from server.insights.tagger import PRIMARY_TAGS
 from server.web import jobs
@@ -189,9 +189,10 @@ def build_parser():
     )
     attempts.add_argument("--mode", choices=tuple(ATTEMPT_MODES), default=puzzle_scan.SOURCE, help="the puzzle mode to print")
     attempts.add_argument("--data-dir", metavar="PATH", help="the data folder to read (default: the board's own)")
-    prepare = commands.add_parser("prepare", help="check held Safety cards on AC power")
-    prepare.add_argument("--mode", choices=(puzzle_safety.SOURCE,), required=True)
-    prepare.add_argument("--max", type=int, metavar="N", help="maximum cards (default 100)")
+    prepare = commands.add_parser("prepare", help="check positions for new Safety and Tactic or not? cards on AC power")
+    prepare.add_argument("--mode", choices=tuple(PREPARE_MODES), required=True, help="the puzzle mode to prepare")
+    defaults = ", ".join(f"{limit} for {mode}" for mode, (_, _, limit) in PREPARE_MODES.items())
+    prepare.add_argument("--max", type=int, metavar="N", help=f"maximum cards (default {defaults})")
     prepare.add_argument("--dry-run", action="store_true", help="list pending work and estimate its duration")
     add_data_dir(prepare)
     build = commands.add_parser(
@@ -962,10 +963,10 @@ def attempts(args):
     return 0
 
 
-def estimate_seconds(count):
+def estimate_seconds(path, count):
     timings = []
     try:
-        with open(puzzle_safety.replies_path(), "rb") as fh:
+        with open(path, "rb") as fh:
             for raw in fh:
                 try:
                     seconds = json.loads(raw)["seconds"]
@@ -978,33 +979,50 @@ def estimate_seconds(count):
     return statistics.median(timings) * count if timings else None
 
 
+def scan_work(games):
+    return puzzle_scan.prepare_targets(games), puzzle_scan.check_target
+
+
+def safety_work(games):
+    replies = puzzle_safety.read_replies()
+    by_game = {(game.game_id, game.session.player): game for game in games}
+
+    def check(target):
+        mark = time.monotonic()
+        reply = puzzle_safety.engine_reply(target)
+        puzzle_safety.append_reply(target, reply, time.monotonic() - mark)
+        game, ply = by_game[target["game_id"], target["side"]], target["ply"]
+        replies[game.game_id, game.session.player, ply] = reply
+        unsafe, _, _ = puzzle_safety.game_cards(game, replies)
+        return any(card["ply"] == ply for card in unsafe)
+
+    return puzzle_safety.prepare_targets(games, replies), check
+
+
+PREPARE_MODES = {
+    puzzle_scan.SOURCE: (scan_work, tactic_cards.refutations_path, 40),
+    puzzle_safety.SOURCE: (safety_work, puzzle_safety.replies_path, 100),
+}
+
+
 def prepare(args):
     started = time.monotonic()
+    work, timings, limit = PREPARE_MODES[args.mode]
     result = {"mode": args.mode}
     stopped = None
     try:
         cached, _ = dataset.load_games()
-        games = filters.select(cached)
-        replies = puzzle_safety.read_replies()
-        pending = puzzle_safety.prepare_targets(games, replies)
-        targets = pending[:100 if args.max is None else args.max]
+        pending, check = work(filters.select(cached))
+        targets = pending[:limit if args.max is None else args.max]
         if args.dry_run:
             result["units"] = [f"{target['game_id']}:{target['side']}:{target['ply']}" for target in targets]
         else:
-            by_game = {(game.game_id, game.session.player): game for game in games}
             checked = kept = 0
             for target in targets:
                 if power.on_battery() is not False:
                     stopped = "power"
                     break
-                mark = time.monotonic()
-                reply = puzzle_safety.engine_reply(target)
-                puzzle_safety.append_reply(target, reply, time.monotonic() - mark)
-                game = by_game[target["game_id"], target["side"]]
-                ply = target["ply"]
-                replies[game.game_id, game.session.player, ply] = reply
-                unsafe, _, _ = puzzle_safety.game_cards(game, replies)
-                kept += any(card["ply"] == ply for card in unsafe)
+                kept += check(target)
                 checked += 1
             result.update(checked=checked, kept=kept, dropped=checked - kept)
     finally:
@@ -1012,7 +1030,7 @@ def prepare(args):
             engine.shutdown()
     if args.dry_run:
         this_run = len(result["units"])
-        result.update(pending=len(pending), this_run=this_run, estimate_seconds=estimate_seconds(this_run))
+        result.update(pending=len(pending), this_run=this_run, estimate_seconds=estimate_seconds(timings(), this_run))
     else:
         result.update(seconds=round(time.monotonic() - started, 1), stopped=stopped)
     print(json.dumps(result))

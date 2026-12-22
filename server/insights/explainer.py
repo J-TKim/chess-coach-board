@@ -413,6 +413,10 @@ def piece_counts(counts, owner=None):
     return f"{owner} {listed(names)}" if owner else listed(names)
 
 
+def win_text(win_before, win_after):
+    return f"{round(win_before)}% to {round(win_after)}%"
+
+
 def material_amount(points):
     unit = "point" if points == 1 else "points"
     return f"{points} {unit} of material"
