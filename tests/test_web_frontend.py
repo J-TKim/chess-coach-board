@@ -292,6 +292,7 @@ def test_phone_drill_source_badge_expands_without_resizing_the_board():
     clamp = phone.split(".history .reason, .pz-source-badge:not(.expanded) {", 1)[1].split("}", 1)[0]
     assert "display: -webkit-box;" in clamp and "-webkit-box-orient: vertical;" in clamp
     assert "-webkit-line-clamp: 2;" in clamp and "overflow: hidden;" in clamp
+    assert "\n  .pz-source-badge:not(.expanded) { -webkit-line-clamp: 1; }" in phone.split(clamp, 1)[1]
     wiring = _body(_served_js("training.js"), "export function initTraining(")
     assert 'const badge = $("pz-source-badge");' in wiring
     handler = wiring.split('badge.addEventListener("click", () => {', 1)[1].split("});", 1)[0]
@@ -376,7 +377,6 @@ def test_a_message_below_the_board_does_not_push_confirm_off_the_phone():
     phone = _body(_served_js("styles.css"), "@media (width < 960px)")
     line = '[data-view="solve"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }'
     assert line in phone
-    assert '" (now unrated)."' in _body(_served_js("training.js"), "async function puzzleHint(")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")

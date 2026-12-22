@@ -2586,6 +2586,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
+  .pz-source-badge:not(.expanded) { -webkit-line-clamp: 1; }
   html:has(#workspace:not([hidden])) { scroll-padding-block: calc(72px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-bottom)); }
   html:has(#pz-quiz-day.long:not([hidden]), [data-view="solve"] #workspace:not([hidden])) {
     scroll-padding-top: calc(108px + env(safe-area-inset-top));

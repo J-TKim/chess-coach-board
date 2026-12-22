@@ -42,7 +42,7 @@ function element(id = "", hidden = false, textContent = "") {
       for (const child of [...this.children]) child.remove();
       this.append(...nodes);
     },
-    insertAdjacentHTML: noop, closest: () => null, focus: noop, scrollTo: noop,
+    prepend: noop, insertAdjacentHTML: noop, closest: () => null, focus: noop, scrollTo: noop,
     scrollIntoView() { this.scrolls++; },
     cloneNode: () => element(),
     querySelector: selector => selector === ".ins-rank" || selector === "strong" ? null : element(),
