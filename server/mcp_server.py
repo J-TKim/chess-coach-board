@@ -266,7 +266,7 @@ def next_puzzle(
     weakness: bool = False,
     source: str = "lichess",
 ) -> dict:
-    """Serve the next tactics puzzle to solve, near the user's puzzle rating.
+    """Serve the next tactics puzzle to solve, a little below the user's puzzle rating.
 
     Terminal parity with the web board: this sets the SAME shared puzzle session the board uses, so
     you can drive a solve from Claude Code and it stays in sync. Present the returned position to the
@@ -342,7 +342,7 @@ def next_puzzle(
     elif theme:
         themes = [t.strip() for t in theme.split(",") if t.strip()] or None
     puzzle = puzzles_mod.next_puzzle(
-        state["rating"],
+        state["rating"] - (3 if theme == "defensiveMove" else 2) * puzzles_mod._BAND,
         themes=themes,
         exclude=set(state.get("seen_ids", [])),
         seed=state.get("user_seed"),

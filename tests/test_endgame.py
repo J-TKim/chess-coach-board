@@ -80,15 +80,29 @@ def test_mines_only_rapid_moves_after_30_with_a_playable_goal(monkeypatch, numbe
     assert [card["goal"] for card in endgame.pool()["cards"]] == ([goal] if goal else [])
 
 
-def test_first_slip_beats_earlier_candidates_and_later_slips(monkeypatch):
+def test_first_playable_position_beats_later_slips(monkeypatch):
     sess = _record(monkeypatch, line="a2a3 h7h6 b2b3 g7g6 c2c3", scores=(50, 10, 75, 26, 60, 75))
     card, = endgame.pool()["cards"]
-    review = sess.all_moves[1]
-    assert card["fen"] == review.fen_before
-    assert card["move_number"] == 32 and card["goal"] == "win"
-    assert card["slip"] == {"san": "b3", "best_san": review.best_move_san}
+    assert card["fen"] == sess.all_moves[0].fen_before
+    assert card["move_number"] == 31 and card["goal"] == "draw"
+    assert "slip" not in card
     assert endgame.pool() is endgame.pool()
     assert jobs._pool_modes["endgame"] is endgame
+
+
+def test_lost_position_is_skipped_before_first_playable_position(monkeypatch):
+    sess = _record(monkeypatch, line="a2a3 h7h6 b2b3 g7g6 c2c3", scores=(20, 80, 50, 50, 80, 50))
+    card, = endgame.pool()["cards"]
+    assert card["fen"] == sess.all_moves[1].fen_before
+    assert card["move_number"] == 32 and card["goal"] == "draw"
+    assert "slip" not in card
+
+
+def test_first_move_losing_the_draw_keeps_the_slip(monkeypatch):
+    _record(monkeypatch, line="b2b3", scores=(50, 80))
+    card, = endgame.pool()["cards"]
+    assert card["fen"] == ROOK and card["goal"] == "draw"
+    assert card["slip"] == {"san": "b3", "best_san": "a3"}
 
 
 def test_first_candidate_if_no_slip_and_black_to_move(monkeypatch):
