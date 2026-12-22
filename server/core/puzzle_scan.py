@@ -629,6 +629,7 @@ def result(prog) -> dict:
         **({"tries": [], "tries_shown": TRIES_SHOWN, "tries_more": None, "tries_note": None} if tactic else _tries(puzzle)),
         "your_move": puzzle["your_move"],
         "proof_note": puzzle["proof_note"],
+        "best": {"ucis": [puzzle["best"]], "sans": [puzzle["best_san"]]} if puzzle["proof_note"] else None,
         "times": _times(attempt),
         "day": day_status(puzzle_rating.load_state()),
     }

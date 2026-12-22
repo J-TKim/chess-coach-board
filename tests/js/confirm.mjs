@@ -602,14 +602,14 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
   const showIt = ["/api/puzzle/giveup", "POST", { id: "scan" }], escapeHtml = ctx.escapeHtml;
   const offline = { then: (_, reject) => reject(new Error("offline")) };
   ctx.escapeHtml = text => String(text).replaceAll("<", "&lt;");
-  for (const { side, sans, setup, last, played: [from, to, san], bad, best, tries } of [
+  for (const { side, sans, setup, last, played: [from, to, san], engine: [orig, dest, engineSan], bad, best, tries } of [
     {
-      side: "white", sans: ["e4", "e5", "Nf3", "Nc6"], setup: ["b8", "c6"], last: "2…Nc6", played: ["f1", "c4", "Bc4"],
+      side: "white", sans: ["e4", "e5", "Nf3", "Nc6"], setup: ["b8", "c6"], last: "2…Nc6", played: ["f1", "c4", "Bc4"], engine: ["f1", "b5", "Bb5"],
       bad: "Bc4 loses 14%: Nf6. The engine plays Bb5.", best: "The engine plays Bb5.",
       tries: [{ text: "Nxe5: loses your knight for their pawn", ucis: ["f3e5", "c6e5"], sans: ["Nxe5", "Nxe5"] }],
     },
     {
-      side: "black", sans: ["e4", "e5", "Nf3"], setup: ["g1", "f3"], last: "2.Nf3", played: ["g8", "f6", "Nf6"],
+      side: "black", sans: ["e4", "e5", "Nf3"], setup: ["g1", "f3"], last: "2.Nf3", played: ["g8", "f6", "Nf6"], engine: ["b8", "c6", "Nc6"],
       bad: "Nf6 loses 14%: Nxe5. The engine plays Nc6.", best: "The engine plays Nc6.", tries: [],
     },
   ]) {
@@ -624,6 +624,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       phase: "done", ok: true, outcome: "correct_no", headline: "Right: no tactic here", proof_note: null, tries, tries_shown: 3,
       chips: [], odds: "", day: { text: "Today 1/10 · right first try 1/1" },
     };
+    const noted = text => ({ ...right, proof_note: text, best: { ucis: [orig + dest], sans: [engineSan] } });
     const day = { text: "Today 0/10" };
 
     async function call(response_, fresh = () => enter("scan", { ...fields, day })) {
@@ -680,6 +681,10 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       assert.deepEqual([plain.verdict, plain.colour, plain.outcome], [right.headline, "pz-verdict ok", "solved_first_try"]);
       assert.deepEqual([plain.movable, plain.day, plain.status], [undefined, right.day.text, ""]);
       assert.deepEqual(plain.hidden, [true, true, true, false]);
+      // After the step the same result has the engine's move on the board.
+      game.load(fields.solve_fen);
+      game.move(engineSan);
+      const ended = { ...plain, fen: game.fen(), lastMove: [orig, dest], shapes: [{ orig, dest, brush: "green" }] };
 
       // The move gets one line on top of the same result. Show it waits while the move is judged.
       await open();
@@ -696,9 +701,9 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       await tick();
       assert.deepEqual(posts, []);
       assert.equal($("pz-result").hidden, true);
-      release({ ...right, proof_note: bad });
+      release(noted(bad));
       await tick();
-      assert.deepEqual(shown(), plain);
+      assert.deepEqual(shown(), ended);
       assert.equal(result.innerHTML, `<p class="pz-scan-reveal">${bad}</p>` + plainHtml);
       await ctx.onPuzzleMove(from, to);
       assert.deepEqual(posts, []);
@@ -721,11 +726,11 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
 
       // Show it needs one tap.
       await open();
-      response = { solution_uci: [], solution_san: [], result: { ...right, proof_note: best + "<" } };
+      response = { solution_uci: [], solution_san: [], result: noted(best + "<") };
       click("pz-solution");
       await tick();
       assert.deepEqual(posts.splice(0), [showIt]);
-      assert.deepEqual(shown(), plain);
+      assert.deepEqual(shown(), ended);
       assert.equal(result.innerHTML, `<p class="pz-scan-reveal">${best}&lt;</p>` + plainHtml);
 
       // An engine that fails to judge the move leaves no line.
@@ -749,11 +754,11 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       assert.deepEqual(posts.splice(0), [showIt]);
       assert.equal($("pz-result").hidden, true);
       assert.notEqual(status.textContent, "");
-      response = { result: { ...right, proof_note: best } };
+      response = { result: noted(best) };
       click("pz-solution");
       await tick();
       assert.deepEqual(posts.splice(0), [showIt]);
-      assert.deepEqual(shown(), plain);
+      assert.deepEqual(shown(), ended);
 
       // The card can be left in the middle of the step, also while the move is judged: nothing of it reaches the next one.
       for (const judging of [false, true]) {
@@ -765,7 +770,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
           let release = noop;
           if (judging) await play(new Promise(resolve => { release = resolve; }));
           const left = leave();
-          release({ ...right, proof_note: bad });
+          release(noted(bad));
           await left;
           paint();
           assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
@@ -773,8 +778,8 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
           assert.equal(board.movable.color, undefined);
           assert.equal(status.textContent, "");
           await open(noop);
-          await play({ ...right, proof_note: bad });
-          assert.deepEqual(shown(), plain);
+          await play(noted(bad));
+          assert.deepEqual(shown(), ended);
         }
       }
       await open();
@@ -794,7 +799,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
     }
     ctx.onPuzzleMove(from, to);
     await pending(san);
-    response = { result: { ...right, proof_note: best } };
+    response = { result: noted(best) };
     click("pz-solution");
     await tick();
     assert.deepEqual(posts.splice(0), [showIt]);
@@ -802,6 +807,21 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
     assert.match(result.innerHTML, new RegExp(`^<p class="pz-scan-reveal">${best}</p>`));
   }
   ctx.escapeHtml = escapeHtml;
+}
+
+// A tap on a row of the result plays the line of that row.
+{
+  const one = (uci, san) => ({ ucis: [uci], sans: [san], words: [] });
+  await enter("scan", { solve_fen: start });
+  click("pz-scan-no");
+  await submit({
+    ok: true, tries: [one("e2e4", "e4"), one("d2d4", "d4")], chips: [], odds: "",
+    your_move: one("g1f3", "Nf3"), best: one("c2c4", "c4"), proof_note: "The engine plays c4.",
+  }, [answer, "POST", { id: "scan", call: "no_tactic" }]);
+  for (const [scanPlay, orig, dest] of [["yours", "g1", "f3"], ["best", "c2", "c4"], ["1", "d2", "d4"], ["0", "e2", "e4"]]) {
+    click("pz-quiz-result", { closest: selector => selector === "[data-scan-play]" ? { dataset: { scanPlay } } : null });
+    assert.deepEqual([[...board.lastMove], board.shapes], [[orig, dest], [{ orig, dest, brush: "green" }]]);
+  }
 }
 
 // Unsafe only changes the prompt. The pick and the promoting proof are separate answers.
