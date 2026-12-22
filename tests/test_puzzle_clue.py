@@ -155,23 +155,21 @@ def test_nothing_tells_the_clue_before_the_first_wrong_move(client, monkeypatch)
         assert "clue" not in response.text and "wins a rook" not in response.text
 
 
-@pytest.mark.parametrize("external", [True, False])
-def test_a_wrong_move_on_a_card_from_your_own_games_has_no_clue(client, monkeypatch, external):
+def test_a_wrong_move_on_a_card_from_your_own_games_has_no_clue(client, monkeypatch):
     refuted = {"win_swing": 40.0, "better_move_san": "Nc7+", "is_engine_best": False,
                "refutation_line_san": ["Kd7"], "refutation_line_uci": ["e8d7"]}
     monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: True)
     monkeypatch.setattr(lines, "engine_line", lambda fen, move=None, **kwargs: {"move": refuted})
     puzzle = _puzzle("card", *FORK)
     card = {
-        **puzzle, "key": "card", "source": "your_games", "external": external, "side_to_move": "white",
+        **puzzle, "key": "card", "source": "your_games", "side_to_move": "white",
         "prev_fen": puzzle["fen"], "setup_uci": "f8e8", "fen": puzzles_mod.position_fen(puzzle, 1),
         "best_uci": "d5c7", "best_san": "Nc7+", "accept_swing": 5.0,
     }
     puzzle_session.set_current(card)
     assert client.post("/api/puzzle/move", json={"id": "card", "uci": WRONG}).json() == {
         "correct": False, "is_complete": False, "can_retry": True, "source": "your_games", "repeat": None,
-        "win_swing": 99.0 if external else 40.0,
-        "refutation_san": [] if external else ["Kd7"], "refutation_uci": [] if external else ["e8d7"],
+        "win_swing": 40.0, "refutation_san": ["Kd7"], "refutation_uci": ["e8d7"],
     }
 
 
