@@ -31,7 +31,6 @@ def result_class(win: float | None, verdict: dict | None = None) -> str | None:
 
 
 def _game_card(game: dataset.Game) -> dict | None:
-    first = None
     color = game.session.player
     us = color == "white"
     cached = tablebase._cache if config.TABLEBASE_ENABLED else {}
@@ -48,9 +47,7 @@ def _game_card(game: dataset.Game) -> dict | None:
             continue
         after = result_class(review.win_after, tablebase.flip(cached.get(review.fen_after)))
         slipped = CLASSES.index(after) < CLASSES.index(goal)
-        if first and not slipped:
-            continue
-        first = {
+        return {
             **tactic_cards.game_fields(game),
             "id": f"end-{tactic_cards.game_ref(game)}-{review.ply}",
             "date": game.played.date().isoformat(),
@@ -59,11 +56,9 @@ def _game_card(game: dataset.Game) -> dict | None:
             "fen": review.fen_before,
             "color": color,
             "goal": goal,
+            **({"slip": {"san": review.move_san, "best_san": review.best_move_san}} if slipped else {}),
         }
-        if slipped:
-            first["slip"] = {"san": review.move_san, "best_san": review.best_move_san}
-            break
-    return first
+    return None
 
 
 def _build_pool() -> dict:

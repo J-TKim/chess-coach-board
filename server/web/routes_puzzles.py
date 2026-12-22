@@ -199,7 +199,7 @@ def puzzle_next(
     weakness: bool = False,
     source: str = "lichess",
 ) -> JSONResponse:
-    """Select a puzzle near the user's rating; auto-play the setup move; never reveal the solution.
+    """Select a puzzle a little below the user's rating; auto-play the setup move; never reveal the solution.
 
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
@@ -252,7 +252,7 @@ def puzzle_next(
     else:
         themes = [t.strip() for t in theme.split(",") if t.strip()] if theme else None
     puzzle = puzzles_mod.next_puzzle(
-        state["rating"],
+        state["rating"] - (3 if theme == "defensiveMove" else 2) * puzzles_mod._BAND,
         themes=themes,
         exclude=set(state.get("seen_ids", [])),
         seed=state.get("user_seed"),

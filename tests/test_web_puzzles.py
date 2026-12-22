@@ -9,8 +9,8 @@ import chess
 import pytest
 from fastapi.testclient import TestClient
 
-from server import config
-from server.core import puzzle_rating, puzzle_session
+from server import config, mcp_server
+from server.core import puzzle_rating, puzzle_session, puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
 
@@ -48,6 +48,47 @@ def test_next_returns_a_solvable_puzzle_without_the_solution(client):
     nx = client.get("/api/puzzle/next").json()
     assert nx["id"] and nx["fen"] and nx["side_to_move"] in ("white", "black")
     assert "moves" not in nx  # the solution is never sent to the client
+
+
+@pytest.fixture
+def rating_bands(monkeypatch):
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
+    pool = [
+        {
+            "id": f"{rating}-{i}", "fen": chess.STARTING_FEN, "moves": ["e2e4", "e7e5"],
+            "rating": rating, "rd": 50, "themes": ["fork", "defensiveMove"],
+        }
+        for rating in (1220, 1480, 1650) for i in range(puzzles_mod._MIN_POOL)
+    ]
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: pool)
+    state = puzzle_rating.load_state()
+    state.update(rating=1600, by_theme={"defensiveMove": {"seen": 10, "solved": 1}})
+    puzzle_rating.save_state(state)
+
+
+@pytest.mark.parametrize("caller", ["web", "mcp"])
+@pytest.mark.parametrize("params, expected", [
+    pytest.param({}, 1480, id="default"),
+    pytest.param({"theme": "fork"}, 1480, id="fork"),
+    pytest.param({"weakness": True}, 1480, id="weakness"),
+    pytest.param({"theme": "defensiveMove"}, 1220, id="defense"),
+    pytest.param({"difficulty": "easier"}, 1220, id="easier"),
+    pytest.param({"difficulty": "harder"}, 1480, id="harder"),
+])
+def test_next_puzzle_aims_below_stored_rating(client, rating_bands, caller, params, expected):
+    if caller == "web":
+        served = client.get("/api/puzzle/next", params=params).json()
+    else:
+        served = mcp_server.next_puzzle(**params)
+    assert served["rating"] == expected
+    assert served["your_rating"] == 1600
+
+
+def test_storm_starts_at_its_own_level(client, rating_bands, monkeypatch):
+    monkeypatch.setattr(puzzle_storm, "_RUN", None)
+    view = client.post("/api/puzzle/storm/start").json()
+    assert view["puzzle"]["rating"] == 1480
 
 
 def test_next_when_puzzles_are_disabled(client, monkeypatch):
