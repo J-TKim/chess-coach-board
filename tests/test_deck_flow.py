@@ -6,7 +6,7 @@ from __future__ import annotations
 import copy
 import json
 import os
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from unittest.mock import Mock
 
@@ -500,6 +500,70 @@ def test_old_reviews_do_not_take_a_turn_in_the_new_card_order(board, monkeypatch
     assert plan["fresh"] == ["external:ck-2", "g2:white:1", "external:ck-3", "g1:white:1"]
 
 
+def _deck_with_reviews(tmp_path, due, unseen):
+    _write_external(tmp_path, *(_external(id=str(i)) for i in range(due + unseen)))
+    keys = [card["key"] for card in pm.external_cards()]
+    state = puzzle_rating.load_state()
+    # Leave yesterday unopened and put the oldest reviews last in the file.
+    for days, key in enumerate(keys[:due], 2):
+        at = datetime(2026, 12, 10, 10) - timedelta(days=days)
+        state["practiced"][key] = {"history": [{"at": at.isoformat(), "ok": False}]}
+    return state, list(reversed(keys[:due])), keys[due:]
+
+
+def test_oldest_30_reviews_today_and_deferred_reviews_first_tomorrow(board, tmp_path, monkeypatch):
+    state, reviews, _ = _deck_with_reviews(tmp_path, due=35, unseen=12)
+    plan = pm.build_deck(state)["plan"]
+    assert plan["due"] == reviews[:30]
+    assert plan["fresh"] == []
+    assert pm.deck_status(state)["next_due"] == "2026-12-11"
+
+    for i, key in enumerate(reviews[:30]):
+        card = pm.next_mistake_puzzle(state)
+        assert card["id"] == key
+        assert card["deck"] == {"due": 30 - i, "new": 0}
+        pm.record_practice_result(state, key, solved=i % 2 == 0)
+
+    assert pm.next_mistake_puzzle(state) is None
+    monkeypatch.setattr(pm, "_now", Mock(side_effect=[datetime(2026, 12, 11, 2, 59), datetime(2026, 12, 11, 3)]))
+    assert pm.deck_status(state) == {"due": 0, "new": 0, "cards": 47, "retired": 0, "next_due": "2026-12-11"}
+    tomorrow = pm.build_deck(state, today="2026-12-11")["plan"]
+    assert tomorrow["due"][:5] == reviews[30:]
+    assert set(tomorrow["due"][5:]) == set(reviews[1:30:2])
+
+
+@pytest.mark.parametrize("due, new", [(25, 5), (12, 10)])
+def test_reviews_leave_room_for_at_most_ten_new_cards(board, tmp_path, due, new):
+    state, reviews, unseen = _deck_with_reviews(tmp_path, due, unseen=12)
+    plan = pm.build_deck(state)["plan"]
+    assert plan["due"] == reviews
+    assert plan["fresh"] == unseen[:new]
+    for key in reviews + unseen[:new]:
+        assert pm.next_mistake_puzzle(state)["id"] == key
+        pm.record_practice_result(state, key, solved=True)
+    assert pm.next_mistake_puzzle(state) is None
+
+
+def test_answering_a_card_before_it_is_due_uses_a_daily_slot(board, tmp_path):
+    state, reviews, _ = _deck_with_reviews(tmp_path, due=31, unseen=12)
+    early = reviews.pop()
+    state["practiced"][early]["history"][0]["ok"] = True
+    pm.record_practice_result(state, "gone:white:1", solved=True)
+    assert pm.build_deck(state)["plan"]["due"] == reviews
+    pm.record_practice_result(state, early, solved=True)
+    assert pm.build_deck(state)["plan"]["due"] == reviews[:29]
+
+    for key in reviews:
+        pm.record_practice_result(state, key, solved=True)
+    assert pm.next_mistake_puzzle(state) is None
+
+
+def test_deck_plan_without_a_total_keeps_all_40_reviews():
+    ids = [str(i) for i in range(40)]
+    histories = {key: [{"at": "2026-12-09T10:00", "ok": False}] for key in ids}
+    assert pm.deck_plan(ids, histories, "2026-12-10")["due"] == ids
+
+
 @pytest.mark.parametrize(("game_attempts", "external_attempts", "label", "line"), [
     ([True, False, True, True], [False, True, True], "Study list · Forks", "right first try 5/7 (games 3/4 · Study list 2/3)"),
     ([False], [True], None, "right first try 1/2 (games 0/1 · study list 1/1)"),
@@ -625,6 +689,21 @@ def test_day_counts_an_interleaved_review_and_a_new_external_card(board, monkeyp
     assert _deck_day(client) == {"done": 2, "goal": 2, "clean": 2, "text": "Today 2/2 done · right first try 2/2"}
 
 
+def test_interleave_serves_curated_tactics_after_30_answers(board, monkeypatch, tmp_path):
+    client, _ = board
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    state, reviews, _ = _deck_with_reviews(tmp_path, due=35, unseen=12)
+    for key in reviews[:29]:
+        pm.record_practice_result(state, key, solved=True)
+    puzzle_rating.save_state(state)
+    last = client.get("/api/puzzle/next").json()
+    assert last["source"] == "your_games" and last["id"] == reviews[29]
+    assert client.post("/api/puzzle/giveup", json={"id": last["id"]}).status_code == 200
+    tactic = client.get("/api/puzzle/next").json()
+    assert tactic.get("source") != "your_games" and tactic["id"] and "rating" in tactic
+
+
 def test_day_counts_a_card_without_a_record(board, monkeypatch):
     client, _ = board
     _history(monkeypatch)
@@ -687,31 +766,31 @@ def test_day_matches_the_day_close_and_ignores_later_attempts(board, monkeypatch
     }
 
 
-def test_day_needs_all_30_reviews_and_10_new_cards_with_or_without_a_queue(board, tmp_path):
+def test_day_needs_all_25_reviews_and_5_new_cards_with_or_without_a_queue(board, tmp_path):
     client, _ = board
     day = "2026-12-10"
-    _write_external(tmp_path, *(_external(id=str(i)) for i in range(40)))
-    keys = [card["key"] for card in pm.external_cards()]
-    reviews, new = keys[:30], keys[30:]
-    unserved = puzzle_rating.load_state()
-    unserved["practiced"] = {key: {"history": [{"at": "2026-12-09T10:00", "ok": False}]} for key in reviews}
+    unserved, reviews, new = _deck_with_reviews(tmp_path, due=25, unseen=15)
     served = copy.deepcopy(unserved)
     assert pm.next_mistake_puzzle(served)["id"] in reviews
-    assert served[pm.QUEUE][day] == {"due": 30, "new": 10}
+    assert served[pm.QUEUE][day] == {"due": 25, "new": 5}
+    exported = pm.deck_attempts(unserved)["queue"]
+    assert exported["2026-12-09"] == exported[day] == served[pm.QUEUE][day]
 
-    for cards, count, complete in ((reviews, 30, False), (new, 40, True)):
-        for state in (served, unserved):
-            for key in cards:
+    for cards, count, complete in (([], 0, False), (reviews, 25, False), (new[:4], 29, False), (new[4:5], 30, True)):
+        for key in cards:
+            assert pm.next_mistake_puzzle(served)["id"] == key
+            for state in (served, unserved):
                 pm.record_practice_result(state, key, solved=True)
+        assert pm.day_status(served)["goal"] == pm.day_status(unserved)["goal"] == 30
         answers, wanted = _day_close(pm.attempt_docs(served), day)
-        assert (len(answers), wanted) == (count, 40)
+        assert (len(answers), wanted) == (count, 30)
         assert (len(answers) >= wanted) is complete
         assert _day_close(pm.attempt_docs(unserved), day) == (answers, None)
         puzzle_rating.save_state(served)
         status = _deck_day(client, day)
         puzzle_rating.save_state(unserved)
         assert _deck_day(client, day) == status
-        assert (status["done"], status["goal"]) == (count, 40)
+        assert (status["done"], status["goal"]) == (count, 30)
         assert ("done" in status["text"]) is complete
 
 
