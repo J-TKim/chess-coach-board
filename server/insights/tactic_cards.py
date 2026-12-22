@@ -216,6 +216,7 @@ def decoy_card(record, game):
     best = board.parse_san(record["sweep_best_san"])
     chips = chip_conditions(board)
     count = condition_count(chips)
+    review = review_at(game, record["ply"])
     return {
         "id": record["id"],
         "expected": NO_TACTIC,
@@ -238,7 +239,8 @@ def decoy_card(record, game):
         "fresh": False,
         "balanced": bool(record["balanced"]),
         "missed": False,
-        "loss": None,
+        "loss": dataset.move_loss(review.win_before, review.win_after) if review is not None else None,
+        "win_before": review.win_before if review is not None else None,
         "tries": record["tries"],
         "recapture": recapture_of(game, record["ply"]),
         "plies": 0,

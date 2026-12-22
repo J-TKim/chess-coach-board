@@ -2584,7 +2584,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   }
   .pz-source-badge:not(.expanded) { -webkit-line-clamp: 1; }
   html:has(#workspace:not([hidden])) { scroll-padding-block: calc(72px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-bottom)); }
-  html:has(#pz-quiz-day.long:not([hidden]), [data-view="solve"] #workspace:not([hidden])) {
+  html:has(:is([data-view="drill"], [data-view="solve"]) #workspace:not([hidden])) {
     scroll-padding-top: calc(108px + env(safe-area-inset-top));
   }
   html:has(:is([data-view="drill"], [data-view="solve"]) #workspace) {
@@ -2640,9 +2640,9 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   [data-view="drill"] main:has(#pz-lines:not([hidden]) :nth-child(5)) #pz-status { min-height: var(--space); }
   body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
   .task-header h1 { max-width: min(434px, 100vw - 166px); }
-  [data-view="solve"] #task-header { grid-template-rows: auto minmax(32px, auto); }
+  :is([data-view="drill"], [data-view="solve"]) #task-header { grid-template-rows: auto minmax(32px, auto); }
   [data-view="solve"] :is(#pz-retry, #pz-import) { order: 1; }
-  #pz-quiz-day.long, [data-view="solve"] #pz-quiz-day { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
+  :is([data-view="drill"], [data-view="solve"]) #pz-quiz-day { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
   [data-view="drill"] main:has(#board.safety-pick) .question { padding: 0; }
   main:has(#board.safety-pick) .pz-prompt-sub { display: none; }
   body:has(#workspace:not([hidden])) #route-message:not(:empty) { padding-inline: var(--gutter); }

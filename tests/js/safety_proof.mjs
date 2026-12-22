@@ -104,7 +104,9 @@ await startProof("safe");
 await startProof();
 await api.onPuzzleMove("f6", "g8");
 assert.equal(posts.length, 0);
-for (reply of [() => { throw new Error("offline"); }, () => ({ error: "Stale card" }), () => ({}), () => ({ found: true })]) {
+for (reply of [
+  () => { throw new Error("offline"); }, () => ({ error: "Stale card" }), () => ({}), () => ({ found: true }), () => ({ phase: "done" }),
+]) {
   await api.onPuzzleMove("h5", "f3");
   assert.equal(board.fen, prove.fen);
   assert.deepEqual([...board.lastMove], ["g8", "f6"]);
