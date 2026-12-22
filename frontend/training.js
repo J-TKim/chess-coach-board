@@ -1385,14 +1385,20 @@ function finishEndgame({ result, can_retry }, before) {
   const { ok, goal, slip, moves, median_secs, counted = true, game_slip } = result;
   const times = moves.map(move => move.secs + "s").join(" · ");
   const verdict = $("pz-verdict");
+  const played = moves.at(-1).uci;
+  const firstSlip = !ok && puzzleData._slip?.before !== before;
   let details = "";
   if (ok) {
     const kept = goal === "win" ? "Kept the win" : "Held the draw";
     verdict.textContent = counted
       ? `${kept} for ${moves.length} ${moves.length === 1 ? "move" : "moves"}.`
       : `${kept} this time. Your first try still counts as a miss.`;
+  } else if (firstSlip) {
+    puzzleShapes = refutationShapes([played]);
+    verdict.textContent = `Move ${slip.move_number}: ${slip.san} lost the ${goal}.`;
   } else {
     const better = slip.better_uci;
+    clearSolutionPlayback();
     chess.load(before);
     puzzleLastMove = null;
     puzzleShapes = [{ orig: better.slice(0, 2), dest: better.slice(2, 4), brush: "green" }];
@@ -1404,8 +1410,9 @@ function finishEndgame({ result, can_retry }, before) {
     details += `<p>At the start of this card, your game went ${escapeHtml(move)}.</p>`;
   }
   verdict.className = "pz-verdict " + (!ok ? "bad" : counted ? "ok" : "part");
-  $("pz-quiz-result").innerHTML = details +
-    `<p class="endgame-times">Your moves: ${escapeHtml(times)} (median ${escapeHtml(String(median_secs))}s)</p>`;
+  $("pz-quiz-result").innerHTML = firstSlip
+    ? `<button type="button" class="pz-ghost" data-endgame-show>Show the move</button>`
+    : details + `<p class="endgame-times">Your moves: ${escapeHtml(times)} (median ${escapeHtml(String(median_secs))}s)</p>`;
   $("pz-quiz-result").hidden = false;
   $("pz-theme").textContent = "";
   $("pz-prompt").hidden = $("pz-ghosts").hidden = $("pz-explain").hidden = true;
@@ -1416,6 +1423,10 @@ function finishEndgame({ result, can_retry }, before) {
   puzzleDone = true;
   renderQuizDay(result.day);
   renderPuzzleBoard(false);
+  if (!ok) puzzleData._slip = { result, before, firstSlip };
+  if (firstSlip) {
+    startSolutionPlayback({ yourMove: played, solved: false, line: { base: chess.fen(), ...result.line }, startAt: 0 });
+  }
   presentResult();
   loadPuzzleStatCard();
 }
@@ -2175,8 +2186,9 @@ function updateSolutionNav() {
   $("pz-review-prev").disabled = p.idx <= 0;
   $("pz-review-next").disabled = p.idx >= p.fens.length - 1;
   const total = p.fens.length - 1;
+  const start = puzzleData?.source === "endgame" ? "See why" : "Start position";
   $("pz-review-label").textContent =
-    p.idx === 0 ? "Start position" : `Move ${p.idx} / ${total}: ${p.sans[p.idx - 1] || ""}`;
+    p.idx === 0 ? start : `Move ${p.idx} / ${total}: ${p.sans[p.idx - 1] || ""}`;
 }
 
 // Tear down any active solution playback (new puzzle, leaving, mode switch).
@@ -2489,7 +2501,10 @@ function presentResult() {
     const start = Math.max(0, $("task-header").getBoundingClientRect().bottom) + 8;
     const end = window.innerHeight - (isPhone() && !stormShown
       ? parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) : 12);
-    if (top < start) window.scrollBy(0, top - start);
+    if (isPhone() && document.querySelector("[data-endgame-show]")) {
+      const room = $("board").getBoundingClientRect().top - start + 8;
+      window.scrollBy(0, Math.max(bottom - window.innerHeight + 4, Math.min(bottom - end, room)));
+    } else if (top < start) window.scrollBy(0, top - start);
     else if (bottom > end) window.scrollBy(0, bottom - end);
   });
 }
@@ -2911,6 +2926,13 @@ export function initTraining() {
   });
   $("pz-endgame-retry").addEventListener("click", () => {
     puzzleDone = false;
+    if (puzzleData._slip.firstSlip) {
+      clearSolutionPlayback();
+      chess.load(puzzleData._slip.before);
+      puzzleLastMove = null;
+      puzzleShapes = [];
+      $("pz-quiz-result").innerHTML = "";
+    }
     $("pz-result").hidden = $("pz-endgame-retry").hidden = true;
     $("pz-prompt").hidden = $("pz-ghosts").hidden = false;
     $("pz-endgame-help").hidden = !puzzleData.tip;
@@ -2963,6 +2985,11 @@ export function initTraining() {
     const play = e.target.closest("[data-scan-play]");
     if (play) return playScanLine(play.dataset.scanPlay);
     if (e.target.closest("[data-answer-play]")) return playAnswerLine();
+    if (e.target.closest("[data-endgame-show]")) {
+      const { result, before } = puzzleData._slip;
+      window.scrollTo(0, 0);
+      return finishEndgame({ result, can_retry: !$("pz-endgame-retry").hidden }, before);
+    }
     const why = e.target.closest("[data-answer-why]");
     if (why) {
       const open = why.getAttribute("aria-expanded") !== "true";

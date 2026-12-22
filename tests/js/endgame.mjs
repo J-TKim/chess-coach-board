@@ -65,7 +65,7 @@ const pending = [];
 const json = data => ({ json: () => data });
 let now = 1000, board, navigation;
 const ctx = {
-  $, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
+  $, Chess, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
   computeDests: () => new Map(), reducedMotion: { matches: false },
@@ -156,15 +156,18 @@ assert.equal($("pz-prompt-sub").textContent, "Move 2 of 5");
 assert.equal($("pz-quiz-day").textContent, card.day.text);
 assert.equal($("pz-status").textContent, "");
 const before = board.fen;
+const showMove = () => $("pz-quiz-result").onclick({ target: { closest: selector => selector === "[data-endgame-show]" ? {} : null } });
 const game_slip = { move_number: 31, san: "g6" };
 const day = { text: "Today 10/10 done · right first try 7/10" };
 const second = await submit("g7g6", 12);
 second.resolve(json({ correct: false, is_complete: true, can_retry: true, result: {
-  ok: false, counted: true, goal: "draw", moves: [{ secs: 4 }, { secs: 12 }], median_secs: 8, game_slip, day,
+  ok: false, counted: true, goal: "draw", moves: [{ uci: "h7h6", secs: 4 }, { uci: "g7g6", secs: 12 }], median_secs: 8, game_slip, day,
   slip: { move_number: 32, san: "g6", better_san: "f6", better_uci: "f7f6" },
+  line: { ucis: ["b2b3", "g8g7", "c2c3"], sans: ["b3", "Kg7", "c3"] },
 } }));
 await second.done;
 await tick();
+showMove();
 assert.equal($("pz-quiz-day").hidden, false);
 assert.equal($("pz-quiz-day").textContent, day.text);
 assert.equal(board.fen, before);
@@ -294,11 +297,16 @@ help.open = false;
 for (const counted of [true, false]) {
   const miss = await submit("g6f7", 1);
   miss.resolve(json({ correct: false, is_complete: true, can_retry: true, result: {
-    ok: false, counted, goal: "win", moves: [{ secs: 1 }], median_secs: 1,
+    ok: false, counted, goal: "win", moves: [{ uci: "g6f7", secs: 1 }], median_secs: 1,
     slip: { move_number: 41, san: "Qf7", better_san: "Qg7#", better_uci: "g6g7" },
-    game_slip: { move_number: 41, san: "Qf7" },
+    game_slip: { move_number: 41, san: "Qf7" }, line: { ucis: [], sans: [] },
   } }));
   await miss.done;
+  if (counted) {
+    assert.equal(board.fen, "7k/5Q2/5K2/8/8/8/8/8 b - - 1 41");
+    assert.equal($("pz-verdict").textContent, "Move 41: Qf7 lost the win.");
+    showMove();
+  }
   assert.equal($("pz-verdict").textContent, "Move 41: Qf7 lost the win. Better was Qg7#.");
   assert.match($("pz-quiz-result").innerHTML, /This keeps the win\..*At the start of this card, your game went 41\. Qf7\./);
   assert.equal(retry.hidden, false);
@@ -339,6 +347,151 @@ for (const [tip, label, win, draw = win] of [
   }
 }
 Object.assign(card, black);
+
+// The first slip on a move stays on the board with the engine's line. The better move waits for a second slip or "Show the move".
+const nav = $("pz-review-nav"), back = $("pz-review-prev"), forth = $("pz-review-next");
+const button = '<button type="button" class="pz-ghost" data-endgame-show>Show the move</button>';
+const view = () => {
+  const done = !$("pz-result").hidden;
+  return {
+    fen: board.fen, move: board.lastMove?.join("") || "", movable: board.movable.color || "",
+    arrows: app.shapes().map(({ brush, orig, dest }) => `${brush} ${orig}${dest}`).join(),
+    bar: nav.hidden ? "" : $("pz-review-label").textContent,
+    verdict: done ? $("pz-verdict").textContent : "", details: done ? $("pz-quiz-result").innerHTML : "", retry: !retry.hidden,
+  };
+};
+const after = (...ucis) => {
+  const game = new Chess(card.fen);
+  for (const uci of ucis) game.move({ from: uci.slice(0, 2), to: uci.slice(2) });
+  return game.fen();
+};
+const line = { ucis: ["a2a4", "h7h6", "a4a5"], sans: ["a4", "h6", "a5"] };
+async function slip(moves, { line, ...answer }) {
+  const request = await submit(moves.at(-1), 2);
+  request.resolve(json({ correct: false, is_complete: true, can_retry: true, ...answer, result: {
+    ok: false, counted: true, goal: "draw", moves: moves.map(uci => ({ uci, secs: 2 })), median_secs: 2, game_slip, day, line,
+    slip: { move_number: 30 + moves.length, san: moves.at(-1).slice(2), better_san: "f6", better_uci: "f7f6" },
+  } }));
+  await request.done;
+}
+const asked = (fen, number, san, bar = "See why") => ({
+  fen, move: "", movable: "", arrows: "red g7" + san, bar, verdict: `Move ${number}: ${san} lost the draw.`, details: button, retry: true,
+});
+const told = (fen, number, san, times) => ({
+  fen, move: "", movable: "", arrows: "green f7f6", bar: "", verdict: `Move ${number}: ${san} lost the draw. Better was f6.`, retry: true,
+  details: "<p>This holds the draw.</p><p>At the start of this card, your game went 31... g6.</p>" +
+    `<p class="endgame-times">Your moves: ${times} (median 2s)</p>`,
+});
+const retried = (fen, arrows) => ({ fen, move: "", movable: "black", arrows, bar: "", verdict: "", details: "", retry: false });
+
+await $("pz-next").onclick();
+await slip(["g7g5"], { line });
+const wrong = asked(after("g7g5"), 31, "g5");
+assert.deepEqual(view(), wrong);
+assert.equal($("pz-verdict").className, "pz-verdict bad");
+assert.equal($("pz-next").textContent, "Next →");
+assert.equal($("pz-status").textContent, "");
+assert.equal(help.hidden, true);
+const steps = [wrong, ...["a2a4", "h7h6", "a4a5"].map((move, i) => ({
+  ...wrong, fen: after("g7g5", ...line.ucis.slice(0, i + 1)), move, arrows: "green " + move, bar: `Move ${i + 1} / 3: ${line.sans[i]}`,
+}))];
+for (const [button, index] of [[forth, 1], [forth, 2], [forth, 3], [back, 2], [back, 1], [back, 0], [forth, 1], [forth, 2]]) {
+  button.onclick();
+  assert.deepEqual(view(), steps[index]);
+  assert.equal(back.disabled, index === 0);
+  assert.equal(forth.disabled, index === 3);
+}
+retry.onclick();
+assert.deepEqual(view(), retried(card.fen, ""));
+assert.equal($("pz-status").textContent, "Try again from here. This try doesn't count.");
+assert.equal($("pz-quiz-result").innerHTML, ""); // the spacing of the first view hangs on its button
+
+// The same position again: another wrong move brings the better one at once, and "Try again" keeps its arrow.
+await slip(["g7g6"], { line });
+assert.deepEqual(view(), told(card.fen, 31, "g6", "2s"));
+retry.onclick();
+assert.deepEqual(view(), retried(card.fen, "green f7f6"));
+
+// A right retry, then a slip on the next move: a first slip again. "Show the move" and a slip after it both name the better move.
+const right = await submit("h7h6", 2);
+right.resolve(json(reply));
+await right.done;
+const later = after("h7h6", "a2a3");
+await slip(["h7h6", "g7g5"], { line: { ucis: ["a3a4"], sans: ["a4"] } });
+assert.deepEqual(view(), asked(after("h7h6", "a2a3", "g7g5"), 32, "g5"));
+forth.onclick();
+assert.equal($("pz-review-label").textContent, "Move 1 / 1: a4");
+assert.equal(forth.disabled, true);
+showMove();
+assert.deepEqual(view(), told(later, 32, "g5", "2s · 2s"));
+retry.onclick();
+assert.deepEqual(view(), retried(later, "green f7f6"));
+await slip(["h7h6", "g7g6"], { line });
+assert.deepEqual(view(), told(later, 32, "g6", "2s · 2s"));
+
+// Nothing to step through: the engine gave no line, or its reply ended the game, which the board then shows.
+for (const [answer, move, end] of [
+  [{}, "g7g5", after("g7g5")],
+  [{ opponent_reply_uci: "a2a3", opponent_reply_san: "a3" }, "a2a3", after("g7g5", "a2a3")],
+]) {
+  await $("pz-next").onclick();
+  await slip(["g7g5"], { ...answer, line: { ucis: [], sans: [] } });
+  assert.deepEqual(view(), { ...asked(end, 31, "g5", ""), move });
+  retry.onclick();
+  assert.deepEqual(view(), retried(card.fen, ""));
+}
+
+// "‹ Previous" brings both views back as they were left. The line and "Show the move" still work there.
+await $("pz-next").onclick();
+await slip(["g7g5"], { line });
+forth.onclick();
+await $("pz-next").onclick();
+assert.equal(nav.hidden, true);
+$("pz-prev").onclick();
+for (const [button, index] of [[null, 1], [forth, 2], [back, 1], [back, 0]]) {
+  button?.onclick();
+  assert.deepEqual(view(), { ...steps[index], retry: false });
+}
+showMove();
+const left = { ...told(card.fen, 31, "g5", "2s"), retry: false };
+assert.deepEqual(view(), left);
+await $("pz-next").onclick();
+$("pz-prev").onclick();
+assert.deepEqual(view(), left);
+
+// A phone scrolls until "Try again" is in sight and leaves the board below the header while it can, wherever the page was.
+// The places are those of the real page at 375x560 and 393x696. A wide page stays where it was while "Try again" is in sight.
+const { document: page, window: frame } = ctx;
+let scroll, size, paint;
+Object.assign(ctx, {
+  isPhone: () => true, getComputedStyle: () => ({ scrollPaddingBottom: "56px" }), requestAnimationFrame: fn => { paint = fn; },
+  document: { ...page, querySelector: selector => selector === "[data-endgame-show]" && $("pz-quiz-result").innerHTML === button ? {} : null },
+  window: { scrollTo: (_, top) => { scroll = top; }, scrollBy: (_, by) => { scroll = Math.max(0, scroll + by); } },
+});
+$("task-header").getBoundingClientRect = () => ({ bottom: 113 });
+$("board").getBoundingClientRect = () => ({ top: 159 - scroll });
+$("pz-verdict").getBoundingClientRect = () => ({ top: size + (nav.hidden ? 173 : 221) - scroll });
+retry.getBoundingClientRect = () => ({ bottom: size + (nav.hidden ? 385 : 311) - scroll });
+retry.focus = noop;
+for (const [height, width, first, second, phone = true, places = [0, 40, 250]] of [
+  [560, 303, 58, 184], [696, 381, 46, 126], [800, 381, 40, 0, false, [40]],
+]) {
+  ctx.isPhone = () => phone;
+  for (const scrolled of places) {
+    await $("pz-next").onclick();
+    ctx.window.innerHeight = height;
+    size = width;
+    scroll = scrolled;
+    await slip(["g7g5"], { line });
+    paint();
+    assert.equal(scroll, first);
+    scroll = 250;
+    showMove();
+    paint();
+    assert.equal(scroll, second);
+  }
+}
+Object.assign(ctx, { document: page, window: frame, requestAnimationFrame: noop });
 
 // Click through the rendered buttons and their stable parent cards.
 const writes = [];
