@@ -22,7 +22,6 @@ from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
-from .evaluation import INACCURACY_DROP
 
 SOURCE = "scan"
 QUEUE = "scan_queue"
@@ -348,12 +347,12 @@ def _proof_note(puzzle: dict, uci: str, verdict: dict, found: bool) -> str:
     if uci == puzzle["best"]:
         return f"{san} is the engine's move."
     if found:
-        text = f"{san} keeps {max(0, round(puzzle['win_before'] - max(0.0, swing)))}%"
+        text = f"{san} keeps {max(0, round(puzzle['win_before'] - max(0.0, swing)))}% win chance"
     elif swing is None:
         text = f"{san} loses too much"
     else:
-        reply = f": {verdict['refutation_san'][0]}" if verdict["refutation_san"] else ""
-        text = f"{san} loses {round(swing)}%{reply}"
+        reply = f" after {verdict['refutation_san'][0]}" if verdict["refutation_san"] else ""
+        text = f"{san} loses {round(swing)}% win chance{reply}"
     return f"{text}. {puzzle['proof_note']}"
 
 
@@ -472,7 +471,7 @@ def finish(prog, *, prove: bool = False) -> dict:
         puzzle["attempt"] = attempt
         puzzle_rating.update_state(lambda state: _file(state, SOURCE, puzzle["id"], attempt))
         prog.scored = True
-        if prove and attempt["ok"] and (puzzle["loss"] or 0.0) >= INACCURACY_DROP:
+        if prove and attempt["ok"] and (puzzle["loss"] or 0.0) >= puzzle["accept_swing"]:
             puzzle["proof_note"] = f"The engine plays {puzzle['best_san']}."
             puzzle["proof_started_at"] = time.time()
             puzzle["phase"] = PROVE
