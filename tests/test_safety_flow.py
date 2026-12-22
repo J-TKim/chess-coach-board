@@ -177,6 +177,42 @@ def test_an_unflagged_quiet_move_is_a_safe_candidate_without_a_reply():
         "Safe. After this move nothing hangs and there is no mate in one. Your winning chances stay at 55%.")
 
 
+def test_the_cards_of_a_game_tag_each_flagged_move_once(monkeypatch):
+    calls = []
+    real = ps.dataset.tag_move
+    monkeypatch.setattr(ps.dataset, "tag_move", lambda flagged: calls.append(flagged.move_uci) or real(flagged))
+    monkeypatch.setattr(ps.dataset, "old_tags", lambda review, base: calls.append("old_tags"))
+    monkeypatch.setattr(ps.dataset, "reply_is_fork", lambda flagged: calls.append("reply_is_fork"))
+    unsafe, safe, _ = ps.game_cards(italian_game())
+    assert [card["id"] for card in unsafe] == [HUNG] and safe
+    assert calls == ["h2h3", "f3g5"]
+
+
+def test_safe_cards_are_built_only_for_a_game_with_an_unsafe_card(monkeypatch):
+    # A safe card is only ever the partner of an unsafe card of its game.
+    calls = []
+    real = ps.safe_card
+    monkeypatch.setattr(ps, "safe_card", lambda cand: calls.append(cand["ply"]) or real(cand))
+    held = scholar_game()
+    held.session.timeline[6].update(best_uci="h5f3", mate_white=1)
+    assert ps.game_cards(held) == ([], [], {"engine": 1}) and not calls
+    unsafe, _, _ = ps.game_cards(italian_game())
+    # The unsafe move on ply 17 is not asked again, the inaccuracy on ply 13 is.
+    assert [card["id"] for card in unsafe] == [HUNG] and calls == [1, 3, 5, 7, 9, 11, 13, 15]
+
+
+def test_a_flagged_move_at_the_end_of_the_timeline_gives_no_card():
+    # 10.Qh5 hangs the queen, but the timeline stops before the position after it.
+    game = synthetic_game(1, "white", [*ITALIAN, "Qh5"], drops={17: ("blunder", 30.0), 19: ("blunder", 30.0)})
+    game.session.timeline[17]["best_uci"] = "h6g5"
+    game.session.all_moves[-1].comment = "Played line: Nxh5."
+    assert game.session.timeline.pop()["node"] == 19
+    assert ps.dataset.move_rows(game)[-1]["tag"] == "hung_piece"
+    unsafe, _, held = ps.game_cards(game)
+    assert [card["ply"] for card in unsafe] == [17] and not held
+    assert ps.prepare_targets([game], {}) == []
+
+
 @pytest.mark.parametrize("kind", ["hung_piece", "allowed_mate"])
 def test_a_cached_reply_without_mate_is_judged_by_when_the_piece_is_lost(kind):
     before = chess.Board()

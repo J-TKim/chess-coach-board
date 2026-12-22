@@ -142,6 +142,18 @@ def test_a_capture_not_played_is_a_missed_tactic_from_the_mistake_threshold_on(c
     assert dataset.move_row(game, review)["tag"] == tag
 
 
+def test_a_review_row_is_the_move_row_without_what_needs_the_position():
+    # 3.c3 leaves the loose knight on d4 and throws the win away; the other three moves cost nothing.
+    game = synthetic_game(1, "white", LOOSE_KNIGHT, drops={5: ("blunder", 40.0)})
+    moves = game.session.all_moves
+    moves[2].win_before, moves[2].win_after = 80.0, 40.0
+    rows = [(dataset.review_row(game, review), dataset.move_row(game, review)) for review in moves]
+    assert [(row["flagged"], row["thrown_win"]) for row, _ in rows] == [(False, False), (False, False), (True, True), (False, False)]
+    for row, full in rows:
+        assert full.keys() - row.keys() == {"phase", "tag", "sub", "old_tags", "reply_is_fork"}
+        assert row == {key: full[key] for key in row}
+
+
 @pytest.mark.parametrize(("loss", "ply"), [(12.0, 6), (17.0, 4)])
 def test_deciding_row_is_the_first_biggest_loss(loss, ply):
     game = synthetic_game(1, "black", ITALIAN, outcome="loss", drops={4: ("mistake", loss), 6: ("mistake", 17.0)})
