@@ -604,7 +604,7 @@ proof.move("Ra1");
 await submit({ phase: "prove", fen: proof.fen(), prompt: "Prove it", legal_moves: ["b2a1q"] },
   [answer, "POST", { id: "safety", call: "unsafe", square: "a2" }]);
 ctx.onPuzzleMove("b2", "a1");
-await pending("bxa1=Q+");
+await pending("bxa1=Q");
 assert.equal(chess.get("a1").type, "q");
 await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
 
@@ -617,7 +617,7 @@ for (const waiting of [false, true]) {
   await tick();
   assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "safety", call: "safe", square: null }]]);
   ctx.onPuzzleMove("b2", "a1");
-  await pending("bxa1=Q+");
+  await pending("bxa1=Q");
   touch("e5");
   await pending();
   assert.equal(board.fen, proof.fen());
@@ -625,7 +625,7 @@ for (const waiting of [false, true]) {
   assert.equal($("pz-prompt-line").textContent, "Punish it");
   if (waiting) {
     ctx.onPuzzleMove("b2", "a1");
-    await pending("bxa1=Q+");
+    await pending("bxa1=Q");
   }
   response = { ...done, ok: false, outcome: "missed" };
   click("pz-solution");
@@ -634,6 +634,42 @@ for (const waiting of [false, true]) {
   assert.equal(confirm.disabled, true);
   assert.equal(board.fen, safety.fen);
   assert.equal($("pz-verdict").className, "pz-verdict bad");
+}
+
+// A waiting move tells nothing about itself: no + or # in the label and no red king. Dropped, the player's own check is back. Confirmed, theirs shows.
+const inCheck = "5QR1/5ppk/5K2/2r5/8/8/8/5b2 w - - 0 1";
+for (const ready of [
+  () => enter("lichess", { fen: inCheck }),
+  () => enter("endgame", { fen: inCheck, goal: "win", move_index: 1, move_limit: 10 }),
+  async () => {
+    await enter("safety", safety);
+    response = { phase: "prove", fen: inCheck, prompt: "Punish it", legal_moves: ["f8g7", "g8g7", "f6e7"] };
+    click("pz-safety-safe");
+    await tick();
+    posts.length = 0;
+  },
+]) {
+  for (const [from, to, label, theirs] of [["f8", "g7", "Qxg7", true], ["g8", "g7", "Rxg7", true], ["f6", "e7", "Ke7", false]]) {
+    await ready();
+    assert.equal(board.check, true);
+    ctx.onPuzzleMove(from, to);
+    await pending(label);
+    assert.equal(board.check, false);
+    click("task-title");
+    await pending();
+    assert.equal(board.check, true);
+    ctx.onPuzzleMove(from, to);
+    await pending(label);
+    let release;
+    response = new Promise(resolve => { release = resolve; });
+    click("pz-confirm");
+    await tick();
+    assert.equal(posts.splice(0)[0][2].uci, from + to);
+    assert.equal(board.check, theirs);
+    release({ error: "Busy" });
+    await tick();
+    assert.equal(board.check, true);
+  }
 }
 
 // From your games: after the first wrong try the player answers for the opponent, then goes on with the card.
@@ -688,7 +724,7 @@ for (const waiting of [false, true]) {
     await tick();
     assert.deepEqual(posts.splice(0), [expected]);
   }
-  const punish = result => play("d8", "h4", "Qh4#", result, { reply: true });
+  const punish = result => play("d8", "h4", "Qh4", result, { reply: true });
   async function wrongTry(result = ask, source = "your_games") {
     await enter(source, own);
     unplayed();
@@ -713,8 +749,8 @@ for (const waiting of [false, true]) {
 
     // Any reply brings the card back with the arrows of the wrong try. Another miss is taken back at once, and the solve is amber.
     for (const [source, to, label, found, headline] of [
-      ["your_games", "h4", "Qh4#", true, "Found it."], ["your_games", "f6", "Qf6", false, "Their reply was Qh4#."],
-      ["lichess", "h4", "Qh4#", true, "Found it."],
+      ["your_games", "h4", "Qh4", true, "Found it."], ["your_games", "f6", "Qf6", false, "Their reply was Qh4#."],
+      ["lichess", "h4", "Qh4", true, "Found it."],
     ]) {
       await wrongTry(ask, source);
       await ctx.onPuzzleMove("a2", "a3");
@@ -819,14 +855,14 @@ for (const waiting of [false, true]) {
   await wrongTry();
   for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
     ctx.onPuzzleMove("d8", "h4");
-    await pending("Qh4#");
+    await pending("Qh4");
     assert.equal(status.textContent, ask.repeat);
     elsewhere();
     await pending();
     asking(ask.repeat);
   }
   ctx.onPuzzleMove("d8", "h4");
-  await pending("Qh4#");
+  await pending("Qh4");
   click("pz-solution");
   await pending();
   takenBack(ask.repeat + again);
