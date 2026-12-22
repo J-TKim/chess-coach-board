@@ -2332,18 +2332,19 @@ function renderPuzzleBadge(p) {
     el.hidden = false;
     return;
   }
-  const title = document.createElement("strong");
-  title.textContent = "From your game";
   const bits = [];
   if (opp) bits.push("vs " + opp);
-  if (b.speed && b.speed !== "unknown") bits.push(b.speed);
   if (b.date) bits.push(b.date);
   // How much win% the original move threw away — small context on the cost of the miss.
   if (p.win_drop != null && p.win_drop >= 1) bits.push("cost −" + Math.round(p.win_drop) + "% win chance");
   if (p.games >= 2) bits.push(`same mistake in ${p.games} games` + (p.dates?.length ? ": " + p.dates.join(", ") : ""));
-  el.replaceChildren(title);
-  if (bits.length) el.append(" " + bits.join(" · "));
-  el.hidden = false;
+  el.textContent = bits.join(" · ");
+  if (puzzleSource !== "your_games") {
+    const title = document.createElement("strong");
+    title.textContent = "From your game";
+    el.prepend(title, " ");
+  }
+  el.hidden = !el.textContent;
 }
 
 // "Replay in full game": leave puzzle mode and open the source game at the mistake position. Needs
@@ -2803,7 +2804,7 @@ async function puzzleHint() {
     if (puzzleBusy) return;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
     drawArrows();
-    pzStatus("Hint: move the piece on " + res.from_square + (isUnratedSource() ? "." : " (this attempt is now unrated)."));
+    pzStatus("Hint: move the piece on " + res.from_square + (isUnratedSource() ? "." : " (now unrated)."));
   } else if (!puzzleBusy) {
     pzStatus(res?.error || "Could not load a hint. Try again.");
   }
@@ -2830,7 +2831,7 @@ function renderDeckStatus(deck) {
   deckStatus = deck || deckStatus;
   const el = $("pz-deck");
   const show = (puzzleSource === "your_games" || puzzleData?.source === "your_games") &&
-    Number.isFinite(deckStatus?.due) && Number.isFinite(deckStatus?.new);
+    deckStatus?.due + deckStatus?.new > 0;
   el.hidden = !show && !branchRun;
   el.textContent = branchRun ? `Branch: ${branchRun.label}` : show ? `${deckStatus.due} due · ${deckStatus.new} new` : "";
   $("pz-full-deck").hidden = !branchRun;

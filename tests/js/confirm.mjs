@@ -276,14 +276,13 @@ badge.classList.toggle = (name, on = !classes.has(name)) => {
   else classes.delete(name);
   return on;
 };
-badge.replaceChildren = title => { badge.textContent = title.textContent; };
-badge.append = text => { badge.textContent += text; };
+badge.prepend = (title, space) => { badge.textContent = title.textContent + space + badge.textContent; };
 await enter("your_games", {
   game_id: "game", reviewed_side: "white", badge: { black: "X", speed: "rapid", date: "2026-12-10" },
   win_drop: 23, games: 4, dates: ["2026-11-20", "2026-11-27", "2026-12-03", "2026-12-10"],
 });
 assert.equal(badge.hidden, false);
-assert.equal(badge.textContent, "From your game vs X · rapid · 2026-12-10 · cost −23% win chance · " +
+assert.equal(badge.textContent, "vs X · 2026-12-10 · cost −23% win chance · " +
   "same mistake in 4 games: 2026-11-20, 2026-11-27, 2026-12-03, 2026-12-10");
 assert.equal(classes.has("expanded"), false);
 assert.equal(badge["aria-expanded"], "false");
@@ -304,7 +303,7 @@ assert.equal(badge["aria-expanded"], "false");
 await tick();
 paint();
 assert.equal(badge.hidden, false);
-assert.equal(badge.textContent, "From your game vs X · rapid · 2026-12-10 · cost −23% win chance");
+assert.equal(badge.textContent, "vs X · 2026-12-10 · cost −23% win chance");
 assert.equal(classes.has("expanded"), false);
 assert.equal(badge["aria-expanded"], "false");
 
@@ -323,6 +322,16 @@ ctx.window.innerWidth = 393;
 await enter("scan");
 assert.equal(size(), "357px");
 coarse.change(false);
+
+// In Tactics the label tells an own card from the others. In From your games every card is one.
+const own = { source: "your_games", game_id: "game", reviewed_side: "black", badge: { white: "X", speed: "rapid" } };
+for (const [activity, fields, text] of [
+  ["lichess", { badge: {} }, ""],
+  ["lichess", own, "From your game vs X"], ["your_games", own, "vs X"], ["your_games", { ...own, badge: {} }, ""],
+]) {
+  await enter(activity, fields);
+  assert.deepEqual([badge.hidden, badge.textContent], [!text, text]);
+}
 
 // A drill says that its card is from a game, and nothing about a card without one.
 const source = $("pz-game-source");
@@ -350,9 +359,13 @@ await enter("lichess");
 const hint = ["/api/puzzle/hint", "POST", { id: "lichess" }];
 const giveup = ["/api/puzzle/giveup", "POST", { id: "lichess" }];
 response = { from_square: "d2" };
-click("pz-hint");
-await tick();
-assert.deepEqual(posts.splice(0), [hint]);
+for (const [activity, note] of [["your_games", "."], ["lichess", " (now unrated)."]]) {
+  await enter(activity);
+  click("pz-hint");
+  await tick();
+  assert.deepEqual(posts.splice(0), [[hint[0], "POST", { id: activity }]]);
+  assert.equal($("pz-status").textContent, "Hint: move the piece on d2" + note);
+}
 response = { solution_uci: ["e2e4"] };
 click("pz-solution");
 await tick();
@@ -1116,10 +1129,7 @@ for (const [source, fields, hidden] of [
     assert.equal($("pz-home").hidden, !card.empty);
     assert.equal($("pz-import").hidden, hidden);
     assert.equal($("pz-source").hidden, !card.deck);
-    if (card.deck) {
-      assert.equal($("pz-deck").hidden, false);
-      assert.equal($("pz-deck").textContent, "0 due · 0 new");
-    }
+    assert.equal($("pz-deck").hidden, true);
     assert.equal($("pz-quiz-day").hidden, !card.day);
     if (card.day) assert.equal($("pz-quiz-day").textContent, card.day.text);
     assert.equal(surface.style.visibility, "hidden");
@@ -1134,6 +1144,13 @@ await ctx.setPuzzleMode(true, ctx.trainingChoice("your_games"));
 assert.equal($("pz-home").hidden, false);
 await enter("your_games");
 assert.equal($("pz-home").hidden, true);
+
+// The line of due and new cards shows while one of the two is left.
+for (const [deck, line] of [[{ due: 2, new: 0 }, "2 due · 0 new"], [{ due: 0, new: 1 }, "0 due · 1 new"]]) {
+  await enter("your_games", { deck });
+  assert.equal($("pz-deck").hidden, false, line);
+  assert.equal($("pz-deck").textContent, line);
+}
 
 coarse.change(false);
 const day = $("pz-quiz-day");
