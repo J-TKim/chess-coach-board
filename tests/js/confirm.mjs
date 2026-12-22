@@ -53,7 +53,7 @@ surface.parentElement = {
 };
 $("workspace").hidden = false;
 $("workspace").style.setProperty = (name, value) => { $("workspace").style[name] = value; };
-const clicks = [], posts = [];
+const clicks = [], posts = [], days = [];
 let card, response, now = 0;
 const ctx = {
   $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
@@ -105,6 +105,8 @@ const ctx = {
     if (url.startsWith("/api/puzzle/next?")) {
       return { ok: !card.error, status: card.error ? 404 : 200, json: () => ({ ...card }) };
     }
+    if (url === "/api/puzzle/day" && days.length) return days.shift();
+    if (url === "/api/puzzle/current") return { json: () => card };
     if (!options) return { json: () => ({}) };
     posts.push([url, options.method, JSON.parse(options.body)]);
     return { json: () => response };
@@ -641,3 +643,191 @@ for (const [source, fields, hidden] of [
     assert.equal($("pz-solve").inert, false);
   }
 }
+
+coarse.change(false);
+const day = $("pz-quiz-day");
+const tactics = { text: "Today 3/10 · right first try 2/3" };
+const played = { ok: true, json: () => ({ tactics }) };
+
+// Quiz drills hide the day line while the next card loads.
+for (const [source, fields] of [
+  ["threats", {}],
+  ["scan", {}],
+  ["safety", safety],
+  ["lines", { kind: "hanging", words: ["e4", "d5"], question: "Which square?" }],
+]) {
+  await enter(source, { ...fields, day: { text: "Today 3/10 · right first try 2/3" } });
+  assert.equal(day.hidden, false, source);
+  card = { ...card, id: "next" };
+  const loading = ctx.loadNextPuzzle();
+  assert.equal(day.hidden, true, source);
+  await loading;
+  paint();
+}
+
+// Before the first answer only From your games has a day entry.
+for (const [source, fields, text] of [
+  ["lichess", { goals: { tactics: 10 } }, "Today 0/10"],
+  ["defense", { goals: { defense: 10 } }, "Today 0/10"],
+  ["your_games", { your_games: { text: "Today 0/45" } }, "Today 0/45"],
+]) {
+  days.push({ ok: true, json: () => fields });
+  await enter(source, source === "defense" ? { source: "lichess", themes: ["defensiveMove"] } : {});
+  await tick();
+  assert.equal(day.hidden, false, source);
+  assert.equal(day.textContent, text, source);
+}
+
+// Both ways of finishing update the count on the result, before Next.
+for (const [result, text] of [
+  [solved, "Today 4/10 · right first try 3/4"],
+  [{ solution_uci: ["e2e4"] }, "Today 4/10 · right first try 2/4"],
+]) {
+  days.push(played);
+  await enter("lichess");
+  await tick();
+  assert.equal(day.textContent, tactics.text);
+  days.push({ ok: true, json: () => ({ tactics: { text } }) });
+  response = result;
+  if (result === solved) await ctx.onPuzzleMove("e2", "e4");
+  else click("pz-solution");
+  await tick();
+  assert.deepEqual(posts.splice(0), [result === solved ? desktopMove : giveup]);
+  assert.equal($("pz-result").hidden, false);
+  assert.equal(day.hidden, false);
+  assert.equal(day.textContent, text);
+}
+
+// Even the first move and reply can finish before the day request.
+{
+  let release;
+  days.push(new Promise(resolve => { release = resolve; }));
+  await enter("lichess");
+  await tick();
+  assert.equal(days.length, 0);
+  assert.equal(day.hidden, true);
+  assert.equal(board.movable.color, "white");
+  response = reply;
+  ctx.onPuzzleMove("e2", "e4");
+  await tick();
+  assert.deepEqual(posts.splice(0), [desktopMove]);
+  assert.equal(board.lastMove.join(""), "e7e5");
+  release(played);
+  await tick();
+  assert.equal(day.hidden, false);
+  assert.equal(day.textContent, tactics.text);
+}
+
+// Keep the line while the next card is loading.
+days.push({ ok: true, json: () => ({ defense: { text: "Today 4/10 · right first try 3/4" } }) });
+await enter("defense", { source: "lichess", themes: ["defensiveMove"] });
+await tick();
+card = { ...card, id: "next" };
+click("pz-skip");
+assert.equal(surface.style.visibility, "hidden");
+assert.equal(day.hidden, false);
+assert.equal(day.textContent, "Today 4/10 · right first try 3/4");
+await tick();
+paint();
+
+// The count read before a solve can arrive after the result on the very same card.
+{
+  let release;
+  days.push({ ok: true, json: () => new Promise(resolve => { release = resolve; }) });
+  await enter("defense", { source: "lichess", themes: ["defensiveMove"] });
+  const defense = { text: "Today 1/10 · right first try 1/1" };
+  days.push({ ok: true, json: () => ({ defense }) });
+  response = solved;
+  await ctx.onPuzzleMove("e2", "e4");
+  await tick();
+  assert.deepEqual(posts.splice(0), [[move, "POST", { id: "defense", uci: "e2e4" }]]);
+  assert.equal(day.textContent, defense.text);
+  release({ goals: { defense: 10 } });
+  await tick();
+  assert.equal(day.hidden, false);
+  assert.equal(day.textContent, defense.text);
+}
+
+// Neither Threats nor Storm can inherit a pending Tactics count.
+for (const source of ["threats", "storm"]) {
+  days.push(played);
+  await enter("lichess");
+  await tick();
+  assert.equal(day.textContent, tactics.text);
+  let release;
+  days.push({ ok: true, json: () => new Promise(resolve => { release = resolve; }) });
+  click("pz-skip");
+  await tick();
+  paint();
+  assert.equal(days.length, 0);
+  const text = source === "storm" ? "" : "Today 0/5";
+  if (source === "storm") await ctx.setPuzzleMode(true, { kind: "storm" });
+  else await enter(source, { day: { text } });
+  assert.equal(day.hidden, source === "storm");
+  assert.equal(day.textContent, text);
+  release({ tactics });
+  await tick();
+  assert.equal(day.hidden, source === "storm");
+  assert.equal(day.textContent, text);
+}
+
+// A failed refresh leaves the last count and the new puzzle playable.
+for (const error of [false, true]) {
+  days.push(played);
+  await enter("lichess");
+  await tick();
+  assert.equal(day.textContent, tactics.text);
+  days.push(error ? Promise.reject(new Error("offline")) : { ok: false, json: () => ({ goals: { tactics: 10 } }) });
+  click("pz-skip");
+  await tick();
+  paint();
+  assert.equal(days.length, 0);
+  assert.equal(day.hidden, false);
+  assert.equal(day.textContent, tactics.text);
+  response = reply;
+  await ctx.onPuzzleMove("e2", "e4");
+  assert.deepEqual(posts.splice(0), [desktopMove]);
+}
+
+// A personal mistake mixed into Tactics keeps the Tactics line.
+days.push({ ok: true, json: () => ({ tactics, your_games: { text: "Today 0/45" } }) });
+await enter("lichess", { source: "your_games", solve_fen: start });
+await tick();
+assert.equal(day.hidden, false);
+assert.equal(day.textContent, tactics.text);
+
+// The empty deck and its daily total are visible together.
+card = { empty: "Nothing is due today.", deck: { cards: 45, due: 0, new: 0 } };
+days.push({ ok: true, json: () => ({ your_games: { text: "Today 45/45 done · right first try 40/45" } }) });
+await ctx.setPuzzleMode(true, ctx.trainingChoice("your_games"));
+await tick();
+assert.equal($("pz-status").textContent, card.empty);
+assert.equal(day.hidden, false);
+assert.equal(day.textContent, "Today 45/45 done · right first try 40/45");
+
+// Resume uses the open Defense puzzle, without loading a new card.
+card = { active: true, id: "open", source: "lichess", themes: ["defensiveMove"], fen: start, side_to_move: "white" };
+ctx.route = ctx.trainingChoice("defense");
+days.push({ ok: true, json: () => ({ tactics, defense: { text: "Today 2/10 · right first try 2/2" } }) });
+await ctx.setPuzzleMode(true, { ...ctx.route, resume: true });
+await tick();
+paint();
+assert.equal($("pz-status").textContent, "Resumed your puzzle.");
+assert.equal(day.hidden, false);
+assert.equal(day.textContent, "Today 2/10 · right first try 2/2");
+
+// Previous can restore a snapshot taken before its count arrived.
+await enter("lichess");
+response = solved;
+await ctx.onPuzzleMove("e2", "e4");
+assert.deepEqual(posts.splice(0), [desktopMove]);
+card = { ...card, id: "next" };
+click("pz-next");
+await tick();
+paint();
+days.push(played);
+click("pz-prev");
+await tick();
+assert.equal(ctx.trainingSnapshot().id, "lichess");
+assert.equal(day.hidden, false);
+assert.equal(day.textContent, tactics.text);
