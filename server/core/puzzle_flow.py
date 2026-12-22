@@ -152,7 +152,11 @@ def clue(puzzle: dict, ply_index: int) -> str:
     if end.is_checkmate():
         left = (len(moves) - ply_index + 1) // 2
         return f"{kind} that mates" if left == 1 else f"{kind} that mates in {left}"
-    if lines.material_balance(end, board.turn) <= lines.material_balance(board, board.turn):
+    square = chess.Move.from_uci(moves[-1]).to_square
+    kept = end.copy(stack=False)
+    if any(end.generate_legal_captures(to_mask=chess.BB_SQUARES[square])):
+        kept.remove_piece_at(square)
+    if lines.material_balance(kept, board.turn) <= lines.material_balance(board, board.turn):
         return kind
     lost, gained = explainer.lost_and_gained(board, end, board.turn)
     if lost or not gained:

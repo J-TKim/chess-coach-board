@@ -21,6 +21,7 @@ FORK = ("r4k2/8/8/3N4/8/8/8/6K1 b - - 0 1", "f8e8 d5c7 e8d7 c7a8")
 LADDER = ("8/3k4/8/R7/8/8/8/1R4K1 b - - 0 1", "d7d6 b1b6 d6d7 a5a7 d7d8 b6b8")
 BISHOP_FOR_KNIGHT = ("6k1/1p6/2n5/1B6/8/8/8/6K1 b - - 0 1", "g8f8 b5c6 b7c6 g1f2")
 QUEEN_FOR_ROOK = ("3qk3/8/8/8/8/8/8/3R2K1 b - - 0 1", "e8e7 d1d8 e7d8 g1f2")
+KNIGHT_FOR_BISHOP = ("b4k2/8/8/3N4/8/8/r7/6K1 b - - 0 1", FORK[1])
 WRONG = "g1h1"
 FILED = {"id", "puzzle_rating", "result", "rated", "rating_after", "date", "theme"}
 
@@ -66,6 +67,20 @@ def _puzzle(puzzle_id, fen, line):
     # A pawn promoted and a pawn won count as a trade, so no single piece is left to name.
     pytest.param("8/P3k3/8/8/4p3/8/8/6K1 b - - 0 1", "e7d6 a7a8q d6e6 a8e4", 1, "a promotion that wins material",
                  id="promotion and pawn"),
+    # A piece that can be taken after the last move must have won more than it is worth, or it was a plain trade.
+    pytest.param("3rk3/8/8/8/8/8/8/3R2K1 b - - 0 1", "e8e7 d1d8", 1, "a capture", id="trade of rooks"),
+    pytest.param("5qk1/8/8/8/8/8/8/5Q1K w - - 0 1", "h1g1 f8f1", 1, "a check", id="trade of queens, Black to move"),
+    pytest.param(*KNIGHT_FOR_BISHOP, 1, "a check", id="knight for bishop"),
+    pytest.param(*KNIGHT_FOR_BISHOP, 3, "a capture", id="knight for bishop, second move"),
+    pytest.param(QUEEN_FOR_ROOK[0], "e8e7 d1d8", 1, "a capture that wins a queen",
+                 id="queen for a rook that can be taken"),
+    # Nobody may take back: the bishop on e7 is pinned, and the rook on f8 is protected from the king.
+    pytest.param("5k2/4b3/8/8/1n6/2B5/8/4R1K1 b - - 0 1", "f8e8 c3b4", 1, "a capture that wins a knight",
+                 id="only defender pinned"),
+    pytest.param("5r1k/8/8/8/8/B7/8/5RK1 b - - 0 1", "h8g8 f1f8", 1, "a check that wins a rook",
+                 id="protected from the king"),
+    pytest.param("6k1/8/8/n6p/6P1/8/8/R5K1 b - - 0 1", "g8f8 a1a5", 1, "a capture that wins a knight",
+                 id="only another piece can be taken"),
 ])
 def test_the_clue_is_the_kind_of_the_move_and_what_the_solution_brings(fen, line, ply, phrase):
     assert puzzle_flow.clue(_puzzle("table", fen, line), ply) == phrase
