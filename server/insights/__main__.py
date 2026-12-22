@@ -185,8 +185,8 @@ def build_parser():
             'and the planned counts for days without a serve or attempt from the first deck activity through today. '
             'For scan, safety and threats, "queue" gives the "Today x/N" N of the latest serve each training day. '
             'For endgame and lines, "queue" covers every training day from the first attempt in that mode or deck '
-            'through today. It gives the daily goal if the current pool has any due or new cards at the start of '
-            'that day, otherwise 0. '
+            'through today. For lines it gives the daily goal. For endgame it gives the daily goal if the current '
+            'pool has any due or new cards at the start of that day, otherwise 0. '
             'Deck also reads the history file and '
             f"puzzles/{puzzle_mistakes.EXTERNAL_FILE}. No engine."
         ),
