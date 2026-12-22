@@ -458,7 +458,7 @@ function clearCard() {
   renderPuzzleBadge(null);
   for (const id of ["solve-difficulty", "pz-source", "pz-result", "pz-ghosts", "pz-prompt", "pz-safety", "pz-scan", "pz-take", "pz-lines",
     "pz-endgame-help", "pz-endgame-retry",
-    "pz-quiz-result", "pz-game-source", "pz-position", "pz-retry", "pz-import"]) $(id).hidden = true;
+    "pz-quiz-result", "pz-game-source", "pz-position", "pz-retry", "pz-home", "pz-import"]) $(id).hidden = true;
   clearSolutionPlayback();
   puzzleChatReset();
   syncSafetyPick();
@@ -634,7 +634,8 @@ async function loadNextPuzzle() {
       renderDeckStatus(p.deck);
     }
     $("pz-retry").onclick = loadNextPuzzle;
-    $("pz-retry").hidden = complete;
+    $("pz-retry").hidden = !!p?.empty;
+    $("pz-home").hidden = !p?.empty || !!branchRun;
     if (p?.day) renderQuizDay(p.day);
     refreshQuizDay();
     const emptyDrill = src === "scan" ? p?.day?.total === 0 : src === "safety" && !!p?.day;
