@@ -136,6 +136,34 @@ def apply_solver_moves(prog, tokens: list[str]) -> dict:
     }
 
 
+def clue(puzzle: dict, ply_index: int) -> str:
+    moves = puzzle["moves"]
+    board = chess.Board(puzzles_mod.position_fen(puzzle, ply_index))
+    end = chess.Board(puzzles_mod.position_fen(puzzle, len(moves)))
+    move = chess.Move.from_uci(moves[ply_index])
+    if move.promotion:
+        kind = "a promotion"
+    elif board.gives_check(move):
+        kind = "a check"
+    elif board.is_capture(move):
+        kind = "a capture"
+    else:
+        kind = "a quiet move"
+    if end.is_checkmate():
+        left = (len(moves) - ply_index + 1) // 2
+        return f"{kind} that mates" if left == 1 else f"{kind} that mates in {left}"
+    square = chess.Move.from_uci(moves[-1]).to_square
+    kept = end.copy(stack=False)
+    if any(end.generate_legal_captures(to_mask=chess.BB_SQUARES[square])):
+        kept.remove_piece_at(square)
+    if lines.material_balance(kept, board.turn) <= lines.material_balance(board, board.turn):
+        return kind
+    lost, gained = explainer.lost_and_gained(board, end, board.turn)
+    if lost or not gained:
+        return f"{kind} that wins material"
+    return f"{kind} that wins a {explainer.piece_name(max(gained))}"
+
+
 def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
     if prog.scored:
         return

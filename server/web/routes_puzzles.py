@@ -398,9 +398,16 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         if not prog.scored:
             prog.failed = True
             summary = puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=False)
-        return JSONResponse({"correct": False, "is_complete": False, "can_retry": True, "rating": summary})
+        if not prog.finished:
+            puzzle_rating.update_state(lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts))
+        return JSONResponse({
+            "correct": False, "is_complete": False, "can_retry": True, "rating": summary,
+            "clue": puzzle_flow.clue(prog.puzzle, prog.ply_index),
+        })
 
     if result["is_complete"]:
+        if prog.scored and not prog.finished:
+            puzzle_rating.update_state(lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts, solved=True))
         prog.finished = True
         summary = None
         if not prog.scored:
@@ -518,6 +525,8 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
     if not prog.scored:
         prog.failed = True
         puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=True)
+    elif not prog.finished:
+        puzzle_rating.update_state(lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts, solved=False))
     prog.finished = True
     moves = prog.puzzle.get("moves", [])
     return JSONResponse({
