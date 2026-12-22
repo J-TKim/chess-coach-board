@@ -11,15 +11,14 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_threats
+from server.core import puzzle_endgame, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session
 from server.insights import dataset
 from server.web import jobs, routes_puzzles, runner
 from server.web.app import create_app
 from test_safety_flow import italian_game, scholar_game
-from test_tactic_cards import LOOSE_KNIGHT_TAKEN, found_mate, game, missed_knight
-from test_threats_cards import mixed_games
+from test_tactic_cards import found_mate, missed_knight
 
-MODES = (puzzle_scan, puzzle_threats, puzzle_safety)
+MODES = (puzzle_scan, puzzle_safety, puzzle_endgame)
 
 
 def join_workers(workers):
@@ -124,9 +123,8 @@ def test_unhooked_pool_rebuilds_in_calling_thread(workers, monkeypatch):
 
 @pytest.mark.parametrize(("mode", "pool_path"), [
     (puzzle_scan, lambda: config.TACTIC_REFUTATIONS),
-    (puzzle_threats, puzzle_threats.verdicts_path),
     (puzzle_safety, puzzle_safety.replies_path),
-], ids=["refutations", "verdicts", "replies"])
+], ids=["refutations", "replies"])
 def test_pool_file_mtime_triggers_rebuild(mode, pool_path, monkeypatch):
     monkeypatch.setattr(mode, "_POOL", {})
     monkeypatch.setattr(dataset, "load_games", lambda: ([], {}))
@@ -185,11 +183,11 @@ def test_runner_warms_pools_in_order_and_serves_scan_as_soon_as_ready(workers, m
             cold = callers.submit(client.get, "/api/puzzle/next", params={"source": "scan"})
             assert waiting.wait(2) and not cold.done()
             release[puzzle_scan].set()
-            assert entered[puzzle_threats].wait(2)
+            assert entered[puzzle_safety].wait(2)
             response = cold.result(timeout=2)
             assert response.status_code == 200 and response.json()["id"] == scan_pool["cards"][0]["id"]
-        release[puzzle_threats].set()
-        assert entered[puzzle_safety].wait(2)
+        release[puzzle_safety].set()
+        assert entered[puzzle_endgame].wait(2)
     finally:
         for event in release.values():
             event.set()
@@ -202,7 +200,7 @@ def test_runner_warms_pools_in_order_and_serves_scan_as_soon_as_ready(workers, m
 def test_stale_reads_join_startup_and_a_failed_build_releases_its_source(workers, monkeypatch, capsys):
     version = 1
     scan_started, release_scan = threading.Event(), threading.Event()
-    safety_started, release_safety = threading.Event(), threading.Event()
+    endgame_started, release_endgame = threading.Event(), threading.Event()
     attempts = []
 
     def build(mode):
@@ -212,9 +210,9 @@ def test_stale_reads_join_startup_and_a_failed_build_releases_its_source(workers
                 scan_started.set()
                 assert release_scan.wait(5)
                 raise ValueError("synthetic failure")
-            if mode is puzzle_safety:
-                safety_started.set()
-                assert release_safety.wait(5)
+            if mode is puzzle_endgame:
+                endgame_started.set()
+                assert release_endgame.wait(5)
         return {"version": version}
 
     monkeypatch.setattr(dataset, "history_key", lambda: version)
@@ -230,77 +228,24 @@ def test_stale_reads_join_startup_and_a_failed_build_releases_its_source(workers
         assert len(workers) == 1 and attempts == [puzzle_scan]
 
         release_scan.set()
-        assert safety_started.wait(2) and attempts == list(MODES)
+        assert endgame_started.wait(2) and attempts == list(MODES)
         assert capsys.readouterr().err.splitlines() == ["[chess-pool] could not refresh scan: synthetic failure"]
-        assert puzzle_threats.pool() == {"version": 2}
+        assert puzzle_safety.pool() == {"version": 2}
         assert puzzle_scan.pool() is old[puzzle_scan]
         assert len(workers) == 2 and workers[1].name == "chess-pool-scan"
         join_workers(workers[1:])
         assert puzzle_scan.pool() == {"version": 2}
     finally:
         release_scan.set()
-        release_safety.set()
+        release_endgame.set()
     join_workers(workers)
-    assert puzzle_safety.pool() == {"version": 2}
-
-
-def extra_threat_game():
-    return game(3, ["a3", "a6", *LOOSE_KNIGHT_TAKEN], lines={7: ["f3d4"]})
-
-
-def test_stratification_keeps_old_attempts_and_an_in_flight_answer(mixed_games, workers, monkeypatch):
-    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
-    client = TestClient(create_app())
-    cards = puzzle_threats.threats_pool(mixed_games, puzzle_threats.read_verdicts())
-    opening = [c for c in cards if c["game_id"] == mixed_games[0].game_id and c["move_number"] <= 12]
-    # Start with the two opening cards that will lose their slots after the rebuild.
-    old = sorted(opening, key=puzzle_safety.shuffle_key)[-2:]
-    with monkeypatch.context() as earlier:
-        earlier.setattr(dataset, "history_key", lambda: ("old",))
-        earlier.setattr(puzzle_threats, "threats_pool", lambda games, verdicts: old)
-        first = client.get("/api/puzzle/next", params={"source": "threats"}).json()["id"]
-        assert client.post("/api/puzzle/answer", json={"id": first, "call": "none"}).json()["ok"]
-        second = client.get("/api/puzzle/next", params={"source": "threats"}).json()["id"]
-        assert first != second
-
-    before = puzzle_rating.load_state()
-    with monkeypatch.context() as rebuilding:
-        rebuilding.setattr(puzzle_rating, "load_state", lambda: pytest.fail("Pool selection read attempt history"))
-        rebuilt = puzzle_threats.pool(refresh=True)["cards"]
-    assert len(rebuilt) == 5
-    assert {first, second}.isdisjoint(c["id"] for c in rebuilt)
-    assert puzzle_rating.load_state() == before
-    assert client.post("/api/puzzle/answer", json={"id": second, "call": "none"}).json()["ok"]
-    dump = puzzle_threats.attempt_docs(puzzle_rating.load_state())
-    assert dump["docs"][first]["history"] == before["quizzes"]["threats"][first]["history"]
-    assert dump["docs"][second]["first"]["ok"] is True
-    records = {
-        card["id"]: {
-            **{key: card[key] for key in ("id", "expected", "kind", "pv", "pv_san", "missed", "tempt")},
-            "kind_label": puzzle_threats.KIND_LABELS.get(card["kind"]),
-        }
-        for card in puzzle_threats.serving_order(cards)
-    }
-    assert list(dump["records"].items()) == list(records.items())
-
-
-def test_threats_next_card_and_daily_goal_use_only_the_stratified_pool(mixed_games, workers):
-    pool = puzzle_threats.pool()
-    assert len(pool["all_cards"]) == 7
-    assert puzzle_threats.daily_goal() == len(pool["cards"]) == 5
-    selected = {card["id"] for card in pool["cards"]}
-    state = {"quizzes": {"threats": {
-        cid: {"history": [{"at": "2026-12-04T12:00:00Z", "expected": "none", "ok": True}]} for cid in selected
-    }}}
-    # If either excluded card were eligible, its unseen status would give it priority.
-    assert puzzle_threats.next_card(state)["id"] in selected
+    assert puzzle_endgame.pool() == {"version": 2}
 
 
 @pytest.mark.parametrize(("mode", "first", "extra", "answer"), [
     (puzzle_scan, missed_knight, found_mate, {"call": "no_tactic"}),
-    (puzzle_threats, missed_knight, extra_threat_game, {"call": "threat", "square": "d4"}),
     (puzzle_safety, scholar_game, italian_game, {"call": "safe"}),
-], ids=["scan", "threats", "safety"])
+], ids=["scan", "safety"])
 def test_answer_from_old_pool_matches_no_swap(mode, first, extra, answer, workers, monkeypatch):
     now = datetime(2026, 12, 4, 12, tzinfo=timezone.utc)
     monkeypatch.setattr(mode, "_now", lambda: now)

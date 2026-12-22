@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from server import config, mcp_server
 from server.core import engine, lines, puzzle_endgame, puzzle_lines as pl, puzzle_mistakes as pm, puzzle_rating
-from server.core import puzzle_safety, puzzle_scan, puzzle_session, puzzle_shards, puzzle_threats, puzzles
+from server.core import puzzle_safety, puzzle_scan, puzzle_session, puzzle_shards, puzzles
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
 from server.web.app import create_app
@@ -430,7 +430,6 @@ def test_an_answer_that_does_not_fit_the_card_is_refused(client, monkeypatch, ca
 def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_clock):
     streak_clock("2026-10-16T02:59")
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 0)
-    monkeypatch.setattr(puzzle_threats, "daily_goal", lambda: 0)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
     monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": []})
     before = puzzle_rating.load_state()

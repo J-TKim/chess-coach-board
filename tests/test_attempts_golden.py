@@ -16,24 +16,20 @@ import pytest
 
 from server import config
 from server.core import puzzle_mistakes as pm
-from server.core import puzzle_threats
 from server.insights import __main__ as insights_cli
-from test_threats_cards import games
 
 VECTORS = json.loads((Path(__file__).resolve().parent / "golden" / "attempts_vectors.json").read_text(encoding="utf-8"))
 
 
 @pytest.fixture
-def data_dir(tmp_path, monkeypatch, games):
+def data_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path / "elsewhere"))
-    monkeypatch.setattr(puzzle_threats.dataset, "load_games", lambda: (games, {}))
-    monkeypatch.setattr(puzzle_threats, "_POOL", {})
     monkeypatch.setattr(pm, "_now", lambda: datetime(2026, 11, 28, 10, 0).astimezone())
     monkeypatch.setattr(pm.history, "load_records", lambda **k: [dict(record) for record in VECTORS["history"]])
     monkeypatch.setattr(pm.history, "my_player_id", lambda *a, **k: "me")
     monkeypatch.setattr(pm.history, "identity_configured", lambda *a, **k: False)
     puzzles = tmp_path / "puzzles"
-    puzzles.mkdir(exist_ok=True)
+    puzzles.mkdir()
     (puzzles / "state.json").write_text(json.dumps(VECTORS["state"]), encoding="utf-8")
     lines = [json.dumps(line, ensure_ascii=False) for line in VECTORS["external"]]
     (puzzles / pm.EXTERNAL_FILE).write_text("\n".join(lines) + "\n", encoding="utf-8")

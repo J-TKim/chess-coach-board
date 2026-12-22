@@ -50,6 +50,28 @@ def test_next_returns_a_solvable_puzzle_without_the_solution(client):
     assert "moves" not in nx  # the solution is never sent to the client
 
 
+def test_a_page_that_still_has_the_removed_threats_drill(client, monkeypatch):
+    # It gets the puzzle of any unknown source, and its open card is not the active one after the restart.
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
+    state = puzzle_rating.load_state()
+    served = []
+    for params in ({}, {"source": "unknown"}, {"source": "threats"}):
+        puzzle_rating.save_state(state)
+        served.append(client.get("/api/puzzle/next", params=params).json())
+    assert served[0] == served[1] == served[2] and served[0]["your_rating"] == 1500
+    for route, body, error in (
+        ("answer", {"call": "threat", "square": "d4"}, "No active Tactic or not?, Safety or Line vision card (load one first)."),
+        ("move", {"uci": "f3d4"}, "No active puzzle (load one first)."),
+        ("hint", {}, "No active puzzle."),
+        ("giveup", {}, "No active puzzle."),
+    ):
+        response = client.post(f"/api/puzzle/{route}", json={"id": "thr-g0-5", **body})
+        assert (response.status_code, response.json()["error"]) == (409, error)
+    assert "threats" not in client.get("/api/puzzle/day").json()
+    assert "threats" not in client.get("/api/puzzle/state").json()
+
+
 @pytest.fixture
 def rating_bands(monkeypatch):
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)

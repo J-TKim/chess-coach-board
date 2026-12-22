@@ -191,18 +191,14 @@ def load_games(records=None):
     return list(games.values()), dict(skipped)
 
 
-def capture_square_before(sess, ply):
-    if ply < 2:
+def recapture_square(sess, review):
+    if review.ply < 2:
         return None
-    node = sess.timeline[ply - 2]
+    node = sess.timeline[review.ply - 2]
     if not node.get("move_uci"):
         return None
     move = chess.Move.from_uci(node["move_uci"])
     return chess.square_name(move.to_square) if chess.Board(node["fen"]).is_capture(move) else None
-
-
-def recapture_square(sess, review):
-    return capture_square_before(sess, review.ply)
 
 
 def flagged_move(sess, review, mistake_threshold):
