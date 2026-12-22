@@ -176,34 +176,7 @@ def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
     prog.scored = True
 
 
-def _external_verdict(puzzle: dict, uci: str) -> dict:
-    first = 1 if puzzle.get("setup_uci") else 0
-    step = puzzles_mod.validate_step({"fen": puzzle.get("prev_fen") or puzzle["fen"], "moves": puzzle["moves"]}, first, uci)
-    return {
-        "win_swing": 0.0 if step["correct"] else 99.0, "better_move_san": puzzle.get("best_san"),
-        "is_engine_best": step["correct"], "refutation_san": [], "refutation_uci": [],
-    }
-
-
-def _external_solution(puzzle: dict) -> dict:
-    first = 1 if puzzle.get("setup_uci") else 0
-    ucis = puzzle["moves"][first:]
-    board = chess.Board(puzzle["fen"])
-    sans, steps = [], []
-    recapture = None
-    for index in range(0, len(ucis), explainer.MAX_PLIES):
-        chunk = ucis[index:index + explainer.MAX_PLIES]
-        steps.extend(explainer.described(board.fen(), chunk, recapture, puzzle["side_to_move"]))
-        for uci in chunk:
-            move = chess.Move.from_uci(uci)
-            recapture = chess.square_name(move.to_square) if board.is_capture(move) else None
-            sans.append(board.san_and_push(move))
-    return {"solution_uci": ucis, "solution_san": sans, "solution_steps": steps}
-
-
 def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
-    if puzzle.get("external"):
-        return _external_verdict(puzzle, uci)
     state = puzzle_rating.load_state()
     verdict = puzzle_mistakes.cached_verdict(state, puzzle, uci)
     if verdict is not None:
@@ -308,8 +281,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         return {
             "correct": True, "is_complete": True, "source": "your_games",
             "win_swing": round(verdict["win_swing"], 1), "better_move_san": verdict["better_move_san"],
-            "is_engine_best": verdict["is_engine_best"],
-            **(_external_solution(puzzle) if puzzle.get("external") else {"turned": puzzle.get("turned")}),
+            "is_engine_best": verdict["is_engine_best"], "turned": puzzle.get("turned"),
         }
 
     prog.attempts += 1
@@ -329,8 +301,6 @@ def reveal_mistake(prog) -> dict:
     _record_attempt(prog, solved=False, played=None)
     prog.failed = True
     prog.finished = True
-    if prog.puzzle.get("external"):
-        return _external_solution(prog.puzzle)
     best_uci = prog.puzzle.get("best_uci")
     best_san = prog.puzzle.get("best_san")
     return {
