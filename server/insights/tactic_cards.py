@@ -163,7 +163,7 @@ def tactic_card(game, rows, user_move, chips):
 def tactic_pool(games):
     cards, odds = {}, [[0, 0] for _ in range(ODDS_TOP + 1)]
     for game in games:
-        rows = dataset.move_rows(game)
+        rows = [dataset.review_row(game, review) for review in game.session.all_moves]
         by_ply = {row["ply"]: row for row in rows}
         for user_move in principles.user_moves(game, rows):
             chips = chip_conditions(user_move.board)
