@@ -775,7 +775,10 @@ def test_no_games_means_no_cards(board, monkeypatch):
     monkeypatch.setattr(ps.dataset, "load_games", lambda: ([], {}))
     monkeypatch.setattr(ps, "_POOL", {})
     missing = _next(client)
-    assert missing.status_code == 404 and missing.json()["error"].startswith("No Safety cards yet")
+    assert missing.status_code == 200
+    assert missing.json()["empty"] == "No Safety cards yet - analyse some of your rapid games first."
+    assert "error" not in missing.json()
+    assert missing.json()["day"] == {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"}
 
 
 # --- stats and the daily check ----------------------------------------------------------------------

@@ -443,27 +443,41 @@ def test_a_scan_answer_before_the_day_start_counts_toward_the_previous_day():
     assert ps._first_today(history, datetime(2026, 12, 11).date()) is None
 
 
+def test_no_games_means_no_cards(board):
+    client, cards, _ = board
+    cards.clear()
+    missing = _next(client)
+    assert missing.status_code == 200
+    assert missing.json()["empty"] == "No Tactic or not? cards yet - analyse some of your rapid games first."
+    assert "error" not in missing.json()
+    assert missing.json()["day"] == {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"}
+
+
 def test_the_day_counts_answers_and_ends_after_the_mix(board):
     client, cards, _ = board
     for card in list(cards):
         served = _next(client).json()
         _call(client, served["id"], NO_TACTIC)
     done = _next(client)
-    assert done.status_code == 404
+    assert done.status_code == 200
     assert done.json()["day"] == {"done": 3, "total": 3, "clean": 1, "text": "Today 3/3 · right first try 1/3"}
-    assert done.json()["error"] == "Today's 3 cards are done. Today 3/3 · right first try 1/3. New cards come tomorrow."
+    assert done.json()["empty"] == "Today's 3 cards are done. Today 3/3 · right first try 1/3. New cards come tomorrow."
+    assert "error" not in done.json()
 
 
 def test_ten_cards_a_day(board):
     client, cards, _ = board
     cards[:] = [dict(FORK, id=f"scn-t{n:02d}") for n in range(7)] + [dict(DECOY, id=f"scn-d{n:02d}") for n in range(7)]
     answered = 0
-    while _next(client).status_code == 200:
+    while "id" in (done := _next(client)).json():
         prog = puzzle_session.get_current()
         assert prog is not None
         _call(client, prog.id, NO_TACTIC)
         answered += 1
     assert answered == 10
+    assert done.status_code == 200
+    assert done.json()["empty"] == "Today's 10 cards are done. Today 10/10 · right first try 5/10. New cards come tomorrow."
+    assert "error" not in done.json()
 
 
 def test_the_cards_come_in_a_seeded_order_that_mixes_tactics_and_decoys(board):
@@ -471,11 +485,14 @@ def test_the_cards_come_in_a_seeded_order_that_mixes_tactics_and_decoys(board):
     cards[:] = [dict(FORK, id=f"scn-t{n}") for n in range(5)] + [dict(DECOY, id=f"scn-u{n}") for n in range(5)]
     puzzle_rating.update_state(lambda state: state.update(user_seed=7))
     order = []
-    while _next(client).status_code == 200:
+    while "id" in (done := _next(client)).json():
         prog = puzzle_session.get_current()
         assert prog is not None
         order.append(prog.id)
         _call(client, prog.id, NO_TACTIC)
+    assert done.status_code == 200
+    assert done.json()["empty"] == "Today's 10 cards are done. Today 10/10 · right first try 5/10. New cards come tomorrow."
+    assert "error" not in done.json()
     assert sorted(order) == sorted(card["id"] for card in cards)
     assert order != sorted(order)
     state = puzzle_rating.load_state()

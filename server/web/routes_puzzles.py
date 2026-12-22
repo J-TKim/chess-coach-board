@@ -91,11 +91,10 @@ def _nothing_to_serve(state: dict) -> JSONResponse:
     status = puzzle_mistakes.deck_status(state)
     if not status["cards"]:
         return JSONResponse(
-            {"error": "No mistake puzzles yet - analyse some of your games first.", "deck": status},
-            status_code=404,
+            {"empty": "No mistake puzzles yet - analyse some of your games first.", "deck": status}
         )
     after = f" The next card comes back on {status['next_due']}." if status["next_due"] else ""
-    return JSONResponse({"error": f"Nothing is due today.{after}", "deck": status}, status_code=404)
+    return JSONResponse({"empty": f"Nothing is due today.{after}", "deck": status})
 
 
 def _mistake_puzzle_response(state: dict) -> JSONResponse:
@@ -153,12 +152,10 @@ def _scan_puzzle_response(state: dict) -> JSONResponse:
         day = puzzle_scan.day_status(state)
         if not day["total"]:
             return JSONResponse(
-                {"error": "No Tactic or not? cards yet - analyse some of your rapid games first.", "day": day},
-                status_code=404,
+                {"empty": "No Tactic or not? cards yet - analyse some of your rapid games first.", "day": day}
             )
         return JSONResponse(
-            {"error": f"Today's {day['total']} cards are done. {day['text']}. New cards come tomorrow.", "day": day},
-            status_code=404,
+            {"empty": f"Today's {day['total']} cards are done. {day['text']}. New cards come tomorrow.", "day": day}
         )
     puzzle_session.set_current(puzzle)
     return JSONResponse(puzzle_scan.served(puzzle, state))
@@ -168,8 +165,7 @@ def _safety_puzzle_response(state: dict) -> JSONResponse:
     puzzle = puzzle_safety.next_card(state)
     if puzzle is None:
         return JSONResponse(
-            {"error": "No Safety cards yet - analyse some of your rapid games first.", "day": puzzle_safety.day_status(state)},
-            status_code=404,
+            {"empty": "No Safety cards yet - analyse some of your rapid games first.", "day": puzzle_safety.day_status(state)}
         )
     puzzle_session.set_current(puzzle)
     return JSONResponse(puzzle_safety.served(puzzle, state))
@@ -179,9 +175,9 @@ def _threats_puzzle_response(state: dict) -> JSONResponse:
     puzzle = puzzle_threats.next_card(state)
     if puzzle is None:
         day = puzzle_threats.day_status(state)
-        error = ("Today's free-piece limit is reached. New cards come tomorrow." if day["goal"] else
+        empty = ("Today's free-piece limit is reached. New cards come tomorrow." if day["goal"] else
                  "No Threats cards yet - analyse some of your rapid games first.")
-        return JSONResponse({"error": error, "day": day}, status_code=404)
+        return JSONResponse({"empty": empty, "day": day})
     puzzle_session.set_current(puzzle)
     return JSONResponse(puzzle_threats.served(puzzle, state))
 
@@ -218,7 +214,7 @@ def puzzle_next(
         state = puzzle_rating.load_state(read_only=True)
         puzzle = puzzle_endgame.next_card(state)
         if puzzle is None:
-            return JSONResponse({"error": "No endgames due. Analyse more rapid games or try again later."}, status_code=404)
+            return JSONResponse({"empty": "No endgames due. Analyse more rapid games or try again later."})
         puzzle_session.set_current(puzzle)
         return JSONResponse(puzzle_endgame.served(puzzle, state))
     state = puzzle_rating.load_state()
@@ -234,7 +230,7 @@ def puzzle_next(
         puzzle = puzzle_lines.next_card(state)
         if puzzle is None:
             return JSONResponse(
-                {"error": "No Line vision cards are ready. Try again later or analyse more rapid games."}, status_code=404,
+                {"empty": "No Line vision cards are ready. Try again later or analyse more rapid games."}
             )
         puzzle_session.set_current(puzzle)
         return JSONResponse(puzzle_lines.served(puzzle, state))
