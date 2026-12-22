@@ -1,5 +1,7 @@
 import functools
+import operator
 import random
+from array import array
 from collections import defaultdict
 
 from server.insights.tagger import BELOW_THRESHOLD, PRIMARY_TAGS, SIMPLE_CAPTURE, SUB_TYPES
@@ -18,15 +20,19 @@ def resample(n_games, samples=BOOTSTRAP_SAMPLES, seed=BOOTSTRAP_SEED):
     return _resample(n_games, samples, seed)
 
 
-@functools.lru_cache(maxsize=32)
+@functools.lru_cache(maxsize=64)
 def _resample(n_games, samples, seed):
-    rng = random.Random(seed)
+    getrandbits = random.Random(seed).getrandbits
+    bits = n_games.bit_length()
     draws = []
     for _ in range(samples):
         counts = [0] * n_games
         for _ in range(n_games):
-            counts[rng.randrange(n_games)] += 1
-        draws.append(counts)
+            game = getrandbits(bits)
+            while game >= n_games:
+                game = getrandbits(bits)
+            counts[game] += 1
+        draws.append(bytes(counts) if n_games < 256 else array("H", counts))
     return draws
 
 
@@ -45,7 +51,7 @@ def interval(values, digits=1):
 
 
 def weighted(weights, values):
-    return sum(w * v for w, v in zip(weights, values))
+    return sum(map(operator.mul, values, weights))
 
 
 def mean_of(rows, key):
@@ -72,12 +78,15 @@ def game_positions(rows):
 
 def level_stats(level, loss_by_game, moves_by_game, n_games, total, draws, boot_totals):
     games = list(loss_by_game)
+    pick = operator.itemgetter(*games) if len(games) > 1 else lambda weights: [weights[g] for g in games]
+    losses, moves = pick(loss_by_game), pick(moves_by_game)
     level_total = sum(loss_by_game.values())
     level_moves = sum(moves_by_game.values())
     shares, per_game, per_move = [], [], []
     for weights, boot_total in zip(draws, boot_totals):
-        boot_loss = sum(weights[g] * loss_by_game[g] for g in games)
-        boot_moves = sum(weights[g] * moves_by_game[g] for g in games)
+        picked = pick(weights)
+        boot_loss = weighted(picked, losses)
+        boot_moves = weighted(picked, moves)
         per_game.append(boot_loss / n_games)
         if boot_total > 0:
             shares.append(100.0 * boot_loss / boot_total)
@@ -101,7 +110,7 @@ def level_stats(level, loss_by_game, moves_by_game, n_games, total, draws, boot_
 
 def bootstrap(game_loss):
     draws = resample(len(game_loss))
-    return draws, [sum(w * x for w, x in zip(weights, game_loss)) for weights in draws]
+    return draws, [weighted(weights, game_loss) for weights in draws]
 
 
 def ranked_levels(levels):
