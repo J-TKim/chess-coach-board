@@ -55,7 +55,8 @@ def test_safety_dry_run_skips_held_blitz_cards_and_uses_reply_timings(data_dir, 
     for seconds in [1, 4.5, 20]:
         puzzle_safety.append_reply({"game_id": "g3", "side": "black", "ply": 6}, [], seconds)
     with open(puzzle_safety.replies_path(), "ab") as fh:
-        fh.write(b'{"game_id": "g3"}\n{"seconds":')  # a line without a time and a torn one
+        # A line without a time, three with an impossible one, and a torn one.
+        fh.write(b'{"game_id": "g3"}\n{"seconds": -1}\n{"seconds": -1}\n{"seconds": Infinity}\n{"seconds":')
     before = _files(data_dir)
     assert cli.main(args) == 0
     assert json.loads(capsys.readouterr().out)["estimate_seconds"] == 9
@@ -152,9 +153,10 @@ def test_prepare_leaves_the_legacy_folder_in_place(data_dir, monkeypatch, capsys
 
 
 def test_power_loss_keeps_the_first_unit_and_leaves_the_rest_pending(data_dir, held_game, monkeypatch, capsys):
-    newer = replace(held_game, game_id="g2", played=held_game.played + timedelta(days=1))
-    monkeypatch.setattr(dataset, "load_games", lambda: ([held_game, newer], {}))
-    power.on_battery.side_effect = [False, False, None]
+    older, newer = (replace(held_game, game_id=name, played=held_game.played + timedelta(days=days))
+                    for name, days in (("g0", -1), ("g2", 1)))
+    monkeypatch.setattr(dataset, "load_games", lambda: ([older, held_game, newer], {}))
+    power.on_battery.side_effect = [False, False, None, False]  # the power is back when the run has stopped
     engine.analyse.side_effect = None
     engine.analyse.return_value = engine.AnalysisResult("", config.PREPARE_DEPTH, [engine.EngineLine(600, None, ["h6g5"])])
     args = ["prepare", "--mode", "safety", "--data-dir", str(data_dir)]
@@ -167,7 +169,7 @@ def test_power_loss_keeps_the_first_unit_and_leaves_the_rest_pending(data_dir, h
     engine.shutdown.assert_called_once_with()
     power.on_battery.side_effect = None
     assert cli.main([*args, "--dry-run"]) == 0
-    assert json.loads(capsys.readouterr().out)["pending"] == 1
+    assert json.loads(capsys.readouterr().out)["pending"] == 2
 
 
 def test_safety_appends_each_reply_and_counts_the_rebuilt_card(data_dir, safety, capsys):
