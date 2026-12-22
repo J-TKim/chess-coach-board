@@ -6,7 +6,10 @@ r' ~= 1464.06, RD' ~= 151.52, vol' ~= 0.05999. No network, no engine.
 """
 from __future__ import annotations
 
+import io
+import json
 from copy import deepcopy
+from pathlib import Path
 
 import pytest
 
@@ -42,6 +45,17 @@ def test_state_roundtrip_and_seed_is_stable(tmp_path):
     assert seed  # generated + persisted on first load
     s2 = pr.load_state(data_dir=str(tmp_path))
     assert s2["user_seed"] == seed  # stable across loads
+
+
+def test_save_state_writes_the_bytes_of_json_dump(tmp_path):
+    state = {
+        "rating": 1500.1234567890123, "rd": 0.1 + 0.2, "vol": 5.999e-05, "large": 1e22, "user_seed": 2_000_000_000,
+        "by_theme": {"Zoë ♞": {"seen": 1, "solved": None}}, "nested": [[1, 2.5, [True, "é"]], [[], {}]],
+    }
+    pr.save_state(state, str(tmp_path))
+    expected = io.StringIO()
+    json.dump(state, expected)
+    assert Path(pr._state_path(str(tmp_path))).read_bytes() == expected.getvalue().encode("utf-8")
 
 
 def test_record_result_rd_gate(tmp_path):

@@ -1,4 +1,5 @@
 import json
+import os
 from copy import deepcopy
 from datetime import datetime, timezone
 from pathlib import Path
@@ -666,6 +667,7 @@ def test_clock_repair_round_trips_escaped_header_values(timed_game, capsys):
     stored = tag + '\n[Stage "?"]\n' + timed_game.pgn.replace("0:04:59", "0:04:53")
     record = cache_review(timed_game, stored)
     history.append_record(record)
+    os.utime(history._history_path(), (1700000000, 1700000000))  # the repair keeps the size, so only the time shows it
     timed_game.pgn = '[Stage "*"]\n[Annotator "?"]\n' + timed_game.pgn
 
     assert run("--max", "1") == 0
@@ -877,6 +879,7 @@ def test_history_race_prevents_cache_repair(timed_game, monkeypatch, capsys):
 def test_sync_retries_half_done_repair_after_failed_cache_check(timed_game, monkeypatch, capsys, power_stop):
     record = cache_review(timed_game, timed_game.pgn.replace("0:04:59", "0:04:53"))
     history.append_record(record)
+    os.utime(history._history_path(), (1700000000, 1700000000))  # the repair keeps the size, so only the time shows it
     before = review_path(record).read_bytes()
     with monkeypatch.context() as patch:
         patch.setattr(analysis_cache, "update", Mock())
