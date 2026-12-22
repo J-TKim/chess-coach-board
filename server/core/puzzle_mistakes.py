@@ -21,7 +21,7 @@ import threading
 from collections import Counter
 from datetime import date, datetime, timedelta
 from functools import cache
-from itertools import chain, cycle, islice, zip_longest
+from itertools import chain, cycle, islice
 from typing import Callable, Iterator, Optional
 
 import chess
@@ -624,20 +624,15 @@ def is_solved(card: dict, verdict: dict) -> bool:
 def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
     today = today or config.training_day(_now()).isoformat()
     cards, canonical = _deck_cards(state, data_dir)
-    external = external_cards(data_dir)
-    games = _serving_order(cards, today)
-    ordered = external + games
+    ordered = _serving_order(cards, today)
+    kinds = {c["key"]: c["kind"] for c in ordered}
     histories = _deck_histories(state, canonical)
-    plan = deck_plan([c["key"] for c in ordered], histories, today, total=_CARDS_PER_DAY)
-    introduced = set(plan["introduced"])
-    kinds = {c["key"]: c["kind"] for c in games}
-    new_external = (c["key"] for c in external if c["key"] in introduced or not histories.get(c["key"]))
-    new_own = chain((key for key in kinds if key in introduced), in_turn(list(kinds), kinds, _TURN, histories))
-    pairs = zip_longest(new_external, new_own)
-    unseen = (key for pair in pairs for key in pair if key is not None and key not in introduced)
+    answered = [key for key, history in histories.items() if any(_day(attempt["at"]) == today for attempt in history)]
+    external = [key for key in answered if key.startswith("external:")]
+    plan = deck_plan([*kinds, *external], histories, today, total=_CARDS_PER_DAY)
+    unseen = in_turn(list(kinds), kinds, _TURN, histories)
     goal = sum((state.get(QUEUE) or {}).get(today, {}).values())
-    answered = sum(any(_day(attempt["at"]) == today for attempt in history) for history in histories.values())
-    plan["fresh"] = list(islice(unseen, max(len(plan["fresh"]), goal - answered - len(plan["due"]))))
+    plan["fresh"] = list(islice(unseen, max(len(plan["fresh"]), goal - len(answered) - len(plan["due"]))))
     return {
         "cards": {c["key"]: c for c in ordered},
         "plan": plan,
@@ -649,7 +644,7 @@ def prepare_targets(state: dict, data_dir: Optional[str] = None, today: Optional
     deck = build_deck(state, data_dir, today)
     targets: dict[tuple[str, float], dict] = {}
     for key, card in deck["cards"].items():
-        if not card.get("external") and not deck["states"][key]["retired"] and needs_prepare(state, card):
+        if not deck["states"][key]["retired"] and needs_prepare(state, card):
             targets.setdefault((position_key(card["fen"]), card["accept_swing"]), card)
     return list(targets.values())
 
@@ -695,7 +690,8 @@ def _planned_queue(deck: dict, today: str, *, day_of: Callable[[str], str] = _da
         key: [attempt for attempt in doc["history"] if day_of(attempt["at"]) < today]
         for key, doc in deck["docs"].items()
     }
-    plan = deck_plan(list(deck["records"]), before, today, total=_CARDS_PER_DAY, ordered=True, day_of=day_of)
+    own = [key for key in deck["records"] if not key.startswith("external:")]
+    plan = deck_plan(own, before, today, total=_CARDS_PER_DAY, ordered=True, day_of=day_of)
     return {"due": len(plan["due"]), "new": len(plan["fresh"])}
 
 
@@ -819,12 +815,11 @@ def next_mistake_puzzle(
 ) -> Optional[dict]:
     """Serve the next card of the mistake deck, or None when nothing is due or new today.
 
-    Due cards come first (oldest due date first), then unseen cards, external and own ones in turn.
-    The own ones take turns too: a mate the player allowed, a chance the opponent had just given, the
-    rest. In each of these the games of the last week come first, biggest loss first, then the older
-    games from the newest day back. Recently-served keys are passed over so Skip gives a different
-    card. Only mistakes and blunders are cards, and copies of one mistake are served as their
-    canonical card.
+    Due cards come first (oldest due date first), then unseen cards in turn: a mate the player allowed,
+    a chance the opponent had just given, the rest. In each of these the games of the last week come
+    first, biggest loss first, then the older games from the newest day back. Recently-served keys are
+    passed over so Skip gives a different card. Only mistakes and blunders are cards, and copies of one
+    mistake are served as their canonical card.
     """
     today = today or config.training_day(_now()).isoformat()
     deck = build_deck(state, data_dir, today)

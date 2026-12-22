@@ -1117,16 +1117,16 @@ def test_the_deck_readout_shows_due_and_new_counts():
     assert "same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
 
 
-def test_external_cards_use_the_best_move_prompt_and_the_retry_and_solve_texts():
+def test_cards_from_your_games_have_their_own_prompt_and_retry_and_solve_texts():
     js = _served_js("training.js")
-    prompt = '? "Find a better move than you played" : "Find the best move"'
-    assert f"isMine && cur.played_uci {prompt}" in _body(js, "async function resumeCurrentPuzzle(")
-    assert f"isMine && p.played_uci {prompt}" in _body(js, "function applyPuzzle(")
+    prompt = 'isMine ? "Find a better move than you played" : "Find the best move"'
+    assert prompt in _body(js, "async function resumeCurrentPuzzle(")
+    assert prompt in _body(js, "function applyPuzzle(")
     retry = _body(js, "function takeBackTry(")
-    assert 'res.source === "your_games" && puzzleData.played_uci\n      ? "Still drops too much' in retry
+    assert 'res.source === "your_games"\n      ? "Still drops too much' in retry
     assert ': "Not quite — try again."' in retry
     finish = _body(js, "function finishPuzzle(")
-    assert '"✓ Solved (after a miss)"' in finish and "if (isMine && solved && puzzleData.played_uci)" in finish
+    assert '"✓ Solved (after a miss)"' in finish and "if (isMine && solved) {" in finish
 
 
 def test_completing_a_puzzle_clears_the_status_line():
@@ -1135,18 +1135,15 @@ def test_completing_a_puzzle_clears_the_status_line():
     assert 'pzStatus("");' in complete
 
 
-def test_external_solves_and_reveals_use_the_stored_line_and_its_labelled_steps():
+def test_a_solve_from_your_games_shows_the_move_played_and_a_reveal_the_stored_one():
     js = _served_js("training.js")
     move = _body(js, "export async function onPuzzleMove(")
     shown = _body(js, "async function puzzleShowSolution(")
-    assert "ucis: res.solution_uci || [uci]" in move and "sans: res.solution_san || [mv.san]" in move
+    assert "ucis: [uci]" in move and "sans: [mv.san]" in move
     assert "await playLine(line, myGen)" in shown and "ucis: line" in shown
     for path in (move, shown):
-        assert "base: puzzleData.solve_fen" in path and "steps: res.solution_steps" in path
-    finish = _body(js, "function finishPuzzle(")
-    assert "Solution line" in finish and "wordsList(revealedLine.steps)" in finish
-    assert "const startAt = solved && !puzzleData.played_uci ? 1 : null;" in finish
-    assert "startSolutionPlayback({ solved, line: revealedLine, startAt });" in finish
+        assert "base: puzzleData.solve_fen" in path and "turned: res.turned" in path
+    assert "startSolutionPlayback({ solved, line: revealedLine });" in _body(js, "function finishPuzzle(")
     assert "solutionGotoStep(startAt ?? fens.length - 1)" in _body(js, "async function startSolutionPlayback(")
 
 
@@ -1545,13 +1542,12 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     assert "if (!puzzleMode || isQuizSource()) {" in _body(training_js, "function updateSolutionNav(")
 
 
-def test_a_safe_answer_offers_explain_why_collapsed_and_external_cards_show_their_label():
+def test_a_safe_answer_offers_explain_why_collapsed():
     training_js = _served_js("training.js")
     render = _body(training_js, "function renderAnswerResult(")
     assert "if (result.why.length) {" in render and "data-answer-why" in render and "<div hidden>${wordsList(result.why)}</div>" in render
     wiring = _body(training_js, "export function initTraining(")
     assert 'e.target.closest("[data-answer-why]")' in wiring and "why.nextElementSibling.hidden = !open;" in wiring
-    assert 'p.label || "From your study list"' in _body(training_js, "function renderPuzzleBadge(")
     styles = _served_js("styles.css")
     assert ".pz-scan-result .pz-statcard-toggle { align-self: flex-start; }" in styles
 

@@ -71,7 +71,7 @@ const answers = {
   },
   "/api/puzzle/current": () => current,
   "/api/puzzle/move": ({ uci, reply }) => reply ? { found: true, headline: "Found it." } : uci === "g2g4" ? step : uci === "e2e4" ?
-    { correct: true, is_complete: true, source: "your_games", solution_uci: ["e2e4"] } :
+    { correct: true, is_complete: true, source: "your_games" } :
     { correct: false, is_complete: false, source: "your_games" },
   "/api/puzzle/giveup": () => ({ solution_uci: ["e2e4"] }),
   "/api/insights/openings": () => openings,
@@ -424,7 +424,7 @@ for (const [end, sent, lead] of [
   assert.equal(asked.$("pz-prompt-sub").textContent, step.prompt);
   assert.deepEqual(seen(asked), { ...runView("1 of 3"), status: step.repeat });
   await end();
-  assert.equal(asked.$("pz-prompt-sub").textContent, "Find the best move");
+  assert.equal(asked.$("pz-prompt-sub").textContent, "Find a better move than you played");
   assert.deepEqual(seen(asked), { ...runView("1 of 3"), status: lead + " Try another move." });
   assert.deepEqual(asked.history.state.branch, branch);
   assert.deepEqual(requests, [{ uci: "g2g4" }, ...sent].map(fields => ["/api/puzzle/move", { id: "card-" + served, ...fields }]));

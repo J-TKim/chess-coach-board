@@ -541,7 +541,6 @@ async function resumeCurrentPuzzle(expectedId) {
     solve_fen: cur.fen,
     played_uci: cur.played_uci,
     played_san: cur.played_san,
-    label: cur.label,
   };
   const requested = puzzleSource;
   if (puzzleSource !== "defense") puzzleSource = puzzleData.source;
@@ -569,7 +568,7 @@ async function resumeCurrentPuzzle(expectedId) {
   renderSolveControls(puzzleData);
   renderDeckStatus(deckStatus);
   refreshQuizDay();
-  $("pz-prompt-sub").textContent = isMine && cur.played_uci ? "Find a better move than you played" : "Find the best move";
+  $("pz-prompt-sub").textContent = isMine ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine ? puzzleData : null);
   $("pz-next").textContent = "Next puzzle →";
   setGhosts(null);
@@ -699,7 +698,7 @@ function applyPuzzle(p) {
     renderDeckStatus(p.deck);
     refreshQuizDay();
   }
-  $("pz-prompt-sub").textContent = isMine && p.played_uci ? "Find a better move than you played" : "Find the best move";
+  $("pz-prompt-sub").textContent = isMine ? "Find a better move than you played" : "Find the best move";
   renderPuzzleBadge(isMine || scan || safety ? p : null);
   $("pz-scan").hidden = !scan;
   $("pz-safety").hidden = !safety;
@@ -1458,7 +1457,7 @@ function takeBackTry(res, lead = res.repeat) {
   pzStatus(
     lead
       ? `${lead} Try another move.`
-      : res.source === "your_games" && puzzleData.played_uci
+      : res.source === "your_games"
       ? "Still drops too much — try another move."
       : res.clue
       ? `Not quite. Clue: ${res.clue}.`
@@ -1600,9 +1599,8 @@ export async function onPuzzleMove(orig, dest) {
     const outcome = puzzleFailed || puzzleHinted ? "solved_with_hints" : "solved_first_try";
     const revealedLine = puzzleData.source === "your_games" ? {
       base: puzzleData.solve_fen,
-      ucis: res.solution_uci || [uci],
-      sans: res.solution_san || [mv.san],
-      steps: res.solution_steps,
+      ucis: [uci],
+      sans: [mv.san],
       turned: res.turned,
     } : null;
     finishPuzzle(outcome, res.rating, null, revealedLine);
@@ -2298,11 +2296,11 @@ export function refreshDrillSource() {
   const time = p.game_id && side ? historyTimeControl(p.game_id, side) : "";
   const meta = [speed && speed[0].toUpperCase() + speed.slice(1), time,
     side === "white" ? "White" : side === "black" ? "Black" : ""].filter(Boolean);
-  el.hidden = !p.game_id && !opponent && !p.label;
+  el.hidden = !p.game_id && !opponent;
   el.replaceChildren();
   if (el.hidden) return;
   const title = document.createElement("span");
-  title.textContent = p.label || "From your game";
+  title.textContent = "From your game";
   if (opponent) {
     const name = document.createElement("strong");
     name.textContent = opponent;
@@ -2334,7 +2332,7 @@ function renderPuzzleBadge(p) {
     return;
   }
   const title = document.createElement("strong");
-  title.textContent = p.game_id ? "From your game" : p.label || "From your study list";
+  title.textContent = "From your game";
   const bits = [];
   if (opp) bits.push("vs " + opp);
   if (b.speed && b.speed !== "unknown") bits.push(b.speed);
@@ -2542,7 +2540,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   //   green  = solved first try, orange = solved after a miss (still a win!), red = solution shown.
   verdict.className = "pz-verdict " + (!solved ? "bad" : clean ? "ok" : "part");
   let head = solved ? (clean ? "✓ Solved!" : "✓ Solved (after a miss)") : "Solution shown";
-  if (isMine && solved && puzzleData.played_uci) {
+  if (isMine && solved) {
     head = clean ? "✓ Better than your game move!" : "✓ Better move found (after a try)";
   }
   if (!isMine) {
@@ -2571,9 +2569,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   if (!isMine) recordPuzzleResult(clean);
 
   if (isMine) {
-    $("pz-theme").innerHTML = revealedLine?.steps?.length
-      ? '<h3 class="pz-scan-h">Solution line</h3>' + wordsList(revealedLine.steps)
-      : escapeHtml(revealedLine?.turned || "");
+    $("pz-theme").innerHTML = escapeHtml(revealedLine?.turned || "");
     $("pz-replay").hidden = !puzzleData.game_id;
   } else {
     const themes = (puzzleData.themes || []).filter((t) => !/^mateIn\d|^oneMove$|^short$|^long$/.test(t));
@@ -2594,8 +2590,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   if (!isMine) {
     startSolutionPlayback({ id: puzzleData.id, solved, animate: false });
   } else if (revealedLine) {
-    const startAt = solved && !puzzleData.played_uci ? 1 : null;
-    startSolutionPlayback({ solved, line: revealedLine, startAt });
+    startSolutionPlayback({ solved, line: revealedLine });
   } else {
     clearSolutionPlayback();
   }
@@ -2746,7 +2741,7 @@ async function puzzleShowSolution() {
   // revealed move — use it so the step-through still works (curated ones fetch their own line).
   const revealedLine =
     puzzleData.source === "your_games" && line.length
-      ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], steps: res.solution_steps, turned: res.turned }
+      ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], turned: res.turned }
       : null;
   finishPuzzle("failed", null, null, revealedLine);
 }
