@@ -145,6 +145,7 @@ def _downloaded_pool() -> list[dict]:
     return out
 
 
+@functools.lru_cache(maxsize=1)
 def _merged_pool() -> list[dict]:
     """Baseline + downloaded shards, de-duplicated by id (a downloaded copy wins). The baseline is
     always the guaranteed floor; downloaded bands just deepen it around the user's rating."""
