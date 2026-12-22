@@ -14,8 +14,6 @@ failure just yields no puzzle, never an exception into the board.
 from __future__ import annotations
 
 import io
-import json
-import os
 import random
 import threading
 from collections import Counter
@@ -56,12 +54,10 @@ _MATE_MAX = 3
 _MATE_WIN_MIN = 45.0
 _GAVE_MIN = 15.0
 _COST_MIN = 20.0
-EXTERNAL_FILE = "external.jsonl"
 DECK = "deck"
 QUEUE = "deck_queue"
 _PREPARE_WIDTH = 8
 _DECK_CARDS: dict = {}
-_EXTERNAL_CARDS: dict = {}
 _OPENING_MOVES: dict = {}
 _DECK_LOCK = threading.Lock()
 # How many recently-served mistake keys to remember and skip, so pressing "Skip" (or interleave)
@@ -480,74 +476,6 @@ def _serving_order(cards: list[dict], today: str) -> list[dict]:
     return sorted(ordered, key=lambda c: min(_iso_date(c["date"]), week), reverse=True)
 
 
-def _external_path(data_dir: Optional[str]) -> str:
-    base = os.path.join(data_dir, "puzzles") if data_dir else config._puzzle_dir()
-    return os.path.join(base, EXTERNAL_FILE)
-
-
-def _external_card(raw: object) -> Optional[dict]:
-    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
-        return None
-    moves, fen = raw.get("moves"), raw.get("fen")
-    first = 1 if isinstance(fen, str) else 0
-    start = fen if first else raw.get("solve_fen")
-    if not isinstance(start, str) or not isinstance(moves, list) or len(moves) <= first:
-        return None
-    ucis = []
-    try:
-        replay = chess.Board(start)
-        for token in moves:
-            uci = puzzles_mod.to_uci(replay.fen(), str(token))
-            if uci is None:
-                return None
-            replay.push_uci(uci)
-            ucis.append(uci)
-        puzzle = {"fen": start, "moves": ucis}
-        if not all(puzzles_mod.validate_step(puzzle, ply, ucis[ply])["correct"]
-                   for ply in range(first, len(moves), 2)):
-            return None
-        solver = puzzles_mod._with_side({"fen": start, "moves": ucis[:first]})
-        setup_san = chess.Board(start).san(chess.Move.from_uci(ucis[0])) if first else None
-        solve_board = chess.Board(solver["solve_fen"])
-        best_san = solve_board.san(chess.Move.from_uci(ucis[first]))
-    except ValueError:
-        return None
-    label = raw.get("label")
-    return {
-        "key": f"external:{raw['id']}", "external": True, "game_id": None, "reviewed_side": None, "ply": None,
-        "fen": solver["solve_fen"], "side_to_move": solver["side_to_move"], "moves": ucis,
-        "win_drop": float(raw.get("win_swing", 0.0) or 0.0), "accept_swing": _DEFAULT_ACCEPT_SWING,
-        "played_uci": None, "played_san": None, "best_uci": ucis[first], "best_san": best_san,
-        "classification": None, "motifs": list(raw.get("themes") or []), "tag": None,
-        "white": None, "black": None, "speed": None, "date": raw.get("date"), "game_url": None,
-        "prev_fen": fen if first else None, "setup_uci": ucis[0] if first else None, "setup_san": setup_san,
-        "games": 1, "alias_keys": [], "dates": [],
-        "label": label if isinstance(label, str) and label.strip() else None,
-    }
-
-
-def external_cards(data_dir: Optional[str] = None) -> list[dict]:
-    path = _external_path(data_dir)
-    return _cached(_EXTERNAL_CARDS, (path, dataset._file_key(path)), lambda: _external_cards(path))
-
-
-def _external_cards(path: str) -> list[dict]:
-    try:
-        with open(path, encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
-        return []
-    cards = []
-    for line in lines:
-        try:
-            card = _external_card(json.loads(line))
-        except ValueError:
-            continue
-        if card:
-            cards.append(card)
-    return cards
-
-
 def _verdict(move: dict) -> dict:
     return {
         "win_swing": float(move.get("win_swing", 99.0)),
@@ -622,12 +550,11 @@ def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str]
     ordered = _serving_order(cards, today)
     kinds = {c["key"]: c["kind"] for c in ordered}
     histories = _deck_histories(state, canonical)
-    answered = [key for key, history in histories.items() if any(_day(attempt["at"]) == today for attempt in history)]
-    external = [key for key in answered if key.startswith("external:")]
-    plan = deck_plan([*kinds, *external], histories, today, total=_CARDS_PER_DAY)
+    plan = deck_plan(list(kinds), histories, today, total=_CARDS_PER_DAY)
     unseen = in_turn(list(kinds), kinds, _TURN, histories)
     goal = sum((state.get(QUEUE) or {}).get(today, {}).values())
-    plan["fresh"] = list(islice(unseen, max(len(plan["fresh"]), goal - len(answered) - len(plan["due"]))))
+    answered = sum(any(_day(attempt["at"]) == today for attempt in history) for history in histories.values())
+    plan["fresh"] = list(islice(unseen, max(len(plan["fresh"]), goal - answered - len(plan["due"]))))
     return {
         "cards": {c["key"]: c for c in ordered},
         "plan": plan,
@@ -664,14 +591,13 @@ def attempt_docs(state: dict, data_dir: Optional[str] = None) -> dict:
         ordered = _ordered_history(attempts)
         if ordered:
             docs[key] = {**deck_state(ordered), "lastOk": bool(ordered[-1]["ok"]), "history": ordered}
-    records = {}
-    for card in external_cards(data_dir) + cards:
-        record = {"id": card["key"], "best": card["best_uci"], "best_san": card["best_san"]}
-        if card["played_uci"]:
-            record.update(played=card["played_uci"], played_san=card["played_san"])
-        if card.get("label"):
-            record["label"] = card["label"]
-        records[card["key"]] = record
+    records = {
+        card["key"]: {
+            "id": card["key"], "best": card["best_uci"], "best_san": card["best_san"],
+            "played": card["played_uci"], "played_san": card["played_san"],
+        }
+        for card in cards
+    }
     return {"mode": DECK, "docs": docs, "records": records, "queue": day_queue(state, QUEUE)}
 
 
@@ -685,8 +611,7 @@ def _planned_queue(deck: dict, today: str, *, day_of: Callable[[str], str] = _da
         key: [attempt for attempt in doc["history"] if day_of(attempt["at"]) < today]
         for key, doc in deck["docs"].items()
     }
-    own = [key for key in deck["records"] if not key.startswith("external:")]
-    plan = deck_plan(own, before, today, total=_CARDS_PER_DAY, ordered=True, day_of=day_of)
+    plan = deck_plan(list(deck["records"]), before, today, total=_CARDS_PER_DAY, ordered=True, day_of=day_of)
     return {"due": len(plan["due"]), "new": len(plan["fresh"])}
 
 
@@ -746,22 +671,10 @@ def day_status(state: dict, data_dir: Optional[str] = None, today: Optional[str]
 def stats(state: dict, data_dir: Optional[str] = None) -> dict:
     if not state.get("practiced"):
         return {"n": 0, "lines": []}
-    deck = attempt_docs(state, data_dir)
-    totals, right = Counter(), Counter()
-    for key, doc in deck["docs"].items():
-        source = None
-        if key.startswith("external:"):
-            label = deck["records"].get(key, {}).get("label", "")
-            source = label.partition(" · ")[0].strip() or "study list"
-        totals[source] += doc["n"]
-        right[source] += sum(attempt["ok"] for attempt in doc["history"])
-    n = totals.total()
-    line = f"right first try {right.total()}/{n}"
-    if None in totals and len(totals) > 1:
-        sources = [None, *sorted(source for source in totals if source is not None)]
-        split = " · ".join(f"{source or 'games'} {right[source]}/{totals[source]}" for source in sources)
-        line += f" ({split})"
-    return {"n": n, "lines": [line] if n else []}
+    own = [doc for key, doc in attempt_docs(state, data_dir)["docs"].items() if not key.startswith("external:")]
+    n = sum(doc["n"] for doc in own)
+    right = sum(attempt["ok"] for doc in own for attempt in doc["history"])
+    return {"n": n, "lines": [f"right first try {right}/{n}"] if n else []}
 
 
 def _opening_moves(deck: dict, data_dir: Optional[str]) -> dict[str, list[str]]:

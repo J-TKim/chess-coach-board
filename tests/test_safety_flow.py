@@ -378,6 +378,16 @@ def test_an_unsafe_card_without_a_line_does_not_exist():
         assert ps.unsafe_card(_cand("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", [], tag)) == (None, "engine")
 
 
+def test_a_pawn_does_not_count_as_a_piece():
+    # Their rook wins two pawns.
+    two_pawns = _cand("6k1/8/8/8/8/8/PP2r1PP/6K1 w - - 0 1", "h2h3", ["e2b2", "h3h4", "b2a2"], "hung_piece")
+    assert ps.unsafe_card(two_pawns) == (None, "engine")
+    # The pawn on d5 can take the pawn on e4, which hangs or has a guard on d3.
+    for fen in ("6k1/8/8/3p4/4P3/8/P6P/6K1 w - - 0 1", "6k1/8/8/3p4/4P3/3P4/P6P/6K1 w - - 0 1"):
+        card, tense = ps.safe_card(_cand(fen, "h2h3", []))
+        assert (card["expected"], tense) == ("safe", False)
+
+
 KNIGHTS_OUT = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
 
 
