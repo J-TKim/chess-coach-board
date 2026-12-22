@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import datetime
 import threading
 
@@ -8,7 +9,7 @@ from fastapi import APIRouter
 from fastapi.responses import JSONResponse
 
 from server import config
-from server.core import history
+from server.core import history, puzzle_mistakes, puzzle_rating
 from server.insights import dataset, explainer, filters, openings, principles, progress, report, sessions, stats
 from server.insights.openings import ALL, SIDES
 
@@ -266,6 +267,17 @@ def get_openings(time_class: str = ALL, days: int = 0) -> JSONResponse:
     if refused is not None:
         return refused
     try:
-        return JSONResponse(_report(time_class, days)["openings"])
+        found = copy.deepcopy(_report(time_class, days)["openings"])
+        counts = puzzle_mistakes.branch_counts(puzzle_rating.load_state(read_only=True))
+        nodes: list[tuple[tuple, dict]] = [
+            ((side,), node) for side, block in found["sides"].items() if block for node in block["tree"]
+        ]
+        while nodes:
+            path, node = nodes.pop()
+            path = (*path, node["uci"])
+            node["moves"] = ",".join(path[1:])
+            node["positions"] = min(counts[path], puzzle_mistakes.BRANCH_CARDS)
+            nodes += [(path, child) for child in node["children"]]
+        return JSONResponse(found)
     except Exception as exc:
         return JSONResponse({"games": 0, "error": str(exc)})
