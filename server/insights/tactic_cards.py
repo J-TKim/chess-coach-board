@@ -25,7 +25,7 @@ ODDS_TOP = 3
 DAILY_TACTICS = 5
 DAILY_FRESH = 3
 DAILY_DECOYS = 5
-GAME_LINK = re.compile(r"/game/(?:live|daily)/(\d+)")
+GAME_LINK = re.compile(r"/game/(?:live|daily)/(\d+)(?![\w-])")
 
 
 def game_ref(game):
