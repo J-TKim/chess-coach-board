@@ -363,6 +363,11 @@ def test_one_tap_answers_and_coarse_pointer_confirmation():
     subprocess.run(["node", Path(__file__).parent / "js/confirm.mjs"], check=True, timeout=30)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_branch_run_from_the_openings_tree_to_its_last_card():
+    subprocess.run(["node", Path(__file__).parent / "js/branch.mjs"], check=True, timeout=30)
+
+
 def test_coarse_pointer_confirmation_has_its_own_row_and_preserves_the_unsafe_toggle():
     index = _served_js("index.html")
     assert index.count('id="pz-confirm"') == 1

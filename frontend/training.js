@@ -25,6 +25,7 @@ import {
   reducedMotion,
   renderMarkdown,
   setOrient,
+  setRoute,
   sleep,
   squareXY,
   turnColor,
@@ -100,6 +101,7 @@ let prevPuzzleSnapshot = null;
 // (.app/.command/.bat) returns to where you left off — the mode AND the sub-tab.
 const PZ_SOURCE_KEY = "pzSource"; // "lichess" | "your_games"
 let puzzleSource = lsGet(PZ_SOURCE_KEY) || "lichess"; // "lichess" curated tactics | "your_games" own-game mistakes
+let branchRun = null;
 let puzzleDifficulty = null; // null | "easier" | "harder"
 let puzzleWeakness = false; // bias curated tactics toward the player's weak themes
 // Follow-up chat after "Explain why": only exists once explain has run. Threads onto the
@@ -467,6 +469,7 @@ export async function setPuzzleMode(on, opts = {}) {
   puzzleGen++;
   quizDayGen++;
   puzzleMode = on;
+  branchRun = opts.branch || null;
   $("board").style.visibility = "";
   lockCardInput(false);
   document.body.classList.toggle("puzzle-mode", on);
@@ -505,7 +508,7 @@ async function resumeCurrentPuzzle(expectedId) {
     if (expectedId != null) return false;
     pzStatus("Could not check your puzzle. Retry to resume.");
     $("pz-retry").onclick = async () => {
-      const retry = setPuzzleMode(true, { kind: "solve", source: puzzleSource, resume: true });
+      const retry = setPuzzleMode(true, { kind: "solve", source: puzzleSource, resume: true, branch: branchRun });
       const gen = puzzleGen;
       if ((await retry) === false && gen === puzzleGen) pzStatus($("train-engine").textContent);
     };
@@ -604,9 +607,15 @@ async function loadNextPuzzle() {
   else if (src && src !== "lichess") q.set("source", src);
   if (puzzleDifficulty && (src === "lichess" || src === "defense")) q.set("difficulty", puzzleDifficulty);
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
+  if (branchRun) {
+    q.set("side", branchRun.side);
+    q.set("moves", branchRun.moves);
+  }
+  const complete = !!branchRun && branchRun.done >= branchRun.total;
   let p;
   try {
-    p = await cardRequest("/api/puzzle/next?" + q.toString());
+    p = complete ? { empty: "This run is finished.", deck: deckStatus } :
+      await cardRequest("/api/puzzle/next?" + q.toString());
     if (src === "lines" && p && !p.empty && !p.error && (
       !p.id || !validateFen(p.fen).ok || !["hanging", "reply"].includes(p.kind) ||
       !Array.isArray(p.words) || ![2, 3].includes(p.words.length) || !p.question
@@ -626,7 +635,7 @@ async function loadNextPuzzle() {
       renderDeckStatus(p.deck);
     }
     $("pz-retry").onclick = loadNextPuzzle;
-    $("pz-retry").hidden = false;
+    $("pz-retry").hidden = complete;
     if (p?.day) renderQuizDay(p.day);
     refreshQuizDay();
     const emptyDrill = src === "scan" ? p?.day?.total === 0 :
@@ -2481,6 +2490,10 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   puzzleDone = true;
   pzStatus("");
   $("solve-difficulty").open = false;
+  if (branchRun) {
+    branchRun = { ...branchRun, done: branchRun.done + 1 };
+    setRoute({ branch: branchRun });
+  }
   if (puzzleData.source === "your_games") refreshDeckStatus();
   refreshQuizDay();
   $("pz-prompt").hidden = true;
@@ -2780,8 +2793,9 @@ function renderDeckStatus(deck) {
   const el = $("pz-deck");
   const show = (puzzleSource === "your_games" || puzzleData?.source === "your_games") &&
     Number.isFinite(deckStatus?.due) && Number.isFinite(deckStatus?.new);
-  el.hidden = !show;
-  el.textContent = show ? `${deckStatus.due} due · ${deckStatus.new} new` : "";
+  el.hidden = !show && !branchRun;
+  el.textContent = branchRun ? `Branch: ${branchRun.label}` : show ? `${deckStatus.due} due · ${deckStatus.new} new` : "";
+  $("pz-full-deck").hidden = !branchRun;
 }
 
 async function refreshDeckStatus() {
@@ -2793,6 +2807,11 @@ async function refreshDeckStatus() {
 async function refreshQuizDay() {
   if (isQuizSource() || puzzleSource === "endgame") return;
   const gen = ++quizDayGen;
+  if (branchRun) {
+    const { done, total } = branchRun;
+    renderQuizDay({ text: `${Math.min(total, done + (puzzleData && !puzzleDone ? 1 : 0))} of ${total}` });
+    return;
+  }
   const key = puzzleSource === "lichess" ? "tactics" : puzzleSource;
   const days = await fetch("/api/puzzle/day").then((r) => r.ok ? r.json() : null).catch(() => null);
   if (gen !== quizDayGen || !days) return;
@@ -2882,6 +2901,11 @@ export function initTraining() {
   $("pz-next").addEventListener("click", () => (stormShown ? closeStormReview() : loadNextPuzzle()));
   $("pz-replay").addEventListener("click", (e) => { e.preventDefault(); replayMistake(puzzleData); });
   $("pz-skip").addEventListener("click", () => loadNextPuzzle());
+  $("pz-full-deck").addEventListener("click", () => {
+    branchRun = null;
+    setRoute({ branch: null });
+    loadNextPuzzle();
+  });
   $("pz-prev").addEventListener("click", restorePrevPuzzle);
   $("pz-hint").addEventListener("click", puzzleHint);
   $("pz-solution").addEventListener("click", puzzleShowSolution);

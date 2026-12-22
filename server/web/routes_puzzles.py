@@ -97,11 +97,15 @@ def _nothing_to_serve(state: dict) -> JSONResponse:
     return JSONResponse({"empty": f"Nothing is due today.{after}", "deck": status})
 
 
-def _mistake_puzzle_response(state: dict) -> JSONResponse:
+def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] | None = None) -> JSONResponse:
     """Serve the next card of the 'from your games' deck (P3): due cards, then new ones."""
-    puzzle = puzzle_mistakes.next_mistake_puzzle(state)
+    puzzle = puzzle_mistakes.next_mistake_puzzle(state, branch=branch)
     if not puzzle:
         puzzle_rating.save_state(state)
+        if branch:
+            return JSONResponse(
+                {"empty": "No positions left in this branch today.", "deck": puzzle_mistakes.deck_status(state)}
+            )
         return _nothing_to_serve(state)
     puzzle_session.set_current(puzzle)
     # Remember it so the next pick/skip serves a different position, then persist.
@@ -198,12 +202,15 @@ def puzzle_next(
     difficulty: str | None = None,
     weakness: bool = False,
     source: str = "lichess",
+    side: str | None = None,
+    moves: str | None = None,
 ) -> JSONResponse:
     """Select a puzzle a little below the user's rating; auto-play the setup move; never reveal the solution.
 
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
-    of the player's own past games instead (unrated). The resolved themes are echoed as
+    of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
+    commas) serve only the positions of that opening branch. The resolved themes are echoed as
     `trained_themes`.
     """
     if not config.PUZZLES_ENABLED:
@@ -219,7 +226,7 @@ def puzzle_next(
         return JSONResponse(puzzle_endgame.served(puzzle, state))
     state = puzzle_rating.load_state()
     if source == "your_games":
-        return _mistake_puzzle_response(state)
+        return _mistake_puzzle_response(state, (side, moves.split(",")) if moves else None)
     if source == puzzle_scan.SOURCE:
         return _scan_puzzle_response(state)
     if source == puzzle_safety.SOURCE:
