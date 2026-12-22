@@ -101,15 +101,20 @@ def test_nothing_due_says_when_the_next_card_comes_back(board, monkeypatch):
     card = _next(client).json()
     client.post("/api/puzzle/giveup", json={"id": card["id"]})
     res = _next(client)
-    assert res.status_code == 404
-    assert res.json()["error"] == "Nothing is due today. The next card comes back on 2026-12-11."
+    assert res.status_code == 200
+    assert res.json()["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
+    assert "error" not in res.json()
     assert res.json()["deck"]["next_due"] == "2026-12-11"
 
 
 def test_no_history_says_to_analyse_a_game(board, monkeypatch):
     client, _ = board
     _history(monkeypatch)
-    assert "analyse some of your games" in _next(client).json()["error"]
+    res = _next(client)
+    assert res.status_code == 200
+    assert res.json()["empty"] == "No mistake puzzles yet - analyse some of your games first."
+    assert "error" not in res.json()
+    assert res.json()["deck"]["cards"] == 0
 
 
 def test_a_first_try_solve_is_filed_as_a_correct_attempt(board, monkeypatch):
@@ -480,7 +485,10 @@ def test_new_cards_alternate_through_the_daily_allowance(board, monkeypatch, tmp
     for key in expected:
         assert _next(client).json()["id"] == key
         assert client.post("/api/puzzle/giveup", json={"id": key}).status_code == 200
-    assert _next(client).status_code == 404
+    res = _next(client)
+    assert res.status_code == 200
+    assert res.json()["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
+    assert "error" not in res.json()
 
 
 def test_old_reviews_do_not_take_a_turn_in_the_new_card_order(board, monkeypatch, tmp_path):
