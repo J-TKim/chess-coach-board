@@ -12,6 +12,7 @@ import chess
 import pytest
 
 from server import config
+from server.core.puzzle_threats import threats_pool
 from server.insights import tactic_cards
 from server.insights.tactic_cards import (
     NO_TACTIC,
@@ -144,6 +145,34 @@ def test_a_chess_com_game_is_named_by_its_link_and_any_other_by_the_board_id():
     headers.session.headers["Link"] = "https://www.chess.com/game/daily/77"
     assert game_ref(headers) == "77"
     assert game_ref(missed_knight(url="https://lichess.org/abcd1234")) == "g0"
+
+
+@pytest.mark.parametrize("link_id", [
+    pytest.param("9a1b2c3d-0000-4000-8000-000000000001", id="one-digit-first"),
+    pytest.param("12345678-0000-4000-8000-000000000002", id="eight-digits-first"),
+    pytest.param("a1b2c3d4-0000-4000-8000-000000000003", id="letter-first"),
+])
+def test_a_link_id_that_is_not_all_digits_leaves_the_game_its_board_id(link_id):
+    linked = missed_knight(url=f"https://www.chess.com/game/live/{link_id}")
+    headers = missed_knight()
+    headers.session.headers["Link"] = linked.url
+    assert (game_ref(linked), game_ref(headers)) == ("g0", "g0")
+
+
+@pytest.mark.parametrize("kind", ["live", "daily"])
+@pytest.mark.parametrize("ending", ["", "/", "?move=12", "#x"], ids=["nothing", "slash", "query", "fragment"])
+def test_a_link_number_names_the_game_whatever_follows_it(kind, ending):
+    assert game_ref(missed_knight(url=f"https://www.chess.com/game/{kind}/100000000001{ending}")) == "100000000001"
+
+
+def test_games_whose_link_ids_start_with_the_same_digit_keep_separate_cards():
+    # The same ply in two different positions: no pool merges the cards, and only the game can tell their ids apart.
+    games = [
+        missed_knight(url="https://www.chess.com/game/live/9a1b2c3d-0000-4000-8000-000000000001"),
+        game(1, ["d3", *LOOSE_KNIGHT_TAKEN[1:]], lines={5: ["f3d4"]},
+             url="https://www.chess.com/game/live/9f8e7d6c-0000-4000-8000-000000000004"),
+    ]
+    assert (ids(tactic_pool(games)[0]), ids(threats_pool(games, {}))) == (["scn-g0-5", "scn-g1-5"], ["thr-g0-5", "thr-g1-5"])
 
 
 # --- where the line ends --------------------------------------------------------------------------
