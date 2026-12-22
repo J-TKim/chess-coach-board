@@ -220,7 +220,7 @@ def save_state(state: dict, data_dir: Optional[str] = None) -> None:
         fd, tmp = tempfile.mkstemp(prefix=".puzzle-state-", suffix=".tmp", dir=os.path.dirname(path))
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
-                json.dump(state, fh)
+                fh.write(json.dumps(state))
             os.replace(tmp, path)
         except BaseException:
             try:

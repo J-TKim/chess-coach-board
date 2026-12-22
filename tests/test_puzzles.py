@@ -18,6 +18,10 @@ def _no_network_downloads(monkeypatch):
     baseline-only (no downloaded pool) so selection behaviour is deterministic."""
     monkeypatch.setattr(puzzles.puzzle_shards, "ensure_all_bands", lambda *a, **k: None)
     monkeypatch.setattr(puzzles, "_downloaded_pool", lambda: [])
+    merged_pool = puzzles._merged_pool  # cached; the tests below replace its two parts, or itself
+    merged_pool.cache_clear()
+    yield
+    merged_pool.cache_clear()
 
 
 # --- validate_step --------------------------------------------------------------------------
