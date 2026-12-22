@@ -69,6 +69,8 @@ async function startProof(call = "unsafe") {
   assert.equal($("pz-safety-safe").disabled, false);
   assert.equal($("pz-safety-unsafe").disabled, false);
   assert.equal($("pz-solution").hidden, true);
+  assert.equal($("pz-safety").hidden, false);
+  assert.equal($("pz-next").textContent, "Next card →");
   if (call === "unsafe") {
     api.safetyUnsafe();
     assert.equal($("pz-safety-safe").disabled, true);
@@ -222,3 +224,11 @@ for (const [ok, outcome, colour] of [[true, "trusted", "ok"], [false, "missed", 
   assert.equal($("pz-ghosts").hidden, true);
   assert.equal($("pz-verdict").className, "pz-verdict " + colour);
 }
+
+// Nothing of an unanswered card stays when the deck has no next one.
+await api.loadNextPuzzle();
+assert.equal($("pz-safety").hidden, false);
+card = { empty: "No Safety cards yet." };
+await api.loadNextPuzzle();
+assert.equal($("pz-safety").hidden, true);
+assert.equal($("pz-status").textContent, "No Safety cards yet.");
