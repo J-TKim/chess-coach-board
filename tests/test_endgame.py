@@ -390,6 +390,7 @@ def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, 
     extra = {"game_slip": {"move_number": 31, "san": "c3"}} if game_slip else {}
     assert res["result"] == {
         **attempt, **extra, "phase": "done", "outcome": "draw", "median_secs": 8, "counted": True,
+        "line": {"ucis": [], "sans": []},
         "day": {"done": 1, "goal": 1, "clean": 0, "text": "Today 1/1 done · right first try 0/1"},
     }
 
@@ -432,16 +433,82 @@ def test_seven_men_override_from_opponents_perspective(play, monkeypatch, catego
     board.push_uci("a2a3")
     probes = []
     monkeypatch.setattr(tablebase, "probe", lambda fen: probes.append(fen) or {"category": category})
-    lines.append(("b2b3", -500))
-    if after != "loss":
-        lines.append(("h7h6", 800))
+    lines.extend([("b2b3", -500), ("h7h6", 800)])
     response = _move(client, "a2a3").json()
     assert probes == [board.fen()] and response["class_after"] == after
     assert response["correct"] == (after != "loss")
-    assert searches == ([SEVEN] if after == "loss" else [SEVEN, board.fen()])
+    assert searches == [SEVEN, board.fen()]
     if after == "loss":
         assert response["result"]["slip"]["better_uci"] == "b2b3"
     assert bool(_attempts()) == (after == "loss")
+
+
+@pytest.mark.parametrize("exact", [False, True], ids=["eval", "tablebase"])
+@pytest.mark.parametrize("fen, uci, better, pv, sans", [
+    pytest.param(SEVEN, "a2a3", "b2b3", "h7h6 b2b3 g7g6 b3b4 g6g5", ["h6", "b3", "g6"], id="white"),
+    pytest.param(SEVEN.replace(" w ", " b "), "h7h6", "g7g6", "a2a3 g7g6 b2b3 g6g5", ["a3", "g6", "b3"], id="black"),
+    pytest.param(SEVEN, "a2a3", "b2b3", "h7h6 b2b3", ["h6", "b3"], id="short"),
+    pytest.param(SEVEN, "a2a3", "b2b3", None, [], id="none"),
+])
+def test_slip_shows_three_plies_from_the_position_after_it_and_files_no_line(play, monkeypatch, exact, fen, uci, better, pv, sans):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(fen))
+    _next(client)
+    if exact:
+        monkeypatch.setattr(tablebase, "probe", lambda fen: {"category": "win"})
+    lines.extend([(better, 0), (pv, 600)])
+    result = _move(client, uci).json()["result"]
+    after = chess.Board(fen)
+    after.push_uci(uci)
+    assert searches == [fen, after.fen()]
+    assert result["line"] == {"ucis": (pv or "").split()[:3], "sans": sans}
+    assert result["slip"]["better_uci"] == better
+    attempt, = _attempts()
+    assert attempt["slip"] == result["slip"] and "line" not in attempt
+
+
+@pytest.mark.parametrize("fen, uci, searched, reply", [
+    pytest.param(MATE, "g6f7", [("g6g7", 0)], None, id="stalemate"),
+    pytest.param("7k/1R6/8/8/8/8/8/6K1 w - - 0 31", "b7h7", [("b7b8", 0), ("h8h7", 0)], "Kxh7", id="reply"),
+])
+def test_slip_that_ends_the_game_has_no_line(play, fen, uci, searched, reply):
+    client, cards, _, lines, _ = play
+    cards.append(_card(fen, "win"))
+    _next(client)
+    lines.extend(searched)
+    res = _move(client, uci).json()
+    assert not res["correct"] and res.get("opponent_reply_san") == reply and not lines
+    assert res["result"]["outcome"] == "draw" and res["result"]["line"] == {"ucis": [], "sans": []}
+
+
+def test_right_end_has_no_line(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card(MATE, "win"))
+    _next(client)
+    lines.append(("g6g7", 500))
+    result = _move(client, "g6g7").json()["result"]
+    assert result["ok"] and "line" not in result
+
+
+@pytest.mark.parametrize("error", [chess.engine.EngineTerminatedError("gone"), TimeoutError()], ids=["crash", "timeout"])
+def test_engine_error_during_the_line_search_still_files_the_slip(play, monkeypatch, error):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(SEVEN))
+    _next(client)
+    analyse = engine.analyse
+
+    def fail_after_opening(fen, **options):
+        if searches:
+            raise error
+        return analyse(fen, **options)
+
+    monkeypatch.setattr(engine, "analyse", fail_after_opening)
+    monkeypatch.setattr(tablebase, "probe", lambda fen: {"category": "win"})
+    lines.append(("b2b3", 0))
+    response = _move(client, "a2a3")
+    assert response.status_code == 200
+    assert response.json()["result"]["line"] == {"ucis": [], "sans": []}
+    assert _attempts()[0]["slip"]["better_uci"] == "b2b3"
 
 
 def test_probe_unavailable_uses_single_reply_search_for_black_and_abandonment_files_nothing(play):
@@ -539,6 +606,24 @@ def test_analysis_starting_during_move_prevents_filing(play, monkeypatch):
     lines.append(("b2b3", 0))
     assert _move(client, "a2a3").status_code == 409
     assert not _attempts() and searches == [SEVEN]
+
+
+def test_analysis_starting_during_the_line_search_prevents_filing(play, monkeypatch):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(SEVEN))
+    _next(client)
+    analyse = engine.analyse
+
+    def start_job_after_opening(fen, **options):
+        if searches:
+            monkeypatch.setattr(jobs, "status", lambda: {"status": "pending"})
+        return analyse(fen, **options)
+
+    monkeypatch.setattr(engine, "analyse", start_job_after_opening)
+    monkeypatch.setattr(tablebase, "probe", lambda fen: {"category": "win"})
+    lines.extend([("b2b3", 0), ("h7h6", 0)])
+    assert _move(client, "a2a3").status_code == 409
+    assert not _attempts() and len(searches) == 2
 
 
 def test_missing_reply_or_better_move_can_be_retried_without_recording(play):
