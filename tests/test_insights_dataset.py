@@ -16,6 +16,7 @@ from server.core import analysis_cache, game_analysis, history, puzzle_scan
 from server.insights import dataset
 from server.web import routes_insights
 from test_insights_openings import ITALIAN, synthetic_game
+from test_tactic_cards import LOOSE_KNIGHT
 
 
 def _fake_eval(board, *, depth):
@@ -129,6 +130,16 @@ def test_without_date_headers_the_analysis_time_stands_in():
         2026, 11, 30, 10, 0, tzinfo=datetime.timezone.utc
     ).astimezone()
     assert dataset.played_at({}, None) is None
+
+
+@pytest.mark.parametrize(("classification", "loss", "tag"), [
+    ("inaccuracy", 11.9, "opening_inaccuracy"), ("mistake", 12.0, "missed_tactic"),
+])
+def test_a_capture_not_played_is_a_missed_tactic_from_the_mistake_threshold_on(classification, loss, tag):
+    game = synthetic_game(1, "white", LOOSE_KNIGHT, drops={5: (classification, loss)})
+    review = game.session.all_moves[2]
+    review.best_line_uci = ["f3d4"]
+    assert dataset.move_row(game, review)["tag"] == tag
 
 
 @pytest.mark.parametrize(("loss", "ply"), [(12.0, 6), (17.0, 4)])
