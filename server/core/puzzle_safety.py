@@ -37,6 +37,8 @@ KIND_LABELS = {"hung_piece": "hung a piece", "allowed_mate": "allowed mate"}
 ORIGIN_LABELS = {"already": "their threat was already there", "created": "your move created it"}
 WAS_WINNING = "was winning"
 SKIP_FIRST_MOVES = 6
+SAFE_SKIP_MOVES = 3
+TURNS = {UNSAFE: (True, False), SAFE: (True, False, False)}
 DAILY_GOAL = 10
 RECENT_DAYS = 7
 DECIDED_CP = 500
@@ -212,6 +214,21 @@ def lost_squares(
     return sorted(chess.square_name(square) for square in squares)
 
 
+def taken_by_mate(
+    before: chess.Board, move: chess.Move, moves: list[chess.Move], boards: list[chess.Board]
+) -> list[str]:
+    if not boards[-2].is_capture(moves[-1]):
+        return []
+    origin = {square: square for square in chess.SquareSet(before.occupied_co[before.turn])}
+    follow_move(origin, before, move)
+    for board, reply in zip(boards[1::2], moves[1::2]):
+        follow_move(origin, board, reply)
+    squares = {origin[explainer.captured_square(boards[-2], moves[-1])]}
+    if move.from_square in squares:
+        squares.add(move.to_square)
+    return sorted(chess.square_name(square) for square in squares)
+
+
 def threat_origin(before: chess.Board, move: chess.Move, line: list[str], squares: list[str], mated: bool) -> str:
     if before.is_check():
         return "created"
@@ -280,7 +297,10 @@ def safety_card(cand: dict, move_uci: str, expected: str, outcome: dict) -> dict
         "move": move_uci,
         "move_san": chess.Board(cand["fen"]).san(chess.Move.from_uci(move_uci)),
         "expected": expected,
-        "tags": [KIND_LABELS[outcome["kind"]], ORIGIN_LABELS[outcome["origin"]]] if unsafe else [],
+        "tags": (
+            [KIND_LABELS[outcome["kind"]], ORIGIN_LABELS[outcome["origin"]]]
+            + (["their reply was a check"] if outcome["check"] else [])
+        ) if unsafe else [],
         "thrown_win": bool(row["thrown_win"]) if unsafe else False,
         "win_before": row["win_before"],
         **outcome,
@@ -311,12 +331,15 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
         explain += f" Played out, you end up {-found['final']} points down."
     ucis = [m.uci() for m in moves]
     squares = lost_squares(before, move, moves, boards, mated)
+    if mated:
+        squares = sorted({*squares, *taken_by_mate(before, move, moves, boards)})
     outcome = {
         "kind": found["kind"],
         "loss": row["loss"],
         "win_after": row["win_after"],
         "squares": squares,
         "origin": threat_origin(before, move, ucis, squares, mated),
+        "check": boards[1].is_check(),
         "line": ucis,
         "line_san": lines.pv_to_san(after, ucis, max_plies=explainer.LINE_PLIES),
         "explain": explain,
@@ -328,7 +351,7 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
 def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
     row = cand["row"]
     before = chess.Board(cand["fen"])
-    if cand["move_number"] <= SKIP_FIRST_MOVES or before.is_check():
+    if cand["move_number"] <= SAFE_SKIP_MOVES or before.is_check():
         return None
     if cand["eval_before"] is None or abs(cand["eval_before"]) > DECIDED_CP:
         return None
@@ -370,6 +393,7 @@ def safe_card(cand: dict) -> Optional[tuple[dict, bool]]:
         "win_after": win_after,
         "squares": [],
         "origin": None,
+        "check": bool(moves) and boards[1].is_check(),
         "line": ucis,
         "line_san": lines.pv_to_san(after, ucis, max_plies=explainer.LINE_PLIES),
         "explain": explain,
@@ -477,10 +501,16 @@ def safety_pool(games, replies=None) -> tuple[list[dict], Counter]:
     for game in games:
         unsafe, safe, game_held = game_cards(game, replies)
         held.update(game_held)
-        for found, partner in zip(unsafe, safe):
-            partner["pair"] = found["id"]
-            cards += sorted([found, partner], key=shuffle_key)
-        cards += unsafe[len(safe):]
+        early = [card for card in safe if card["move_number"] <= SKIP_FIRST_MOVES]
+        late = [card for card in safe if card["move_number"] > SKIP_FIRST_MOVES]
+        for found in unsafe:
+            partners = early if early and found["move_number"] <= SKIP_FIRST_MOVES else late
+            if partners:
+                partner = partners.pop(0)
+                partner["pair"] = found["id"]
+                cards += sorted([found, partner], key=shuffle_key)
+            else:
+                cards.append(found)
     return cards, held
 
 
@@ -551,11 +581,13 @@ def pick_daily(
     kinds = {card["id"]: card["expected"] for card in cards}
     due = puzzle_mistakes.missed_due(list(kinds), attempts, today.isoformat())
     missed = puzzle_mistakes.missed_today(due, kinds)
-    if not missed:
-        return pick_next(cards, attempts, recent)
     side, returning = puzzle_mistakes.next_place(SOURCE, (UNSAFE, SAFE), missed, attempts, today.isoformat())
     if returning:
         return next(card for card in cards if card["id"] == returning)
+    own = {card["id"]: card for card in cards if card["expected"] == side}
+    checks = {card_id: card["check"] for card_id, card in own.items()}
+    if unseen := [own[card_id] for card_id in puzzle_mistakes.in_turn(list(own), checks, TURNS[side], attempts)]:
+        return pick_next(unseen, attempts, recent)
     waiting = [card for card in cards if not tactic_cards.answered_on(card, attempts, today, None)] or cards
     return pick_next([card for card in waiting if card["expected"] == side] or waiting, attempts, recent)
 
@@ -811,6 +843,11 @@ def stats(state: dict) -> dict:
             by_origin.append(f"{label} {right_first}/{len(group)}")
     if by_origin:
         lines_out.append("Right first try by origin: " + " · ".join(by_origin))
+    checked = puzzle_scan.first_attempts({
+        card["id"]: histories.get(card["id"], []) for card in pool()["cards"] if card["expected"] == UNSAFE and card["check"]
+    })
+    if checked:
+        lines_out.append(f"Their reply is a check: right {sum(1 for a in checked if a.get('ok'))}/{len(checked)}")
     attempts = [a for found in histories.values() for a in found]
     secs = puzzle_scan._median([a.get("secs") for a in attempts])
     if secs is not None:
