@@ -1,8 +1,9 @@
 """'Tactic or not?' through the board's routes: serving a card without its answer, the call, the full line
 with automatic replies, a mate or another winning move accepted, a slower win, a safe or losing miss with one
-retry, decoys answered either way, the attempt history, the stats, the rating left alone and the `attempts`
-command. The pool is hand-built from synthetic positions. Stockfish is a fake process behind the real engine
-pool, so the engine cache and the depth and time limits are exercised: no Stockfish, no network."""
+retry, decoys answered either way, the quiet move after a right No tactic, the attempt history, the stats, the
+rating left alone and the `attempts` command. The pool is hand-built from synthetic positions. Stockfish is a
+fake process behind the real engine pool, so the engine cache and the depth and time limits are exercised: no
+Stockfish, no network."""
 from __future__ import annotations
 
 import contextlib
@@ -10,6 +11,8 @@ import hashlib
 import io
 import json
 from datetime import datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import chess
 import chess.engine
@@ -18,6 +21,7 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import engine
+from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_scan as ps
 from server.core import puzzle_session
@@ -27,7 +31,8 @@ from server.insights.tactic_cards import NO_TACTIC, TACTIC
 from server.insights.tagger import condition_count
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
-from test_deck_flow import play_fourteen_days
+from test_deck_flow import play_fourteen_days, set_engine
+from test_tactic_cards import QUIET, game, refute_record
 
 ODDS = [{"conditions": 0, "positions": 7322, "forcing_wins": 365}, {"conditions": 1, "positions": 3400, "forcing_wins": 603},
         {"conditions": 2, "positions": 1070, "forcing_wins": 347}, {"conditions": 3, "positions": 114, "forcing_wins": 65}]
@@ -66,7 +71,8 @@ def _card(card_id, before, setup, line, expected=TACTIC, motif="fork", fresh=Tru
         "color": "white", "fen": board.fen(), "prev_fen": before, "setup": setup, "setup_san": setup_san,
         "best": line[0], "best_san": board.san(moves[0]), "line": line, "mate": None,
         "motif": motif if expected == TACTIC else None, "conditions": tactic_cards.square_names(chips),
-        "count": condition_count(chips), "free": [], "fresh": fresh, "balanced": True, "missed": False, "loss": 20.0,
+        "count": condition_count(chips), "free": [], "fresh": fresh, "balanced": True, "missed": False,
+        "loss": 20.0 if expected == TACTIC else 2.0,
         "tries": list(tries), "recapture": None, "tempt": tactic_cards.scan_tempt(board, condition_count(chips), tries),
         "plies": tactic_cards.tactic_plies(board, moves) if expected == TACTIC else 0,
         "game_id": "g-" + card_id, "reviewed_side": "white", "game_url": None, "white": "me", "black": "opp",
@@ -433,6 +439,359 @@ def test_a_quiet_move_on_a_decoy_gets_its_refutation_from_the_engine(board):
     assert res["result"]["your_move"]["san"] == "d4" and len(res["result"]["your_move"]["words"]) == 3
 
 
+# --- the quiet move after a right No tactic ------------------------------------------------------
+
+# In both games there was no tactic, and the move played there cost 14 win%.
+STEP = {
+    "white": SimpleNamespace(
+        card=dict(DECOY, loss=14.0, win_before=62.0), best="f1b5", best_san="Bb5", other="f1c4", other_san="Bc4", reply="Nf6"),
+    # After 1.e4 e5 2.Nf3 the best move is 2...Nc6.
+    "black": SimpleNamespace(
+        card=dict(
+            _card("scn-d-black", "rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2", "g1f3", ["b8c6"], expected=NO_TACTIC),
+            color="black", reviewed_side="black", loss=14.0, win_before=48.0),
+        best="b8c6", best_san="Nc6", other="g8f6", other_san="Nf6", reply="Nxe5"),
+}
+STEP_FIELDS = {"found", "proof_uci", "proof_secs"}
+CALL_FIRST = {"correct": False, "is_complete": False, "error": "Call it first: Tactic or No tactic."}
+
+
+@pytest.fixture(params=["white", "black"])
+def quiet(request, board, monkeypatch):
+    """The day's only card: calling it No tactic is right and opens the step."""
+    set_engine(monkeypatch, "free")
+    case = STEP[request.param]
+    _serve(board, case.card)
+    return case
+
+
+def _open(client, case):
+    asked = _call(client, case.card["id"], NO_TACTIC).json()
+    assert asked["phase"] == "prove", asked
+    return asked
+
+
+def _show(client, card):
+    return client.post("/api/puzzle/giveup", json={"id": card["id"]})
+
+
+def _judge(monkeypatch, drop, *reply, **mock):
+    """The engine as it judges a move: the win% it loses and their best reply."""
+    search = Mock(return_value={"move": {"win_swing": drop, "refutation_line_san": list(reply)}}, **mock)
+    monkeypatch.setattr(ps.lines, "engine_line", search)
+    return search
+
+
+def test_a_right_no_tactic_asks_what_you_play_when_the_game_move_cost_a_lot(board, quiet):
+    client, _, searches = board
+    served = _next(client)
+    asked = _call(client, quiet.card["id"], NO_TACTIC)
+    position = chess.Board(quiet.card["fen"])
+    assert asked.status_code == 200 and asked.json() == {
+        "phase": "prove", "fen": quiet.card["fen"], "legal_moves": [move.uci() for move in position.legal_moves],
+        "prompt": "Right, no tactic. So what do you play?",
+    }
+    assert position.turn == (quiet.card["color"] == "white")
+    # The first answer is judged, stored and counted already, and it can't be given again.
+    (attempt,) = _history(quiet.card["id"])
+    assert attempt["ok"] is True and not STEP_FIELDS & attempt.keys()
+    state = puzzle_rating.load_state()
+    assert ps.day_status(state)["text"] == "Today 1/1 · right first try 1/1"
+    assert not puzzle_session.get_current().finished
+    again = _call(client, quiet.card["id"], TACTIC)
+    assert (again.status_code, again.json()) == (400, {"error": "This card is already called."})
+    assert puzzle_rating.load_state() == state and searches == []
+    # Before the answer the card says nothing of the move or of what the game move cost.
+    for hidden in ('"best', '"loss"', '"win_before"', '"accept_swing"', quiet.best, quiet.best_san):
+        assert hidden not in served.text
+
+
+@pytest.mark.parametrize(("limit", "loss", "phase"), [
+    (7.0, None, "done"), (7.0, 0.0, "done"), (7.0, 6.9, "done"), (7.0, 7.0, "prove"), (6.0, 6.9, "prove"), (8.0, 7.0, "done"),
+])
+@pytest.mark.parametrize("side", ["white", "black"])
+def test_only_a_game_move_that_would_be_wrong_in_the_step_opens_it(board, monkeypatch, side, limit, loss, phase):
+    client, _, _ = board
+    set_engine(monkeypatch, "free")
+    card = _serve(board, dict(STEP[side].card, loss=loss, accept_swing=limit))
+    assert _call(client, card["id"], NO_TACTIC).json()["phase"] == phase
+    assert puzzle_session.get_current().finished is (phase == "done")
+
+
+@pytest.mark.parametrize("engine_state", ["free", "missing", "analysis", "prepare"])
+def test_the_step_opens_only_while_the_engine_is_free(board, quiet, monkeypatch, engine_state):
+    client, _, _ = board
+    set_engine(monkeypatch, engine_state)
+    res = _call(client, quiet.card["id"], NO_TACTIC).json()
+    assert res["phase"] == ("prove" if engine_state == "free" else "done")
+    if engine_state != "free":
+        assert res["headline"] == "Right: no tactic here" and res["proof_note"] is None
+
+
+@pytest.mark.parametrize("end", ["a-move", "show-line"])
+def test_after_tactic_a_card_without_one_ends_as_before(board, quiet, end):
+    client, _, _ = board
+    assert _call(client, quiet.card["id"], TACTIC).json()["phase"] == "line"
+    done = _move(client, quiet.card["id"], quiet.best) if end == "a-move" else _show(client, quiet.card)
+    result = done.json()["result"]
+    assert (result["phase"], result["ok"], result["proof_note"]) == ("done", False, None)
+    assert puzzle_session.get_current().finished and not STEP_FIELDS & _history(quiet.card["id"])[0].keys()
+
+
+@pytest.mark.parametrize("call", [TACTIC, NO_TACTIC])
+def test_a_tactic_card_never_opens_the_step(board, monkeypatch, call):
+    client, _, _ = board
+    set_engine(monkeypatch, "free")
+    _serve(board, MATE)
+    assert MATE["loss"] == 20.0
+    res = _call(client, MATE["id"], call).json()
+    if call == TACTIC:
+        res = _move(client, MATE["id"], "a1a8").json()["result"]
+    assert (res["phase"], res["ok"], res["proof_note"]) == ("done", call == TACTIC, None)
+    assert puzzle_session.get_current().finished
+
+
+@pytest.mark.parametrize("engine_state", ["free", "missing"])
+def test_the_engines_move_is_right_without_a_search(board, quiet, monkeypatch, engine_state):
+    client, _, _ = board
+    _open(client, quiet)
+    search = _judge(monkeypatch, 99.0)
+    set_engine(monkeypatch, engine_state)
+    done = _move(client, quiet.card["id"], quiet.best).json()
+    assert done["proof_note"] == f"{quiet.best_san} is the engine's move."
+    assert _history(quiet.card["id"])[0]["found"] is True and not search.called
+
+
+@pytest.mark.parametrize(("side", "drop", "found", "text"), [
+    ("white", 3.2, True, "Bc4 keeps 59% win chance. The engine plays Bb5."),
+    ("black", 6.9, True, "Nf6 keeps 41% win chance. The engine plays Nc6."),
+    ("white", 7.0, False, "Bc4 loses 7% win chance after Nf6. The engine plays Bb5."),
+    ("black", 13.6, False, "Nf6 loses 14% win chance after Nxe5. The engine plays Nc6."),
+    # In a deeper look a move can even gain, but nobody keeps more than there was.
+    ("white", -1.4, True, "Bc4 keeps 62% win chance. The engine plays Bb5."),
+], ids=["good", "just-below-the-limit", "at-the-limit", "bad", "better-than-the-engines"])
+def test_another_move_is_judged_against_the_limit_of_the_card(board, monkeypatch, side, drop, found, text):
+    client, _, _ = board
+    case = STEP[side]
+    set_engine(monkeypatch, "free")
+    _serve(board, case.card)
+    _open(client, case)
+    search = _judge(monkeypatch, drop, case.reply, "d3")
+    done = _move(client, case.card["id"], case.other)
+    search.assert_called_once_with(case.card["fen"], move=case.other)
+    assert done.status_code == 200 and done.json()["proof_note"] == text
+    assert _history(case.card["id"])[0]["found"] is found
+
+
+def test_a_bad_move_without_a_stored_reply_names_none(board, quiet, monkeypatch):
+    client, _, _ = board
+    _open(client, quiet)
+    _judge(monkeypatch, 14.4)
+    note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
+    assert note == f"{quiet.other_san} loses 14% win chance. The engine plays {quiet.best_san}."
+
+
+def test_a_lost_position_keeps_nothing_below_zero(board, monkeypatch):
+    client, _, _ = board
+    case = STEP["black"]
+    set_engine(monkeypatch, "free")
+    _serve(board, dict(case.card, win_before=2.0))
+    _open(client, case)
+    _judge(monkeypatch, 3.2)
+    assert _move(client, case.card["id"], case.other).json()["proof_note"] == "Nf6 keeps 0% win chance. The engine plays Nc6."
+
+
+@pytest.mark.parametrize(("side", "move", "found", "text"), [
+    ("white", "f1c4", True, "Bc4 keeps 60% win chance. The engine plays Bb5."),
+    ("white", "a2a3", False, "a3 loses too much. The engine plays Bb5."),
+    ("black", "g8f6", True, "Nf6 keeps 46% win chance. The engine plays Nc6."),
+    ("black", "a7a6", False, "a6 loses too much. The engine plays Nc6."),
+])
+def test_a_position_prepared_for_the_own_deck_needs_no_search(board, monkeypatch, side, move, found, text):
+    # From your games keeps its verdicts by position. A prepared one lists every move within the limit and no other.
+    client, _, _ = board
+    case = STEP[side]
+    set_engine(monkeypatch, "free")
+    ready = {puzzle_mistakes.position_key(case.card["fen"]): {"swing": 7.0, "complete": True, "moves": {}}}
+    puzzle_rating.update_state(lambda state: state.update(accepts=ready))
+    puzzle_rating.update_state(lambda state: puzzle_mistakes.remember_verdict(state, case.card, case.other, {"win_swing": 2.4}))
+    _serve(board, case.card)
+    _open(client, case)
+    search = _judge(monkeypatch, 0.0)
+    assert _move(client, case.card["id"], move).json()["proof_note"] == text
+    assert _history(case.card["id"])[0]["found"] is found and not search.called
+
+
+@pytest.mark.parametrize("engine_state", ["analysis", "prepare"])
+def test_a_job_that_starts_after_the_step_opened_does_not_stop_the_judge(board, quiet, monkeypatch, engine_state):
+    client, _, _ = board
+    _open(client, quiet)
+    _judge(monkeypatch, 14.0, quiet.reply)
+    set_engine(monkeypatch, engine_state)
+    note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
+    assert note == f"{quiet.other_san} loses 14% win chance after {quiet.reply}. The engine plays {quiet.best_san}."
+
+
+@pytest.mark.parametrize("failure", ["missing", OSError, RuntimeError, chess.engine.EngineError, "no-verdict"])
+def test_a_move_the_engine_cannot_judge_ends_the_card_without_the_line(board, quiet, monkeypatch, failure):
+    client, _, _ = board
+    _open(client, quiet)
+    before = puzzle_rating.load_state()
+    search = _judge(monkeypatch, 0.0, side_effect=failure if isinstance(failure, type) else None)
+    if failure == "missing":
+        set_engine(monkeypatch, "missing")
+    elif failure == "no-verdict":
+        search.return_value = {"move": None}
+    done = _move(client, quiet.card["id"], quiet.other)
+    assert done.status_code == 200
+    assert (done.json()["phase"], done.json()["headline"], done.json()["proof_note"]) == ("done", "Right: no tactic here", None)
+    assert search.called is (failure != "missing")
+    assert puzzle_rating.load_state() == before and puzzle_session.get_current().finished
+    # The card is over, so nothing brings the line back.
+    assert _show(client, quiet.card).json()["result"] == done.json()
+
+
+@pytest.mark.parametrize("end", ["best", "bad", "show-it"])
+def test_the_result_after_the_step_is_todays_with_one_more_line(board, quiet, monkeypatch, end):
+    client, _, _ = board
+    clock = Mock()
+    monkeypatch.setattr(ps, "time", clock)
+    _judge(monkeypatch, 14.0, quiet.reply)
+    results = []
+    # The same card on two days: on the first the engine is missing, so the card ends as it always did.
+    for day, engine_state in ((10, "missing"), (11, "free")):
+        monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, day, 10).astimezone())
+        set_engine(monkeypatch, engine_state)
+        assert _next(client).json()["id"] == quiet.card["id"]
+        clock.time.return_value = puzzle_session.get_current().started_at + 7.4
+        results.append(_call(client, quiet.card["id"], NO_TACTIC).json())
+    plain, asked = results
+    assert (plain["phase"], plain["proof_note"], asked["phase"]) == ("done", None, "prove")
+    clock.time.return_value += 30.0
+    if end == "show-it":
+        done = _show(client, quiet.card).json()["result"]
+    else:
+        done = _move(client, quiet.card["id"], quiet.best if end == "best" else quiet.other).json()
+    note = {
+        "best": f"{quiet.best_san} is the engine's move.",
+        "bad": f"{quiet.other_san} loses 14% win chance after {quiet.reply}. The engine plays {quiet.best_san}.",
+        "show-it": f"The engine plays {quiet.best_san}.",
+    }[end]
+    # The board shows the engine's move. Without the step it plays the first line of why nothing works.
+    assert plain["best"] is None
+    assert done == {**plain, "proof_note": note, "best": {"ucis": [quiet.best], "sans": [quiet.best_san]}}
+
+
+@pytest.mark.parametrize(("end", "found"), [("best", True), ("bad", False)])
+def test_the_move_adds_three_fields_to_its_attempt_and_changes_nothing_else(board, quiet, monkeypatch, tmp_path, end, found):
+    client, _, _ = board
+    clock = Mock()
+    monkeypatch.setattr(ps, "time", clock)
+    _next(client)
+    card_id, started = quiet.card["id"], puzzle_session.get_current().started_at
+    clock.time.return_value = started + 4.26
+    _open(client, quiet)
+    # A later answer to the same card stays as it is.
+    (attempt,) = _history(card_id)
+    later = {**attempt, "id": "later", "at": attempt["at"].replace("T10", "T11")}
+    puzzle_rating.update_state(lambda state: state["quizzes"]["scan"][card_id]["history"].append(later))
+    state, dump = puzzle_rating.load_state(), _attempts_output(str(tmp_path))
+    day = client.get("/api/puzzle/day?day=2026-12-10").json()
+
+    clock.time.return_value = started + 6.9
+    # The time the engine takes is not the player's.
+    _judge(monkeypatch, 14.0).side_effect = lambda *_, **__: (
+        setattr(clock.time, "return_value", started + 60) or {"move": {"win_swing": 14.0}})
+    uci = quiet.best if end == "best" else quiet.other
+    _move(client, card_id, uci)
+    proof = {"found": found, "proof_uci": uci, "proof_secs": 2.6}
+    after = puzzle_rating.load_state()
+    assert after["quizzes"]["scan"][card_id]["history"] == [{**attempt, **proof}, later]
+    after["quizzes"]["scan"][card_id]["history"][0] = attempt
+    # The verdict of the engine goes to the shared store of From your games.
+    assert {**after, "accepts": None} == {**state, "accepts": None}
+    assert client.get("/api/puzzle/day?day=2026-12-10").json() == day
+    assert ps.day_status(after)["text"] == "Today 1/1 · right first try 1/1"
+    exported = _attempts_output(str(tmp_path))
+    assert exported["docs"][card_id].pop("history") == [{**attempt, **proof}, later]
+    assert exported["docs"][card_id].pop("first") == {**attempt, **proof}
+    for key in ("history", "first"):
+        del dump["docs"][card_id][key]
+    assert exported == dump
+
+
+def test_show_it_ends_the_step_and_stores_nothing(board, quiet):
+    client, _, _ = board
+    refused = _show(client, quiet.card)
+    assert (refused.status_code, refused.json()) == (400, {"error": CALL_FIRST["error"]})
+    _open(client, quiet)
+    state = puzzle_rating.load_state()
+    shown = _show(client, quiet.card)
+    assert shown.status_code == 200 and (shown.json()["solution_uci"], shown.json()["solution_san"]) == ([], [])
+    result = shown.json()["result"]
+    assert (result["phase"], result["ok"], result["proof_note"]) == ("done", True, f"The engine plays {quiet.best_san}.")
+    assert puzzle_session.get_current().finished
+    # The page may send it twice. A move after it comes too late.
+    assert _show(client, quiet.card).json() == shown.json()
+    assert _move(client, quiet.card["id"], quiet.best).json() == CALL_FIRST
+    assert puzzle_rating.load_state() == state
+
+
+def test_a_second_move_while_the_first_is_judged_is_refused(board, quiet, monkeypatch):
+    client, _, _ = board
+    _open(client, quiet)
+    prog, second = puzzle_session.get_current(), []
+    search = _judge(monkeypatch, 14.0)
+    search.side_effect = lambda *_, **__: second.append(ps.apply_move(prog, quiet.best)) or search.return_value
+    note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
+    assert second == [CALL_FIRST] and note == f"{quiet.other_san} loses 14% win chance. The engine plays {quiet.best_san}."
+    assert _history(quiet.card["id"])[0]["proof_uci"] == quiet.other
+
+
+def test_a_move_counts_only_while_the_step_is_open(board, quiet, monkeypatch):
+    client, _, _ = board
+    card_id = quiet.card["id"]
+    _judge(monkeypatch, 14.0, quiet.reply)
+    assert _move(client, card_id, quiet.best).json() == CALL_FIRST
+    _open(client, quiet)
+    state = puzzle_rating.load_state()
+    for illegal in ("e1e8", "0000", "bad"):
+        assert _move(client, card_id, illegal).json()["error"] == "Illegal or unparseable move."
+    assert puzzle_rating.load_state() == state and not puzzle_session.get_current().finished
+    done = _move(client, card_id, quiet.other).json()
+    state = puzzle_rating.load_state()
+    # One try: neither a better move nor Show it changes the line.
+    assert _move(client, card_id, quiet.best).json() == CALL_FIRST
+    assert _show(client, quiet.card).json()["result"] == done
+    assert puzzle_rating.load_state() == state and state["quizzes"]["scan"][card_id]["history"][0]["found"] is False
+
+
+def test_the_next_card_forgets_the_open_step(board, quiet):
+    client, cards, _ = board
+    _open(client, quiet)
+    cards.append(FORK)
+    assert _next(client).json()["id"] == FORK["id"]
+    assert _move(client, quiet.card["id"], quiet.best).status_code == 409
+    assert not STEP_FIELDS & _history(quiet.card["id"])[0].keys()
+    assert _call(client, FORK["id"], TACTIC).json()["phase"] == "line"
+    assert _move(client, FORK["id"], "b5c7").json()["verdict"] == "line"
+
+
+@pytest.mark.parametrize(("drop", "text"), [
+    (5.9, "Bc4 keeps 56% win chance. The engine plays Bb5."), (6.0, "Bc4 loses 6% win chance after Nf6. The engine plays Bb5."),
+])
+def test_a_card_of_the_night_run_knows_what_the_step_needs(board, monkeypatch, drop, text):
+    # In this game 3.Bb5 was not played, although it is the engine's move: 3.a3 cost 14 of 62. Its limit is 6.
+    client, _, _ = board
+    played = game(3, [*QUIET[:4], "a3"], wins={5: (62.0, 48.0)})
+    (card,) = tactic_cards.decoy_pool([refute_record("scn-g3-5", "g3", 5, QUIET[:4])], [played])
+    set_engine(monkeypatch, "free")
+    _serve(board, card)
+    assert _call(client, card["id"], NO_TACTIC).json()["phase"] == "prove"
+    _judge(monkeypatch, drop, "Nf6")
+    assert _move(client, card["id"], "f1c4").json()["proof_note"] == text
+
+
 # --- the day, the stats and the attempt history ----------------------------------------------------
 
 def test_a_scan_answer_before_the_day_start_counts_toward_the_previous_day():
@@ -590,6 +949,18 @@ def test_the_ten_cards_with_returning_ones_stay_the_same_after_every_answer(
     assert sorted(card_id[0] for card_id in days[0]) == ["d"] * 5 + ["t"] * 5
 
 
+def test_a_new_missed_mate_comes_every_day_until_none_is_left(board, monkeypatch):
+    # t90 to t93 are missed mates behind all other cards. t90 was answered wrong yesterday with three others:
+    # they come back today and, answered right, once more three days later.
+    _, cards, _ = board
+    _fill(cards, 40)
+    cards += [dict(FORK, id=f"t9{n}", fresh=False, missed_mate=True) for n in range(4)]
+    docs = _tried(["t00", "t01", "t02", "t90"], 9)
+    days = [_play_day(monkeypatch, docs, day) for day in (10, 11, 12, 13)]
+    assert [sorted(card_id for card_id in day if card_id.startswith("t9")) for day in days] == [
+        ["t90", "t91"], ["t92"], ["t93"], ["t90"]]
+
+
 def test_ten_cards_answered_before_the_missed_ones_returned_stay_ten_of_ten(board):
     _, cards, _ = board
     _fill(cards, 40)
@@ -668,6 +1039,26 @@ def test_the_stats_count_the_first_answer_on_each_card():
         ],
         "motifs": "Motifs (called/seen): fork 0/1",
     }
+
+
+@pytest.mark.parametrize(("found", "line"), [
+    ([True] * 5 + [False] * 3, "No tactic, then a good move: 5/8 (62%)"),
+    ([True, True, False], "No tactic, then a good move: 2/3 (67%)"),
+    ([False], "No tactic, then a good move: 0/1 (0%)"),
+    ([None, 1, "true", False, True], "No tactic, then a good move: 1/2 (50%)"),
+    ([None], None), ([], None),
+], ids=["five-of-eight", "two-of-three", "none-of-one", "only-booleans", "not-judged", "no-cards"])
+def test_the_stats_say_how_often_a_good_move_followed(found, line):
+    first = {"at": "2026-12-02T12:00:00Z", "ok": True, "expected": NO_TACTIC, "call": NO_TACTIC, "secs": 9.0}
+    later = {**first, "at": "2026-12-03T12:00:00Z", "found": True}
+    docs = {f"quiet-{n}": {"history": [{**first, "found": value}, later]} for n, value in enumerate(found)}
+    # Only the first answer to a card counts, and a tactic card has no step.
+    docs["again"] = {"history": [first, later]}
+    docs["tactic"] = {"history": [{**first, "expected": TACTIC, "moves": [], "line_moves": 1, "motif": "fork", "found": True}]}
+    lines = ps.stats({"quizzes": {"scan": docs}})["lines"]
+    assert [text for text in lines if "good move" in text] == ([line] if line else [])
+    assert [text.split(":")[0] for text in lines] == [
+        "Hit rate", "False alarms", "Line credit", *(["No tactic, then a good move"] if line else []), "Time per card"]
 
 
 def test_no_attempts_means_no_stats(board):

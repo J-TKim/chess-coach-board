@@ -151,6 +151,7 @@ def tactic_card(game, rows, user_move, chips):
         "fresh": balanced(prior),
         "balanced": balanced(prior) and balanced(rows.get(user_move.ply, {}).get("win_before")),
         "missed": principles.forcing_with_mate(user_move) == principles.MISSED,
+        "missed_mate": mate == 1 and not user_move.after.is_checkmate(),
         "loss": user_move.loss,
         "tries": [],
         "recapture": user_move.recapture,
@@ -215,6 +216,7 @@ def decoy_card(record, game):
     best = board.parse_san(record["sweep_best_san"])
     chips = chip_conditions(board)
     count = condition_count(chips)
+    review = review_at(game, record["ply"])
     return {
         "id": record["id"],
         "expected": NO_TACTIC,
@@ -237,7 +239,8 @@ def decoy_card(record, game):
         "fresh": False,
         "balanced": bool(record["balanced"]),
         "missed": False,
-        "loss": None,
+        "loss": dataset.move_loss(review.win_before, review.win_after) if review is not None else None,
+        "win_before": review.win_before if review is not None else None,
         "tries": record["tries"],
         "recapture": recapture_of(game, record["ply"]),
         "plies": 0,
@@ -298,6 +301,10 @@ def answered_on(card, attempts, today, zone):
     return any(attempt_day(attempt, zone) == today for attempt in attempts.get(card["id"], []))
 
 
+def new_on(card, attempts, today, zone):
+    return all(attempt_day(attempt, zone) == today for attempt in attempts.get(card["id"], []))
+
+
 def serve_key(card, attempts, index):
     tries = attempts.get(card["id"], [])
     if card["expected"] == NO_TACTIC:
@@ -329,6 +336,7 @@ def pick(group, slots, share, favoured, attempts, today, zone, missed=()):
 def daily_mix(cards, attempts, today, zone=None, missed=()):
     tactics = [card for card in cards if card["expected"] == TACTIC]
     decoys = [card for card in cards if card["expected"] == NO_TACTIC]
-    picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone, missed)
+    mates = [card["id"] for card in tactics if card.get("missed_mate") and new_on(card, attempts, today, zone)]
+    picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone, [*missed, *mates[:1]])
     picked += pick(decoys, DAILY_DECOYS, 0, None, attempts, today, zone, missed)
     return sorted(picked, key=lambda card: card["id"])
