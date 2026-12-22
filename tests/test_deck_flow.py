@@ -5,8 +5,11 @@ from __future__ import annotations
 
 import copy
 import json
+import math
 import os
-from datetime import datetime, timedelta
+import random
+from collections import Counter
+from datetime import date, datetime, timedelta
 from functools import partial
 from unittest.mock import Mock
 
@@ -1159,3 +1162,122 @@ def test_without_moves_the_deck_serves_the_cards_it_always_did(board, monkeypatc
         ("external:ck-2", 0, 3), ("g4:white:31", 0, 2), ("g2:white:5", 0, 1),
     ]
     assert card["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
+
+
+def _tries(*marks):
+    # "10-" is a miss on 10 December and "11+" a right answer on the 11th.
+    return [{"at": f"2026-12-{mark[:2]}T12:00:00", "ok": mark[2] == "+"} for mark in marks]
+
+
+@pytest.mark.parametrize(("marks", "listed"), [
+    pytest.param([], [], id="never-tried"),
+    pytest.param(["10+"], [], id="never-missed"),
+    pytest.param(["10-"], range(11, 31), id="missed-is-listed-from-the-next-day"),
+    pytest.param(["10-", "11+"], [11, *range(14, 31)], id="right-once-waits-three-days"),
+    pytest.param(["10-", "11+", "14+"], [11, 14], id="right-twice-in-a-row-is-done"),
+    pytest.param(["10+", "13-", "14+"], [14, *range(17, 31)], id="one-right-answer-after-the-miss-is-not-enough"),
+    pytest.param(["10-", "11+", "11+"], [11, *range(14, 31)], id="right-twice-on-one-day-counts-once"),
+    pytest.param(["10-", "11+", "14-", "15+"], [11, 14, 15, *range(18, 31)], id="a-second-miss-starts-again"),
+])
+def test_a_missed_card_is_due_until_two_right_answers_in_a_row(marks, listed):
+    histories = {"card": _tries(*marks)}
+    assert [day for day in range(10, 31) if pm.missed_due(["card"], histories, f"2026-12-{day}")] == [*listed]
+
+
+def test_missed_due_starts_with_the_oldest_due_date_and_ignores_todays_answers():
+    ids = ["late", "b", "a", "old", "unseen"]
+    histories = {key: _tries(mark) for key, mark in
+                 {"a": "10-", "b": "10-", "late": "11-", "old": "09-", "not-in-ids": "09-"}.items()}
+    due = ["old", "b", "a", "late"]
+    assert pm.missed_due(ids, histories, "2026-12-12") == due
+    for key, mark in {"old": "12+", "b": "12-", "late": "12+", "unseen": "12-"}.items():
+        histories.setdefault(key, []).extend(_tries(mark))
+        assert pm.missed_due(ids, histories, "2026-12-12") == due
+    assert pm.missed_due(ids, histories, "2026-12-13") == ["a", "b", "unseen"]
+
+
+@pytest.mark.parametrize(("due", "limit", "taken"), [
+    ("n1 t1 t2", {}, "n1 t1 t2"),
+    ("t1 n1 t2 n2 t3 n3 t4 n4", {}, "t1 n1 t2 n2 t3 n3"),
+    ("t1 t2 t3 t4 t5", {}, "t1 t2 t3 t4"),
+    ("t1 t2 t3 t4 t5 n1 n2 n3", {}, "t1 t2 t3 t4 n1 n2"),
+    ("t1 t2 t3 t4 t5 t6 t7", {"per_kind": 6}, "t1 t2 t3 t4 t5 t6"),
+], ids=["few", "six-in-all", "four-of-one-kind", "the-other-kind-fills-up", "one-kind-alone"])
+def test_a_day_takes_six_returning_cards_and_four_of_one_kind(due, limit, taken):
+    kinds = {key: key[0] for key in due.split()}
+    found = pm.missed_today(due.split(), kinds, **limit)
+    assert list(found.items()) == [(key, key[0]) for key in taken.split()]
+
+
+SIX = {"t1": "t", "n1": "n", "t2": "t", "t3": "t", "n2": "n", "t4": "t"}
+
+
+def _places(count=10, *, source="threats", missed=SIX, today="2026-12-10", histories=()):
+    """What next_place says before each of `count` cards, when every card is answered."""
+    histories = dict(histories)
+    places = []
+    for _ in range(count):
+        kind, key = found = pm.next_place(source, ("t", "n"), missed, histories, today)
+        assert pm.next_place(source, ("t", "n"), missed, histories, today) == found
+        assert key is None or missed[key] == kind
+        places.append(found)
+        histories[key or f"new-{len(histories)}"] = [{"at": f"{today}T12:00:00", "ok": True}]
+    return places
+
+
+def _order(count=10, **options):
+    return "".join(kind for kind, _ in _places(count, **options))
+
+
+def test_the_order_of_the_kinds_is_drawn_from_the_day_and_the_drill_alone():
+    order = "ttntnnntnt"
+    # Written out, because a restart must not change the day. Every next ten cards have a draw of their own.
+    assert _order(30) == order + "nnntnttntt" + "ntnttnnttn"
+    assert _order(missed={}) == _order(missed={"t1": "t", "n1": "n"}) == order
+    assert _order(source="safety") != order
+    assert _order(today="2026-12-11") != order
+
+
+def test_returning_cards_come_once_within_the_first_ten_oldest_first():
+    back = [key for _, key in _places() if key]
+    assert [key for key in back if SIX[key] == "t"] == ["t1", "t2", "t3", "t4"]
+    assert [key for key in back if SIX[key] == "n"] == ["n1", "n2"]
+    today = _tries("10+")
+    assert {key for _, key in _places(9, histories={"t1": today}) if key} <= SIX.keys() - {"t1"}
+    # Ten other cards were answered before these six were known: the next ten are all new.
+    assert not any(key for _, key in _places(histories={f"done-{n}": today for n in range(10)}))
+
+
+def test_over_sixty_days_every_place_gets_each_kind_and_both_new_and_returning_cards():
+    days = [_places(today=(date(2026, 12, 1) + timedelta(days=n)).isoformat()) for n in range(60)]
+    assert all(Counter(kind for kind, _ in day) == {"t": 5, "n": 5} for day in days)
+    for place in zip(*days):
+        assert {kind for kind, _ in place} == {"t", "n"}
+        assert {key is None for _, key in place} == {True, False}
+
+
+def play_fourteen_days(serve, sides):
+    """Play ten cards a day, right or wrong from a fixed seed, and check what comes back and when.
+
+    `serve(day, turn, ok)` serves the next card, answers it right or wrong and returns its id and kind."""
+    rng = random.Random(14)
+    kinds, missed, streak, due = {}, set(), Counter(), {}
+    most = most_of_a_kind = 0
+    for day in range(14):
+        answers = {}
+        for turn in range(10):
+            ok = rng.random() < 0.6
+            key, kind = serve(day, turn, ok)
+            assert key not in answers
+            answers[key], kinds[key] = ok, kind
+        assert Counter(kinds[key] for key in answers) == dict.fromkeys(sides, 10 // len(sides))
+        back = [key for key in answers if key in due]
+        assert all(due[key] <= day for key in back)
+        most = max(most, len(back))
+        most_of_a_kind = max(most_of_a_kind, *Counter(kinds[key] for key in back).values(), 0)
+        for key, ok in answers.items():
+            if not ok:
+                missed.add(key)
+            streak[key] = streak[key] + 1 if ok else 0
+            due[key] = day + (3 if ok else 1) if key in missed and streak[key] < 2 else math.inf
+    assert (most, most_of_a_kind) == (6, 4 if len(sides) > 1 else 6)
