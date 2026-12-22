@@ -590,6 +590,18 @@ def test_the_ten_cards_with_returning_ones_stay_the_same_after_every_answer(
     assert sorted(card_id[0] for card_id in days[0]) == ["d"] * 5 + ["t"] * 5
 
 
+def test_a_new_missed_mate_comes_every_day_until_none_is_left(board, monkeypatch):
+    # t90 to t93 are missed mates behind all other cards. t90 was answered wrong yesterday with three others:
+    # they come back today and, answered right, once more three days later.
+    _, cards, _ = board
+    _fill(cards, 40)
+    cards += [dict(FORK, id=f"t9{n}", fresh=False, missed_mate=True) for n in range(4)]
+    docs = _tried(["t00", "t01", "t02", "t90"], 9)
+    days = [_play_day(monkeypatch, docs, day) for day in (10, 11, 12, 13)]
+    assert [sorted(card_id for card_id in day if card_id.startswith("t9")) for day in days] == [
+        ["t90", "t91"], ["t92"], ["t93"], ["t90"]]
+
+
 def test_ten_cards_answered_before_the_missed_ones_returned_stay_ten_of_ten(board):
     _, cards, _ = board
     _fill(cards, 40)
