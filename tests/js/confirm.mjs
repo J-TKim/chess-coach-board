@@ -184,6 +184,14 @@ async function submit(result, expected) {
   assert.equal($("board").inert, false);
   assert.equal(surface.style.visibility, "");
 }
+async function pressShowIt() {
+  click("pz-solution");
+  if (coarse.matches) {
+    await pending("Show it");
+    click("pz-confirm");
+  }
+  await tick();
+}
 
 // A card finishes loading while the workspace has no width.
 surface.offsetWidth = 0;
@@ -724,11 +732,10 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       assert.equal(status.textContent, "Couldn't send your call. Try again.");
       await open(noop);
 
-      // Show it needs one tap.
+      // Show it ends the step.
       await open();
       response = { solution_uci: [], solution_san: [], result: noted(best + "<") };
-      click("pz-solution");
-      await tick();
+      await pressShowIt();
       assert.deepEqual(posts.splice(0), [showIt]);
       assert.deepEqual(shown(), ended);
       assert.equal(result.innerHTML, `<p class="pz-scan-reveal">${best}&lt;</p>` + plainHtml);
@@ -749,14 +756,12 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
         asking(text);
       }
       response = offline;
-      click("pz-solution");
-      await tick();
+      await pressShowIt();
       assert.deepEqual(posts.splice(0), [showIt]);
       assert.equal($("pz-result").hidden, true);
       assert.notEqual(status.textContent, "");
       response = { result: noted(best) };
-      click("pz-solution");
-      await tick();
+      await pressShowIt();
       assert.deepEqual(posts.splice(0), [showIt]);
       assert.deepEqual(shown(), ended);
 
@@ -788,20 +793,21 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       assert.equal($("pz-solution").textContent, "Show solution");
     }
 
-    // On touch a tap elsewhere drops the waiting move and the step goes on. A tap on Show it drops it and ends the step.
+    // On touch a tap elsewhere drops the waiting move or Show it and the step goes on. Show it takes the place of a waiting move.
     await open();
     for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
-      ctx.onPuzzleMove(from, to);
-      await pending(san);
-      elsewhere();
-      await pending();
-      asking();
+      for (const [tap, label] of [[() => ctx.onPuzzleMove(from, to), san], [() => click("pz-solution"), "Show it"]]) {
+        tap();
+        await pending(label);
+        elsewhere();
+        await pending();
+        asking();
+      }
     }
     ctx.onPuzzleMove(from, to);
     await pending(san);
     response = { result: noted(best) };
-    click("pz-solution");
-    await tick();
+    await pressShowIt();
     assert.deepEqual(posts.splice(0), [showIt]);
     assert.equal(confirm.disabled, true);
     assert.match(result.innerHTML, new RegExp(`^<p class="pz-scan-reveal">${best}</p>`));
@@ -842,7 +848,7 @@ await pending("bxa1=Q");
 assert.equal(chess.get("a1").type, "q");
 await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1q" }]);
 
-// After a wrong answer their reply waits for Confirm too, and a tap elsewhere only drops it. Show it needs one tap, also over a waiting reply.
+// After a wrong answer their reply and Show it wait for Confirm too, and a tap elsewhere only drops them. Show it takes the place of a waiting reply.
 for (const waiting of [false, true]) {
   await enter("safety", { ...safety, solve_fen: safety.fen });
   assert.deepEqual(["pz-safety-safe", "pz-safety-unsafe"].map(id => $(id).disabled), [false, false]);
@@ -850,20 +856,21 @@ for (const waiting of [false, true]) {
   click("pz-safety-safe");
   await tick();
   assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "safety", call: "safe", square: null }]]);
-  ctx.onPuzzleMove("b2", "a1");
-  await pending("bxa1=Q");
-  touch("e5");
-  await pending();
-  assert.equal(board.fen, proof.fen());
-  assert.equal(board.movable.color, "black");
-  assert.equal($("pz-prompt-line").textContent, "Punish it");
+  for (const [tap, label] of [[() => ctx.onPuzzleMove("b2", "a1"), "bxa1=Q"], [() => click("pz-solution"), "Show it"]]) {
+    tap();
+    await pending(label);
+    touch("e5");
+    await pending();
+    assert.equal(board.fen, proof.fen());
+    assert.equal(board.movable.color, "black");
+    assert.equal($("pz-prompt-line").textContent, "Punish it");
+  }
   if (waiting) {
     ctx.onPuzzleMove("b2", "a1");
     await pending("bxa1=Q");
   }
   response = { ...done, ok: false, outcome: "missed" };
-  click("pz-solution");
-  await tick();
+  await pressShowIt();
   assert.deepEqual(posts.splice(0), [["/api/puzzle/giveup", "POST", { id: "safety" }]]);
   assert.equal(confirm.disabled, true);
   assert.equal(board.fen, safety.fen);
@@ -1011,13 +1018,12 @@ for (const ready of [
       assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_with_hints");
     }
 
-    // Show it goes back to the card with one tap and no request. After it the button is Show solution again.
+    // Show it goes back to the card without a request. After it the button is Show solution again.
     for (const [repeat, text] of [
       [ask.repeat, ask.repeat + again], [null, "Still drops too much — try another move."],
     ]) {
       await wrongTry({ ...ask, repeat });
-      click("pz-solution");
-      await tick();
+      await pressShowIt();
       assert.deepEqual(posts, []);
       assert.equal(confirm.disabled, true);
       takenBack(text);
@@ -1039,7 +1045,7 @@ for (const ready of [
       await punish(failure);
       asking(text);
     }
-    click("pz-solution");
+    await pressShowIt();
     takenBack(ask.repeat + again);
 
     // The card can be left in the middle of the step, also while a reply is judged: nothing of it reaches the next one.
@@ -1086,19 +1092,21 @@ for (const ready of [
     }
   }
 
-  // On touch a tap elsewhere drops the waiting reply and the step goes on. A tap on Show it drops it and ends the step.
+  // On touch a tap elsewhere drops the waiting reply or Show it and the step goes on. Show it takes the place of a waiting reply.
   await wrongTry();
   for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
-    ctx.onPuzzleMove("d8", "h4");
-    await pending("Qh4");
-    assert.equal(status.textContent, ask.repeat);
-    elsewhere();
-    await pending();
-    asking(ask.repeat);
+    for (const [tap, label] of [[() => ctx.onPuzzleMove("d8", "h4"), "Qh4"], [() => click("pz-solution"), "Show it"]]) {
+      tap();
+      await pending(label);
+      assert.equal(status.textContent, ask.repeat);
+      elsewhere();
+      await pending();
+      asking(ask.repeat);
+    }
   }
   ctx.onPuzzleMove("d8", "h4");
   await pending("Qh4");
-  click("pz-solution");
+  await pressShowIt();
   await pending();
   takenBack(ask.repeat + again);
   ctx.blinkSquare = blinkSquare;
