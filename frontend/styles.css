@@ -50,7 +50,7 @@ body {
 }
 
 button, input, select, textarea { font: inherit; font-variant-numeric: tabular-nums; }
-button, summary, a { touch-action: manipulation; }
+button, summary, a, .pz-review-label { touch-action: manipulation; }
 a { color: var(--action); }
 input:not([type="checkbox"], [type="range"], [type="file"]), select, textarea {
   min-width: 0;
@@ -1557,7 +1557,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-review-nav button { padding-bottom: 2px; }
 .pz-review-nav button:hover:not(:disabled) { color: var(--text); border-color: var(--puzzle-accent); background: var(--panel2); }
 .pz-review-nav button:disabled { background: var(--surface); color: var(--ink); border-color: var(--rule); cursor: default; }
-.pz-review-label { flex: 0 1 10rem; text-align: center; font-size: var(--label-size); color: var(--muted); font-variant-numeric: tabular-nums; }
+.pz-review-label { flex: 0 1 10rem; align-self: stretch; display: grid; align-items: center; text-align: center; font-size: var(--label-size); color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Difficulty + weakness controls (low-emphasis, so solve mode stays calm). */
 .difficulty {
