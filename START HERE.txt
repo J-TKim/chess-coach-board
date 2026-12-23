@@ -1,33 +1,43 @@
-Chess Coach Board — START HERE
-==============================
+Chess Coach Board: START HERE
+=============================
 
-Analyze your chess games with Stockfish and get your mistakes explained in
-plain words. Pick the ONE option that matches what you want:
-
-
-🎯  I JUST WANT TO REVIEW MY GAMES  (no terminal needed)
---------------------------------------------------------
-  • macOS:    Get "Chess Coach Board.app" from the Releases page,
-              drag it into Applications, then right-click it → Open.
-              (Releases: https://github.com/J-TKim/chess-coach-board/releases)
-
-  • Windows:  Double-click  "Chess Coach Board.bat"
-  • Linux:    Double-click  "Chess Coach Board.command"
-
-  The first launch sets everything up (needs internet once), then opens a
-  chess board in your browser. Review a game from anywhere: paste or upload
-  a PGN (Chess.com, OTB, any site), or — if you play on Lichess or 
-  chess.com — just enter your username and it loads your recent games for you.
-  
-  To quit: just close the browser tab.
+This app reviews your chess games on your own computer and turns your
+mistakes into exercises. You use it in your browser.
 
 
-🤖  I WANT IT INSIDE CLAUDE CODE  (the MCP server, for terminal users)
----------------------------------------------------------------------
-  • macOS / Linux:   ./install.sh
-  • Windows:         powershell -ExecutionPolicy Bypass -File .\install.ps1
+REVIEW YOUR GAMES  (no terminal needed)
+---------------------------------------
+  macOS:    double-click  "Chess Coach Board.command"
+            If macOS blocks it: System Settings > Privacy & Security,
+            scroll down, "Open Anyway".
 
-  Then reload Claude Code, paste a PGN, and say "analyze this game."
+  Windows:  double-click  "Chess Coach Board.bat"
+            Unzip the whole folder first. If SmartScreen warns:
+            "More info", then "Run anyway".
+
+  Linux:    double-click  "Chess Coach Board.command"
+
+  The first start needs internet. It installs what is missing, shows the
+  progress in your browser and then asks for your Lichess or Chess.com
+  username. No account? Press Esc and use Games > Paste PGN.
+
+  To stop the app, close the browser tab.
 
 
-Full details, options, and configuration are in README.md.
+USE IT INSIDE CLAUDE CODE  (in a terminal, in this folder)
+----------------------------------------------------------
+  macOS, Linux:   ./install.sh
+  Windows:        powershell -ExecutionPolicy Bypass -File .\install.ps1
+
+  Then open Claude Code in this folder, paste a game as PGN and write
+  "analyze this game".
+
+
+NEW VERSION
+-----------
+  Download the ZIP again and use the new folder. Your games and settings
+  are stored outside this folder, so you keep them.
+
+
+Everything else is in README.md:
+https://github.com/J-TKim/chess-coach-board#readme
