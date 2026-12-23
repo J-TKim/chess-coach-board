@@ -1208,7 +1208,7 @@ async function sendAnswer(call, square = null) {
       if (res.line?.base !== puzzleData.fen || !res.line.ucis?.length || !res.marks) throw new Error();
       puzzleData._answerResult = res;
       pzStatus("Playing the line…");
-      await playAnswerLine();
+      await playAnswerLine(answerStep());
     }
   } catch (_) {
     res = { error: "Couldn't send your answer. Try again." };
@@ -1299,9 +1299,13 @@ function finishAnswer(result) {
   renderPuzzleBoard(false);
 }
 
-function playAnswerLine() {
+function answerStep() {
+  return puzzleData.words.length + 1;
+}
+
+function playAnswerLine(restAt) {
   const result = puzzleData && puzzleData._answerResult;
-  if (result) return startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });
+  if (result) return startSolutionPlayback({ solved: result.ok, animate: true, line: result.line, restAt });
 }
 
 // --- puzzle follow-up chat (revealed only after "Explain why") -----------------------------------
@@ -1412,7 +1416,7 @@ function finishEndgame({ result, can_retry }, before) {
   renderPuzzleBoard(false);
   if (!ok) puzzleData._slip = { result, before, firstSlip };
   if (firstSlip) {
-    startSolutionPlayback({ yourMove: played, solved: false, line: { base: chess.fen(), ...result.line }, startAt: 0 });
+    startSolutionPlayback({ yourMove: played, solved: false, line: { base: chess.fen(), ...result.line }, restAt: 0 });
   }
   presentResult();
   loadPuzzleStatCard();
@@ -2105,11 +2109,12 @@ function openStormReview(entry, row) {
 
 // Fetch a curated puzzle's solution line and set up the step-through nav below the board. Shared by
 // Storm review and the normal Solve trainer. `animate` plays the line forward once (storm review);
-// otherwise it rests at the final position (the Solve board has already played the moves out).
+// otherwise the board goes straight to where the replay rests. That is step `restAt`, or without it
+// the final position (the Solve board has already played the moves out).
 // `line` ({base, ucis, sans}) supplies the line directly, skipping the fetch — used for own-game
 // mistake puzzles, which have no stored line: the giveup/solve response already carries it.
 // Cancels cleanly (via `solutionGen`) if the user leaves or loads another puzzle mid-fetch.
-async function startSolutionPlayback({ id, yourMove = null, solved = true, animate = false, line = null, startAt = null }) {
+async function startSolutionPlayback({ id, yourMove = null, solved = true, animate = false, line = null, restAt = null }) {
   const myGen = ++solutionGen;
   solutionPlay = null;
   updateSolutionNav();
@@ -2149,15 +2154,16 @@ async function startSolutionPlayback({ id, yourMove = null, solved = true, anima
     fens, ucis: ucis.slice(0, fens.length - 1), sans, lastMoves,
     idx: 0, yourMove, solved,
   };
+  const rest = restAt ?? fens.length - 1;
   if (animate && !reducedMotion.matches) {
     solutionGotoStep(0);
-    for (let i = 1; i < fens.length; i++) {
+    for (let i = 1; i <= rest; i++) {
       await sleep(650);
       if (myGen !== solutionGen) return;
       solutionGotoStep(i);
     }
   } else {
-    solutionGotoStep(startAt ?? fens.length - 1);
+    solutionGotoStep(rest);
   }
 }
 
@@ -2168,7 +2174,7 @@ function solutionGotoStep(i) {
   p.idx = Math.max(0, Math.min(p.fens.length - 1, i));
   chess.load(p.fens[p.idx]);
   puzzleLastMove = p.lastMoves[p.idx] || null;
-  if (isLines() && p.idx === p.fens.length - 1) {
+  if (isLines() && p.idx === answerStep()) {
     puzzleShapes = answerShapes(puzzleData._answerResult.marks);
   } else if (p.idx === 0) {
     // At the start, a miss shows the move the solver actually played (red); a clean solve shows nothing.
@@ -2386,9 +2392,10 @@ function clearPrevPuzzle() {
 }
 
 // Snapshot the current FINISHED puzzle (board + fully-rendered result card, incl. any Explain text
-// and follow-up chat) so restorePrevPuzzle can bring it back verbatim for review. Called as we leave
-// a done puzzle. Restoring is review-only (board stays locked), so we don't need server puzzle state;
-// Explain/chat re-ground on puzzleData.id + the stored fen.
+// and follow-up chat) so restorePrevPuzzle can bring it back verbatim for review; only a Line vision
+// board goes back to the best move. Called as we leave a done puzzle. Restoring is review-only (board
+// stays locked), so we don't need server puzzle state; Explain/chat re-ground on puzzleData.id + the
+// stored fen.
 function capturePrevPuzzle() {
   if (!puzzleDone || !puzzleData) return;
   prevPuzzleSnapshot = {
@@ -2481,7 +2488,8 @@ function restorePrevPuzzle({ returning = false } = {}) {
   $("pz-quiz-result").innerHTML = s.quizResultHTML;
   $("pz-quiz-result").hidden = s.quizResultHidden;
 
-  renderPuzzleBoard(false); // locked (done): draws the stored solution/refutation arrows
+  if (isLines()) solutionGotoStep(answerStep());
+  else renderPuzzleBoard(false); // locked (done): draws the stored solution/refutation arrows
   pzStatus(isQuizSource() ? "Reviewing your previous card." :
     "Reviewing your previous puzzle — press Explain or ask below, then Next to continue.");
   updatePrevPuzzleButton();

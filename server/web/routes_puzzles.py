@@ -225,8 +225,9 @@ def puzzle_next(
         return _safety_puzzle_response(state)
     if source == puzzle_lines.SOURCE:
         puzzle = puzzle_lines.next_card(state)
+        loading = puzzle_lines.ensure_games()
         if puzzle is None:
-            return JSONResponse({"empty": "No Line vision cards are ready. Try again later."})
+            return JSONResponse({"error": puzzle_lines.LOADING if loading else puzzle_lines.UNREACHABLE})
         puzzle_session.set_current(puzzle)
         return JSONResponse(puzzle_lines.served(puzzle, state))
     # Occasionally swap a curated tactic for an own-game mistake puzzle (Settings-toggleable), so the

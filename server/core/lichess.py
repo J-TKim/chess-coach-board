@@ -1,12 +1,16 @@
 """Fetch games from the public Lichess API so users don't have to paste PGNs.
 
-Two entry points, both returning data that flows straight into `analyze_game` (the `pgn`
+Two entry points return data that flows straight into `analyze_game` (the `pgn`
 field is exactly the format `game_analysis.analyze_game` consumes — Elo headers, a `Site`
 containing "lichess" so platform normalisation works, and `[%clk]` comments so time-trouble
 motifs work):
 
   - fetch_user_games(username, max=3, ...) -> list[GameSummary]  (newest first)
   - fetch_game(game_id_or_url)             -> GameSummary
+
+A third one returns only the moves, for the cards of Line vision:
+
+  - fetch_moves(game_ids)                  -> dict[str, list[str]]  (SAN moves by game id)
 
 Auth is OPTIONAL: set `LICHESS_TOKEN` (a Personal Access Token) to be throttled per-token
 instead of per-IP — the escape hatch for heavy users. Public games need no token.
@@ -17,6 +21,7 @@ import datetime
 import json
 import time
 from dataclasses import asdict, dataclass
+from typing import Callable, Iterable
 
 import httpx
 
@@ -54,15 +59,15 @@ def _headers(accept: str) -> dict[str, str]:
     return h
 
 
-def _get(url: str, params: dict, *, accept: str) -> str:
-    """GET with friendly, user-facing errors mapped from Lichess status codes."""
+def _send(method: Callable[..., httpx.Response], url: str, headers: dict[str, str], **payload) -> str:
+    """Send a request with friendly, user-facing errors mapped from Lichess status codes."""
     try:
-        resp = httpx.get(
+        resp = method(
             url,
-            params=params,
-            headers=_headers(accept),
+            headers=headers,
             timeout=config.LICHESS_TIMEOUT,
             follow_redirects=True,
+            **payload,
         )
     except httpx.HTTPError as exc:  # network / timeout / DNS
         raise LichessError(f"Could not reach Lichess: {exc}") from exc
@@ -171,7 +176,7 @@ def fetch_user_games(
         params["since"] = int((time.time() - since_days * 86400) * 1000)
 
     url = f"{config.LICHESS_API_BASE}/api/games/user/{name}"
-    text = _get(url, params, accept="application/x-ndjson")
+    text = _send(httpx.get, url, _headers("application/x-ndjson"), params=params)
     return [_summary_from_json(json.loads(line)) for line in text.splitlines() if line.strip()]
 
 
@@ -193,5 +198,13 @@ def fetch_game(game_id_or_url: str) -> GameSummary:
         raise LichessError("A Lichess game id or URL is required.")
     url = f"{config.LICHESS_API_BASE}/game/export/{gid}"
     params = {"pgnInJson": "true", "clocks": "true", "opening": "true"}
-    text = _get(url, params, accept="application/json")
+    text = _send(httpx.get, url, _headers("application/json"), params=params)
     return _summary_from_json(json.loads(text))
+
+
+def fetch_moves(game_ids: Iterable[str]) -> dict[str, list[str]]:
+    url = f"{config.LICHESS_API_BASE}/api/games/export/_ids"
+    headers = {**_headers("application/x-ndjson"), "Content-Type": "text/plain"}
+    text = _send(httpx.post, url, headers, content=",".join(game_ids))
+    games = [json.loads(line) for line in text.splitlines() if line.strip()]
+    return {game["id"]: game.get("moves", "").split() for game in games}

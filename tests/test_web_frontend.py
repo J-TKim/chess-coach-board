@@ -1155,7 +1155,8 @@ def test_a_solve_from_your_games_shows_the_move_played_and_a_reveal_the_stored_o
     for path in (move, shown):
         assert "base: puzzleData.solve_fen" in path and "turned: res.turned" in path
     assert "startSolutionPlayback({ solved, line: revealedLine });" in _body(js, "function finishPuzzle(")
-    assert "solutionGotoStep(startAt ?? fens.length - 1)" in _body(js, "async function startSolutionPlayback(")
+    playback = _body(js, "async function startSolutionPlayback(")
+    assert "const rest = restAt ?? fens.length - 1;" in playback and "solutionGotoStep(rest);" in playback
 
 
 def test_from_your_games_statcard_renders_the_server_lines():
@@ -1573,7 +1574,7 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     for text in ("result.title", "result.explain", "result.steps_lead", "result.note", "result.times.text"):
         assert f"escapeHtml({text})" in render, text
     assert "wordsList(result.steps)" in render and "data-answer-play" in render
-    assert "startSolutionPlayback({ solved: result.ok, animate: true, line: result.line });" in _body(training_js, "function playAnswerLine(")
+    assert "startSolutionPlayback({ solved: result.ok, animate: true, line: result.line, restAt });" in _body(training_js, "function playAnswerLine(")
     assert "renderQuizStats(st);" in _body(training_js, "async function loadPuzzleStatCard(")
 
 

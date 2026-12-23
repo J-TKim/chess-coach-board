@@ -23,6 +23,7 @@ from server.insights import dataset
 from server.web import jobs, routes_insights, routes_puzzles
 from server.web.app import create_app
 from test_endgame import _record as record_endgame
+from test_lines_flow import stock as line_puzzles, store as store_line_games
 from test_safety_flow import italian_game, scholar_game
 from test_tactic_cards import missed_knight
 
@@ -226,6 +227,9 @@ def board(monkeypatch):
     for game in (italian, scholar_game(), missed_knight()):
         _keep(game)
     record_endgame(monkeypatch)
+    pool = [*puzzles._merged_pool(), *line_puzzles(2)]
+    store_line_games(*pool[-2:])
+    monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
     monkeypatch.setattr(session_mod, "_SESSION", italian.session)
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     return TestClient(create_app())

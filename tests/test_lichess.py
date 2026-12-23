@@ -49,7 +49,14 @@ def captured(monkeypatch):
         box["headers"] = headers or {}
         return box["response"]
 
+    def fake_post(url, content=None, headers=None, timeout=None, follow_redirects=None):
+        box["url"] = url
+        box["content"] = content
+        box["headers"] = headers or {}
+        return box["response"]
+
     monkeypatch.setattr(lichess.httpx, "get", fake_get)
+    monkeypatch.setattr(lichess.httpx, "post", fake_post)
     return box
 
 
@@ -150,6 +157,42 @@ def test_network_error_wrapped(monkeypatch):
     monkeypatch.setattr(lichess.httpx, "get", boom)
     with pytest.raises(lichess.LichessError, match="Could not reach Lichess"):
         lichess.fetch_user_games("alice")
+
+
+def test_fetch_moves_asks_for_many_games_in_one_request(captured, monkeypatch):
+    monkeypatch.setattr(lichess.config, "LICHESS_API_BASE", "https://lichess.example")
+    monkeypatch.setattr(lichess.config, "LICHESS_TOKEN", "tok_secret")
+    # One game was aborted before its first move, and one no longer exists.
+    captured["response"] = _FakeResponse(
+        200, '{"id": "aaaa1111", "speed": "blitz", "moves": "e4 e5 Nf3"}\n{"id": "bbbb2222"}\n\n')
+
+    moves = lichess.fetch_moves(["aaaa1111", "bbbb2222", "cccc3333"])
+
+    assert moves == {"aaaa1111": ["e4", "e5", "Nf3"], "bbbb2222": []}
+    assert captured["url"] == "https://lichess.example/api/games/export/_ids"
+    assert captured["content"] == "aaaa1111,bbbb2222,cccc3333"
+    assert captured["headers"] == {
+        "User-Agent": lichess.config.USER_AGENT, "Accept": "application/x-ndjson", "Content-Type": "text/plain",
+        "Authorization": "Bearer tok_secret",
+    }
+
+
+@pytest.mark.parametrize("status,text", [
+    (404, "404"), (401, "check LICHESS_TOKEN"), (429, "Wait about a minute"), (503, "HTTP 503.*down for now"),
+])
+def test_fetch_moves_gives_the_same_texts_for_errors(captured, status, text):
+    captured["response"] = _FakeResponse(status, "down for now")
+    with pytest.raises(lichess.LichessError, match=text):
+        lichess.fetch_moves(["aaaa1111"])
+
+
+def test_fetch_moves_reports_a_timeout(monkeypatch):
+    def slow(*args, **kwargs):
+        raise httpx.ReadTimeout("too slow")
+
+    monkeypatch.setattr(lichess.httpx, "post", slow)
+    with pytest.raises(lichess.LichessError, match="Could not reach Lichess: too slow"):
+        lichess.fetch_moves(["aaaa1111"])
 
 
 def test_empty_username_errors(monkeypatch):

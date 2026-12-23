@@ -21,7 +21,7 @@ import json
 import os
 import random
 from pathlib import Path
-from typing import Collection, Iterable, Iterator, Optional
+from typing import Callable, Collection, Iterable, Iterator, Optional
 
 import chess
 
@@ -228,10 +228,12 @@ def weakness_themes(state: dict) -> list[str]:
     return themes[:4]
 
 
-def _ranges(rating: float, themes: Optional[Iterable[str]], seen: Collection[str]) -> Iterator[list[dict]]:
-    """Unseen puzzles around `rating`, each time from a wider band: first the narrowest one that holds
-    enough of them, at last the whole list for these themes."""
-    pool = _merged_pool()
+def _ranges(
+    rating: float, themes: Optional[Iterable[str]], seen: Collection[str], pool: Optional[list[dict]] = None
+) -> Iterator[list[dict]]:
+    """Unseen puzzles of `pool` (None = every puzzle) around `rating`, each time from a wider band: first the
+    narrowest one that holds enough of them, at last the whole list for these themes."""
+    pool = _merged_pool() if pool is None else pool
     want = set(themes or ())
     if want:
         pool = [p for p in pool if want & set(p.get("themes", []))]
@@ -283,27 +285,36 @@ def _shuffled(puzzles: list[dict], seed: Optional[int]) -> list[dict]:
     return order
 
 
-def _first_fit(order: list[dict], kind: str, phases: set[str]) -> Optional[dict]:
+def _fitting(
+    order: list[dict], kind: Optional[str], phases: set[str], fits: Optional[Callable[[dict], bool]]
+) -> Iterator[dict]:
     for p in order:
         if phases and phases.isdisjoint(p.get("themes", [])):
             continue
-        if _first_move_kind(p.get("fen", ""), tuple(p.get("moves", []))) == kind:
-            return p
-    return None
+        if kind is not None and _first_move_kind(p.get("fen", ""), tuple(p.get("moves", []))) != kind:
+            continue
+        if fits is None or fits(p):
+            yield p
 
 
 def _draw(
-    rating: float, themes: tuple[str, ...], seen: Collection[str], seed: Optional[int], mix: dict[str, dict[str, int]]
+    ranges: Callable[[], Iterator[list[dict]]],
+    seed: str,
+    mix: dict[str, dict[str, int]],
+    fits: Optional[Callable[[dict], bool]] = None,
 ) -> Optional[dict]:
-    """The first unseen puzzle of the shuffle for a drawn kind and phase. None when that kind is used up."""
-    rng = random.Random(f"{seed}:{len(seen)}")
+    """The first puzzle of the ordered lists for a drawn kind and phase, or of any kind when that one is used
+    up. Only puzzles that pass `fits` count. None when no puzzle is left."""
+    rng = random.Random(seed)
     kind = rng.choices(list(mix["kind"]), list(mix["kind"].values()))[0]
     phase = rng.choices(list(mix["phase"]), list(mix["phase"].values()))[0]
-    for near in _ranges(rating, themes, seen):
-        order = _shuffled(near, seed)
+    for order in ranges():
         for phases in ({phase}, {"opening", "middlegame"}, set()):
-            if puzzle := _first_fit(order, kind, phases):
+            if puzzle := next(_fitting(order, kind, phases, fits), None):
                 return puzzle
+    for order in ranges():
+        if puzzle := next(_fitting(order, None, set(), fits), None):
+            return puzzle
     return None
 
 
@@ -344,7 +355,11 @@ def next_puzzle(
     seen = dict.fromkeys(exclude or ())
     if mix is None:
         mix = {} if themes else _MIX
-    chosen = _draw(target, themes, seen, seed, mix) if mix else None
+    chosen = None
+    if mix:
+        chosen = _draw(
+            lambda: (_shuffled(near, seed) for near in _ranges(target, themes, seen)), f"{seed}:{len(seen)}", mix
+        )
     if not chosen:
         if unseen := _candidates(target, themes, seen):
             chosen = _shuffled(unseen, seed)[0]
