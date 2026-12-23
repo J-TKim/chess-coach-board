@@ -617,6 +617,17 @@ def test_after_a_failure_nothing_is_written_and_the_next_request_waits_a_minute(
     assert serve(client)["id"] in {f"lines-{row['id']}" for row in rows}
 
 
+def test_a_card_from_a_low_stock_sends_for_more_games(client, monkeypatch, lichess):
+    rows = stock(18)
+    set_pool(monkeypatch, *rows)
+    store(rows[0])
+    puzzle_rating.save_state(player())
+    assert serve(client)["id"] == f"lines-{rows[0]['id']}"
+    # The page has its card, and the games of the other puzzles are there before the stock is used up.
+    request, = lichess.asked
+    assert set(request) == game_ids(rows[1:]) and len(pl.read_games()) == len(rows)
+
+
 def test_one_thread_loads_at_a_time(client, monkeypatch, lichess):
     monkeypatch.setattr(pl, "threading", threading)
     set_pool(monkeypatch, *stock(18))
