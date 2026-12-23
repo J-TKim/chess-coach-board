@@ -428,9 +428,9 @@ for (const [end, sent, lead] of [
   await press(asked, "pz-skip");
 }
 
-// Threats has left the picker, but a browser can still have it saved and the server can still have one of its cards open.
-// The player lands on Today or Train, or gets a new card of the activity that was saved. No Threats card is asked for or shown.
-const choose = "Unknown saved activity. Choose a new start.";
+// Threats and Defense have left the picker, but a browser can still have one of them saved and the server can still have
+// one of their cards open. The player lands on Today or Train, or gets a card of the activity that was saved. No puzzle is
+// asked for in their name.
 const lost = "This puzzle is no longer active. Start again below.";
 const entryOf = (kind, source) => ({ version: 1, id: kind + "-" + source, parent: null, root: "train", kind, source });
 const landing = app => ({
@@ -438,53 +438,93 @@ const landing = app => ({
   status: app.$("train-status").textContent, today: app.$("today-training-status").textContent,
   card: app.trainingSnapshot().id, note: app.$("pz-status").textContent,
 });
-const view = (kind, message, status = choose) => ({
-  kind, source: undefined, message, status, today: status, card: undefined, note: "",
+const view = (kind, message) => ({
+  kind, source: undefined, message, status: "", today: "", card: undefined, note: "",
 });
 const day = "/api/puzzle/day", tactics = "/api/puzzle/next?";
-const onThreats = { pzLastMode: "1", pzSource: "threats" };
+const open = source => ({ active: true, id: "open", source, fen: start, side_to_move: "white" });
+const goesOn = source => ({ ...view("solve", ""), source, card: "open", note: "Resumed your puzzle." });
 requests.length = 0;
-for (current of [{ active: false }, { active: true, id: "open", source: "threats", fen: start, side_to_move: "white" }]) {
-  for (const [saved, entry, expected, sent] of [
-    [onThreats, null, view("train", "Choose an available activity."), []],
-    [onThreats, entryOf("drill", "threats"), view("train", lost), []],
-    [{ pzSource: "threats" }, null, view("home", ""), []],
-    [{ pzLastMode: "1", pzSource: "lichess" }, null, "lichess", [tactics, day]],
-    [{ pzLastMode: "1", pzSource: "lichess" }, entryOf("solve", "lichess"), "lichess", [tactics, day]],
-    [{ pzLastMode: "1", pzSource: "your_games" }, null, "your_games", [next, day]],
-    [{ pzLastMode: "1", pzSource: "your_games" }, entryOf("solve", "your_games"), "your_games", [next, day]],
-  ]) {
-    const reopened = load(entry, { ...saved });
-    await reopened.boot();
-    await tick();
-    assert.deepEqual(landing(reopened), typeof expected === "string" ?
-      { ...view("solve", "", ""), source: expected, card: "card-" + served } : expected, JSON.stringify([saved, entry, current]));
-    assert.deepEqual(requests.splice(0), sent);
+for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "defense", "lichess"]]) {
+  const onGone = { pzLastMode: "1", pzSource: gone };
+  for (current of [{ active: false }, open(source)]) {
+    // The puzzle of a Defense card is one like those in Tactics, so Tactics goes on with it.
+    const inTactics = current.source === "lichess" ? [goesOn("lichess"), [day]] : ["lichess", [tactics, day]];
+    for (const [saved, entry, expected, sent] of [
+      [onGone, null, view("train", "Choose an available activity."), []],
+      [onGone, entryOf(kind, gone), view("train", lost), []],
+      [{ pzSource: gone }, null, view("home", ""), []],
+      [{ pzLastMode: "1", pzSource: "lichess" }, null, ...inTactics],
+      [{ pzLastMode: "1", pzSource: "lichess" }, entryOf("solve", "lichess"), ...inTactics],
+      [{ pzLastMode: "1", pzSource: "your_games" }, null, "your_games", [next, day]],
+      [{ pzLastMode: "1", pzSource: "your_games" }, entryOf("solve", "your_games"), "your_games", [next, day]],
+    ]) {
+      const reopened = load(entry, { ...saved });
+      await reopened.boot();
+      await tick();
+      assert.deepEqual(landing(reopened), typeof expected === "string" ?
+        { ...view("solve", ""), source: expected, card: "card-" + served } : expected, JSON.stringify([saved, entry, current]));
+      assert.deepEqual(requests.splice(0), sent);
+    }
+
+    // Back and Forward to one of its cards lead to Train too, and the entry does not name it any longer.
+    for (const way of ["back", "forward"]) {
+      const walk = load(null, { ...onGone, pzLastMode: "analyze" });
+      await walk.boot();
+      if (way === "back") walk.history.replaceState(entryOf(kind, gone));
+      walk.navigate("train");
+      if (way === "forward") {
+        walk.history.replaceState(entryOf(kind, gone));
+        walk.history.back();
+      }
+      await tick();
+      walk.history[way]();
+      await tick();
+      assert.deepEqual(landing(walk), view("train", lost), [gone, way].join());
+      assert.deepEqual([walk.history.state.kind, walk.history.state.source], ["train", undefined]);
+      assert.deepEqual(requests, []);
+    }
   }
 }
 
-// Back and Forward to a card of that drill lead to Train too, and the entry does not name the drill any longer.
-for (const way of ["back", "forward"]) {
-  const walk = load(null, { ...onThreats, pzLastMode: "analyze" });
-  await walk.boot();
-  if (way === "back") walk.history.replaceState(entryOf("drill", "threats"));
-  walk.navigate("train");
-  if (way === "forward") {
-    walk.history.replaceState(entryOf("drill", "threats"));
-    walk.history.back();
-  }
+// From your games without its engine is not an unknown activity: an open card goes on, and without one the message is
+// about the card. One of these cards that was open in Tactics goes on in From your games.
+engine = false;
+for (const [saved, card, expected, sent] of [
+  ["your_games", open("your_games"), goesOn("your_games"), [day]],
+  ["your_games", { active: false }, view("train", lost), []],
+  ["lichess", open("your_games"), goesOn("your_games"), [day]],
+]) {
+  current = card;
+  const reopened = load(null, { pzLastMode: "1", pzSource: saved });
+  await reopened.boot();
   await tick();
-  walk.history[way]();
-  await tick();
-  assert.deepEqual(landing(walk), view("train", lost), way);
-  assert.deepEqual([walk.history.state.kind, walk.history.state.source], ["train", undefined]);
-  assert.deepEqual(requests, []);
+  assert.deepEqual(landing(reopened), expected);
+  assert.deepEqual(requests.splice(0), sent);
 }
+engine = true;
+
+// The difficulty and the weaknesses belong to Tactics. No other activity asks for them.
+current = open("lichess");
+const steered = load(null, { pzLastMode: "1", pzSource: "lichess" });
+await steered.boot();
+await tick();
+assert.deepEqual(requests.splice(0), [day]);
+steered.$("solve-difficulty").open = true;
+await press(steered, "pz-easier");
+assert.deepEqual(requests.splice(0), [tactics + "difficulty=easier", day]);
+steered.$("pz-weakness").onchange({ target: { checked: true } });
+await tick();
+assert.deepEqual(requests.splice(0), [tactics + "difficulty=easier&weakness=1", day]);
+steered.navigate("train");
+steered.navigate("solve", steered.trainingChoice("your_games"));
+await tick();
+assert.deepEqual(requests.splice(0), [next, day]);
 current = { active: false };
 
 // An address cannot name a drill: the page opens on Today.
 const addressed = load(null, {}, "http://localhost/?source=threats#threats");
 await addressed.boot();
 await tick();
-assert.deepEqual(landing(addressed), view("home", "", ""));
+assert.deepEqual(landing(addressed), view("home", ""));
 assert.deepEqual(requests, []);

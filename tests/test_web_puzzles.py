@@ -16,7 +16,7 @@ from server.core import puzzle_rating, puzzle_session, puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
 from server.web import routes_puzzles
-from test_puzzles import ONLY_CAPTURES_IN_ENDGAMES, THREATS, first_of_the_shuffle, mixed_pool, rated_pool
+from test_puzzles import ONLY_CAPTURES_IN_ENDGAMES, first_of_the_shuffle, mixed_pool, rated_pool
 
 
 @pytest.fixture
@@ -120,7 +120,7 @@ def _next(client, caller, params):
     pytest.param({}, 1480, id="default"),
     pytest.param({"theme": "fork"}, 1480, id="fork"),
     pytest.param({"weakness": True}, 1480, id="weakness"),
-    pytest.param({"theme": "defensiveMove"}, 1220, id="defense"),
+    pytest.param({"theme": "defensiveMove"}, 1480, id="defensive move"),
     pytest.param({"difficulty": "easier"}, 1220, id="easier"),
     pytest.param({"difficulty": "harder"}, 1480, id="harder"),
 ])
@@ -136,32 +136,27 @@ def test_next_puzzle_aims_below_stored_rating(client, rating_bands, caller, para
     pytest.param("mcp", {"id", "source", "fen", "side_to_move", "themes", "rating", "your_rating", "trained_themes",
                          "note"}, id="mcp"),
 ])
-@pytest.mark.parametrize("params, ratings, tag, group", [
-    pytest.param({}, {1480}, None, ("capture, endgame", "threat, capture, endgame"), id="default"),
-    pytest.param({"difficulty": "easier"}, {1220}, None, ("capture, endgame", "threat, capture, endgame"), id="easier"),
-    pytest.param({"theme": "fork"}, {1480}, "fork", "", id="fork"),
-    pytest.param({"weakness": True}, {1480}, "defensiveMove", "", id="weakness"),
-    pytest.param({"theme": "defensiveMove"}, {1220, 1480}, None, "threat, quiet move, opening", id="defense"),
-    pytest.param({"theme": "defensiveMove", "difficulty": "easier"}, {1220}, None, "threat, quiet move, opening",
-                 id="easier defense"),
-    pytest.param({"theme": "defensiveMove", "difficulty": "harder"}, {1220, 1480}, None, "threat, quiet move, opening",
-                 id="harder defense"),
+@pytest.mark.parametrize("params, rating, tag, group", [
+    pytest.param({}, 1480, None, ("capture, endgame", "untagged, capture, endgame"), id="default"),
+    pytest.param({"difficulty": "easier"}, 1220, None, ("capture, endgame", "untagged, capture, endgame"), id="easier"),
+    pytest.param({"theme": "fork"}, 1480, "fork", "", id="fork"),
+    pytest.param({"theme": "fork", "difficulty": "easier"}, 1220, "fork", "", id="easier fork"),
+    pytest.param({"theme": "defensiveMove"}, 1480, "defensiveMove", "", id="defensive move"),
+    pytest.param({"theme": "defensiveMove", "difficulty": "easier"}, 1220, "defensiveMove", "", id="easier defensive move"),
+    pytest.param({"weakness": True}, 1480, "defensiveMove", "", id="weakness"),
 ])
-def test_tactics_and_defense_follow_their_own_mix_and_a_theme_follows_none(
-    client, rating_bands, monkeypatch, caller, fields, params, ratings, tag, group,
+def test_tactics_follow_their_mix_and_a_theme_follows_its_tag_only(
+    client, rating_bands, monkeypatch, caller, fields, params, rating, tag, group,
 ):
-    monkeypatch.setitem(puzzles_mod._MIXES, (), ONLY_CAPTURES_IN_ENDGAMES)
-    monkeypatch.setitem(
-        puzzles_mod._MIXES, ("defensiveMove",), {"kind": {"quiet move": 1}, "phase": {"opening": 1}},
-    )
+    monkeypatch.setattr(puzzles_mod, "_MIX", ONLY_CAPTURES_IN_ENDGAMES)
     pool = [
         puzzle for band in (1220, 1480, 1650) for puzzle in (
             *mixed_pool(band, scale=5),
-            *({**p, "id": f"threat, {p['id']}"} for p in mixed_pool(band, 5, THREATS, themes=["skewer"])),
+            *({**p, "id": f"untagged, {p['id']}"} for p in mixed_pool(band, scale=5, themes=["skewer"])),
         )
     ]
     monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: pool)
-    band = [puzzle for puzzle in pool if puzzle["rating"] in ratings and (tag is None or tag in puzzle["themes"])]
+    band = [puzzle for puzzle in pool if puzzle["rating"] == rating and (tag is None or tag in puzzle["themes"])]
     seed, seen = puzzle_rating.load_state()["user_seed"], set()
     for _ in range(5):
         served = _next(client, caller, params)
@@ -172,7 +167,7 @@ def test_tactics_and_defense_follow_their_own_mix_and_a_theme_follows_none(
 
 PARAMS = [
     pytest.param({}, id="tactics"), pytest.param({"theme": "fork"}, id="fork"),
-    pytest.param({"theme": "defensiveMove"}, id="defense"), pytest.param({"weakness": True}, id="weakness"),
+    pytest.param({"weakness": True}, id="weakness"),
 ]
 
 
@@ -191,9 +186,6 @@ def test_the_page_and_the_chat_tool_deal_the_same_puzzles(client, monkeypatch, p
     assert (streams[0] == streams[2]) is (params == {} or (params == {"weakness": True} and not weak))
     if params == {"weakness": True} and weak:
         assert all("defensiveMove" in puzzles_mod.get_puzzle(puzzle_id)["themes"] for puzzle_id in streams[0])
-    if params == {"theme": "defensiveMove"}:
-        answers = [puzzles_mod.get_puzzle(puzzle_id) for puzzle_id in streams[0]]
-        assert all(puzzles_mod._answers_threat(puzzle["fen"], tuple(puzzle["moves"])) for puzzle in answers)
 
 
 @pytest.mark.parametrize("caller", ["web", "mcp"])
@@ -212,65 +204,53 @@ def test_a_list_that_is_used_up_starts_over_in_the_same_order(client, rating_ban
 
 
 @pytest.mark.parametrize("caller", ["web", "mcp"])
-@pytest.mark.parametrize("params, theme, drill", [
-    pytest.param({"theme": "defensiveMove"}, "defensiveMove", "defense", id="defense"),
-    pytest.param({"weakness": True}, None, "tactics", id="defense as the only weak theme"),
-    pytest.param({"weakness": True, "theme": "defensiveMove"}, None, "tactics", id="weakness before a theme"),
+@pytest.mark.parametrize("params, trained, theme", [
+    pytest.param({}, [], None, id="tactics"),
+    pytest.param({"theme": "fork"}, ["fork"], "fork", id="theme"),
+    pytest.param({"theme": "fork, pin"}, ["fork", "pin"], "fork, pin", id="two themes"),
+    pytest.param({"weakness": True}, ["defensiveMove"], None, id="weakness"),
+    pytest.param({"weakness": True, "theme": "fork"}, ["defensiveMove"], None, id="weakness before a theme"),
 ])
-def test_only_the_defense_drill_counts_for_defense_and_the_puzzle_needs_no_tag(
-    client, rating_bands, monkeypatch, caller, params, theme, drill,
+def test_an_answer_to_a_theme_is_in_the_history_and_does_not_count_for_tactics(
+    client, rating_bands, caller, params, trained, theme,
 ):
-    # The two puzzles differ only in the tag. The drill takes both, and the weak theme only the tagged one.
-    fen, line = THREATS["quiet move"]
-    puzzles = {
-        puzzle_id: {"id": puzzle_id, "fen": fen, "moves": line.split(), "rating": 1300, "rd": 50, "themes": themes}
-        for puzzle_id, themes in (("plain", ["fork"]), ("tagged", ["fork", "defensiveMove"]))
-    }
-    wanted = "plain" if theme else "tagged"
-    pool = [puzzles["plain"]] if theme else list(puzzles.values())
-    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: pool)
     served = _next(client, caller, params)
-    assert (served["id"], served["themes"]) == (wanted, puzzles[wanted]["themes"])
-    assert served["trained_themes"] == ["defensiveMove"]
+    assert served["trained_themes"] == trained
     if caller == "web":
-        assert client.post("/api/puzzle/move", json={"id": wanted, "uci": "b1c3"}).json()["is_complete"]
+        assert client.post("/api/puzzle/move", json={"id": served["id"], "uci": "e7e5"}).json()["is_complete"]
     else:
-        assert mcp_server.solve_puzzle("Nc3", explain=False)["is_complete"]
+        assert mcp_server.solve_puzzle("e5", explain=False)["is_complete"]
     (entry,) = puzzle_rating.load_state()["history"]
-    assert entry["id"] == wanted and entry.get("theme") == theme
+    assert entry["id"] == served["id"] and entry.get("theme") == theme
     day = client.get("/api/puzzle/day").json()
-    assert day[drill]["done"] == day[drill]["clean"] == 1
-    assert ({"tactics", "defense"} - {drill}).isdisjoint(day)
+    assert day["daily_streak"] == 1
+    if theme:
+        assert "tactics" not in day and day["goals"]["tactics"] == puzzles_mod.DAILY_GOAL
+    else:
+        assert day["tactics"]["done"] == day["tactics"]["clean"] == 1
 
 
 @pytest.mark.parametrize("caller", ["web", "mcp"])
-@pytest.mark.parametrize("params, trained", [
-    pytest.param({}, [], id="tactics"), pytest.param({"theme": "fork, pin"}, ["fork", "pin"], id="two themes"),
-    pytest.param({"theme": "defensiveMove"}, ["defensiveMove"], id="defense"),
-    pytest.param({"weakness": True}, ["defensiveMove"], id="weakness"),
-])
-def test_the_running_puzzle_tells_their_last_move_and_what_is_trained_but_no_move_to_come(
-    client, rating_bands, monkeypatch, caller, params, trained,
-):
+def test_the_running_puzzle_tells_their_last_move_but_no_move_to_come(client, rating_bands, monkeypatch, caller):
     # The knight checks, then takes the rook. The first move is the opponent's.
     puzzle = {
         "id": "fork", "fen": "r4k2/8/8/3N4/8/8/8/6K1 b - - 0 1", "moves": ["f8e8", "d5c7", "e8d7", "c7a8"],
         "rating": 1300, "rd": 50, "themes": ["fork", "defensiveMove"],
     }
     monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [puzzle])
-    assert _next(client, caller, params)["trained_themes"] == trained
+    assert _next(client, caller, {})["id"] == "fork"
     shown = client.get("/api/puzzle/current").json()
     assert set(shown) == {
-        "active", "finished", "id", "fen", "setup_move", "setup_san", "side_to_move", "themes", "trained_themes", "rating",
-        "your_rating", "failed", "hinted", "game_url",
+        "active", "finished", "id", "fen", "setup_move", "setup_san", "side_to_move", "themes", "rating", "your_rating",
+        "failed", "hinted", "game_url",
     }
-    assert (shown["setup_move"], shown["setup_san"], shown["trained_themes"]) == ("f8e8", "Ke8", trained)
+    assert (shown["setup_move"], shown["setup_san"]) == ("f8e8", "Ke8")
     assert not any(move in json.dumps(shown) for move in ("d5c7", "Nc7", "e8d7", "Kd7", "c7a8", "Nxa8"))
     for uci in ("d5f4", "d5c7"):  # a wrong move changes nothing
         assert (shown["setup_move"], shown["setup_san"]) == ("f8e8", "Ke8")
         client.post("/api/puzzle/move", json={"id": "fork", "uci": uci})
         shown = client.get("/api/puzzle/current").json()
-    assert (shown["setup_move"], shown["setup_san"], shown["trained_themes"]) == ("e8d7", "Kd7", trained)
+    assert (shown["setup_move"], shown["setup_san"]) == ("e8d7", "Kd7")
     assert shown["fen"].startswith("r7/2Nk4/")
     assert not any(move in json.dumps(shown) for move in ("c7a8", "Nxa8"))
 
@@ -279,7 +259,7 @@ def test_a_running_puzzle_that_cannot_be_read_has_no_last_move(client):
     for moves, setup_move in (([], None), (["e2e5", "e7e5"], "e2e5"), (["e4e5", "e7e6"], "e4e5"), (["no", "e7e5"], "no")):
         puzzle_session.set_current({"id": "damaged", "fen": chess.STARTING_FEN, "moves": moves})
         shown = client.get("/api/puzzle/current").json()
-        assert (shown["setup_move"], shown["setup_san"], shown["trained_themes"]) == (setup_move, None, [])
+        assert (shown["setup_move"], shown["setup_san"]) == (setup_move, None)
 
 
 def test_storm_starts_at_its_own_level(client, rating_bands, monkeypatch):
@@ -346,7 +326,7 @@ def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
     assert nx["win_drop"] == 12.3  # the original mistake's win% cost, for the badge
 
 
-def test_interleave_serves_curated_defense_for_a_themed_request(client, monkeypatch):
+def test_interleave_serves_a_curated_puzzle_for_a_themed_request(client, monkeypatch):
     from server.web import routes_puzzles as rp
 
     fake = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
@@ -357,11 +337,10 @@ def test_interleave_serves_curated_defense_for_a_themed_request(client, monkeypa
     monkeypatch.setattr(rp.puzzle_mistakes, "deck_status", lambda *a, **k: {"due": 1, "new": 0, "cards": 1})
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
-    nx = client.get("/api/puzzle/next?theme=defensiveMove").json()
+    nx = client.get("/api/puzzle/next?theme=fork").json()
     assert nx.get("source") != "your_games" and nx["id"]
-    puzzle = puzzles_mod.get_puzzle(nx["id"])
-    assert puzzles_mod._answers_threat(puzzle["fen"], tuple(puzzle["moves"]))
-    assert nx["trained_themes"] == ["defensiveMove"]
+    assert "fork" in nx["themes"]
+    assert nx["trained_themes"] == ["fork"]
 
 
 def test_interleave_off_serves_curated_tactics(client, monkeypatch):
@@ -376,10 +355,10 @@ def test_curated_result_keeps_the_request_theme_after_resume(client, monkeypatch
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     puzzle = {
         "id": "both", "fen": chess.STARTING_FEN, "moves": ["e2e4", "e7e5", "g1f3", "b8c6"],
-        "rating": 1500, "rd": 50, "themes": ["defensiveMove", "fork"],
+        "rating": 1500, "rd": 50, "themes": ["fork", "pin"],
     }
     monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [puzzle])
-    card = client.get("/api/puzzle/next?theme=defensiveMove").json()
+    card = client.get("/api/puzzle/next?theme=fork").json()
     body = {"id": card["id"]}
     assert client.post("/api/puzzle/move", json={**body, "uci": "e7e5"}).json()["correct"]
     if outcome == "hint":
@@ -393,11 +372,11 @@ def test_curated_result_keeps_the_request_theme_after_resume(client, monkeypatch
         uci = "g8f6" if outcome == "miss" else "b8c6"
         assert client.post("/api/puzzle/move", json={**body, "uci": uci}).json()["correct"] == (outcome != "miss")
     (entry,) = puzzle_rating.load_state()["history"]
-    assert entry["theme"] == "defensiveMove" and entry["result"] == int(outcome == "solve")
+    assert entry["theme"] == "fork" and entry["result"] == int(outcome == "solve")
 
-    # The same defensive position can also come from Tactics, even with a weakness filter.
-    monkeypatch.setattr(puzzles_mod, "weakness_themes", lambda state: ["fork"])
-    for query in ("", "?weakness=1&theme=defensiveMove"):
+    # The same position can also come from Tactics, even with a weakness filter.
+    monkeypatch.setattr(puzzles_mod, "weakness_themes", lambda state: ["pin"])
+    for query in ("", "?weakness=1&theme=fork"):
         assert client.get("/api/puzzle/next" + query).json()["id"] == card["id"]
         assert client.post("/api/puzzle/giveup", json=body).status_code == 200
         assert set(puzzle_rating.load_state()["history"][-1]) == {

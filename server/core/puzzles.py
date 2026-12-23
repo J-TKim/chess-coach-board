@@ -27,7 +27,6 @@ import chess
 
 from .. import config
 from ..insights.report import TOP
-from ..insights.tagger import creates_threat
 from . import puzzle_shards
 from .lines import parse_move
 
@@ -37,13 +36,7 @@ DAILY_GOAL = 10
 # Selection: start with a tight band around the user's rating and widen until we have enough.
 _BAND = 100
 _MIN_POOL = 12
-_MIXES: dict[tuple[str, ...], dict[str, dict[str, int]]] = {
-    (): {"kind": {"quiet move": 4, "capture": 3, "check": 3}, "phase": {"opening": 4, "middlegame": 4, "endgame": 2}},
-    ("defensiveMove",): {
-        "kind": {"quiet move": 5, "out of check": 2, "capture": 2, "check": 1},
-        "phase": {"opening": 4, "middlegame": 4, "endgame": 2},
-    },
-}
+_MIX = {"kind": {"quiet move": 4, "capture": 3, "check": 3}, "phase": {"opening": 4, "middlegame": 4, "endgame": 2}}
 # "Train my weaknesses" only kicks in once there's enough signal to trust — otherwise the very first
 # game or puzzle skews the whole stream (the user explicitly asked not to be biased that early).
 _MIN_HISTORY_GAMES = 5  # analysed games before game-motif weaknesses drive selection
@@ -235,7 +228,7 @@ def weakness_themes(state: dict) -> list[str]:
     return themes[:4]
 
 
-def _ranges(rating: float, themes: Optional[Iterable[str]], band: int, seen: Collection[str]) -> Iterator[list[dict]]:
+def _ranges(rating: float, themes: Optional[Iterable[str]], seen: Collection[str]) -> Iterator[list[dict]]:
     """Unseen puzzles around `rating`, each time from a wider band: first the narrowest one that holds
     enough of them, at last the whole list for these themes."""
     pool = _merged_pool()
@@ -247,6 +240,7 @@ def _ranges(rating: float, themes: Optional[Iterable[str]], band: int, seen: Col
     # drop them from selection — falling back to the unfiltered pool only if that empties it.
     rated_pool = [p for p in pool if float(p.get("rd", 999)) < config.PUZZLE_MAX_RD]
     pool = rated_pool or pool
+    band = _BAND
     while band <= 1200:
         near = [p for p in pool if abs(float(p.get("rating", 1500)) - rating) <= band and p.get("id") not in seen]
         if len(near) >= _MIN_POOL:
@@ -257,7 +251,7 @@ def _ranges(rating: float, themes: Optional[Iterable[str]], band: int, seen: Col
 
 def _candidates(rating: float, themes: Optional[Iterable[str]], seen: Collection[str] = ()) -> list[dict]:
     """Puzzles within a rating band around `rating` that are not in `seen`, widened until the pool is usable."""
-    return next(_ranges(rating, themes, _BAND, seen))
+    return next(_ranges(rating, themes, seen))
 
 
 def daily_goal() -> int:
@@ -283,29 +277,17 @@ def _first_move_kind(fen: str, moves: tuple[str, ...]) -> Optional[str]:
     return "out of check" if kind == "quiet move" and board.is_check() else kind
 
 
-@functools.lru_cache(maxsize=None)
-def _answers_threat(fen: str, moves: tuple[str, ...]) -> bool:
-    """Does the solver answer a check or a new threat, other than by taking back? False for an unreadable puzzle."""
-    if _first_move_kind(fen, moves) is None:
-        return False
-    board = chess.Board(fen)
-    setup, first = (chess.Move.from_uci(uci) for uci in moves[:2])
-    taking_back = board.is_capture(setup) and first.to_square == setup.to_square
-    return not taking_back and creates_threat(board, setup)
-
-
 def _shuffled(puzzles: list[dict], seed: Optional[int]) -> list[dict]:
     order = puzzles[:]
     random.Random(seed if seed is not None else 0).shuffle(order)
     return order
 
 
-def _first_fit(order: list[dict], kind: Optional[str], phases: set[str], defense: bool) -> Optional[dict]:
+def _first_fit(order: list[dict], kind: str, phases: set[str]) -> Optional[dict]:
     for p in order:
         if phases and phases.isdisjoint(p.get("themes", [])):
             continue
-        line = p.get("fen", ""), tuple(p.get("moves", []))
-        if (kind is None or _first_move_kind(*line) == kind) and (not defense or _answers_threat(*line)):
+        if _first_move_kind(p.get("fen", ""), tuple(p.get("moves", []))) == kind:
             return p
     return None
 
@@ -313,21 +295,15 @@ def _first_fit(order: list[dict], kind: Optional[str], phases: set[str], defense
 def _draw(
     rating: float, themes: tuple[str, ...], seen: Collection[str], seed: Optional[int], mix: dict[str, dict[str, int]]
 ) -> Optional[dict]:
-    """The first unseen puzzle of the shuffle for a drawn kind and phase, or of any kind when that one is used
-    up. None when no puzzle is left, for Defense none with a threat."""
+    """The first unseen puzzle of the shuffle for a drawn kind and phase. None when that kind is used up."""
     rng = random.Random(f"{seed}:{len(seen)}")
     kind = rng.choices(list(mix["kind"]), list(mix["kind"].values()))[0]
     phase = rng.choices(list(mix["phase"]), list(mix["phase"].values()))[0]
-    defense = themes == ("defensiveMove",)
-    where = (rating, (), 2 * _BAND, seen) if defense else (rating, themes, _BAND, seen)
-    for near in _ranges(*where):
+    for near in _ranges(rating, themes, seen):
         order = _shuffled(near, seed)
         for phases in ({phase}, {"opening", "middlegame"}, set()):
-            if puzzle := _first_fit(order, kind, phases, defense):
+            if puzzle := _first_fit(order, kind, phases):
                 return puzzle
-    for near in _ranges(*where):
-        if puzzle := _first_fit(_shuffled(near, seed), None, set(), defense):
-            return puzzle
     return None
 
 
@@ -346,13 +322,9 @@ def next_puzzle(
     `difficulty` of "easier"/"harder" shifts the target rating by one band. `rd` is accepted for
     signature stability but no longer affects selection (the full shard set is downloaded in the
     background regardless). `mix` holds the weights for drawing the kind of the solver's first move and
-    the phase of the game: None takes them from `_MIXES` by the themes, {} draws nothing. The first puzzle
+    the phase of the game: None takes `_MIX` unless there are themes, {} draws nothing. The first puzzle
     of the shuffle that fits both draws is served. If none does, opening and middlegame stand in for each
     other, then the phase is given up, then the same is tried in wider bands, then the kind is given up.
-
-    With a mix, Defense (`defensiveMove` alone) picks from all themes, in a band twice as wide: puzzles where
-    the opponent's move gives check or makes a new threat and the answer is not taking back. The tag decides
-    only when none of them is left.
 
     `exclude` lists the seen puzzles, the one seen longest ago first. When no other one can be served for
     the themes, the first of them near `rating` comes again. Returns the parsed puzzle (with a derived
@@ -371,7 +343,7 @@ def next_puzzle(
     themes = tuple(themes or ())
     seen = dict.fromkeys(exclude or ())
     if mix is None:
-        mix = _MIXES.get(themes, {})
+        mix = {} if themes else _MIX
     chosen = _draw(target, themes, seen, seed, mix) if mix else None
     if not chosen:
         if unseen := _candidates(target, themes, seen):
