@@ -9,13 +9,14 @@ import statistics
 import threading
 import time
 from collections import Counter
+from itertools import islice
 from typing import Callable, Optional
 
 import chess
 
 from server import config
 from server.insights import dataset, explainer, filters, principles, tactic_cards
-from server.insights.tactic_cards import NO_TACTIC, TACTIC
+from server.insights.tactic_cards import NO_TACTIC, QUIET, TACTIC
 from server.insights.tagger import (
     CONDITION_LABELS,
     NET_LOSS_MIN,
@@ -41,6 +42,7 @@ LINE_MOVE, MATE, KEEPS, SLOWER, SAFE, WRONG, REVEALED, FALSE_ALARM = (
     "line", "mate", "keeps", "slower", "safe", "wrong", "revealed", "false_alarm",
 )
 RIGHT = (LINE_MOVE, MATE, KEEPS)
+TURN = (True, False)
 RETRIES = 1
 CHECK_SECONDS = 3.0
 TRIES_SHOWN = 3
@@ -59,7 +61,7 @@ OUTCOME_HEADLINES = {
 }
 MOTIF_LABELS = {
     "mate": "mate", "fork": "fork", "pin": "pin", "discovery": "discovery",
-    "missed_capture_simple": "free piece", "capture": "wins material", "other": "other",
+    "missed_capture_simple": "free piece", "capture": "wins material", "quiet": "quiet move", "other": "other",
 }
 
 _POOL: dict = {}
@@ -242,7 +244,11 @@ def today_cards(state: dict, today: Optional[datetime.date] = None) -> list[dict
     attempts = histories(state, SOURCE)
     kinds = {card["id"]: card["expected"] for card in cards}
     due = puzzle_mistakes.missed_due(list(kinds), attempts, today.isoformat())
-    return tactic_cards.daily_mix(cards, attempts, today, missed=puzzle_mistakes.missed_today(due, kinds))
+    quiet = {card["id"]: card["motif"] == QUIET for card in cards if card["missed"]}
+    before = puzzle_mistakes.histories_before(attempts, today.isoformat())
+    unseen = puzzle_mistakes.in_turn(list(quiet), quiet, TURN, before)
+    missed = [*puzzle_mistakes.missed_today(due, kinds), *islice(unseen, 1)]
+    return tactic_cards.daily_mix(cards, attempts, today, missed=missed)
 
 
 def day_status(state: dict, today: Optional[datetime.date] = None) -> dict:
@@ -384,7 +390,7 @@ def judge(puzzle: dict, ply_index: int, uci: str, reply: list[str]) -> tuple[str
     mated = tactic_cards.mate_ply(start, line)
     deadline = max(principles.FOUND_PLIES, puzzle["plies"])
     if (mated is not None and mated <= deadline) or principles.line_gain(start, line) >= NET_LOSS_MIN:
-        return KEEPS, line
+        return (SLOWER if puzzle["mate"] == 1 else KEEPS), line
     if mated is not None or tactic_cards.gain_after(start, line, len(line)) >= NET_LOSS_MIN:
         return SLOWER, line
     board = chess.Board(puzzles_mod.position_fen(puzzle, ply_index))
