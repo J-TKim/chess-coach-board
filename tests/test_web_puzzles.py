@@ -13,6 +13,7 @@ from server import config, mcp_server
 from server.core import puzzle_rating, puzzle_session, puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
+from server.web import routes_puzzles
 
 
 @pytest.fixture
@@ -30,6 +31,22 @@ def test_config_enabled_on_baseline(client):
     assert cfg["enabled"] is True
     assert cfg["your_rating"] == 1500  # fresh state seed
     assert isinstance(cfg["themes_available"], list) and cfg["themes_available"]
+
+
+@pytest.mark.parametrize("setting, value, cli, shown", [
+    ("LOCAL_LLM_BASE_URL", "", None, False),
+    ("LOCAL_LLM_BASE_URL", "http://localhost:11434", None, True),
+    ("ANTHROPIC_API_KEY", "a-key", None, True),
+    ("ANTHROPIC_API_KEY", "", "/usr/local/bin/claude", True),
+])
+def test_every_way_to_use_the_ai_shows_its_buttons(client, monkeypatch, setting, value, cli, shown):
+    monkeypatch.setattr(config, "LOCAL_LLM_BASE_URL", "")
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(config, setting, value)
+    monkeypatch.setattr(routes_puzzles.shutil, "which", lambda name: cli if name == "claude" else None)
+    puzzle_storm.clear()
+    assert client.get("/api/puzzle/config").json()["has_llm"] is shown
+    assert client.post("/api/puzzle/storm/summary").status_code == (404 if shown else 503)
 
 
 @pytest.mark.parametrize("route", ["config", "state"])

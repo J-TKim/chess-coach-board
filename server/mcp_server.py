@@ -6,7 +6,7 @@ Tools:
   - goto_mistake(index)            -> anchor terminal narration to a specific mistake
 
 Run as the MCP stdio server:
-    /opt/miniconda3/envs/chess-review/bin/python -m server.mcp_server
+    uv run python -m server.mcp_server
 """
 from __future__ import annotations
 
