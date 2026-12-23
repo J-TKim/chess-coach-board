@@ -14,6 +14,7 @@ from server.core import puzzle_rating, puzzle_session, puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
 from server.web import routes_puzzles
+from test_puzzles import ONLY_CAPTURES_IN_ENDGAMES, first_of_the_shuffle, mixed_pool
 
 
 @pytest.fixture
@@ -106,6 +107,12 @@ def rating_bands(monkeypatch):
     puzzle_rating.save_state(state)
 
 
+def _next(client, caller, params):
+    if caller == "web":
+        return client.get("/api/puzzle/next", params=params).json()
+    return mcp_server.next_puzzle(**params)
+
+
 @pytest.mark.parametrize("caller", ["web", "mcp"])
 @pytest.mark.parametrize("params, expected", [
     pytest.param({}, 1480, id="default"),
@@ -116,12 +123,37 @@ def rating_bands(monkeypatch):
     pytest.param({"difficulty": "harder"}, 1480, id="harder"),
 ])
 def test_next_puzzle_aims_below_stored_rating(client, rating_bands, caller, params, expected):
-    if caller == "web":
-        served = client.get("/api/puzzle/next", params=params).json()
-    else:
-        served = mcp_server.next_puzzle(**params)
+    served = _next(client, caller, params)
     assert served["rating"] == expected
     assert served["your_rating"] == 1600
+
+
+@pytest.mark.parametrize("caller, fields", [
+    pytest.param("web", {"id", "fen", "setup_move", "solve_fen", "side_to_move", "themes", "rating", "your_rating",
+                         "game_url", "trained_themes"}, id="web"),
+    pytest.param("mcp", {"id", "source", "fen", "side_to_move", "themes", "rating", "your_rating", "trained_themes",
+                         "note"}, id="mcp"),
+])
+@pytest.mark.parametrize("params, rating, group", [
+    pytest.param({}, 1480, "capture, endgame", id="default"),
+    pytest.param({"difficulty": "easier"}, 1220, "capture, endgame", id="easier"),
+    pytest.param({"theme": "fork"}, 1480, "", id="fork"),
+    pytest.param({"theme": "defensiveMove"}, 1220, "", id="defense"),
+    pytest.param({"weakness": True}, 1480, "", id="weakness"),
+])
+def test_only_tactics_without_a_theme_follow_the_mix(
+    client, rating_bands, monkeypatch, caller, fields, params, rating, group,
+):
+    monkeypatch.setitem(puzzles_mod._MIXES, (), ONLY_CAPTURES_IN_ENDGAMES)
+    pool = [puzzle for band in (1220, 1480, 1650) for puzzle in mixed_pool(band, scale=10)]
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: pool)
+    band = [puzzle for puzzle in pool if puzzle["rating"] == rating]
+    seed, seen = puzzle_rating.load_state()["user_seed"], set()
+    for _ in range(5):
+        served = _next(client, caller, params)
+        assert set(served) == fields
+        assert served["id"] == first_of_the_shuffle(band, seed, seen, group)
+        seen.add(served["id"])
 
 
 def test_storm_starts_at_its_own_level(client, rating_bands, monkeypatch):

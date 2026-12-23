@@ -143,14 +143,7 @@ def clue(puzzle: dict, ply_index: int) -> str:
     board = chess.Board(puzzles_mod.position_fen(puzzle, ply_index))
     end = chess.Board(puzzles_mod.position_fen(puzzle, len(moves)))
     move = chess.Move.from_uci(moves[ply_index])
-    if move.promotion:
-        kind = "a promotion"
-    elif board.gives_check(move):
-        kind = "a check"
-    elif board.is_capture(move):
-        kind = "a capture"
-    else:
-        kind = "a quiet move"
+    kind = "a promotion" if move.promotion else f"a {puzzles_mod.move_kind(board, move)}"
     if end.is_checkmate():
         left = (len(moves) - ply_index + 1) // 2
         return f"{kind} that mates" if left == 1 else f"{kind} that mates in {left}"
