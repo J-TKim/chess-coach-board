@@ -154,6 +154,13 @@ def test_a_review_row_is_the_move_row_without_what_needs_the_position():
         assert row == {key: full[key] for key in row}
 
 
+def test_rows_without_old_tags_are_otherwise_the_same():
+    game = synthetic_game(1, "white", LOOSE_KNIGHT, drops={5: ("blunder", 40.0)})
+    full = dataset.build_rows([game])
+    assert [row["old_tags"] is None for row in full] == [True, True, False, True]
+    assert dataset.build_rows([game], with_old_tags=False) == [{**row, "old_tags": None} for row in full]
+
+
 @pytest.mark.parametrize(("loss", "ply"), [(12.0, 6), (17.0, 4)])
 def test_deciding_row_is_the_first_biggest_loss(loss, ply):
     game = synthetic_game(1, "black", ITALIAN, outcome="loss", drops={4: ("mistake", loss), 6: ("mistake", 17.0)})

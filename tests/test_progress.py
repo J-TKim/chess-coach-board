@@ -194,6 +194,13 @@ def test_day_payload_needs_only_own_history_and_matches_insights(client, monkeyp
     assert (week["rating"], week["games"], week["errors"]["ci"]) == (1048, 0, None)
 
 
+def test_progress_never_works_out_the_old_tags(client, monkeypatch):
+    monkeypatch.setattr(dataset, "old_tags", lambda review, base: pytest.fail("Progress shows no old tags"))
+    _store(italian_game(), WHEN, 807)
+    week, = client.get("/api/insights/progress").json()["weeks"]
+    assert week["games"] == 1 and week["errors"]["count"]
+
+
 def test_weeks_keep_last_twelve_played_weeks_and_end_ratings():
     records = [_record(WHEN - timedelta(weeks=i * 2), 900 - i) for i in range(14)]
     records.append(_record(WHEN + timedelta(minutes=10), 908))
