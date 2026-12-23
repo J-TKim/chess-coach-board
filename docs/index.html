@@ -5,9 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Chess Coach Board: your mistakes, explained in words</title>
   <meta name="description" content="Review your chess games on your own computer. Stockfish finds your mistakes, the board shows what you should have played, and the positions you got wrong come back as daily exercises. An optional AI coach explains every mistake in plain words." />
-  <!-- Favicon reuses the app's icon (one level up from docs/). -->
-  <link rel="icon" type="image/png" href="../frontend/favicon-32.png" />
-  <link rel="icon" type="image/svg+xml" href="../frontend/favicon.svg" />
+  <link rel="icon" type="image/png" href="favicon-32.png" />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
   <!-- Social share preview uses the hero screenshot. -->
   <meta property="og:title" content="Chess Coach Board: your mistakes, explained in words" />
   <meta property="og:description" content="Stockfish finds where you went wrong. The coach tells you why, in plain English, and your mistakes come back as exercises." />
@@ -64,7 +63,7 @@
           "Loads games from Lichess, Chess.com or any PGN",
           "Daily exercises, four of them from your own games, with a training streak",
           "Rated tactics puzzles from the Lichess database and a timed Storm",
-          "Statistics over all your games: what costs you most, your progress and your opening results",
+          "Statistics over your games: what costs you most, your progress and your opening results",
           "Optional AI coach that explains mistakes in plain English, based on the engine's lines",
           "AI by Claude subscription, API key, or a model on your own computer such as Ollama or LM Studio",
           "Works as a Model Context Protocol (MCP) server inside Claude Code",
@@ -168,7 +167,7 @@
   <section id="features">
     <div class="wrap">
       <h2>Review a game</h2>
-      <p class="lead">Stockfish goes through the whole game once. Everything you see comes from that review.</p>
+      <p class="lead">Stockfish goes through the whole game once. Most of what you see comes from that review.</p>
       <div class="features">
         <div class="feature">
           <span class="icon">💬</span>
@@ -178,7 +177,7 @@
         <div class="feature">
           <span class="icon">♟️</span>
           <h3>Try your own idea</h3>
-          <p>Move a piece on the board and see at once how good the move is. If it is bad, an arrow shows the reply.</p>
+          <p>Move a piece on the board and see at once how good the move is. An arrow shows the best reply.</p>
         </div>
         <div class="feature">
           <span class="icon">📈</span>
@@ -205,7 +204,7 @@
       <div class="legend">
         <span class="chip"><span class="dot played"></span> the move you played</span>
         <span class="chip"><span class="dot best"></span> the better move</span>
-        <span class="chip"><span class="dot threat"></span> what the opponent wants to play</span>
+        <span class="chip"><span class="dot threat"></span> a threat</span>
       </div>
     </div>
   </section>
@@ -245,12 +244,12 @@
         <div class="feature">
           <span class="icon">♟&#xFE0E;</span>
           <h3>From your games</h3>
-          <p>Find a better move where you went wrong. A position comes back until you got it right twice.</p>
+          <p>Find a better move where you went wrong. A position comes back until you got it right at the first try twice in a row.</p>
         </div>
         <div class="feature">
           <span class="icon">♝&#xFE0E;</span>
           <h3>Endgames</h3>
-          <p>Win an ending from your own games, or hold the draw, against the engine.</p>
+          <p>Play five moves of an ending from your own games against the engine, and keep the win or the draw.</p>
         </div>
         <div class="feature">
           <span class="icon">♜&#xFE0E;</span>
@@ -271,8 +270,8 @@
     <div class="wrap">
       <h2>See what costs you most</h2>
       <p class="lead">
-        The app adds up all your reviewed games and shows where you lose the most win chance: by kind of
-        mistake, time spent, phase of the game, opening and more.
+        The app adds up your reviewed games of a period you choose and shows where you lose the most win
+        chance: by kind of mistake, time spent, phase of the game, opening and more.
       </p>
       <figure>
         <img class="shot" src="screenshots/insights.jpg" width="2560" height="1600" loading="lazy"
@@ -292,8 +291,8 @@
     <div class="wrap">
       <h2>Bring in your games</h2>
       <p class="lead">Load your recent games from <strong>Lichess</strong> or <strong>Chess.com</strong> by
-        username, or paste a PGN from anywhere. Save your Chess.com username once, and the app reviews your
-        new games when you start it.</p>
+        username, or paste a PGN from anywhere. Save your Chess.com username once, and the app reviews the
+        new ones among your latest games when you start it.</p>
     </div>
   </section>
 
@@ -303,7 +302,7 @@
       <h2>How it works</h2>
       <p class="lead">
         One Python process on your computer holds the engine and the review. Claude Code and the page in your
-        browser or on your phone both use it, so they always show the same thing.
+        browser or on your phone both use it.
       </p>
       <div class="arch">
         <img src="chess_mcp_architecture.svg"
