@@ -10,12 +10,14 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.types import Scope
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.types import Receive, Scope, Send
 
 from server import config
 from server.core import app_liveness
 from server.core import lifecycle
 from server.web import pairing
+from server.web.local_client import is_local_client
 from server.web.routes_board import router as board_router
 from server.web.routes_chat import router as chat_router
 from server.web.routes_history import router as history_router
@@ -126,6 +128,18 @@ class _NoCacheStaticFiles(StaticFiles):
         return response
 
 
+class _OtherDevicesGZipMiddleware(GZipMiddleware):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if (
+            scope["type"] == "http"
+            and scope["path"].startswith("/api/")
+            and not is_local_client(Request(scope))
+        ):
+            await super().__call__(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
+
+
 def _resolve_frontend_dir() -> Path | None:
     """Locate the static frontend, working for BOTH a source checkout and an installed wheel.
 
@@ -158,6 +172,8 @@ def create_app() -> FastAPI:
     pairing_active = pairing.required()
     if pairing_active:
         pairing.get_token()
+
+    app.add_middleware(_OtherDevicesGZipMiddleware, minimum_size=10_000, compresslevel=5)
 
     @app.middleware("http")
     async def _guard_and_mark_activity(request: Request, call_next):
