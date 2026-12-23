@@ -22,7 +22,6 @@ from server.core import engine
 _lock = threading.Lock()
 _last_activity = time.monotonic()
 _started = False
-_stop = threading.Event()
 _thread: threading.Thread | None = None
 
 
@@ -39,11 +38,10 @@ def _idle_seconds() -> float:
 
 
 def _run(ttl: int) -> None:
-    # Wake often enough to notice the deadline promptly, but never busy-loop. `_stop.wait`
-    # returns True the instant we're asked to stop (clean shutdown / tests), ending the loop
-    # without exiting the process.
+    # Wake often enough to notice the deadline promptly, but never busy-loop.
     interval = max(1, min(ttl, 600))
-    while not _stop.wait(interval):
+    while True:
+        time.sleep(interval)
         if _idle_seconds() >= ttl:
             print(
                 f"[chess] no activity for {ttl}s — shutting the session down to free the process.",
@@ -66,15 +64,6 @@ def start_watchdog() -> None:
         if _started:
             return
         _started = True
-    _stop.clear()
     touch()  # start the clock from "now"
     _thread = threading.Thread(target=_run, args=(ttl,), name="chess-watchdog", daemon=True)
     _thread.start()
-
-
-def stop_watchdog() -> None:
-    """Stop the watchdog thread without exiting the process (clean shutdown / tests)."""
-    global _started
-    _stop.set()
-    with _lock:
-        _started = False
