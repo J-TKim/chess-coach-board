@@ -126,7 +126,7 @@ def test_history_orders_rapid_games_by_end_time_after_a_backfill(client):
 
 def test_history_uses_the_game_date_without_an_end_time_and_preserves_ties(client):
     history.append_record(_record(WHEN, 800, game_id="rook"))
-    history.append_record(_record(WHEN - timedelta(days=2), 784, game_id="oldest"))
+    history.append_record(_record(WHEN - timedelta(days=3), 784, game_id="oldest"))
     history.append_record(_record(WHEN, 800, game_id="bishop"))
     history.append_record(_record(WHEN - timedelta(days=1), 792, game_id="dated", end_time=None,
                                   analyzed_at=(WHEN + timedelta(days=1)).isoformat()))
