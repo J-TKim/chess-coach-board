@@ -6,7 +6,7 @@ import chess
 from server.core import history
 from server.core.openings import classify_from_fens
 
-from server.insights.dataset import NO_TACTIC, RESIDUAL_TAGS, UNKNOWN, opening_family, percent_of
+from server.insights.dataset import NO_TACTIC, RESIDUAL_TAGS, UNKNOWN, derived, opening_family, percent_of
 from server.insights.stats import MIN_GAMES, cost_table, interval, mean_of, resample, weighted
 
 SIDES = ("white", "black")
@@ -111,7 +111,7 @@ def game_records(games, rows):
     by_game = defaultdict(list)
     for row in rows:
         by_game[row["game_id"]].append(row)
-    records = [game_record(game, by_game[game.game_id]) for game in games]
+    records = [derived(game, "opening", lambda: game_record(game, by_game[game.game_id])) for game in games]
     return [record for record in records if record is not None]
 
 
