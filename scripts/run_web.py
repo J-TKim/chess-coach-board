@@ -9,8 +9,7 @@ Two modes:
     CHESS_APP_MODE=1): the frontend then auto-loads the user's most recent Lichess game.
 
 Usage:
-    STOCKFISH_PATH=/usr/local/bin/stockfish \
-      /opt/miniconda3/envs/chess-review/bin/python scripts/run_web.py example_pgns/game1.pgn white [elo]
+    uv run python scripts/run_web.py my-game.pgn white [elo]
 
 The optional 3rd arg is the player's Elo (overrides the PGN); omit it to read Elo from the PGN
 headers (or fall back to default sensitivity).
