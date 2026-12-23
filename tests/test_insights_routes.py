@@ -273,7 +273,7 @@ def test_openings_returns_leak_without_why_when_its_move_review_is_missing(clien
     rows = dataset.build_rows(games)
     missing = games[-1].session.all_moves.pop()
     monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
-    monkeypatch.setattr(dataset, "build_rows", lambda chosen: rows)
+    monkeypatch.setattr(dataset, "build_rows", lambda chosen, with_old_tags: rows)
 
     response = client.get("/api/insights/openings?time_class=rapid")
     assert response.status_code == 200
@@ -292,6 +292,11 @@ def test_the_opening_loss_by_mistake_type_uses_the_shared_formatter(client):
     assert history._MOTIF_LABELS[tagger.BELOW_THRESHOLD] in "\n".join(found["lines"] + [found["unranked"] or ""])
     empty = client.get("/api/insights/openings?time_class=bullet").json()
     assert (empty["games"], empty["tags"], empty["sides"]) == (0, {"lines": [], "unranked": None}, {"white": None, "black": None})
+
+
+def test_the_reports_never_work_out_the_old_tags(client, monkeypatch):
+    monkeypatch.setattr(dataset, "old_tags", lambda review, base: pytest.fail("No report shows them"))
+    assert client.get("/api/insights/importance?time_class=rapid&days=0").json()["games"] == 6
 
 
 def test_no_raw_tag_key_reaches_the_board(client):
