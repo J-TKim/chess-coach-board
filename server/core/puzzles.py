@@ -36,6 +36,9 @@ DAILY_GOAL = 10
 # Selection: start with a tight band around the user's rating and widen until we have enough.
 _BAND = 100
 _MIN_POOL = 12
+_MIXES: dict[tuple[str, ...], dict[str, dict[str, int]]] = {
+    (): {"kind": {"quiet move": 4, "capture": 3, "check": 3}, "phase": {"opening": 4, "middlegame": 4, "endgame": 2}},
+}
 # "Train my weaknesses" only kicks in once there's enough signal to trust — otherwise the very first
 # game or puzzle skews the whole stream (the user explicitly asked not to be biased that early).
 _MIN_HISTORY_GAMES = 5  # analysed games before game-motif weaknesses drive selection
@@ -255,6 +258,36 @@ def daily_goal() -> int:
     return DAILY_GOAL
 
 
+def move_kind(board: chess.Board, move: chess.Move) -> str:
+    if board.gives_check(move):
+        return "check"
+    return "capture" if board.is_capture(move) else "quiet move"
+
+
+@functools.lru_cache(maxsize=None)
+def _first_move_kind(fen: str, moves: tuple[str, ...]) -> Optional[str]:
+    """The kind of the solver's first move. None for a quiet move out of check or an unreadable puzzle."""
+    try:
+        setup, first, *_ = moves
+        board = chess.Board(fen)
+        board.push_uci(setup)
+        kind = move_kind(board, board.parse_uci(first))
+    except ValueError:
+        return None
+    return None if kind == "quiet move" and board.is_check() else kind
+
+
+def _first_fit(order: list[dict], kind: str, phase: str) -> dict:
+    def first(*phases: str) -> Optional[dict]:
+        return next((
+            p for p in order
+            if (not phases or set(phases) & set(p.get("themes", [])))
+            and _first_move_kind(p.get("fen", ""), tuple(p.get("moves", []))) == kind
+        ), None)
+
+    return first(phase) or first("opening", "middlegame") or first() or order[0]
+
+
 def next_puzzle(
     rating: float,
     *,
@@ -263,13 +296,17 @@ def next_puzzle(
     seed: Optional[int] = None,
     difficulty: Optional[str] = None,
     rd: Optional[float] = None,
+    mix: Optional[dict[str, dict[str, int]]] = None,
 ) -> Optional[dict]:
     """Pick a puzzle near `rating`, theme-filtered + not in `exclude`, via a per-user seeded shuffle.
 
     `difficulty` of "easier"/"harder" shifts the target rating by one band. `rd` is accepted for
     signature stability but no longer affects selection (the full shard set is downloaded in the
-    background regardless). Returns the parsed puzzle (with a derived `side_to_move`) or None when
-    nothing is available.
+    background regardless). `mix` holds the weights for drawing the kind of the solver's first move and
+    the phase of the game: None takes them from `_MIXES` by the themes, {} draws nothing. The first puzzle
+    of the shuffle that fits both draws is served. If none does, opening and middlegame stand in for each
+    other, then the phase is given up, then the kind. Returns the parsed puzzle (with a derived
+    `side_to_move`) or None when nothing is available.
     """
     target = float(rating)
     if difficulty == "easier":
@@ -281,6 +318,7 @@ def next_puzzle(
     # deepens over time. This call serves from whatever is cached now. Best-effort + non-blocking.
     puzzle_shards.ensure_all_bands()
 
+    themes = tuple(themes or ())
     candidates = _candidates(target, themes)
     exclude = exclude or set()
     fresh = [p for p in candidates if p.get("id") not in exclude]
@@ -292,6 +330,13 @@ def next_puzzle(
     order = pool[:]
     rng.shuffle(order)
     chosen = order[0]
+    if mix is None:
+        mix = _MIXES.get(themes, {})
+    if mix:
+        rng = random.Random(f"{seed}:{len(exclude)}")
+        kind = rng.choices(list(mix["kind"]), list(mix["kind"].values()))[0]
+        phase = rng.choices(list(mix["phase"]), list(mix["phase"].values()))[0]
+        chosen = _first_fit(order, kind, phase)
     return _with_side(chosen)
 
 
