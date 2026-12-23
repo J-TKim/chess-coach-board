@@ -1,9 +1,10 @@
 """'Tactic or not?' through the board's routes: serving a card without its answer, the call, the full line
 with automatic replies, a mate or another winning move accepted, a slower win, a safe or losing miss with one
-retry, decoys answered either way, the quiet move after a right No tactic, what was played in the game, the
-attempt history, the stats, the rating left alone, the `attempts` command and the night run that finds new
-decoys. The pool is hand-built from synthetic positions. Stockfish is a fake process behind the real engine
-pool, so the engine cache and the depth and time limits are exercised: no Stockfish, no network."""
+retry, tactics that start with a quiet move, decoys answered either way, the quiet move after a right No tactic,
+what was played in the game, the day's ten cards, the attempt history, the stats, the rating left alone, the
+`attempts` command and the night run that finds new decoys. The pool is hand-built from synthetic positions.
+Stockfish is a fake process behind the real engine pool, so the engine cache and the depth and time limits are
+exercised: no Stockfish, no network."""
 from __future__ import annotations
 
 import contextlib
@@ -11,7 +12,8 @@ import hashlib
 import io
 import itertools
 import json
-from datetime import datetime
+import random
+from datetime import date, datetime, time, timedelta
 from types import SimpleNamespace
 from unittest.mock import Mock, call
 
@@ -34,7 +36,7 @@ from server.web import app as app_module
 from server.web import routes_puzzles as rp
 from test_deck_flow import play_fourteen_days, set_engine
 from test_insights_openings import SHUFFLE, synthetic_game
-from test_tactic_cards import QUIET, game, refute_record
+from test_tactic_cards import QUIET, fork_game, game, refute_record
 
 ODDS = [{"conditions": 0, "positions": 7322, "forcing_wins": 365}, {"conditions": 1, "positions": 3400, "forcing_wins": 603},
         {"conditions": 2, "positions": 1070, "forcing_wins": 347}, {"conditions": 3, "positions": 114, "forcing_wins": 65}]
@@ -85,6 +87,11 @@ def _card(card_id, before, setup, line, expected=TACTIC, motif="fork", fresh=Tru
 FORK = _card("scn-a-fork", FORK_BEFORE, "d8e8", ["b5c7", "e8d7", "c7a8"])
 MATE = _card("scn-b-mate", MATE_BEFORE, "b5d4", ["d2d4"], motif="missed_capture_simple")
 DECOY = _card("scn-c-decoy", QUIET_BEFORE, "b8c6", ["f1b5"], expected=NO_TACTIC, tries=[NXE5])
+# Black's 1...Nc3 leaves the knight loose, but 2.Ra8# mates at once, and so does 2.Qd8#.
+MATE_IN_ONE = dict(_card("scn-e-mate-in-one", MATE_BEFORE, "b5c3", ["a1a8"], motif="mate"), mate=1)
+# Black's 1...Ng2 loses the knight to 2.Kxg2, but 2.Ra7 locks the king in for 3.Rb8#.
+MATE_IN_TWO = dict(
+    _card("scn-f-mate-in-two", "7k/8/8/8/8/4n3/R7/1R4K1 b - - 0 1", "e3g2", ["a2a7", "h8g8", "b1b8"], motif="quiet"), mate=2)
 
 
 def _after(fen, uci):
@@ -298,6 +305,43 @@ def test_a_slower_win_is_good_but_not_first_time_right(board):
     assert _history(FORK["id"])[0]["moves"] == [{"uci": "e1e2", "ok": False, "verdict": "slower"}]
 
 
+@pytest.mark.parametrize(("uci", "reply"), [
+    pytest.param("d2c3", ["h7h6", "a1a8", "g8h7"], id="takes-the-knight"),
+    pytest.param("d2f4", ["c3d5", "a1a8"], id="mates-a-move-later"),
+])
+def test_on_a_mate_in_one_any_other_win_is_good_but_a_miss(board, monkeypatch, uci, reply):
+    client, _, _ = board
+    monkeypatch.setitem(AFTER, _after(MATE_IN_ONE["fen"], uci), reply)
+    _serve(board, MATE_IN_ONE)
+    _call(client, MATE_IN_ONE["id"], TACTIC)
+    res = _move(client, MATE_IN_ONE["id"], uci).json()
+    assert (res["correct"], res["is_complete"], res["revealed"], res["verdict"]) == (False, True, True, "slower")
+    assert res["headline"] == "Good, but the tactic was Ra8#." and res["solution_san"] == ["Ra8#"]
+    assert (res["result"]["ok"], res["result"]["credit"]["text"]) == (False, "Line: 0 of 1 move right first time")
+    (attempt,) = _history(MATE_IN_ONE["id"])
+    assert (attempt["ok"], attempt["moves"]) == (False, [{"uci": uci, "ok": False, "verdict": "slower"}])
+
+
+@pytest.mark.parametrize(("uci", "san"), [("a1a8", "Ra8#"), ("d2d8", "Qd8#")])
+def test_on_a_mate_in_one_every_mating_move_is_right(board, uci, san):
+    client, _, searches = board
+    _serve(board, MATE_IN_ONE)
+    _call(client, MATE_IN_ONE["id"], TACTIC)
+    done = _move(client, MATE_IN_ONE["id"], uci).json()
+    assert (done["correct"], done["verdict"], done["result"]["ok"]) == (True, "mate", True)
+    assert done["result"]["line"]["sans"] == [san] and searches == []
+
+
+def test_on_a_longer_mate_a_move_that_wins_material_is_still_right(board, monkeypatch):
+    client, _, _ = board
+    monkeypatch.setitem(AFTER, _after(MATE_IN_TWO["fen"], "g1g2"), ["h8g8", "a2a7", "g8f8"])
+    _serve(board, MATE_IN_TWO)
+    _call(client, MATE_IN_TWO["id"], TACTIC)
+    done = _move(client, MATE_IN_TWO["id"], "g1g2").json()
+    assert (done["correct"], done["is_complete"], done["verdict"]) == (True, True, "keeps")
+    assert done["result"]["ok"] is True and done["result"]["line"]["sans"] == ["Kxg2"]
+
+
 def test_a_safe_move_that_wins_nothing_is_a_gentle_miss_with_one_retry(board):
     client, _, _ = board
     _serve(board, FORK)
@@ -385,6 +429,48 @@ def test_show_line_reveals_the_rest_and_counts_the_unplayed_move_as_missed(board
     assert shown["solution_uci"] == ["c7a8"] and shown["solution_san"] == ["Nxa8"]
     assert shown["result"]["credit"]["text"] == "Line: 1 of 2 moves right first time"
     assert shown["result"]["ok"] is False
+
+
+# --- quiet wins ------------------------------------------------------------------------------------
+
+@pytest.fixture
+def quiet_win():
+    """The card of a game in which 4.d5 was missed. It attacks a knight and a bishop: 4...Bd7 5.dxc6."""
+    (card,), _ = tactic_cards.tactic_pool([fork_game(5, played="a3")])
+    return card
+
+
+def test_nothing_before_the_answer_tells_a_quiet_win_from_another_tactic(board, monkeypatch, quiet_win):
+    client, cards, _ = board
+    # Neither 2.Kf1 on the fork card nor 4.Nc3 here loses anything, and one more try is left.
+    monkeypatch.setitem(AFTER, _after(quiet_win["fen"], "b1c3"), ["g8f6", "a2a3"])
+    seen = []
+    for card, miss in ((FORK, "e1f1"), (quiet_win, "b1c3")):
+        cards[:] = [card]
+        seen.append([_next(client), _call(client, card["id"], TACTIC), _move(client, card["id"], miss)])
+    other, quiet = seen
+    assert quiet[0].json()["id"] == quiet_win["id"] and quiet[2].json() == other[2].json()
+    for before, response in zip(other, quiet):
+        assert response.status_code == 200 and response.json().keys() == before.json().keys()
+        assert "quiet" not in response.text.lower()
+
+
+@pytest.mark.parametrize(("call", "ok", "headline", "credit"), [
+    (TACTIC, True, "Tactic found · line right first time", "Line: 2 of 2 moves right first time"),
+    (NO_TACTIC, False, "Missed: there was a tactic", "Line: 0 of 2 moves right first time"),
+], ids=["found", "called-no-tactic"])
+def test_after_the_answer_a_quiet_win_is_called_a_quiet_move(board, tmp_path, quiet_win, call, ok, headline, credit):
+    client, _, searches = board
+    _serve(board, quiet_win)
+    res = _call(client, quiet_win["id"], call).json()
+    if call == TACTIC:
+        assert _move(client, quiet_win["id"], "d4d5").json()["opponent_reply_uci"] == "e6d7"
+        res = _move(client, quiet_win["id"], "d5c6").json()["result"]
+    assert (res["ok"], res["headline"], res["credit"]["text"], res["motif"]) == (ok, headline, credit, "quiet move")
+    assert res["line"]["sans"] == ["d5", "Bd7", "dxc6"] and searches == []
+    assert client.get("/api/puzzle/state").json()["scan"]["motifs"] == f"Motifs (called/seen): quiet move {int(ok)}/1"
+    record = _attempts_output(str(tmp_path))["records"][quiet_win["id"]]
+    assert (record["best_san"], record["motif"], record["motif_label"]) == ("d5", "quiet", "quiet move")
 
 
 # --- decoys ----------------------------------------------------------------------------------------
@@ -944,6 +1030,10 @@ def _tried(card_ids, day, ok=False):
     return {card_id: {"history": [attempt]} for card_id in card_ids}
 
 
+def _ten(state, today=None):
+    return [card["id"] for card in ps.today_cards(state, today)]
+
+
 def _play_day(monkeypatch, docs, day, count=10, ok=lambda minute: True):
     """Serve and answer `count` cards on a day of December 2026 and return their ids."""
     state = {"quizzes": {"scan": docs}}
@@ -952,10 +1042,10 @@ def _play_day(monkeypatch, docs, day, count=10, ok=lambda minute: True):
     for minute in range(count):
         now = datetime(2026, 12, day, 10, minute).astimezone()
         monkeypatch.setattr(ps, "_now", lambda: now)
-        ten = ten or [card["id"] for card in ps.today_cards(state)]
+        ten = ten or _ten(state)
         card_id = ps.next_card(state)["id"]
         ps._file(state, ps.SOURCE, card_id, {"at": now.isoformat(), "ok": ok(minute)})
-        assert [card["id"] for card in ps.today_cards(state)] == ten
+        assert _ten(state) == ten
         served.append(card_id)
     return served
 
@@ -1009,16 +1099,87 @@ def test_the_ten_cards_with_returning_ones_stay_the_same_after_every_answer(
     assert sorted(card_id[0] for card_id in days[0]) == ["d"] * 5 + ["t"] * 5
 
 
-def test_a_new_missed_mate_comes_every_day_until_none_is_left(board, monkeypatch):
-    # t90 to t93 are missed mates behind all other cards. t90 was answered wrong yesterday with three others:
-    # they come back today and, answered right, once more three days later.
+def _add_missed(cards, quiet, others):
+    # Tactics missed in the user's games, behind all other cards: q0 up start with a quiet move, c0 up do not.
+    cards += [dict(FORK, id=f"q{n}", motif="quiet", missed=True, fresh=False) for n in range(quiet)]
+    cards += [dict(FORK, id=f"c{n}", missed=True, fresh=False) for n in range(others)]
+
+
+def _tactics(ten):
+    return [card_id for card_id in ten if card_id[0] != "d"]
+
+
+@pytest.mark.parametrize(("quiet", "others", "dealt"), [
+    (3, 3, "q0 c0 q1 c1 q2 c2"), (1, 4, "q0 c0 c1 c2 c3"), (3, 1, "q0 c0 q1 q2"), (0, 2, "c0 c1"), (2, 0, "q0 q1"),
+], ids=["in-turn", "one-quiet", "one-other", "none-quiet", "only-quiet"])
+def test_new_missed_tactics_take_turns_and_a_quiet_one_is_first(board, monkeypatch, quiet, others, dealt):
+    # Of the 40 cards answered wrong on the 9th four come back every day, so one place is left for a new tactic.
     _, cards, _ = board
     _fill(cards, 40)
-    cards += [dict(FORK, id=f"t9{n}", fresh=False, missed_mate=True) for n in range(4)]
-    docs = _tried(["t00", "t01", "t02", "t90"], 9)
-    days = [_play_day(monkeypatch, docs, day) for day in (10, 11, 12, 13)]
-    assert [sorted(card_id for card_id in day if card_id.startswith("t9")) for day in days] == [
-        ["t90", "t91"], ["t92"], ["t93"], ["t90"]]
+    docs = _tried([f"t{n:02d}" for n in range(40)], 9)
+    _add_missed(cards, quiet, others)
+    days = [_play_day(monkeypatch, docs, day) for day in range(10, 10 + len(dealt.split()))]
+    assert [[card_id for card_id in day if card_id[0] in "qc"] for day in days] == [[card_id] for card_id in dealt.split()]
+
+
+@pytest.mark.parametrize(("day", "wrong", "tactics"), [
+    (11, {"q0": 10}, "c0 q0 t00 t01 t02"), (12, {"q0": 10, "c0": 11}, "c0 q0 q1 t00 t01"),
+], ids=["a-quiet-one", "both-sorts"])
+def test_a_missed_tactic_answered_wrong_comes_back_while_the_turn_moves_on(board, day, wrong, tactics):
+    # Four cards come back: q0 and c0 after their first wrong answer, and old misses for the rest.
+    _, cards, _ = board
+    _fill(cards, 40)
+    _add_missed(cards, 3, 3)
+    docs = _tried(["t00", "t01", "t02"][:4 - len(wrong)], 9)
+    for card_id, answered in wrong.items():
+        docs |= _tried([card_id], answered)
+    assert _tactics(_ten({"quizzes": {"scan": docs}}, date(2026, 12, day))) == tactics.split()
+
+
+@pytest.mark.parametrize("ok", [True, False], ids=["right", "wrong"])
+@pytest.mark.parametrize(("missed", "tactics"), [
+    (0, "q0 q1 t00 t02 t04"), (2, "q0 t00 t01 t02 t04"), (4, "q0 t00 t01 t02 t03"), (5, "q0 t00 t01 t02 t03"),
+], ids=["none-comes-back", "two-come-back", "four-come-back", "four-of-five-come-back"])
+def test_the_ten_cards_stay_whichever_tactic_is_answered_first(board, missed, tactics, ok):
+    _, cards, _ = board
+    _fill(cards, 8)
+    _add_missed(cards, 3, 3)
+    today = date(2026, 12, 10)
+    due = [f"t{n:02d}" for n in range(missed)]
+    ten = _ten({"quizzes": {"scan": _tried(due, 9)}}, today)
+    assert _tactics(ten) == tactics.split() and len(ten) == 10
+    for order in itertools.permutations(_tactics(ten)):
+        state = {"quizzes": {"scan": _tried(due, 9)}}
+        for card_id in order:
+            ps._file(state, ps.SOURCE, card_id, _tried([card_id], 10, ok)[card_id]["history"][0])
+            assert _ten(state, today) == ten
+
+
+def test_a_game_reviewed_during_the_day_does_not_push_a_returning_card_out(board):
+    # Four cards come back, and q0, the new missed tactic of the day, is answered. Then a game brings a dearer one.
+    _, cards, _ = board
+    _fill(cards, 8)
+    _add_missed(cards, 1, 0)
+    today, state = date(2026, 12, 10), {"quizzes": {"scan": _tried(["t00", "t01", "t02", "t03"], 9) | _tried(["q0"], 10)}}
+    ten = _ten(state, today)
+    assert _tactics(ten) == ["q0", "t00", "t01", "t02", "t03"]
+    cards.insert(0, dict(cards[-1], id="q1"))
+    assert _ten(state, today) == ten
+
+
+def test_eight_weeks_of_right_and_wrong_answers_in_any_order_never_change_a_day(board):
+    _, cards, _ = board
+    _fill(cards, 60)
+    _add_missed(cards, 25, 35)
+    rng, state = random.Random(56), {"quizzes": {"scan": {}}}
+    for number in range(56):
+        today = date(2026, 12, 1) + timedelta(days=number)
+        ten = _ten(state, today)
+        assert len(ten) == 10 and len(_tactics(ten)) == 5
+        for minute, card_id in enumerate(rng.sample(ten, len(ten))):
+            at = datetime.combine(today, time(10, minute)).astimezone()
+            ps._file(state, ps.SOURCE, card_id, {"at": at.isoformat(), "ok": rng.random() < 0.6})
+            assert _ten(state, today) == ten
 
 
 def test_ten_cards_answered_before_the_missed_ones_returned_stay_ten_of_ten(board):
@@ -1026,7 +1187,7 @@ def test_ten_cards_answered_before_the_missed_ones_returned_stay_ten_of_ten(boar
     _fill(cards, 40)
     done = [f"{kind}{n}" for kind in "dt" for n in range(20, 25)]
     state = {"quizzes": {"scan": _tried(["t00", "t01", "d00", "d01"], 9) | _tried(done, 10, ok=True)}}
-    assert [card["id"] for card in ps.today_cards(state)] == done
+    assert _ten(state) == done
     assert ps.day_status(state)["text"] == "Today 10/10 · right first try 10/10"
     assert ps.next_card(state) is None
 

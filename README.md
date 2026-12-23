@@ -174,7 +174,8 @@ insights and the exercises.
   <img src="docs/screenshots/drill-result.jpg" width="250" alt="The same card after the answer: No tactic was right, and the explanation shows why the tempting move fails">
 </p>
 
-A tactic is a short forced sequence of moves that wins material or gives mate. A half-move is one move by one side.
+A tactic is a short forced sequence of moves that wins material or gives mate. Its first move can be a check, a capture or a
+quiet move that makes a threat. A half-move is one move by one side.
 
 | Exercise | Your task | Where the cards come from | What counts as right |
 | --- | --- | --- | --- |

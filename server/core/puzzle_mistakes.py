@@ -186,12 +186,18 @@ def deck_plan(
     }
 
 
-def missed_due(ids: list[str], histories: dict[str, list], today: str) -> list[str]:
-    before = {
-        card_id: [attempt for attempt in histories.get(card_id, []) if _day(attempt["at"]) < today]
-        for card_id in ids
+def histories_before(
+    histories: dict[str, list], today: str, day_of: Callable[[str], str] = _day,
+) -> dict[str, list]:
+    return {
+        card_id: [attempt for attempt in history if day_of(attempt["at"]) < today]
+        for card_id, history in histories.items()
     }
-    missed = [card_id for card_id in ids if any(not attempt["ok"] for attempt in before[card_id])]
+
+
+def missed_due(ids: list[str], histories: dict[str, list], today: str) -> list[str]:
+    before = histories_before(histories, today)
+    missed = [card_id for card_id in ids if any(not attempt["ok"] for attempt in before.get(card_id, []))]
     return deck_plan(missed, before, today)["due"]
 
 
@@ -607,10 +613,7 @@ def day_queue(state: dict, key: str) -> dict:
 
 
 def _planned_queue(deck: dict, today: str, *, day_of: Callable[[str], str] = _day) -> dict:
-    before = {
-        key: [attempt for attempt in doc["history"] if day_of(attempt["at"]) < today]
-        for key, doc in deck["docs"].items()
-    }
+    before = histories_before({key: doc["history"] for key, doc in deck["docs"].items()}, today, day_of)
     plan = deck_plan(list(deck["records"]), before, today, total=_CARDS_PER_DAY, ordered=True, day_of=day_of)
     return {"due": len(plan["due"]), "new": len(plan["fresh"])}
 
