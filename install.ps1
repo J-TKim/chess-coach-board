@@ -142,7 +142,7 @@ uv run python -m server.doctor
 Progress 98 "Starting the board..."
 Write-Host ""
 Write-Host "Done." -ForegroundColor White
-Write-Host "Easiest: double-click `"Chess Coach Board.bat`" to open the board with your latest Lichess game."
+Write-Host "Easiest: double-click `"Chess Coach Board.bat`" to open the board with your latest game."
 Write-Host "Or try a review from the terminal:"
-Write-Host "    uv run python scripts/run_web.py example_pgns/game1.pgn white"
+Write-Host "    uv run python scripts/run_web.py my-game.pgn white"
 Write-Host "Or open Claude Code in this folder and ask it to analyze a game."

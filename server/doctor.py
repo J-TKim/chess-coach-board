@@ -132,7 +132,7 @@ def main() -> int:
     print()
     if py_ok and sf_ok:
         print(f"{OK} Core is ready. Review a game with:")
-        print("    uv run python scripts/run_web.py example_pgns/game1.pgn white")
+        print("    uv run python scripts/run_web.py my-game.pgn white")
         return 0
     print(f"{BAD} Setup incomplete — fix the items marked above and re-run `uv run python -m server.doctor`.")
     return 1

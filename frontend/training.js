@@ -303,7 +303,7 @@ export function ratingCurveSvg(win, dots = false) {
   const yAt = (r) => H - PAD - ((r - min) / span) * (H - 2 * PAD);
   const seq = win.map((r, i) => `${xAt(i).toFixed(1)},${yAt(r).toFixed(1)}`);
   const line = seq.map((p, i) => `${i === 0 ? "M" : "L"}${p}`).join(" ");
-  const area = `M0,${H} L${seq.join(" L")} L${W},${H} Z`;
+  const area = `M${xAt(0)},${H} L${seq.join(" L")} L${xAt(win.length - 1)},${H} Z`;
   return `<svg class="pz-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
     `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--surface)"/>` +
     `<path d="${area}" fill="var(--wash)"/>` +
