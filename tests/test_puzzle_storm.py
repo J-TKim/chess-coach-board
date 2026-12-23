@@ -13,6 +13,7 @@ from server.core import puzzle_rating
 from server.core import puzzle_session
 from server.core import puzzle_storm
 from server.core import puzzles as puzzles_mod
+from test_puzzles import first_of_the_shuffle
 
 
 @pytest.fixture(autouse=True)
@@ -65,6 +66,19 @@ def test_solving_scores_and_leaves_glicko_untouched():
     assert res["score"] == 1
     # Storm is unrated: the persisted Glicko rating must be unchanged.
     assert puzzle_rating.load_state()["rating"] == rating_before
+
+
+def test_a_run_has_no_mix():
+    state = {**puzzle_rating.load_state(), "user_seed": 7}
+    puzzle_storm.start(state, now=1000.0)
+    run, seen = puzzle_storm.get_run(), set()
+    for _ in range(12):
+        band = puzzles_mod._candidates(run._target_rating(), None)
+        served = puzzle_session.get_current().id
+        assert served == first_of_the_shuffle(band, run.seed + run.score, seen)
+        seen.add(served)
+        assert _solve_current(state, now=1000.0)["solved"]
+        puzzle_storm.next_puzzle(state, now=1000.0)
 
 
 def test_wrong_move_breaks_combo_and_costs_time():
