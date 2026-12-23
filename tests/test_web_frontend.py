@@ -1129,9 +1129,11 @@ def test_the_deck_readout_shows_due_and_new_counts():
 
 def test_cards_from_your_games_have_their_own_prompt_and_retry_and_solve_texts():
     js = _served_js("training.js")
-    prompt = 'isMine ? "Find a better move than you played" : "Find the best move"'
-    assert prompt in _body(js, "async function resumeCurrentPuzzle(")
-    assert prompt in _body(js, "function applyPuzzle(")
+    prompt = _body(js, "function puzzlePrompt(")
+    assert 'if (isMine) return "Find a better move than you played";' in prompt
+    assert 'puzzleSource === "defense" ? "Find the best answer to their last move" : "Find the best move"' in prompt
+    for function in ("async function resumeCurrentPuzzle(", "function applyPuzzle("):
+        assert '$("pz-prompt-sub").textContent = puzzlePrompt(isMine);' in _body(js, function)
     retry = _body(js, "function takeBackTry(")
     assert 'res.source === "your_games"\n      ? "Still drops too much' in retry
     assert ': "Not quite — try again."' in retry
@@ -1272,10 +1274,14 @@ def test_defense_requests_the_curated_defensive_move_theme():
     assert load.count('q.set("source",') == 1
 
 
-def test_resuming_defense_keeps_the_segment_for_matching_curated_puzzles():
-    resume = _body(_served_js("training.js"), "async function resumeCurrentPuzzle(")
-    assert 'if (puzzleSource === "defense" && (isMine || !cur.themes?.includes("defensiveMove"))) return false;' in resume
+def test_defense_takes_a_puzzle_for_what_it_trains_and_keeps_the_segment_on_resume():
+    js = _served_js("training.js")
+    resume = _body(js, "async function resumeCurrentPuzzle(")
+    assert 'if (puzzleSource === "defense" && (isMine || !trainsDefense(cur))) return false;' in resume
     assert 'if (puzzleSource !== "defense") puzzleSource = puzzleData.source;' in resume
+    load = _body(js, "async function loadNextPuzzle(")
+    assert 'const matches = src === "defense" ? served === "lichess" && trainsDefense(p) :' in load
+    assert 'themes?.includes("defensiveMove")' not in js
 
 
 def test_selecting_defense_activates_defense_and_deactivates_tactics():
@@ -1536,6 +1542,18 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function syncSourceUI(")
     assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function setStormMode(")
     assert "if (!puzzleMode || isQuizSource()) {" in _body(training_js, "function updateSolutionNav(")
+
+
+def test_the_question_is_hidden_in_tactics_and_visible_in_defense():
+    # "Find the best move" is for screen readers only. Defense asks for something else, and so does a card from the
+    # player's own games that is mixed into Tactics.
+    import re
+
+    styles = _served_js("styles.css")
+    assert '\n[data-view="solve"] .question { display: block; padding: 18px var(--inset); }' in styles
+    rules = re.findall(r"([^{}]+){([^{}]*)}", styles)
+    clipped = [selector.strip() for selector, rule in rules if ".question" in selector and "clip-path" in rule]
+    assert clipped == ['[data-view="solve"]:not(.puzzle-unrated):has(#pz-src-tactics.active) .question']
 
 
 def test_a_safe_answer_offers_explain_why_collapsed():

@@ -3935,7 +3935,7 @@ export function applyBoardSize({ showingCard = false } = {}) {
       workspace.style.setProperty("--board-extras", Math.ceil(window.scrollY + board.top) + "px");
       wrap.style.removeProperty("--board-user");
       const room = parseFloat(getComputedStyle(wrap).maxWidth);
-      const floor = Math.min(Math.ceil(window.innerWidth * 0.8), room);
+      const floor = Math.min(Math.ceil(window.innerWidth * (route.source === "defense" ? 0.7 : 0.8)), room);
       const size = Math.min(wrap.clientWidth, Math.max(floor, room - controls - 8));
       wrap.style.setProperty("--board-user", Math.max(1, Math.floor(size)) + "px");
       if (showingCard || $("board").style.visibility !== "hidden") boardSizeRoute = route;

@@ -102,13 +102,13 @@ const ctx = {
       assert.ok(surface.offsetWidth);
       assert.equal(surface.style.visibility, "hidden");
       assert.ok(size());
-      assert.equal(board.fen, card.setup_move ? card.solve_fen : card.fen);
+      assert.equal(board.fen, card.setup_move && !card.active ? card.solve_fen : card.fen);
     },
   },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
   setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn),
   isPhone: () => true,
-  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop, updateTrainingRoute: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) {
       return { ok: !card.error, status: card.error ? 404 : 200, json: () => ({ ...card }) };
@@ -260,17 +260,17 @@ assert.equal(size(), "356px");
 
 // Defense also serves Lichess cards. Its first header changes between layout and paint.
 ctx.route = ctx.trainingChoice("defense");
-card = { ...card, id: "defense", themes: ["defensiveMove"] };
+card = { ...card, id: "defense", trained_themes: ["defensiveMove"] };
 top = 154;
 await ctx.setPuzzleMode(true, ctx.route);
 layout();
 assert.equal(size(), "326px");
 top = 204;
 paint();
-assert.equal(size(), "315px");
+assert.equal(size(), "276px");
 svh = 770;
 ctx.window.onresize();
-assert.equal(size(), "315px");
+assert.equal(size(), "276px");
 ctx.window.innerWidth = 375;
 ctx.window.onresize();
 assert.equal(size(), "336px");
@@ -324,6 +324,18 @@ await ctx.setPuzzleMode(false);
 svh = 350;
 await enter("scan");
 assert.equal(size(), "226px");
+
+// Defense has a sentence above the board. On a very short screen its board gives way down to 70%.
+controls = 126;
+svh = 560;
+for (const [activity, fields, header, px] of [
+  ["lichess", {}, 131, "300px"], ["defense", { source: "lichess", trained_themes: ["defensiveMove"] }, 165, "263px"],
+]) {
+  top = header;
+  await enter(activity, fields);
+  assert.equal(size(), px, activity);
+}
+controls = 222;
 svh = 770;
 top = 183;
 ctx.window.innerWidth = 393;
@@ -394,9 +406,9 @@ for (const [played_uci, repeat, text] of [
 }
 
 // Tactics and Defense: every wrong move shows its clue, and the first one still takes a rated loss off the rating.
-for (const [mode, themes] of [["lichess", []], ["defense", ["defensiveMove"]]]) {
+for (const [mode, trained_themes] of [["lichess", []], ["defense", ["defensiveMove"]]]) {
   for (const [rated, shown] of [[true, 1488], [false, 1500]]) {
-    await enter(mode, { source: undefined, themes });
+    await enter(mode, { source: undefined, trained_themes });
     ctx.updatePuzzleStats(1500, 3);
     for (const [rating, clue] of [
       [{ rated, rating_after: shown, streak: 0 }, "a check that wins a rook"],
@@ -513,7 +525,7 @@ await submit({ solution_uci: ["e2e4"] }, giveup);
 
 // A miss in Defense or From your games leaves a fresh confirmation for the retry.
 for (const source of ["defense", "your_games"]) {
-  await enter(source, source === "defense" ? { source: "lichess", themes: ["defensiveMove"] } : { solve_fen: start });
+  await enter(source, source === "defense" ? { source: "lichess", trained_themes: ["defensiveMove"] } : { solve_fen: start });
   ctx.onPuzzleMove("d2", "d4");
   await pending("d4");
   await submit({ correct: false, source: card.source }, [move, "POST", { id: source, uci: "d2d4" }]);
@@ -1375,7 +1387,7 @@ for (const [source, fields, text] of [
   ["your_games", { your_games: { text: "Today 0/45" } }, "Today 0/45"],
 ]) {
   days.push({ ok: true, json: () => fields });
-  await enter(source, source === "defense" ? { source: "lichess", themes: ["defensiveMove"] } : {});
+  await enter(source, source === "defense" ? { source: "lichess", trained_themes: ["defensiveMove"] } : {});
   await tick();
   assert.equal(day.hidden, false, source);
   assert.equal(day.textContent, text, source);
@@ -1423,7 +1435,7 @@ for (const [result, text] of [
 
 // Keep the line while the next card is loading.
 days.push({ ok: true, json: () => ({ defense: { text: "Today 4/10 · right first try 3/4" } }) });
-await enter("defense", { source: "lichess", themes: ["defensiveMove"] });
+await enter("defense", { source: "lichess", trained_themes: ["defensiveMove"] });
 await tick();
 card = { ...card, id: "next" };
 click("pz-skip");
@@ -1437,7 +1449,7 @@ paint();
 {
   let release;
   days.push({ ok: true, json: () => new Promise(resolve => { release = resolve; }) });
-  await enter("defense", { source: "lichess", themes: ["defensiveMove"] });
+  await enter("defense", { source: "lichess", trained_themes: ["defensiveMove"] });
   const defense = { text: "Today 1/10 · right first try 1/1" };
   days.push({ ok: true, json: () => ({ defense }) });
   response = solved;
@@ -1509,15 +1521,86 @@ assert.equal(day.hidden, false);
 assert.equal(day.textContent, "Today 45/45 done · right first try 40/45");
 
 // Resume uses the open Defense puzzle, without loading a new card.
-card = { active: true, id: "open", source: "lichess", themes: ["defensiveMove"], fen: start, side_to_move: "white" };
-ctx.route = ctx.trainingChoice("defense");
+async function reload(source, fields) {
+  card = { active: true, id: "open", fen: start, side_to_move: "white", ...fields };
+  ctx.route = ctx.trainingChoice(source);
+  await ctx.setPuzzleMode(true, { ...ctx.route, resume: true });
+  await tick();
+  paint();
+}
 days.push({ ok: true, json: () => ({ tactics, defense: { text: "Today 2/10 · right first try 2/2" } }) });
-await ctx.setPuzzleMode(true, { ...ctx.route, resume: true });
-await tick();
-paint();
+await reload("defense", { trained_themes: ["defensiveMove"] });
 assert.equal($("pz-status").textContent, "Resumed your puzzle.");
 assert.equal(day.hidden, false);
 assert.equal(day.textContent, "Today 2/10 · right first try 2/2");
+
+// Defense takes a puzzle for what it trains, not for its tags, as a new card and after a reload.
+for (const [source, themes, trained_themes, taken] of [
+  ["defense", ["fork"], ["defensiveMove"], true],
+  ["defense", ["defensiveMove"], [], false],
+  ["defense", ["fork", "defensiveMove"], ["fork", "defensiveMove"], false],
+  ["defense", ["defensiveMove"], undefined, false],
+  ["lichess", ["defensiveMove"], [], true],
+  ["lichess", ["fork"], ["defensiveMove"], true],
+]) {
+  card = { id: "new", fen: start, side_to_move: "white", themes, trained_themes };
+  ctx.route = ctx.trainingChoice(source);
+  await ctx.setPuzzleMode(true, ctx.route);
+  paint();
+  assert.equal($("pz-status").textContent, taken ? "" : "No puzzles available.");
+  assert.equal(ctx.trainingSnapshot().id, taken ? "new" : undefined);
+  await reload(source, { themes, trained_themes });
+  assert.equal($("pz-status").textContent, taken ? "Resumed your puzzle." : "No puzzles available.");
+  assert.equal(ctx.trainingSnapshot().id, taken ? "open" : undefined);
+}
+
+// The page decides what to ask for, not the puzzle.
+const mine = "Find a better move than you played", best = "Find the best move";
+const defense = "Find the best answer to their last move";
+for (const [source, fields, sentence] of [
+  ["lichess", { source: undefined, themes: ["defensiveMove"], trained_themes: ["defensiveMove"] }, best],
+  ["defense", { source: undefined, themes: ["fork"], trained_themes: ["defensiveMove"] }, defense],
+  ["lichess", { source: "your_games", solve_fen: start }, mine],
+  ["your_games", { source: "your_games", solve_fen: start }, mine],
+]) {
+  $("pz-prompt-sub").textContent = "";
+  await enter(source, fields);
+  assert.equal($("pz-prompt-sub").textContent, sentence);
+  $("pz-prompt-sub").textContent = "";
+  await reload(source, fields);
+  assert.equal($("pz-status").textContent, "Resumed your puzzle.");
+  assert.equal($("pz-prompt-sub").textContent, sentence);
+}
+for (const [source, fields, ...texts] of [
+  ["endgame", { goal: "win", move_index: 1, move_limit: 5 }, "Win it", "Move 1 of 5"],
+  ["scan", {}, "Do you have a tactic?", ""],
+  ["safety", safety, "Is Ra1 safe?", ""],
+]) {
+  await enter(source, fields);
+  assert.deepEqual(["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent), texts);
+}
+
+// A reload shows their last move again, in the text and on the board. A card without one shows none.
+const replied = new Chess();
+for (const san of ["e4", "e5"]) replied.move(san);
+for (const [source, fields] of [["lichess", {}], ["defense", { trained_themes: ["defensiveMove"] }]]) {
+  await reload(source, { fen: replied.fen(), setup_move: "e7e5", setup_san: "e5", ...fields });
+  assert.equal(board.fen, replied.fen());
+  assert.equal($("pz-last").textContent, "e5");
+  assert.equal($("pz-last").parentElement.hidden, false);
+  assert.deepEqual([...board.lastMove], ["e7", "e5"]);
+  response = { correct: false, can_retry: true };
+  await ctx.onPuzzleMove("g1", "h3");
+  assert.deepEqual(posts.splice(0), [[move, "POST", { id: "open", uci: "g1h3" }]]);
+  assert.equal($("pz-last").textContent, "e5");
+  await reload(source, { ...fields, setup_move: null, setup_san: null });
+  assert.equal($("pz-last").textContent, "");
+  assert.equal($("pz-last").parentElement.hidden, true);
+  assert.equal(board.lastMove, undefined);
+}
+await reload("your_games", { source: "your_games" });
+assert.equal($("pz-last").parentElement.hidden, true);
+assert.equal(board.lastMove, undefined);
 
 // Previous can restore a snapshot taken before its count arrived.
 await enter("lichess");
