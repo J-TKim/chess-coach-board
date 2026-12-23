@@ -193,7 +193,7 @@ def _build(wanted: dict, as_of: datetime.date) -> dict:
                 "tags": {"lines": [], "unranked": None},
             },
         }
-    rows = dataset.build_rows(games)
+    rows = dataset.build_rows(games, with_old_tags=False)
     return {"importance": _importance(head, games, rows, cached), "openings": _openings(head, games, rows)}
 
 

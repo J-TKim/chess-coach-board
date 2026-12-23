@@ -280,7 +280,7 @@ def review_row(game, review):
     }
 
 
-def move_row(game, review):
+def move_row(game, review, with_old_tags=True):
     row = {
         **review_row(game, review),
         "phase": history._phase(review.fen_before, review.move_number),
@@ -295,14 +295,14 @@ def move_row(game, review):
         row.update(
             tag=tag.primary,
             sub=tag.sub,
-            old_tags=old_tags(review, game.base),
+            old_tags=old_tags(review, game.base) if with_old_tags else None,
             reply_is_fork=reply_is_fork(flagged),
         )
     return row
 
 
-def move_rows(game):
-    return [move_row(game, review) for review in game.session.all_moves]
+def move_rows(game, with_old_tags=True):
+    return [move_row(game, review, with_old_tags) for review in game.session.all_moves]
 
 
 def deciding_row(game):
@@ -312,8 +312,8 @@ def deciding_row(game):
     return None if review is None else move_row(game, review)
 
 
-def build_rows(games):
-    return [row for game in games for row in move_rows(game)]
+def build_rows(games, with_old_tags=True):
+    return [row for game in games for row in move_rows(game, with_old_tags)]
 
 
 def former_other_split(flagged):
