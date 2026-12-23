@@ -2,6 +2,7 @@
 present the key (scanned from the 📱 Phone QR code) before it can use any route."""
 from __future__ import annotations
 
+import asyncio
 import importlib
 import json
 import os
@@ -12,9 +13,12 @@ from http.cookies import SimpleCookie
 from textwrap import dedent
 
 import pytest
+from fastapi.responses import Response, StreamingResponse
 from fastapi.testclient import TestClient
+from starlette.middleware.gzip import GZipMiddleware
 
 from server import config
+from server.core import history
 from server.web import app as app_module
 from server.web import pairing
 
@@ -191,6 +195,79 @@ def test_key_is_never_sent_to_other_devices(lan):
     assert body.json()["url"] == f"http://{BOARD}"
     for path in ("/api/settings", "/api/app-config", "/api/doctor"):
         assert "test-key" not in c.get(path).text
+
+
+# --- a paired phone gets a large API answer compressed, this computer never does -----------------
+
+
+@pytest.fixture
+def long_history(lan):
+    """One made-up game whose PGN makes /api/history a large answer."""
+    history.append_record({"game_id": "made-up", "reviewed_side": "white", "pgn": "1. e4 * " * 2000})
+
+
+def test_a_large_answer_is_compressed_for_a_paired_phone_only(long_history):
+    computer, phone = (device().get("/api/history") for device in (_computer, _paired))
+    assert "content-encoding" not in computer.headers
+    assert phone.headers["content-encoding"] == "gzip" and phone.headers["vary"] == "Accept-Encoding"
+    assert int(phone.headers["content-length"]) == phone.num_bytes_downloaded < len(phone.content)
+    assert phone.json() == computer.json()
+
+
+@pytest.mark.parametrize("device, path, headers, status", [
+    (_paired, "/api/history", {"Accept-Encoding": "identity"}, 200),
+    (_paired, "/api/settings", {}, 200),
+    (_paired, "/main.js", {}, 200),
+    (_paired, "/main.js", {"Range": "bytes=0-19999"}, 206),  # longer than minimum_size
+    (_phone, "/api/history", {}, 401),
+], ids=["no-gzip", "small", "static", "range", "not-paired"])
+def test_any_other_answer_is_not_compressed(long_history, device, path, headers, status):
+    r = device().get(path, headers=headers)
+    assert r.status_code == status
+    assert "content-encoding" not in r.headers
+
+
+def _send_to_phone(answer, sent, method="GET"):
+    """Send `answer`, an ASGI app, to a phone through the compression as create_app() sets it up. `sent` gets each
+    message as it goes out; TestClient would collect the whole answer first and unpack it."""
+    compression = next(m for m in app_module.create_app().user_middleware if issubclass(m.cls, GZipMiddleware))
+    scope = {
+        "type": "http", "asgi": {"spec_version": "2.4"}, "method": method, "path": "/api/made-up", "client": PHONE,
+        "headers": [(b"accept-encoding", b"gzip")],
+    }
+
+    async def send(message):
+        sent.append(message)
+
+    asyncio.run(compression.cls(answer, *compression.args, **compression.kwargs)(scope, None, send))
+
+
+def test_an_event_stream_reaches_a_phone_piece_by_piece():
+    sent, sent_before_the_second = [], []
+
+    async def events():
+        yield "data: 1\n\n"
+        sent_before_the_second.extend(sent)
+        yield "data: 2\n\n"
+
+    _send_to_phone(StreamingResponse(events(), media_type="text/event-stream"), sent)
+    start, *pieces = sent
+    assert b"content-encoding" not in dict(start["headers"])
+    assert [piece["body"] for piece in pieces] == [b"data: 1\n\n", b"data: 2\n\n", b""]
+    assert sent_before_the_second == [start, pieces[0]]
+
+
+@pytest.mark.parametrize("method, answer", [
+    ("GET", Response(b"x" * 20_000, headers={"Content-Encoding": "br"})),
+    ("GET", Response(status_code=304, headers={"ETag": '"made-up"'})),
+    ("HEAD", Response(headers={"Content-Length": "20000"})),
+], ids=["encoded-already", "not-modified", "head"])
+def test_an_answer_with_nothing_to_compress_stays_as_it_is(method, answer):
+    before = answer.status_code, list(answer.raw_headers), answer.body  # a copy: the headers are changed in place
+    sent = []
+    _send_to_phone(answer, sent, method)
+    start, body = sent
+    assert (start["status"], start["headers"], body["body"]) == before
 
 
 # --- the key is kept in the data folder, so a paired phone stays paired across restarts ----------
