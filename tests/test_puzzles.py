@@ -2,7 +2,7 @@
 
 `validate_step` is pinned with hand-built FENs including the mate-in-1 leaf branch tolerance;
 selection is checked against a controlled in-memory pool (the real baseline is monkeypatched out)
-for rating-band, theme, seen-exclusion, the per-user seeded-shuffle behaviour and the mixes of Tactics and Defense.
+for rating-band, theme, seen-exclusion, the per-user seeded-shuffle behaviour and the mix of Tactics.
 """
 from __future__ import annotations
 
@@ -135,22 +135,16 @@ def test_side_to_move_is_after_the_setup_move(monkeypatch):
     assert p["side_to_move"] == "white"
 
 
-# --- the mixes of Tactics and Defense --------------------------------------------------------
+# --- the mix of Tactics ----------------------------------------------------------------------
 
 # One line for each kind of first move: the opponent's move, then the solver's.
 LINES = {
     "quiet move": ("4k3/8/8/8/8/8/4P3/4K3 b - - 0 1", "e8d8 e1d2"),
+    "out of check": ("r5k1/8/8/8/8/8/8/6K1 b - - 0 1", "a8a1 g1g2"),
     "capture": ("6k1/1p6/2n5/1B6/8/8/8/6K1 b - - 0 1", "g8f8 b5c6"),
     "check": ("5k2/8/8/8/8/8/8/R5K1 b - - 0 1", "f8e8 a1a8"),
 }
-# The same for Defense: the opponent's move gives check or makes a new threat, here to the knight.
-THREATS = {
-    "quiet move": ("6k1/8/8/3r4/8/8/8/1N4K1 b - - 0 1", "d5b5 b1c3"),
-    "out of check": ("r5k1/8/8/8/8/8/8/6K1 b - - 0 1", "a8a1 g1g2"),
-    "capture": ("r5k1/8/8/8/8/8/1B6/6K1 b - - 0 1", "a8a1 b2a1"),
-    "check": ("1r6/8/k7/8/8/8/6B1/6K1 b - - 0 1", "b8b1 g2f1"),
-}
-# Much like in the real database, two of three puzzles start with a check and openings with a quiet move are rare.
+# Much like in the real database, most puzzles start with a check and openings with a quiet move are rare.
 SIZES = {
     "quiet move, opening": 30, "quiet move, middlegame": 270, "quiet move, endgame": 90,
     "out of check, opening": 30, "out of check, middlegame": 90, "out of check, endgame": 90,
@@ -160,25 +154,18 @@ SIZES = {
 ONLY_CAPTURES_IN_ENDGAMES = {"kind": {"capture": 1}, "phase": {"endgame": 1}}
 
 
-def mixed_pool(rating=1500, scale=1, lines=LINES, themes=("fork", "defensiveMove")):
-    """Made-up puzzles of all groups of these lines. Each id starts with its group."""
+def mixed_pool(rating=1500, scale=1, themes=("fork", "defensiveMove")):
+    """Made-up puzzles of all twelve groups. Each id starts with its group."""
     pool = []
     for group, size in SIZES.items():
         kind, phase = group.split(", ")
-        if kind in lines:
-            fen, line = lines[kind]
-            pool += [
-                {"id": f"{group}, {rating}-{i}", "fen": fen, "moves": line.split(), "rating": rating, "rd": 50,
-                 "themes": [*themes, phase]}
-                for i in range(size // scale)
-            ]
+        fen, line = LINES[kind]
+        pool += [
+            {"id": f"{group}, {rating}-{i}", "fen": fen, "moves": line.split(), "rating": rating, "rd": 50,
+             "themes": [*themes, phase]}
+            for i in range(size // scale)
+        ]
     return pool
-
-
-def defense_pool(rating=1500, scale=1):
-    """The puzzles of Defense do not carry its tag. Those that do carry it are here without a threat."""
-    tagged = [{**puzzle, "id": f"tagged, {puzzle['id']}"} for puzzle in mixed_pool(rating, max(scale, 10))]
-    return tagged + mixed_pool(rating, scale, THREATS, themes=["fork"])
 
 
 def first_of_the_shuffle(pool, seed, seen=(), group=""):
@@ -200,10 +187,10 @@ def first_of_the_shuffle(pool, seed, seen=(), group=""):
     pytest.param("6k1/8/8/7p/8/8/8/6KR b - - 0 1", "g8h8 h1h5", "check", id="capture that gives check"),
     pytest.param("5k2/P7/8/8/8/8/8/6K1 b - - 0 1", "f8e8 a7a8q", "check", id="promotion that gives check"),
     # The setup move gives check: a quiet way out is a kind of its own, a check or a capture keeps its kind.
-    pytest.param(*THREATS["out of check"], "out of check", id="in check, the king steps away"),
+    pytest.param(*LINES["out of check"], "out of check", id="in check, the king steps away"),
     pytest.param("r5k1/8/8/8/8/8/3B4/6K1 b - - 0 1", "a8a1 d2e1", "out of check", id="in check, a piece steps between"),
-    pytest.param(*THREATS["capture"], "capture", id="in check, capture"),
-    pytest.param(*THREATS["check"], "check", id="in check, check"),
+    pytest.param("r5k1/8/8/8/8/8/1B6/6K1 b - - 0 1", "a8a1 b2a1", "capture", id="in check, capture"),
+    pytest.param("1r6/8/k7/8/8/8/6B1/6K1 b - - 0 1", "b8b1 g2f1", "check", id="in check, check"),
 ])
 def test_the_kind_of_a_puzzle_is_the_kind_of_its_first_move(fen, line, kind):
     setup, first = line.split()
@@ -213,44 +200,13 @@ def test_the_kind_of_a_puzzle_is_the_kind_of_its_first_move(fen, line, kind):
     assert puzzles._first_move_kind(fen, (setup, first)) == kind
 
 
-# The first move is the opponent's.
-@pytest.mark.parametrize("colour", ["white", "black"])
-@pytest.mark.parametrize("fen, line, dealt", [
-    *(pytest.param(*line, True, id=f"threat, {kind}") for kind, line in THREATS.items()),
-    *(pytest.param(*line, False, id=f"no threat, {kind}") for kind, line in LINES.items()),
-    pytest.param("3r2k1/8/8/8/8/8/3P1PPP/6K1 b - - 0 1", "d8e8 g2g3", True, id="mate in one threatened"),
-    pytest.param("6k1/8/8/1r6/8/8/8/1N4K1 b - - 0 1", "g8f8 b1c3", False, id="the threat was there before"),
-    pytest.param("6k1/8/8/3r4/8/8/1P6/6K1 b - - 0 1", "d5b5 b2b3", False, id="only a pawn attacked"),
-    pytest.param("6k1/8/8/3r4/8/8/3N4/1N4K1 b - - 0 1", "d5b5 b1c3", False, id="a protected piece attacked"),
-    # Black takes a pawn and attacks the knight.
-    pytest.param("6k1/8/8/1P1r4/8/8/4B3/1N4K1 b - - 0 1", "d5b5 b1c3", True, id="capture, the knight steps away"),
-    pytest.param("6k1/8/8/1P1r4/8/8/4B3/1N4K1 b - - 0 1", "d5b5 e2b5", False, id="taking back"),
-    pytest.param("4k3/8/8/1P1r4/8/8/4B3/1N4K1 b - - 0 1", "d5b5 e2b5", False, id="taking back with check"),
-    pytest.param("6k1/8/8/3r4/8/8/4B3/1N4K1 b - - 0 1", "d5b5 e2b5", True, id="taking a piece that took nothing"),
-    # Black takes with check.
-    pytest.param("r5k1/8/8/8/8/8/1B6/N5K1 b - - 0 1", "a8a1 g1g2", True, id="capture with check, the king steps away"),
-    pytest.param("r5k1/8/8/8/8/8/1B6/N5K1 b - - 0 1", "a8a1 b2a1", False, id="capture with check, taking back"),
-    pytest.param("6k1/8/8/8/3pP3/8/5K2/8 b - e3 0 1", "d4e3 f2f3", True, id="en passant, the king steps away"),
-    pytest.param("6k1/8/8/8/3pP3/8/5K2/8 b - e3 0 1", "d4e3 f2e3", False, id="en passant, taking back"),
-])
-def test_defense_deals_answers_to_a_check_or_a_new_threat_and_never_taking_back(monkeypatch, fen, line, dealt, colour):
-    if colour == "black":
-        fen, line = chess.Board(fen).mirror().fen(), line.translate(str.maketrans("12345678", "87654321"))
-    board = chess.Board(fen)
-    for uci in line.split():
-        board.push(board.parse_uci(uci))  # an illegal move in a made-up line fails here
-    puzzle = {"id": "1", "fen": fen, "moves": line.split(), "rating": 1500, "rd": 50, "themes": ["fork"]}
-    monkeypatch.setattr(puzzles, "_merged_pool", lambda: [puzzle])
-    assert bool(puzzles.next_puzzle(1500, themes=["defensiveMove"], seed=1)) is dealt
-
-
 UNREADABLE = [
     {"fen": chess.STARTING_FEN, "moves": ["e2e4"]}, {"fen": chess.STARTING_FEN, "moves": []}, {"fen": chess.STARTING_FEN},
     {"fen": chess.STARTING_FEN, "moves": ["e2e5", "e7e5"]}, {"fen": chess.STARTING_FEN, "moves": ["e2e4", "e7e4"]},
     {"fen": chess.STARTING_FEN, "moves": ["e2e4", "no move"]}, {"fen": "no position", "moves": ["e2e4", "e7e5"]},
     {"fen": "8/8/8/8/8/8/8/8 w - - 0 1", "moves": ["a1a2", "a8a7"]}, {"moves": ["e2e4", "e7e5"]},
     # The opponent's move gives check, but the answer cannot be played.
-    {"fen": THREATS["out of check"][0], "moves": ["a8a1", "g1h1"]}, {"fen": THREATS["out of check"][0], "moves": ["a8a1"]},
+    {"fen": LINES["out of check"][0], "moves": ["a8a1", "g1h1"]}, {"fen": LINES["out of check"][0], "moves": ["a8a1"]},
 ]
 
 
@@ -271,69 +227,42 @@ def test_a_puzzle_that_cannot_be_read_has_no_kind_and_is_still_served(monkeypatc
         assert seen[0] == "0" and len(set(seen)) == len(pool)
 
 
-def test_a_defense_puzzle_that_cannot_be_read_needs_the_tag_and_comes_last(monkeypatch):
-    fen, line = THREATS["quiet move"]
-    rows = [{"fen": fen, "moves": line.split(), "themes": []}] + [
-        {**row, "themes": themes} for themes in (["fork"], ["defensiveMove"]) for row in UNREADABLE
-    ]
-    pool = [{"id": str(i), "rating": 1500, "rd": 50, **row} for i, row in enumerate(rows)]
+def test_tactics_follow_the_mix(monkeypatch):
+    # The seed of a player never changes. Only the list of seen puzzles grows.
+    pool = mixed_pool()
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
-    tagged = {puzzle["id"] for puzzle in pool if puzzle["themes"] == ["defensiveMove"]}
-    for seed in range(10):
-        seen = []
-        for _ in range(1 + len(tagged)):
-            seen.append(puzzles.next_puzzle(1500, themes=["defensiveMove"], seed=seed, exclude=seen)["id"])
-        assert seen[0] == "0" and set(seen[1:]) == tagged
-
-
-@pytest.mark.parametrize("themes, pool, count, shares", [
+    seen = []
+    for _ in range(800):
+        seen.append(puzzles.next_puzzle(1500, seed=7, exclude=seen)["id"])
+    assert len(set(seen)) == 800
+    served = Counter(puzzle_id.rsplit(", ", 1)[0] for puzzle_id in seen)
     # 4 quiet moves : 3 captures : 3 checks, and 4 openings : 4 middlegames : 2 endgames. The 30 openings with a
-    # quiet move run out on the way. From then on the middlegame gets their share, and the endgame does not.
-    pytest.param(None, mixed_pool(), 800, {
+    # quiet move run out on the way. From then on the middlegame gets their share, and the endgame does not. A quiet way
+    # out of check is not one of the quiet moves.
+    assert {group: count / 800 for group, count in served.items()} == pytest.approx({
         "quiet move, opening": 0.0375, "quiet move, middlegame": 0.2825, "quiet move, endgame": 0.08,
         "capture, opening": 0.12, "capture, middlegame": 0.12, "capture, endgame": 0.06,
         "check, opening": 0.12, "check, middlegame": 0.12, "check, endgame": 0.06,
-    }, id="tactics"),
-    # 5 quiet moves : 2 out of check : 2 captures : 1 check, the same phases, and none of the tagged ones. The openings
-    # with a quiet move run out here too, and later those out of check.
-    pytest.param(["defensiveMove"], defense_pool(), 600, {
-        "quiet move, opening": 0.05, "quiet move, middlegame": 0.35, "quiet move, endgame": 0.1,
-        "out of check, opening": 0.05, "out of check, middlegame": 0.11, "out of check, endgame": 0.04,
-        "capture, opening": 0.08, "capture, middlegame": 0.08, "capture, endgame": 0.04,
-        "check, opening": 0.04, "check, middlegame": 0.04, "check, endgame": 0.02,
-    }, id="defense"),
-])
-def test_the_stream_follows_the_mix(monkeypatch, themes, pool, count, shares):
-    # The seed of a player never changes. Only the list of seen puzzles grows.
-    monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
-    seen = []
-    for _ in range(count):
-        seen.append(puzzles.next_puzzle(1500, themes=themes, seed=7, exclude=seen)["id"])
-    assert len(set(seen)) == count
-    served = Counter(puzzle_id.rsplit(", ", 1)[0] for puzzle_id in seen)
-    assert {group: number / count for group, number in served.items()} == pytest.approx(shares, abs=0.025)
+    }, abs=0.025)
     # The same player at the same point gets the same puzzle.
     for n in range(20):
-        assert puzzles.next_puzzle(1500, themes=themes, seed=7, exclude=seen[:n])["id"] == seen[n]
+        assert puzzles.next_puzzle(1500, seed=7, exclude=seen[:n])["id"] == seen[n]
 
 
-@pytest.mark.parametrize("themes, width", [(None, 100), (["fork"], 100), (["defensiveMove"], 200)])
-def test_the_range_starts_wider_for_defense(monkeypatch, themes, width):
-    rows = [(distance, i) for distance in (-width - 1, -width, width, width + 1) for i in range(20)]
-    fen, line = THREATS["quiet move"]
+@pytest.mark.parametrize("themes", [None, ["fork"], ["defensiveMove"]])
+def test_the_first_range_reaches_100_points_up_and_down(monkeypatch, themes):
+    fen, line = LINES["quiet move"]
     pool = [
-        {"id": f"{distance}, {i}", "fen": fen, "moves": line.split(), "rating": 1500 + distance, "rd": 50, "themes": ["fork"]}
-        for distance, i in rows
+        {"id": f"{distance}, {i}", "fen": fen, "moves": line.split(), "rating": 1500 + distance, "rd": 50,
+         "themes": ["fork", "defensiveMove"]}
+        for distance in (-101, -100, 100, 101) for i in range(20)
     ]
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
-    assert {puzzles.next_puzzle(1500, themes=themes, seed=seed)["rating"] - 1500 for seed in range(30)} == {-width, width}
+    assert {puzzles.next_puzzle(1500, themes=themes, seed=seed)["rating"] - 1500 for seed in range(30)} == {-100, 100}
 
 
 # The mix asks for a quiet move in this phase, and only these groups of quiet moves have unseen puzzles. The first range
 # holds the puzzles rated 1500. Those rated 1750 come with a wider range, and those rated 2900 only with the whole list.
-@pytest.mark.parametrize("themes, make", [
-    pytest.param(None, mixed_pool, id="tactics"), pytest.param(["defensiveMove"], defense_pool, id="defense"),
-])
 @pytest.mark.parametrize("phase, left, served, rating", [
     pytest.param("opening", ("quiet move",), "quiet move, opening", 1500, id="both fit"),
     pytest.param("opening", ("quiet move, middlegame", "quiet move, endgame", "quiet move, opening, 1750"),
@@ -355,8 +284,8 @@ def test_the_range_starts_wider_for_defense(monkeypatch, themes, width):
     pytest.param("opening", ("quiet move, endgame, 2900",), "quiet move, endgame", 2900, id="only one group in the list"),
     pytest.param("opening", (), ("out of check", "capture", "check"), 1500, id="kind used up"),
 ])
-def test_what_is_served_when_a_group_is_used_up(monkeypatch, themes, make, phase, left, served, rating):
-    pool = [puzzle for level in (1500, 1750, 2900) for puzzle in make(level, scale=10)]
+def test_what_is_served_when_a_group_is_used_up(monkeypatch, phase, left, served, rating):
+    pool = [puzzle for level in (1500, 1750, 2900) for puzzle in mixed_pool(level, scale=10)]
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
     seen = [
         puzzle["id"] for puzzle in pool if puzzle["id"].startswith("quiet move") and not puzzle["id"].startswith(left or "-")
@@ -364,38 +293,14 @@ def test_what_is_served_when_a_group_is_used_up(monkeypatch, themes, make, phase
     near = [puzzle for puzzle in pool if puzzle["rating"] <= rating]
     for seed in range(10):
         puzzle = puzzles.next_puzzle(
-            1500, themes=themes, seed=seed, exclude=seen, mix={"kind": {"quiet move": 1}, "phase": {phase: 1}},
+            1500, seed=seed, exclude=seen, mix={"kind": {"quiet move": 1}, "phase": {phase: 1}},
         )
-        assert puzzle["id"] == first_of_the_shuffle(near, seed, seen, served)
-
-
-@pytest.mark.parametrize("left, served, rating", [
-    pytest.param((", 1500", ", 1750", "tagged"), tuple(THREATS), 1500, id="the kind is given up in the first range"),
-    pytest.param((", 1750", "tagged"), tuple(THREATS), 1750, id="and then in a wider range"),
-    pytest.param(("tagged",), "tagged", 1500, id="no threat is left, so the tag decides"),
-])
-def test_defense_keeps_the_threat_before_the_kind_and_the_tag_comes_last(monkeypatch, left, served, rating):
-    # The mix asks for a quiet move, and all of those are seen.
-    pool = [puzzle for level in (1500, 1750) for puzzle in defense_pool(level, scale=10)]
-    monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
-    seen = [
-        puzzle["id"] for puzzle in pool
-        if puzzle["id"].startswith("quiet move") or not any(part in puzzle["id"] for part in left)
-    ]
-    # The rule by the tag shuffles only the puzzles that carry it.
-    near = [
-        puzzle for puzzle in pool
-        if puzzle["rating"] <= rating and (served != "tagged" or "defensiveMove" in puzzle["themes"])
-    ]
-    mix = {"kind": {"quiet move": 1}, "phase": {"opening": 1}}
-    for seed in range(10):
-        puzzle = puzzles.next_puzzle(1500, themes=["defensiveMove"], seed=seed, exclude=seen, mix=mix)
         assert puzzle["id"] == first_of_the_shuffle(near, seed, seen, served)
 
 
 @pytest.mark.parametrize("options", [
     pytest.param({"themes": ["fork"]}, id="theme"),
-    pytest.param({"themes": ["defensiveMove"], "mix": {}}, id="defense by its tag"),
+    pytest.param({"themes": ["defensiveMove"]}, id="defensive move"),
     pytest.param({"mix": {}}, id="empty mix"),
 ])
 def test_without_a_mix_the_first_of_the_shuffle_is_served(monkeypatch, options):
@@ -408,11 +313,10 @@ def test_without_a_mix_the_first_of_the_shuffle_is_served(monkeypatch, options):
         seen.add(puzzle_id)
 
 
-@pytest.mark.parametrize("themes", [["fork"], ["fork", "defensiveMove"]])
-def test_a_mix_for_other_themes_stays_with_their_tags(monkeypatch, themes):
-    # Only `defensiveMove` alone is Defense. The answers to a threat do not carry these tags here.
+@pytest.mark.parametrize("themes", [["fork"], ["defensiveMove"], ["fork", "defensiveMove"]])
+def test_a_mix_with_themes_stays_with_their_tags(monkeypatch, themes):
     tagged = mixed_pool(scale=10)
-    pool = tagged + [{**puzzle, "id": f"threat, {puzzle['id']}"} for puzzle in mixed_pool(1500, 10, THREATS, themes=["skewer"])]
+    pool = tagged + [{**puzzle, "id": f"other, {puzzle['id']}"} for puzzle in mixed_pool(scale=10, themes=["skewer"])]
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
     for seed in range(10):
         served = puzzles.next_puzzle(1500, themes=themes, seed=seed, mix=ONLY_CAPTURES_IN_ENDGAMES)["id"]
@@ -422,16 +326,15 @@ def test_a_mix_for_other_themes_stays_with_their_tags(monkeypatch, themes):
 # Every puzzle of the pool below fits all of these.
 STREAMS = [
     pytest.param({"themes": ["fork"]}, id="theme"),
+    pytest.param({"themes": ["defensiveMove"]}, id="defensive move"),
     pytest.param({"mix": {}}, id="empty mix"),
     pytest.param({"mix": ONLY_CAPTURES_IN_ENDGAMES}, id="tactics"),
-    pytest.param({"themes": ["defensiveMove"], "mix": ONLY_CAPTURES_IN_ENDGAMES}, id="defense"),
-    pytest.param({"themes": ["defensiveMove"], "mix": {}}, id="defense by its tag"),
 ]
 
 
 def rated_pool(**sizes):
-    """So many captures against a check, in an endgame, at each rating: `r1500=12` makes "r1500-0" to "r1500-11"."""
-    fen, line = THREATS["capture"]
+    """So many captures in an endgame at each rating: `r1500=12` makes "r1500-0" to "r1500-11"."""
+    fen, line = LINES["capture"]
     return [
         {"id": f"{name}-{i}", "fen": fen, "moves": line.split(), "rating": int(name[1:]), "rd": 50,
          "themes": ["fork", "defensiveMove", "endgame"]}
@@ -493,14 +396,11 @@ def test_nothing_is_served_from_an_empty_list(monkeypatch):
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: rated_pool(r1500=20))
     assert puzzles.next_puzzle(1500, themes=["pin"], seed=1, exclude=["r1500-0", "gone"]) is None
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: [])
-    for themes in (None, ["fork"], ["defensiveMove"]):
+    for themes in (None, ["fork"]):
         assert puzzles.next_puzzle(1500, themes=themes, seed=1, exclude=["gone"]) is None
 
 
-@pytest.mark.parametrize("themes, cached", [
-    pytest.param(None, "_first_move_kind", id="kind"), pytest.param(["defensiveMove"], "_answers_threat", id="threat"),
-])
-def test_what_is_known_about_a_puzzle_is_worked_out_only_once(monkeypatch, themes, cached):
+def test_the_kind_of_a_puzzle_is_worked_out_only_once(monkeypatch):
     # No puzzle fits, so each call looks at the whole pool, and 300 positions are more than a small cache holds.
     fen, line = LINES["quiet move"]
     pool = [
@@ -508,33 +408,12 @@ def test_what_is_known_about_a_puzzle_is_worked_out_only_once(monkeypatch, theme
         for i in range(1, 301)
     ]
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
-    worked_out = getattr(puzzles, cached)
-    puzzles.next_puzzle(1500, themes=themes, seed=1, mix=ONLY_CAPTURES_IN_ENDGAMES)
+    worked_out = puzzles._first_move_kind
+    puzzles.next_puzzle(1500, seed=1, mix=ONLY_CAPTURES_IN_ENDGAMES)
     misses = worked_out.cache_info().misses
     assert misses >= 300
-    puzzles.next_puzzle(1500, themes=themes, seed=2, mix=ONLY_CAPTURES_IN_ENDGAMES)
+    puzzles.next_puzzle(1500, seed=2, mix=ONLY_CAPTURES_IN_ENDGAMES)
     assert worked_out.cache_info().misses == misses
-
-
-def test_the_threat_is_worked_out_last(monkeypatch):
-    # It takes the longest, so it comes after the phase and the kind. Every puzzle here has a position of its own.
-    groups = {"quiet move, endgame": 50, "capture, opening": 50, "quiet move, opening": 1}
-    pool = []
-    for group, size in groups.items():
-        kind, phase = group.split(", ")
-        fen, line = THREATS[kind]
-        pool += [
-            {"id": f"{group}, {i}", "fen": fen.replace("0 1", f"0 {500 + i}"), "moves": line.split(), "rating": 1500,
-             "rd": 50, "themes": [phase]}
-            for i in range(size)
-        ]
-    monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
-    for cached in (puzzles._first_move_kind, puzzles._answers_threat):
-        cached.cache_clear()
-    mix = {"kind": {"quiet move": 1}, "phase": {"opening": 1}}
-    assert puzzles.next_puzzle(1500, themes=["defensiveMove"], seed=1, mix=mix)["id"] == "quiet move, opening, 0"
-    assert puzzles._first_move_kind.cache_info().misses <= 51
-    assert puzzles._answers_threat.cache_info().misses == 1
 
 
 # --- merged (baseline + downloaded) pool (P3) ------------------------------------------------

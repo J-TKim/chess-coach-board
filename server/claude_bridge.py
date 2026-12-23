@@ -485,7 +485,7 @@ _APP_HELP = (
     "⚙ Settings is the gear at the top.\n"
     "- Today: the daily goals of the exercises, the training streak, how the last session went, recent "
     "rapid games, and \"7-day progress\".\n"
-    "- Train: the exercises \"Tactic or not?\", \"Safety\", \"Tactics\", \"Defense\", \"From your games\", "
+    "- Train: the exercises \"Tactic or not?\", \"Safety\", \"Tactics\", \"From your games\", "
     "\"Endgames\" and \"Line vision\", the timed \"⚡ Storm\", and Stats. The goal is 10 cards a day per "
     "exercise. In \"From your games\" it is the cards that are due plus up to 10 new ones, at most 30. Only "
     "the first try counts.\n"

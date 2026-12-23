@@ -1,4 +1,4 @@
-"""The clue after a wrong move in Tactics and Defense, and what the rated history keeps about the tries.
+"""The clue after a wrong move in Tactics, and what the rated history keeps about the tries.
 Every puzzle and id is made up: no engine, no network."""
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def _puzzle(puzzle_id, fen, line):
     moves, board = line.split(), chess.Board(fen)
     for uci in moves:
         board.push(board.parse_uci(uci))  # an illegal move in a made-up line fails here
-    return {"id": puzzle_id, "fen": fen, "moves": moves, "rating": 1500, "rd": 50, "themes": ["fork", "defensiveMove"]}
+    return {"id": puzzle_id, "fen": fen, "moves": moves, "rating": 1500, "rd": 50, "themes": ["fork"]}
 
 
 @pytest.mark.parametrize(("fen", "line", "ply", "phrase"), [
@@ -131,7 +131,7 @@ def _added():
     ]
 
 
-@pytest.mark.parametrize("query", ["", "?theme=defensiveMove"])
+@pytest.mark.parametrize("query", ["", "?theme=fork"])
 def test_every_wrong_move_gets_the_clue_for_the_move_to_find_now(play, query):
     first, second, right, later, last = play("fork", "wrong wrong right wrong right", query)
     assert first.pop("rating")["rated"] is True
@@ -245,16 +245,16 @@ def test_the_same_puzzle_on_a_later_day_leaves_the_earlier_entries_alone(play, c
 def test_the_rest_of_the_state_and_the_day_are_as_before(client, play, clock):
     clock("2026-12-08T12:00")
     start = puzzle_rating.load_state()
-    defense = "?theme=defensiveMove"
+    fork = "?theme=fork"
     # After the steps: the score of the one result that each puzzle files, and whether it is always unrated.
     plays = [
         ("t1", "", "wrong wrong right wrong right", 0.0, False),
         ("t2", "", "right right", 1.0, False),
-        ("d1", defense, "wrong wrong giveup", 0.0, False),
-        ("d2", defense, "right right", 1.0, False),
+        ("f1", fork, "wrong wrong giveup", 0.0, False),
+        ("f2", fork, "right right", 1.0, False),
         ("t3", "", "hint wrong right right", 0.0, True),
         ("t4", "", "hint right right", 0.0, True),
-        ("d3", defense, "giveup", 0.0, True),
+        ("f3", fork, "giveup", 0.0, True),
         ("t5", "", "wrong", 0.0, False),
     ]
     for puzzle_id, query, steps, _, _ in plays:
@@ -271,4 +271,3 @@ def test_the_rest_of_the_state_and_the_day_are_as_before(client, play, clock):
     assert puzzle_rating.load_state() == state
     assert client.get("/api/puzzle/day?day=2026-12-08").json() == day
     assert (day["tactics"]["done"], day["tactics"]["clean"]) == (5, 1)
-    assert (day["defense"]["done"], day["defense"]["clean"]) == (3, 1)

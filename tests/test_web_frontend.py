@@ -1129,9 +1129,8 @@ def test_the_deck_readout_shows_due_and_new_counts():
 
 def test_cards_from_your_games_have_their_own_prompt_and_retry_and_solve_texts():
     js = _served_js("training.js")
-    prompt = _body(js, "function puzzlePrompt(")
-    assert 'if (isMine) return "Find a better move than you played";' in prompt
-    assert 'puzzleSource === "defense" ? "Find the best answer to their last move" : "Find the best move"' in prompt
+    prompt = 'return isMine ? "Find a better move than you played" : "Find the best move";'
+    assert prompt in _body(js, "function puzzlePrompt(")
     for function in ("async function resumeCurrentPuzzle(", "function applyPuzzle("):
         assert '$("pz-prompt-sub").textContent = puzzlePrompt(isMine);' in _body(js, function)
     retry = _body(js, "function takeBackTry(")
@@ -1209,9 +1208,9 @@ def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
     import re
 
     train = index.split('id="train-view"', 1)[1].split('id="history-col"', 1)[0]
-    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 7
+    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 6
     picker, extra = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('class="train-more"', 1)
-    assert picker.count(" data-source=") == 6
+    assert picker.count(" data-source=") == 5
     assert re.findall(r' data-source="([^"]+)"', extra) == ["lines"]
     groups = {}
     for name, body in re.findall(r"<h2[^>]*>(.*?)</h2>(.*?)</section>", picker, re.S):
@@ -1227,19 +1226,36 @@ def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
     return groups
 
 
-def test_defense_segment_sits_between_tactics_and_from_your_games():
-    groups = _source_groups(_served_js("index.html"))
-    assert groups["Solve"] == [
+def test_solve_offers_three_choices_without_a_hole_between_them():
+    # On a phone Tactics has the first row of Train and the other two share the second one. From 600 px on they are
+    # three columns. Today shows three rows at every width. A line is only where two of them meet.
+    assert _source_groups(_served_js("index.html"))["Solve"] == [
         ("pz-src-tactics", "lichess", "Tactics"),
-        ("pz-src-defense", "defense", "Defense"),
         ("pz-src-mine", "your_games", "From your games"),
         ("pz-src-endgame", "endgame", "Endgames"),
     ]
+    styles = _served_js("styles.css")
+    assert """
+.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }
+.choice:first-child { grid-column: 1 / -1; }
+.choice + .choice { border-top: 1px solid var(--rule); }
+.choice:last-child { border-left: 1px solid var(--rule); }
+@media (min-width: 600px) {
+  .choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .choice:first-child { grid-column: auto; }
+  .choice + .choice { border-top: 0; border-left: 1px solid var(--rule); }
+}
+""" in styles
+    assert """
+#today-train .choices { grid-template-columns: minmax(0, 1fr); }
+#today-train .choice { border-left: 0; padding-inline: 16px; text-align: left; }
+#today-train .choice + .choice { border-top: 1px solid var(--rule); }
+""" in styles
 
 
-def test_clicking_defense_selects_the_defense_source():
+def test_clicking_a_choice_selects_its_source():
     index = _served_js("index.html")
-    assert _source_groups(index)["Solve"][1] == ("pz-src-defense", "defense", "Defense")
     main, training = _served_main_js(), _served_js("training.js")
     init = _body(main, "function initNavigation(")
     assert init.count('$("train-start").addEventListener("click"') == 1
@@ -1247,7 +1263,7 @@ def test_clicking_defense_selects_the_defense_source():
     assert 'e.target.closest("button[data-source]")' in click and 'route.kind !== "train"' in click
     assert "trainingChoice(button.dataset.source)" in click and "button.disabled" in click
     assert "if (choice.available) navigate(choice.kind, choice)" in click and click.count("navigate(") == 1
-    assert '$("pz-src-defense").addEventListener' not in main + training
+    assert '$("pz-src-tactics").addEventListener' not in main + training
     wiring = _body(training, "export function initTraining(")
     assert '$("train-start").querySelectorAll("button[data-source]")' in wiring
     assert 'const mine = $("pz-src-mine")' in wiring and "requiresEngine: button === mine" in wiring
@@ -1267,41 +1283,20 @@ def test_clicking_defense_selects_the_defense_source():
     assert 'id="train-stats"' in index and 'aria-describedby="train-engine"' in _tag(index, "pz-src-mine")
 
 
-def test_defense_requests_the_curated_defensive_move_theme():
-    load = _body(_served_js("training.js"), "async function loadNextPuzzle(")
-    assert ('if (src === "defense") q.set("theme", "defensiveMove");\n'
-            '  else if (src && src !== "lichess") q.set("source", src);') in load
-    assert load.count('q.set("source",') == 1
-
-
-def test_defense_takes_a_puzzle_for_what_it_trains_and_keeps_the_segment_on_resume():
-    js = _served_js("training.js")
-    resume = _body(js, "async function resumeCurrentPuzzle(")
-    assert 'if (puzzleSource === "defense" && (isMine || !trainsDefense(cur))) return false;' in resume
-    assert 'if (puzzleSource !== "defense") puzzleSource = puzzleData.source;' in resume
-    load = _body(js, "async function loadNextPuzzle(")
-    assert 'const matches = src === "defense" ? served === "lichess" && trainsDefense(p) :' in load
-    assert 'themes?.includes("defensiveMove")' not in js
-
-
-def test_selecting_defense_activates_defense_and_deactivates_tactics():
+def test_selecting_a_source_activates_its_button_only():
     groups = _source_groups(_served_js("index.html"))
     sources = [source for buttons in groups.values() for _, source, _ in buttons]
-    assert sources.count("defense") == 1 and "lichess" in sources and len(set(sources)) == 6
+    assert len(sources) == len(set(sources)) == 5
     sync = _body(_served_js("training.js"), "function syncSourceUI(")
-    assert 'const defense = puzzleSource === "defense";' in sync
     assert 'for (const button of document.querySelectorAll("[data-picker] button[data-source]"))' in sync
     assert "const active = button.dataset.source === puzzleSource;" in sync
     assert 'button.classList.toggle("active", active);' in sync
 
 
-def test_defense_hides_the_train_my_weaknesses_label():
+def test_train_my_weaknesses_belongs_to_tactics():
     index, training = _served_js("index.html"), _served_js("training.js")
-    assert [source for _, source, _ in _source_groups(index)["Solve"]][:2] == ["lichess", "defense"]
     assert 'class="pz-weakness"' in index and 'id="pz-weakness"' in index and "Train my weaknesses" in index
     sync = _body(training, "function syncSourceUI(")
-    assert 'const defense = puzzleSource === "defense";' in sync
-    assert 'document.querySelector("label.pz-weakness").hidden = defense;' in sync
     assert '$("pz-controls").style.display = mine || scan || safety ? "none" : "";' in sync
     load = _body(training, "async function loadNextPuzzle(")
     assert 'if (puzzleWeakness && src === "lichess") q.set("weakness", "1");' in load
@@ -1311,7 +1306,7 @@ def test_defense_hides_the_train_my_weaknesses_label():
 def test_tactic_or_not_is_in_the_second_puzzle_source_row():
     index = TestClient(app_module.create_app()).get("/").text
     groups = _source_groups(index)
-    assert [source for _, source, _ in groups["Solve"]] == ["lichess", "defense", "your_games", "endgame"]
+    assert [source for _, source, _ in groups["Solve"]] == ["lichess", "your_games", "endgame"]
     assert ("pz-src-scan", "scan", "Tactic or not?") in groups["Drills"]
     result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
     assert result.index('id="pz-next"') < result.index('id="pz-quiz-result"')
@@ -1544,16 +1539,16 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     assert "if (!puzzleMode || isQuizSource()) {" in _body(training_js, "function updateSolutionNav(")
 
 
-def test_the_question_is_hidden_in_tactics_and_visible_in_defense():
-    # "Find the best move" is for screen readers only. Defense asks for something else, and so does a card from the
-    # player's own games that is mixed into Tactics.
+def test_the_question_is_hidden_in_tactics_and_visible_on_an_own_card():
+    # "Find the best move" is for screen readers only. A card from the player's own games that is mixed into Tactics
+    # asks for something else.
     import re
 
     styles = _served_js("styles.css")
     assert '\n[data-view="solve"] .question { display: block; padding: 18px var(--inset); }' in styles
     rules = re.findall(r"([^{}]+){([^{}]*)}", styles)
     clipped = [selector.strip() for selector, rule in rules if ".question" in selector and "clip-path" in rule]
-    assert clipped == ['[data-view="solve"]:not(.puzzle-unrated):has(#pz-src-tactics.active) .question']
+    assert clipped == ['[data-view="solve"]:not(.puzzle-unrated) .question']
 
 
 def test_a_safe_answer_offers_explain_why_collapsed():
@@ -1594,8 +1589,7 @@ def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
         ("scan", "Tactic or not?"), ("safety", "Safety"),
     ]
     assert [(src, label) for _, src, label in groups["Solve"]] == [
-        ("lichess", "Tactics"), ("defense", "Defense"), ("your_games", "From your games"),
-        ("endgame", "Endgames"),
+        ("lichess", "Tactics"), ("your_games", "From your games"), ("endgame", "Endgames"),
     ]
     assert _body(training, "export function initTraining(").count("mountTodayPicker();") == 1
     mount = _body(training, "function mountTodayPicker(")
@@ -1629,7 +1623,7 @@ def test_today_and_train_start_one_chosen_source_and_share_availability_and_sele
     assert "note.hidden = available" in config and 'mine.setAttribute("aria-describedby", note.id)' in config
     sync = _body(training, "function syncSourceUI(")
     assert '[data-picker] button[data-source]' in sync and "const active = button.dataset.source === puzzleSource" in sync
-    assert 'button.setAttribute("aria-current", String(active))' in sync and 'label.pz-weakness").hidden = defense' in sync
+    assert 'button.setAttribute("aria-current", String(active))' in sync
 
 
 def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_start():

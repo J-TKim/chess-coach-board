@@ -142,7 +142,7 @@ def test_the_settings_and_the_identities_file_change_my_records_at_once(monkeypa
 # --- nobody changes a shared record ----------------------------------------------------------------
 
 DRILLS = [
-    "", "?weakness=true", "?theme=defensiveMove", "?source=your_games", "?source=your_games&side=white&moves=e2e4",
+    "", "?weakness=true", "?theme=fork", "?source=your_games", "?source=your_games&side=white&moves=e2e4",
     "?source=lines", *(f"?source={source}" for source in jobs._pool_modes),
 ]
 # Every GET route gets one plain request, unless it is named here.
