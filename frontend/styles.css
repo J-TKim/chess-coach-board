@@ -2419,7 +2419,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 }
 #pz-lines li + li { margin-top: var(--space); }
 [data-view="solve"] .question { display: block; padding: 18px var(--inset); }
-[data-view="solve"]:not(.puzzle-unrated) .question {
+[data-view="solve"]:not(.puzzle-unrated):has(#pz-src-tactics.active) .question {
   position: absolute;
   width: 1px;
   height: 1px;

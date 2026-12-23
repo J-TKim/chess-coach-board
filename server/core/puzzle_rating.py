@@ -286,8 +286,10 @@ def effective_daily_streak(state: dict, today: Optional[str] = None) -> int:
 
 
 def mark_seen(state: dict, puzzle_id: str) -> None:
-    """Record a puzzle as served (so a failed one isn't re-served either). Caller persists."""
-    if puzzle_id and puzzle_id not in state["seen_ids"]:
+    """Record a puzzle as served (so a failed one isn't re-served either), the latest at the end. Caller persists."""
+    if puzzle_id in state["seen_ids"]:
+        state["seen_ids"].remove(puzzle_id)
+    if puzzle_id:
         state["seen_ids"].append(puzzle_id)
 
 
