@@ -48,8 +48,8 @@ and click **Open Anyway**. On older versions of macOS you can also right-click t
 it. Then double-click `Chess Coach Board.bat`. If SmartScreen warns, click **More info**, then **Run anyway**.
 
 **Linux:** unzip the ZIP, double-click `Chess Coach Board.command` and let it run. If your file manager shows the text of the
-file instead, open a terminal in the folder and type `./"Chess Coach Board.command"`. The installer may ask for your password,
-because it installs Stockfish with `apt`, `dnf` or `pacman` if you have one of them.
+file instead, open a terminal in the folder and type `./"Chess Coach Board.command"`. The installer may ask for your password
+in the terminal window, because it installs Stockfish with `apt`, `dnf` or `pacman` if you have one of them.
 
 **The first start** shows its progress in the browser. It installs [uv](https://docs.astral.sh/uv/) (a tool that manages
 Python), Python with the needed packages, and Stockfish if you don't have it. On a fast connection this took about half a minute
@@ -57,8 +57,8 @@ in a test. Then the app asks for your username. Without a chess account, press `
 text format in which chess sites export games.
 
 **Every later start:** double-click the same file. If you last trained or looked at your openings, you come back to that page.
-Otherwise the app reviews your new Chess.com games, or opens your latest game. **To stop,** close the browser tab. The app ends
-a few seconds later.
+Otherwise the app reviews the new ones among your latest Chess.com games, or opens your latest game. **To stop,** close the
+browser tab. The app ends a few seconds later.
 
 ### 🤖 I want it inside Claude Code
 
@@ -72,17 +72,19 @@ cd chess-coach-board
 powershell -ExecutionPolicy Bypass -File .\install.ps1    # Windows
 ```
 
-The installer does the same as the first start above, asks for your username and ends with a check of the installation. Repeat
-the check with `uv run python -m server.doctor`.
+The installer does the same as the first start above and asks for your Lichess username. Press Enter to skip it. A Chess.com
+name goes into **Settings → Account**. At the end the installer checks the installation. Repeat the check with
+`uv run python -m server.doctor`.
 
 Then open Claude Code in this folder. The file `.mcp.json` already registers the server `chess`. Paste a game as PGN and write
 *"analyze this game, I was White"*. Claude reviews it, opens the board at `http://127.0.0.1:8765` and can answer *"why was move
-12 bad?"* with lines from Stockfish. Claude Code and the page share one review.
+12 bad?"* with lines from Stockfish. If the page does not show the game, reload it and press **Return to review** on **Today**.
+Close the double-clicked app before you start Claude Code, so that the two do not compete for the same address.
 
 | Tool | What it does |
 | --- | --- |
 | `analyze_game` | Reviews a game from its PGN and opens the board |
-| `fetch_games`, `fetch_game` | Load a player's recent games from Lichess or Chess.com, or one game by its link |
+| `fetch_games`, `fetch_game` | Load a player's recent games from Lichess or Chess.com, or one game by its link (from Chess.com only your own games of the last 12 months) |
 | `get_engine_line` | The best line in a position, or why a move is good or bad |
 | `goto_mistake` | Moves the review to one of the mistakes |
 | `get_player_profile` | Your recurring mistakes over all reviewed games |
@@ -97,7 +99,8 @@ it. It is not signed, so the first start needs **Open Anyway** as above. It also
 `~/Library/Application Support/Chess Coach Board/launch.log`. To change the icon, replace `assets/app_icon.png` and build again.
 
 **Without uv.** Any Python 3.11 or newer works. Install [Stockfish](https://stockfishchess.org/download/) yourself, create a
-virtual environment, run `pip install -r requirements.txt` in it and start the app with `python scripts/run_web.py --serve`. An
+virtual environment, run `pip install -r requirements.txt` in it and start the app with `python scripts/run_web.py --serve`.
+Started this way, the app does not ask for your username or open your latest game, and it runs until you press `Ctrl-C`. An
 Anthropic API key also needs the package `anthropic`. For Claude Code, set `"command"` in `.mcp.json` to the full path of that
 Python and `"args"` to `["-m", "server.mcp_server"]`.
 </details>
@@ -115,7 +118,7 @@ Python and `"args"` to `["-m", "server.mcp_server"]`.
 
 A game you open gets its own page, with the opponent's name at the top. **Return to review** on the **Today** page brings you
 back to it. On a phone or in a narrow window the menu is at the bottom, a gear at the top opens **Settings**, and **Phone** is
-hidden.
+hidden. Inside a game the menu is hidden there too, and **‹ Back** brings you out.
 
 ## Review a game
 
@@ -125,35 +128,39 @@ Go to **Games** and choose a source:
 | --- | --- |
 | **My games** | Games you reviewed before. They open without a new analysis |
 | **Lichess** | Recent games of any player. **Set as my account** makes the name yours |
-| **Chess.com** | Recent games of any player. **⟳ Sync new games** reviews your new games. Chess.com can publish a finished game with a delay |
-| **Paste PGN** | Paste a game or use **Upload .pgn**. A file with many games is reviewed game by game. You can also drop a file anywhere on the **Games** page |
+| **Chess.com** | Recent games of any player. **⟳ Sync new games** reviews the new ones among your 5 latest games (you can change the number). It needs your Chess.com name in **Settings → Account**. Chess.com can publish a finished game with a delay |
+| **Paste PGN** | Paste a game or use **Upload .pgn**, then press **Analyze**. A file with many games is reviewed game by game, until you open another game. You can also drop a file anywhere on the **Games** page |
 | **Cloud (Supabase)** | Games from your own database, see [Cloud games](#cloud-games-supabase) |
 
-You can step through the moves at once while the engine works. When the review is ready, the board goes to your first mistake.
+You can step through the moves at once while the engine works. When the review is ready, the board goes to your first mistake,
+unless you have moved through the game already.
 
-- **Arrows.** At a mistake, red is the move you played and green is the better move. **Show best moves** draws up to three good
-  moves in green, the best one thickest. **Show threats** draws what the opponent wants to play in yellow.
+- **Arrows.** At a mistake, red is the move you played and green is the better move. Two more are under **Review tools**:
+  **Show best moves** draws up to three good moves in green, the best one thickest. **Show threats** draws in yellow what the
+  side that just moved wants to play next.
 - **Mistakes** lists your inaccuracies, mistakes and blunders with the win chance each one cost. **Next mistake** takes you from
   one to the next. The comment names the better move, the line behind it, and the line that can follow your move.
 - **Move list** shows all moves, **Win chance graph** the whole game as a curve. A click on a dot opens that mistake, a click
   elsewhere jumps to that move. The bar beside the board shows the same value for the current position.
-- **Try a move.** Move a piece on the board to see how good your idea is. If it is bad, a red arrow shows the reply.
-  **↩ Return** takes you back to the game.
+- **Try a move.** Move a piece on the board. The text says how good your idea is, and a red arrow shows the opponent's best
+  reply. **↩ Return** takes you back to the game.
 - **Line facts** gives the reason in short, both lines and the material after them. Click a move to see its position.
 - **Timing** shows the time per move, if the game has clock data. A mistake played in 10 seconds or less with more than half of
   the clock left is marked as rushed.
 - **My note** asks *"Why did you play this?"* on any of your own moves. **Check my reasoning** lets the AI compare your reason
   with the engine's lines.
 - **Full summary** and **Chat** hold the AI's summary of the game and your questions, see [The AI coach](#the-ai-coach).
-- **Review tools** has **Flip board** and **Review other side**, which reviews the same game from the opponent's side.
+- **Review tools** also has **Flip board** and **↺ Review …'s side** (with your opponent's name), which reviews the same game
+  from the opponent's side.
 
 **Keys:** `←` `→` previous and next move, `Space` next move, `↑` `↓` start and end of the game, `n` `p` next and previous
 mistake, `f` flip the board, `l` best moves, `t` threats.
 
 **What counts as a mistake.** The app turns the engine's evaluation into a win chance between 0 and 100% with the formula of
 Lichess. A move that loses 5 points is an inaccuracy (`?!`), 10 points a mistake (`?`), 15 points a blunder (`??`). These limits
-are wider for lower ratings and fast games, and narrower for higher ratings and slow games. **Mistake sensitivity** in
-**Settings → Coaching** sets the level by hand. The engine searches to a set depth, so close cases can differ from Lichess.
+are wider for lower ratings and fast games, and narrower for higher ratings and slow games. To set the level yourself, untick
+**Auto-scale mistake sensitivity to each game's rating** in **Settings → Coaching**. Games you reviewed before keep their marks.
+The engine searches to a set depth, so close cases can differ from Lichess.
 
 **Mistake tags.** Each mistake gets one tag from the engine's lines, for example: allowed a mate, allowed a fork, left a piece
 hanging (it can be taken for free), missed a tactic, weakened the king, or a slip in the opening or endgame. The tags feed the
@@ -180,7 +187,8 @@ A tactic is a short forced sequence of moves that wins material or gives mate. A
 | **Line vision** | Read a line of 3 to 7 half-moves without seeing it on the board, then show where the best move goes | Lichess puzzle database | The right start and target square |
 | **⚡ Storm** | Solve as many puzzles as you can in three minutes | Lichess puzzle database | See below |
 
-**From your games** and **Endgames** need Stockfish. The exercises from your own games need reviewed games first.
+**From your games** and **Endgames** need Stockfish. **Tactic or not?** needs it only for a move that is not in the stored
+solution. The exercises from your own games need reviewed games first.
 **Tactic or not?** shows only cards *with* a tactic until you prepare cards without one, with `prepare --mode scan` from the
 [Command-line tools](#command-line-tools).
 
@@ -189,19 +197,20 @@ A tactic is a short forced sequence of moves that wins material or gives mate. A
 - **Daily goal.** The goal is 10 cards per exercise, or fewer if there are not enough cards. In **From your games** it is the
   cards that are due plus up to 10 new ones, at most 30. **✓ Done** marks a finished exercise. A training day starts at 3 AM.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
-- **Missed cards come back** the next day. In **From your games** a card is finished after two right first tries in a row, at
-  least three days apart. In **Tactics** and **Defense** each puzzle comes only once.
+- **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
+  after two right first tries in a row, at least three days apart. In **Tactics** and **Defense** each puzzle comes only once.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
-- **Confirm.** On a touch screen you confirm **Tactic**, a move, a hint or **Show solution** with the **Confirm** button, so a
-  slip of the finger does not count. **No tactic** and **Safe** need no confirmation.
-- **✨ Explain why** asks the AI for the idea behind the solution.
+- **Confirm.** On a touch screen you confirm **Tactic**, a move, a tapped square, a hint or **Show solution** with the
+  **Confirm** button, so a slip of the finger does not count. **No tactic** and **Safe** need no confirmation.
+- **✨ Explain why** asks the AI for the idea behind the solution. You find it in **Tactics**, **Defense** and
+  **From your games**, on **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
 
 **Your puzzle rating** changes only with **Tactics** and **Defense**. It uses Glicko-2, a rating system that also tracks how
 certain the rating is, and starts at 1500. The puzzles are easier than your rating: about 200 points in **Tactics** and 300 in
 **Defense**. **Difficulty** makes the next ones easier or harder. In **Tactics**, **Train my weaknesses** prefers the motifs you
-miss, and about one in five puzzles is a position from your own games. A small set of puzzles is included. The full set loads in
-the background after your first puzzle.
+miss. About one in five puzzles there is a position from your own games, as long as such cards are waiting and you have not
+changed **Difficulty**. A small set of puzzles is included. The full set loads in the background after your first puzzle.
 
 **Line vision** starts with 4 half-moves. With 8 of 10 right the lines get longer, with 5 or fewer they get shorter. **Storm**
 adds 5 seconds for every five solved in a row and takes 8 seconds for a wrong move. It is unrated and keeps your best score. The
@@ -215,8 +224,10 @@ training streak counts the days on which you finished a card or started a Storm.
 
 **Insights** is on the **Games** page. Choose a time class and a period.
 
-- **Progress** shows your rating by week, errors per 100 moves, hung pieces and allowed mates, and how often you were right in
-  the exercises. Only rated games count. Below it are your results, average accuracy, recurring themes and weakest phase.
+- **Progress** shows up to 12 weeks, whatever period you choose: your rating by week, errors per 100 moves, hung pieces and
+  allowed mates, and how often you were right in **Tactic or not?**, **Safety**, **Endgames** and **Line vision**. Only rated
+  games count. For Chess.com these are the games that came in by **⟳ Sync new games** or the automatic sync.
+- Below it are your results, average accuracy, recurring themes and weakest phase in the period you chose.
 - **What costs you most** ranks what you lose the most win chance with. The menu above the list switches between
   **Mistake type**, time spent, phase, opening, colour, the opponent's rating and more. An entry needs at least 5 games and 30
   moves. The range behind a number is a 95% confidence interval: the true value is probably inside it, and a wide range means
@@ -227,7 +238,7 @@ training streak counts the days on which you finished a card or started a Storm.
 </p>
 
 **Openings** shows your results for each colour, not theory. The **Repertoire tree** lists the lines you play. A red arrow or
-**Weak** marks lines that cost you most. **Repeated leaks** are moves you got wrong in more than one game.
+**Weak** marks lines that cost you most. **Repeated leaks** are positions you got wrong in more than one game.
 **Practise N positions** turns a line's mistakes into exercises. **Practise from here** opens a position with the answer hidden.
 
 ## The AI coach
@@ -248,12 +259,13 @@ active, and offers the Claude models you can pick with an API key.
 - For a model on your computer, start its server and press **Detect models**. This looks at Ollama's usual address. For another
   program, type its **URL** first. For a hosted service, enter **URL**, **Model** and **API key**.
 - **Personalize AI coach with my history** (**Settings → Coaching**) lets the chat use your recurring mistakes. The game summary
-  always uses them. **Auto-generate AI coach summary** writes the summary for every game without a click. It is off at first.
+  always uses them. **Auto-generate AI coach summary** writes the summary for every game you open, without a click. It is off
+  at first.
 
 <details>
 <summary>Your own checklist for "Check my reasoning"</summary>
 
-Put a file `principles.json` into your data folder. The feedback then names the rules you covered and those you skipped:
+Put a file `principles.json` into your data folder. The feedback then shows the `id` of each rule you covered or skipped:
 
 ```json
 {"principles": [{"id": "safe-move", "name": "Safe move",
@@ -262,8 +274,9 @@ Put a file `principles.json` into your data folder. The feedback then names the 
   "studied_on": "2026-01-05", "detector": "safe_move", "status": "auto"}]}
 ```
 
-`status` is `auto` with a `detector` from `server/insights/principles.py`, or `manual`. Rules with `auto` also appear in
-**Progress** as habits you kept. If the file has mistakes, the note box says so.
+`status` is `auto` with a `detector` from `server/insights/principles.py`, or `manual` with `"detector": null`. Rules with the
+detector `safe_move`, `clock_checkpoints`, `forcing_with_mate` or `free_piece_no_recapture` also appear in **Progress** as habits
+you kept. If the file has mistakes, the note box says so.
 </details>
 
 ## Phone or tablet
@@ -292,10 +305,11 @@ macOS, `%APPDATA%\Chess Coach Board\data` on Windows, `~/.local/share/chess-coac
 before this project was renamed is moved there at the first start.
 
 **What goes over the internet:** requests for games to Lichess, Chess.com and your Supabase project, the download of puzzles,
-positions with few pieces to the Lichess endgame tablebase (a database of solved endings), the update check, and what you ask
-the AI. Your game history stays on your computer, apart from the summary of it that the AI receives.
+positions with few pieces to the Lichess endgame tablebase (a database of solved endings), the update check, a short check with
+lichess.org whether you are online, and what the AI needs: your question or note, the position, or the facts of the reviewed
+game with both players' names. Your game history stays on your computer, apart from the summary of it that the AI receives.
 
-Most people need no environment variables. Values from **Settings** win over them. All of them are in `server/config.py`.
+Most people need no environment variables. Values from **Settings** win over them. Almost all are in `server/config.py`.
 
 | Variable | Purpose |
 | --- | --- |
@@ -320,7 +334,8 @@ Optional, for people who keep reviewed games in their own [Supabase](https://sup
 
 1. Apply the [migrations of chess-event-log](https://github.com/J-TKim/chess-event-log/tree/main/supabase/migrations) to your
    project. They create the functions `chess_list_games` and `chess_get_game`.
-2. Upload your games. The field `session` of a game holds its review, in the format of this app's analysis cache.
+2. Upload your games. The field `session` of a game holds its review: the `session` object of a file in `analysis-cache/` in the
+   data folder.
 3. Set the address and the **publishable** key, then start the app from the same terminal. Or put `"supabase_url"` and
    `"supabase_publishable_key"` into `settings.json` in the data folder.
 
@@ -360,7 +375,7 @@ file and your colour (`white`, `black` or `auto`): `uv run python scripts/run_we
 | `build` | Writes a report on what costs you most to `insights/` in the data folder |
 | `retag` | Adds the mistake tags to games from older versions |
 | `import-review-cache <folder>` | Imports reviews saved as JSON files |
-| `attempts` | Prints your training answers as JSON. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
+| `attempts` | Prints your answers as JSON, except those in **Tactics**, **Defense** and **Storm**. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
 | `explain --fen "<FEN>" e4 e5` | Says what each move does, without the engine. FEN is the text form of a position |
 
 ```bash
@@ -369,11 +384,16 @@ uv run python -m server.insights prepare --mode scan --dry-run --data-dir "$DATA
 CHESS_ENGINE_THREADS=1 uv run python -m server.insights prepare --mode scan --data-dir "$DATA" --yes
 ```
 
-- Commands that write need `--data-dir`, and `--yes` for the app's own data folder. `--dry-run` only shows what would happen.
+- `prepare`, `sync`, `retag` and `import-review-cache` need `--data-dir`, and `--yes` for the app's own data folder. With
+  `--dry-run` they only show what would happen. `build` needs neither. It writes its report into the app's data folder, or into
+  the one you give with `--data-dir`.
 - `prepare` and `sync` need mains power, `CHESS_ENGINE_THREADS=1` and at most two engines. The app can read the power state only
-  on macOS and Linux laptops, so `prepare` does not run on Windows today. `sync --allow-battery --max 1` works anywhere.
-- `retag`, `import-review-cache` and `sync` copy the history before they change it and keep the newest 7 copies.
-- `build`, `retag` and `sync` use rapid games unless you pass `--time-class`. `<command> --help` lists all options.
+  on macOS and on Linux computers that report their power supply. So `prepare` does not run on Windows, nor on a Linux PC
+  without that report. `sync --allow-battery --max 1` works anywhere.
+- `retag` and `import-review-cache` copy the history before they change it, `sync` only before it changes old entries. The
+  newest 7 copies stay.
+- `build`, `sync` and `import-review-cache` use rapid games unless you pass `--time-class`. `retag` always covers all games.
+  `<command> --help` lists all options.
 </details>
 
 ### Tests
@@ -389,7 +409,7 @@ Chess Coach Board.command, .bat   the start files; the two "Tintin's ..." files 
 install.sh, install.ps1           the installers; .mcp.json registers the MCP server for Claude Code
 server/mcp_server.py              the tools for Claude Code; starts the web server too
 server/claude_bridge.py           all requests to the AI
-server/config.py, doctor.py       every setting and environment variable; the check of the installation
+server/config.py, doctor.py       almost all settings and environment variables; the check of the installation
 server/core/                      engine, review, history, game imports, puzzles, settings, updates
 server/insights/                  mistake tags, reports, openings, progress, command-line tools
 server/web/, server/data/         the web server and phone pairing; opening names and the included puzzles
@@ -413,10 +433,12 @@ irm https://claude.ai/install.ps1 | iex           # Windows (PowerShell)
 **Can I use the app offline?** Yes, after the first start. Loading games, the full puzzle set, the tablebase and an AI on the
 internet need a connection. An AI model on your own computer does not.
 
-**The page says that Stockfish was not found.** Install it from [stockfishchess.org](https://stockfishchess.org/download/) or
-enter its path in **Settings → Engine & AI**. On Linux with an ARM processor it comes only from your package manager.
+**The page says that Stockfish was not found.** Download it from [stockfishchess.org](https://stockfishchess.org/download/),
+unpack it and enter the path of the program in **Settings → Engine & AI**. If you install it with Homebrew or a Linux package
+manager instead, the app finds it by itself. On Linux with an ARM processor the installer cannot download it for you.
 
-**How do I remove the app?** Delete its folder and the data folder. uv stays, and so does Stockfish from a package manager.
+**How do I remove the app?** Delete its folder and the data folder. If you built the macOS app, delete the app and the whole
+folder `~/Library/Application Support/Chess Coach Board`. uv stays, and so does Stockfish from a package manager.
 
 ## License & credits
 
