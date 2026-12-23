@@ -657,12 +657,11 @@ def coach_summary(sess: ReviewSession, data_dir: Optional[str] = None) -> Option
 def _phase(fen: str, move_number: int) -> str:
     """opening / middlegame / endgame from material + move number (heuristic)."""
     try:
-        board = chess.Board(fen)
-    except (ValueError, AssertionError):
+        board = chess.BaseBoard(fen.split(" ")[0])
+    except ValueError:
         return "middlegame"
-    pieces = [p for p in board.piece_map().values() if p.piece_type not in (chess.KING, chess.PAWN)]
-    queens = sum(1 for p in pieces if p.piece_type == chess.QUEEN)
-    if len(pieces) <= 6 or (queens == 0 and len(pieces) <= 8):
+    pieces = chess.popcount(board.knights | board.bishops | board.rooks | board.queens)
+    if pieces <= 6 or (not board.queens and pieces <= 8):
         return "endgame"
     if move_number <= 12:
         return "opening"
@@ -957,16 +956,6 @@ def identity_configured(data_dir: Optional[str] = None) -> bool:
         return True
     ids = load_identities(data_dir)
     return any((ids.get(k) or {}).get("aliases") for k in {my_player_id(data_dir), _LEGACY_SELF_ID})
-
-
-def is_my_record(record: dict, data_dir: Optional[str] = None) -> bool:
-    """Whether this game is the user's, judged at READ time against the CURRENT identity config.
-
-    A record keyed by a raw handle (e.g. a chess.com game recorded before that handle was added in
-    Settings) still counts once the handle resolves to "me", as do games an upload filed under "me"
-    before any username was set.
-    """
-    return _me_matcher(data_dir)[1](record)
 
 
 def my_records(data_dir: Optional[str] = None, *, records: list[dict] | None = None) -> list[dict]:

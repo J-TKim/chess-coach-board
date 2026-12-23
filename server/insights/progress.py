@@ -200,7 +200,7 @@ def game_progress(games):
     for game in reviews:
         record = by_id[game.game_id]
         game.played = record["played"]
-        rows = dataset.move_rows(game)
+        rows = dataset.move_rows(game, with_old_tags=False)
         weekly[dataset.iso_week(record["day"])].extend(rows)
         date = record["day"].isoformat()
         detectors = {key for key, (_, studied) in habits.items() if studied <= date}
