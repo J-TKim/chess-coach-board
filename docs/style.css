@@ -2,18 +2,16 @@
    Theme mirrors the app (frontend/styles.css) so the site and the tool feel like one product. */
 
 :root {
-  --bg: #161512;
-  --panel: #262421;
-  --panel2: #322f2b;
-  --border: #34322e;
-  --text: #e8e6e3;
-  --muted: #9c9890;
-  --accent: #629924;
-  --accent-bright: #7cb342;
-  --inaccuracy: #e0a800;
-  --mistake: #e08000;
-  --blunder: #d33;
+  --bg: #F6F7F0;
+  --panel: #FFFFFF;
+  --panel2: #DDF3DD;
+  --border: #D6DED5;
+  --text: #102D29;
+  --muted: #526963;
+  --accent: #006551;
+  --error: #A32D22;
   --max: 880px;
+  color-scheme: light;
 }
 
 * { box-sizing: border-box; }
@@ -29,7 +27,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-a { color: var(--accent-bright); text-decoration: none; }
+a { color: var(--accent); text-decoration: none; }
 a:hover { text-decoration: underline; }
 
 .wrap {
@@ -49,7 +47,7 @@ a:hover { text-decoration: underline; }
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: var(--accent-bright);
+  color: var(--accent);
   margin-bottom: 18px;
 }
 
@@ -72,7 +70,7 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
 }
 
-.hero h1 .accent { color: var(--accent-bright); }
+.hero h1 .accent { color: var(--accent); }
 
 .hero .tagline {
   font-size: clamp(17px, 2.4vw, 21px);
@@ -100,7 +98,7 @@ a:hover { text-decoration: underline; }
 }
 .btn:hover { text-decoration: none; }
 .btn.primary { background: var(--accent); color: #fff; }
-.btn.primary:hover { background: var(--accent-bright); }
+.btn.primary:hover { background: var(--text); }
 .btn.secondary { background: transparent; color: var(--text); border-color: var(--border); }
 .btn.secondary:hover { background: var(--panel); }
 
@@ -116,7 +114,7 @@ a:hover { text-decoration: underline; }
   margin: 0 auto 40px;
   max-width: 540px;
 }
-.local-note strong { color: var(--accent-bright); font-weight: 600; }
+.local-note strong { color: var(--accent); font-weight: 600; }
 
 /* ---- Screenshots ---- */
 figure { margin: 0; }
@@ -133,8 +131,16 @@ figure { margin: 0; }
 .hero .shot {
   max-width: 760px;
   margin: 0 auto;
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 18px 50px rgba(16, 45, 41, 0.18);
 }
+
+.phones {
+  display: flex;
+  gap: 20px;
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.phones .shot { width: 260px; }
 
 figcaption {
   text-align: center;
@@ -186,9 +192,9 @@ section .lead {
   font-weight: 700;
 }
 .card.before p { color: var(--muted); margin: 8px 0 0; font-size: 14px; }
-.card.after { border-color: #3a5a1e; }
+.card.after { border-color: var(--accent); }
 .card.after .quote { font-size: 15.5px; }
-.card.after .quote b { color: var(--accent-bright); }
+.card.after .quote b { color: var(--accent); }
 
 /* Feature grid */
 .features {
@@ -202,7 +208,7 @@ section .lead {
   border-radius: 10px;
   padding: 22px;
 }
-.feature .icon { font-size: 22px; margin-bottom: 10px; display: block; }
+.feature .icon { font-size: 24px; line-height: 1.2; margin-bottom: 10px; display: block; color: var(--accent); }
 .feature h3 { margin: 0 0 6px; font-size: 16px; }
 .feature p { margin: 0; color: var(--muted); font-size: 14px; }
 
@@ -216,13 +222,14 @@ section .lead {
 }
 .chip { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
 .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-.dot.played { background: #888; }
+.dot.played { background: var(--error); }
 .dot.best { background: var(--accent); }
-.dot.refute { background: var(--blunder); }
+.dot.threat { background: #E68F00; }
 
 /* How it works */
 .arch {
-  background: #f4f4f0;
+  background: var(--panel);
+  border: 1px solid var(--border);
   border-radius: 10px;
   padding: 22px;
   max-width: 720px;
@@ -248,7 +255,7 @@ section .lead {
 code {
   font-family: ui-monospace, Menlo, monospace;
   background: var(--panel2);
-  color: #e7e3da;
+  color: var(--text);
   padding: 2px 7px;
   border-radius: 5px;
   font-size: 13.5px;
@@ -272,7 +279,7 @@ code {
 .faq summary::-webkit-details-marker { display: none; }
 .faq summary::before {
   content: "+";
-  color: var(--accent-bright);
+  color: var(--accent);
   font-weight: 700;
   margin-right: 10px;
 }
@@ -291,7 +298,7 @@ code {
 .faq-body pre code {
   background: none;
   padding: 0;
-  color: #e7e3da;
+  color: var(--text);
   font-size: 13px;
   line-height: 1.6;
 }
@@ -307,7 +314,7 @@ code {
   cursor: pointer;
   font-weight: 600;
   font-size: 14.5px;
-  color: var(--accent-bright);
+  color: var(--accent);
   padding: 12px 0;
   list-style: none;
 }
