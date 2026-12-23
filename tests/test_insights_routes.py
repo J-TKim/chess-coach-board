@@ -4,13 +4,19 @@ text; /api/insights/openings returns the repertoire tree per colour with its wea
 practice positions of every branch, the repeated leaks with each of their games, the costliest opening
 mistakes and the opening loss by mistake type, every row with the game and timeline node that opens its
 position. Both are computed once per filter, day and history content (the practice positions on every
-request). Engine-free: games are analysed with a fake evaluator; every name and
+request), and what they and /api/insights/progress work out for one game is kept for the next answer.
+Engine-free: games are analysed with a fake evaluator; every name and
 game id is made up."""
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime
 import re
+import threading
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import chess
 import chess.pgn
@@ -19,12 +25,13 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import analysis_cache, game_analysis, history, puzzle_mistakes, puzzle_rating, puzzle_session
-from server.insights import dataset, filters, openings, report, sessions, stats, tagger
+from server.insights import dataset, filters, openings, progress, report, sessions, stats, tagger
 from server.web import app as app_module
 from server.web import routes_history, routes_insights
 from test_deck_flow import _mistake, _record
 from test_insights_cli import _fake_eval
 from test_insights_openings import synthetic_game
+from test_insights_principles import _entry, _write
 
 PREFIX = ["e2e4", "e7e5", "g1f3", "b8c6"]
 TRANSPOSED = ["g1f3", "b8c6", "e2e4", "e7e5"]
@@ -59,7 +66,7 @@ def _add_game(seed: int) -> None:
     blitz = seed in (6, 7)
     sess = game_analysis.analyze_game(_pgn(seed, "180" if blitz else "600", 8 - seed), player="black" if blitz else "white")
     analysis_cache.store(sess)
-    history.append_record(history.build_game_record(sess))
+    history.append_record(history.build_game_record(sess, metadata={"rated": True}))
 
 
 @pytest.fixture(autouse=True)
@@ -72,6 +79,7 @@ def data(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_ENABLED", True)
     monkeypatch.setattr(game_analysis, "_evaluate_position", _fake_eval)
     monkeypatch.setattr(routes_insights, "_REPORTS", {})
+    monkeypatch.setattr(dataset, "_DERIVED", {})
     for seed in range(8):
         _add_game(seed)
 
@@ -423,3 +431,113 @@ def test_the_ranking_is_computed_once_per_filter_day_and_history(client, monkeyp
     _add_game(8)
     assert client.get("/api/insights/importance?time_class=rapid").json()["games"] == 7
     assert built == ["rapid", "blitz", "rapid"]
+
+
+def _answers(client, *time_classes: str) -> dict:
+    return {
+        (route, time_class): client.get(f"/api/insights/{route}?time_class={time_class}").json()
+        for time_class in time_classes for route in ("importance", "openings", "progress")
+    }
+
+
+def _from_empty_stores(client, *time_classes: str) -> dict:
+    routes_insights._REPORTS.clear()
+    dataset._DERIVED.clear()
+    return _answers(client, *time_classes)
+
+
+@pytest.fixture
+def worked(monkeypatch):
+    # Every row, opening record and habit count that is worked out: its function, its game and the name the
+    # game's opening family has there (the reports call a small one "other", Progress doesn't).
+    found = []
+    for module, name in ((dataset, "move_row"), (openings, "game_record"), (progress, "_verdicts")):
+        def counted(game, *rest, name=name, real=getattr(module, name)):
+            found.append((name, game.game_id, game.opening_family))
+            return real(game, *rest)
+
+        monkeypatch.setattr(module, name, counted)
+    return found
+
+
+def test_only_a_new_game_is_worked_out(client, worked):
+    first = _answers(client, "all", "rapid")
+    assert {name for name, _, _ in worked} == {"move_row", "game_record", "_verdicts"}
+    worked.clear()
+    routes_insights._REPORTS.clear()
+    assert _answers(client, "all", "rapid") == first
+    assert worked == []
+    _add_game(8)
+    after = _answers(client, "all", "rapid")
+    assert after != first
+    assert {game_id for _, game_id, _ in worked} == {history.my_records()[-1]["game_id"]}
+    for games in (*_selection("all")[:2], *_selection("rapid")[:2]):
+        fresh = [dataclasses.replace(game, stamp=None) for game in games]
+        rows = dataset.build_rows(fresh, with_old_tags=False)
+        assert dataset.build_rows(games, with_old_tags=False) == rows, "an answer changed the rows it was given"
+        assert openings.game_records(games, rows) == openings.game_records(fresh, rows)
+    assert _from_empty_stores(client, "all", "rapid") == after
+
+
+def test_a_family_is_itself_under_one_filter_and_other_under_the_next(client):
+    # The King's Knight Opening has 4 rapid games, too few for a line of its own, and 2 blitz games.
+    alone = {**_from_empty_stores(client, "all"), **_from_empty_stores(client, "rapid")}
+    assert "King's Knight Opening" in str(alone["importance", "all"])
+    assert "King's Knight Opening" not in str(alone["importance", "rapid"])
+    for order in (("all", "rapid"), ("rapid", "all")):
+        assert _from_empty_stores(client, *order) == alone
+
+
+def _milder(board, *, depth):
+    # The player loses 10 win% where _fake_eval takes 30: an inaccuracy or a blunder, by the sensitivity.
+    return dataclasses.replace(_fake_eval(board, depth=depth), win_stm=60.0 if board.ply() % 4 == 1 else 50.0)
+
+
+def _study(days_ago: int) -> None:
+    studied_on = datetime.date.today() - datetime.timedelta(days=days_ago)
+    _write(Path(config.DATA_DIR) / "principles.json", {"principles": [_entry(studied_on=studied_on.isoformat())]})
+
+
+CHANGES = {
+    "a new analysis": lambda patch: (patch.setattr(game_analysis, "_evaluate_position", _fake_eval), _add_game(3)),
+    "the mistake sensitivity": lambda patch: (patch.setattr(config, "PLAYER_ELO", 2200), _add_game(3)),
+    "the day a habit was studied": lambda patch: _study(7),
+    # The games end at 11:12, so each of them moves to the day before.
+    "the start of the training day": lambda patch: patch.setattr(config, "DAY_START_HOUR", 12),
+    # Each of the last two gives the King's Knight Opening, with 4 games so far, a line of its own.
+    "a second account": lambda patch: patch.setattr(config, "USERNAME_ALIASES", [(None, "bob")]),
+    "one more game": lambda patch: _add_game(9),
+}
+
+
+@pytest.mark.parametrize("change", CHANGES.values(), ids=CHANGES)
+def test_after_a_change_the_answers_are_those_of_empty_stores(client, monkeypatch, change):
+    monkeypatch.setattr(config, "USERNAME", "alice")
+    monkeypatch.setattr(game_analysis, "_evaluate_position", _milder)
+    _add_game(3)
+    _study(5)
+    before = _answers(client, "all", "rapid")
+    change(monkeypatch)
+    after = _answers(client, "all", "rapid")
+    assert after != before
+    assert after == _from_empty_stores(client, "all", "rapid")
+
+
+def test_requests_at_the_same_moment_work_out_every_game_once(worked):
+    asks = 3 * [
+        lambda: routes_insights._report("all", 0), lambda: routes_insights._report("all", 30),
+        lambda: routes_insights._progress("all"),
+    ]
+    one_by_one = [ask() for ask in asks]
+    routes_insights._REPORTS.clear()
+    dataset._DERIVED.clear()
+    worked.clear()
+    start = threading.Barrier(len(asks))
+
+    def at_once(ask):
+        start.wait(5)
+        return ask()
+
+    with ThreadPoolExecutor(len(asks)) as callers:
+        assert list(callers.map(at_once, asks)) == one_by_one
+    assert set(Counter(worked).values()) == {1, 20}, "a game has 20 moves of the player"

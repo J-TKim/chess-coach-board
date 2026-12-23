@@ -1,10 +1,15 @@
 """The insights dataset in the fork: games come from the board's own history records joined to its
 analysis cache (no separate folder of review files), with play time taken from the PGN headers in local time;
-and the per-game sums the profile's themes are computed from. Engine-free; names are made up."""
+what is worked out for one game and kept until its analysis changes; and the per-game sums the profile's
+themes are computed from. Engine-free; names are made up."""
 from __future__ import annotations
 
+import copy
+import dataclasses
 import datetime
 import os
+import re
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import chess
@@ -13,7 +18,7 @@ import pytest
 
 from server import config
 from server.core import analysis_cache, game_analysis, history, puzzle_scan
-from server.insights import dataset
+from server.insights import dataset, openings
 from server.web import routes_insights
 from test_insights_openings import ITALIAN, synthetic_game
 from test_tactic_cards import LOOSE_KNIGHT
@@ -43,6 +48,7 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "PLAYER_ELO", None)
     monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
     monkeypatch.setattr(game_analysis, "_evaluate_position", _fake_eval)
+    monkeypatch.setattr(dataset, "_DERIVED", {})
 
 
 def _record(seed: int, cached: bool, headers: dict) -> dict:
@@ -110,6 +116,47 @@ def test_cache_repair_invalidates_pool_and_insights_with_unchanged_history(monke
     assert dataset.history_key() == ((game_id, side, record["analyzed_at"], None),)
 
 
+def test_kept_rows_never_outlive_the_analysis_they_come_from(monkeypatch):
+    record = _record(0, cached=True, headers={"EndDate": "2026.11.30", "EndTime": "23:30:00"})
+    path, read = Path(analysis_cache._path(record["game_id"], record["reviewed_side"])), analysis_cache.read
+
+    def analysis(win):
+        # Numbers of one length, so the size of the file never tells two analyses apart.
+        return re.sub(r'"win_before": [0-9.]+', f'"win_before": {win}', path.read_text(encoding="utf-8"))
+
+    def replace(win):
+        path.with_suffix(".tmp").write_text(analysis(win), encoding="utf-8")
+        path.with_suffix(".tmp").replace(path)
+
+    def wins():
+        return {row["win_before"] for row in dataset.build_rows(dataset.load_games()[0])}
+
+    replace(51.0)
+    assert wins() == {51.0}
+    replace(52.0)
+    assert wins() == {52.0}, "only the file is new"
+    path.write_text(analysis(53.0), encoding="utf-8")
+    history.append_record({**record, "analyzed_at": "2099-01-01T00:00:00Z"})
+    assert wins() == {53.0}, "only analyzed_at is new"
+
+    def replaced_after_reading(*key):
+        found = read(*key)
+        replace(54.0)
+        return found
+
+    monkeypatch.setattr(analysis_cache, "read", replaced_after_reading)
+    assert wins() == {53.0}
+    monkeypatch.setattr(analysis_cache, "read", read)
+    assert wins() == {54.0}, "the file was replaced while it was read"
+    session = read(record["game_id"], record["reviewed_side"])
+    path.unlink()
+    monkeypatch.setattr(analysis_cache, "read", lambda *key: session)
+    assert wins() == {54.0}
+    for review in session.all_moves:
+        review.win_before = 55.0
+    assert wins() == {55.0}, "without a file nothing says that the analysis is the same"
+
+
 def test_a_game_reviewed_from_both_sides_counts_once_from_its_latest_review():
     # Without a configured username every record is "yours", so "Review other side" leaves two records
     # of one game. Their moves must not merge into one game; the latest review stands.
@@ -154,11 +201,63 @@ def test_a_review_row_is_the_move_row_without_what_needs_the_position():
         assert row == {key: full[key] for key in row}
 
 
+def _stamped(number: int = 1) -> dataset.Game:
+    game = synthetic_game(number, "white", LOOSE_KNIGHT, drops={5: ("blunder", 40.0)})
+    for review in game.session.all_moves:
+        review.clock_after, review.seconds_spent = 300.0, 5.0
+    return dataclasses.replace(game, stamp=("made up", number))
+
+
 def test_rows_without_old_tags_are_otherwise_the_same():
-    game = synthetic_game(1, "white", LOOSE_KNIGHT, drops={5: ("blunder", 40.0)})
+    game = _stamped()
     full = dataset.build_rows([game])
     assert [row["old_tags"] is None for row in full] == [True, True, False, True]
     assert dataset.build_rows([game], with_old_tags=False) == [{**row, "old_tags": None} for row in full]
+
+
+@pytest.mark.parametrize("change", [
+    # The same moment, but the next day in the other zone.
+    {"played": _stamped().played.astimezone(datetime.timezone(datetime.timedelta(hours=14)))},
+    {"opening_name": "Beta Gambit"}, {"opening_family": "other"}, {"base": 900.0}, {"increment": 10.0}, {"thresholds": [1.0, 2.0, 3.0]},
+], ids=lambda change: next(iter(change)))
+def test_what_a_row_takes_from_the_game_and_not_from_the_analysis_gives_other_rows(change):
+    game = _stamped()
+    changed = dataclasses.replace(game, **change)
+    kept = dataset.move_rows(game)
+    assert dataset.move_rows(changed) == dataset.move_rows(dataclasses.replace(changed, stamp=None)) != kept
+
+
+def test_a_caller_never_changes_what_the_next_caller_gets():
+    game = _stamped()
+    rows = dataset.move_rows(game)
+    record, = openings.game_records([game], rows)
+    counts = dataset.derived(game, "counts", lambda: defaultdict(Counter))
+    before = copy.deepcopy((rows, record))
+    rows[0]["loss"] = record["mistakes"][0]["loss"] = 99.0
+    rows[2]["old_tags"].append("made up")
+    rows.reverse()
+    rows.pop()
+    record["sans"].clear()
+    record["positions"].clear()
+    assert not counts["read, never counted"]
+    assert (dataset.move_rows(game), *openings.game_records([game], before[0])) == before
+    assert dataset.derived(game, "counts", lambda: pytest.fail("kept")) == {}
+
+
+def test_a_game_is_worked_out_again_without_a_stamp_or_after_it_was_the_oldest_at_the_limit(monkeypatch):
+    worked, move_row = [], dataset.move_row
+    monkeypatch.setattr(dataset, "move_row", lambda game, review, *rest: (
+        worked.append(game.game_id) if review.ply == 1 else None) or move_row(game, review, *rest))
+    monkeypatch.setattr(dataset, "_DERIVED_MAX", 2)
+    games = [_stamped(number) for number in range(3)]
+    for number in (0, 1, 0, 2, 1, 0):
+        dataset.move_rows(games[number])
+    assert worked == ["g0", "g1", "g2", "g0"] and len(dataset._DERIVED) == 2
+    unstamped = dataclasses.replace(games[1], stamp=None)
+    assert dataset.move_rows(unstamped) == dataset.move_rows(unstamped) and worked[4:] == ["g1", "g1"]
+    for _ in range(2):  # a game without a result has no opening record, and that is an answer too
+        assert dataset.derived(games[0], "opening", lambda: worked.append("no record")) is None
+    assert worked[6:] == ["no record"]
 
 
 @pytest.mark.parametrize(("loss", "ply"), [(12.0, 6), (17.0, 4)])

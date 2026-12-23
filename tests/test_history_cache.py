@@ -215,6 +215,7 @@ def board(monkeypatch):
     clock = SimpleNamespace(datetime=SimpleNamespace(now=lambda: NOW), date=date)
     monkeypatch.setattr(routes_puzzles, "datetime", clock)
     monkeypatch.setattr(routes_insights, "_REPORTS", {})
+    monkeypatch.setattr(dataset, "_DERIVED", {})
     monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
     for module in (puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan):
         monkeypatch.setattr(module, "_now", lambda: NOW)
@@ -254,7 +255,7 @@ def test_no_get_route_and_no_answer_changes_a_shared_record(board, monkeypatch):
     routes = [path for path, methods in board.app.openapi()["paths"].items() if "get" in methods]
     assert {*REQUESTS, *NOT_CALLED, *READERS} <= set(routes), "a route listed above is gone"
     derived = [puzzle_mistakes._DECK_CARDS, puzzle_mistakes._OPENING_MOVES, routes_insights._REPORTS,
-               history._THEMES_CACHE, *(mode._POOL for mode in jobs._pool_modes.values())]
+               dataset._DERIVED, history._THEMES_CACHE, *(mode._POOL for mode in jobs._pool_modes.values())]
     read, shared = history.load_records, history.load_records()
     asked, readers = [], set()
     monkeypatch.setattr(history, "load_records", lambda *args, **kw: readers.add(asked[-1]) or read(*args, **kw))

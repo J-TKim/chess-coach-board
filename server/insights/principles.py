@@ -2,6 +2,7 @@ import datetime
 import json
 import os
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Optional
 
 import chess
@@ -161,11 +162,27 @@ class UserMove:
     mate_after: Optional[int]
     clock_after: Optional[float]
     time_control: Optional[str]
-    mine: frozenset
-    theirs: frozenset
-    mine_after: frozenset
-    mine_previous: Optional[frozenset]
-    theirs_previous: Optional[frozenset]
+    previous: Optional[chess.Board]
+
+    @cached_property
+    def mine(self) -> frozenset:
+        return en_prise(self.board, self.board.turn)
+
+    @cached_property
+    def theirs(self) -> frozenset:
+        return en_prise(self.board, not self.board.turn)
+
+    @cached_property
+    def mine_after(self) -> frozenset:
+        return en_prise(self.after, self.board.turn)
+
+    @cached_property
+    def mine_previous(self) -> Optional[frozenset]:
+        return None if self.previous is None else en_prise(self.previous, self.board.turn)
+
+    @cached_property
+    def theirs_previous(self) -> Optional[frozenset]:
+        return None if self.previous is None else en_prise(self.previous, not self.board.turn)
 
 
 def en_prise(board, color):
@@ -184,10 +201,8 @@ def user_moves(game, rows):
         if row is None:
             continue
         board = chess.Board(review.fen_before)
-        us = board.turn
         move = chess.Move.from_uci(review.move_uci)
         after = play(board, [move])
-        previous = chess.Board(sess.timeline[review.ply - 2]["fen"]) if review.ply > 2 else None
         after_node = sess.timeline[review.ply] if review.ply < len(sess.timeline) else {}
         yield UserMove(
             game_id=row["game_id"],
@@ -208,11 +223,7 @@ def user_moves(game, rows):
             mate_after=mate_for(after_node, sess.player) if after_node else None,
             clock_after=row["clock_after"],
             time_control=sess.headers.get("TimeControl"),
-            mine=en_prise(board, us),
-            theirs=en_prise(board, not us),
-            mine_after=en_prise(after, us),
-            mine_previous=None if previous is None else en_prise(previous, us),
-            theirs_previous=None if previous is None else en_prise(previous, not us),
+            previous=chess.Board(sess.timeline[review.ply - 2]["fen"]) if review.ply > 2 else None,
         )
 
 

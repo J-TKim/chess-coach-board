@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import copy
 import datetime
-import threading
 
 import chess
 from fastapi import APIRouter
@@ -17,7 +16,6 @@ router = APIRouter()
 
 _REPORTS: dict[tuple, dict] = {}
 _REPORTS_MAX = 8
-_REPORTS_LOCK = threading.Lock()
 
 
 def _refusal(time_class: str) -> JSONResponse | None:
@@ -201,18 +199,7 @@ def _report(time_class: str, days: int) -> dict:
     wanted = filters.conditions({"time_class": time_class, "days": days if days > 0 else None})
     as_of = datetime.date.today()
     key = (tuple(sorted(wanted.items())), as_of.isoformat(), dataset.history_key())
-    return _cached(key, lambda: _build(wanted, as_of))
-
-
-def _cached(key, build):
-    with _REPORTS_LOCK:
-        found = _REPORTS.get(key)
-        if found is None:
-            found = build()
-            if len(_REPORTS) >= _REPORTS_MAX:
-                _REPORTS.pop(next(iter(_REPORTS)))
-            _REPORTS[key] = found
-    return found
+    return dataset._cached(_REPORTS, _REPORTS_MAX, key, lambda: _build(wanted, as_of))
 
 
 def _progress(time_class: str) -> dict:
@@ -224,7 +211,8 @@ def _progress(time_class: str) -> dict:
         "progress", config.DATA_DIR, config.DAY_START_HOUR, games[-1]["time_class"],
         dataset.history_key(games), tuple(map(dataset._file_key, paths)),
     )
-    return progress.with_drills(_cached(key, lambda: progress.game_progress(games)))
+    found = dataset._cached(_REPORTS, _REPORTS_MAX, key, lambda: progress.game_progress(games))
+    return progress.with_drills(found)
 
 
 @router.get("/insights")
