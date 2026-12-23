@@ -44,11 +44,11 @@ ITALIAN = ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3", "Nf6", "d4", "exd4"]
 
 
 def synthetic_game(number, side, sans, outcome="win", name="Alpha Opening: Main Line", drops=None, best=None,
-                   user_elo=1000, opponent_elo=1000, speed="rapid", time_control="600"):
+                   user_elo=1000, opponent_elo=1000, speed="rapid", time_control="600", fen=chess.STARTING_FEN):
     # Game `g{number}` ends `number` days after FIRST_GAME. `drops` maps a ply of `side` to its
     # (classification, win% lost); every other move of `side` is a best move.
     drops, best = drops or {}, best or {}
-    board = chess.Board()
+    board = chess.Board(fen)
     timeline, reviews = [], []
     for ply, san in enumerate(sans, start=1):
         color = "white" if board.turn == chess.WHITE else "black"
