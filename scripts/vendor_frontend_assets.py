@@ -18,7 +18,6 @@ USAGE
 -----
     uv run python scripts/vendor_frontend_assets.py            # refresh to the pinned versions
     uv run python scripts/vendor_frontend_assets.py --check    # CI: fail if vendored files are stale
-    /opt/miniconda3/envs/chess-review/bin/python scripts/vendor_frontend_assets.py   # dev interp
 
 Needs network (it fetches from jsdelivr/esm.sh). stdlib + httpx only (httpx is already a dep).
 """

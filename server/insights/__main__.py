@@ -167,7 +167,7 @@ def build_parser():
     )
     attempts = commands.add_parser(
         "attempts",
-        help="print the board's puzzle attempt histories as JSON for the 03:00 auto-checks (read only)",
+        help="print the board's puzzle attempt histories as JSON (read only)",
         description=(
             'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
             '"records", "queue"} for the chosen mode. For all modes except deck, "docs" maps each answered card id to {"pid", "set", '

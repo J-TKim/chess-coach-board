@@ -1,7 +1,7 @@
 """Phase 2 validation: analyse the sample PGNs and print the mistake lists.
 
 Usage:
-    /opt/miniconda3/envs/chess-review/bin/python scripts/validate_phase2.py example_pgns/game1.pgn white
+    uv run python scripts/validate_phase2.py my-game.pgn white
 """
 from __future__ import annotations
 

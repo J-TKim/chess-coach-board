@@ -1,7 +1,7 @@
 """Phase 0 smoke test: open Stockfish, evaluate the start position, quit cleanly.
 
-Run with the conda interpreter:
-    /opt/miniconda3/envs/chess-review/bin/python scripts/smoke_phase0.py
+Run:
+    uv run python scripts/smoke_phase0.py
 """
 from __future__ import annotations
 
