@@ -521,7 +521,7 @@ async function resumeCurrentPuzzle(expectedId) {
   if (puzzleSource === "your_games" && cur.source !== "your_games") return false;
   const isMine = cur.source === "your_games";
   if (cur.source && !isMine && cur.source !== "lichess") return false;
-  if (puzzleSource === "defense" && (isMine || !cur.themes?.includes("defensiveMove"))) return false;
+  if (puzzleSource === "defense" && (isMine || !trainsDefense(cur))) return false;
   puzzleData = {
     id: cur.id,
     source: cur.source || "lichess",
@@ -539,6 +539,7 @@ async function resumeCurrentPuzzle(expectedId) {
     game_url: cur.game_url,
     fen: cur.fen,
     solve_fen: cur.fen,
+    setup_san: cur.setup_san,
     played_uci: cur.played_uci,
     played_san: cur.played_san,
   };
@@ -557,6 +558,8 @@ async function resumeCurrentPuzzle(expectedId) {
   puzzleChatReset();
   clearSolutionPlayback();
   puzzleShapes = mistakePlayedShape(puzzleData); // grey "you played" arrow for mistake puzzles
+  const su = cur.setup_move;
+  puzzleLastMove = su && [su.slice(0, 2), su.slice(2, 4)];
   puzzleSolveColor = cur.side_to_move || "white";
   setOrient(puzzleSolveColor);
   $("pz-result").hidden = true;
@@ -568,7 +571,7 @@ async function resumeCurrentPuzzle(expectedId) {
   renderSolveControls(puzzleData);
   renderDeckStatus(deckStatus);
   refreshQuizDay();
-  $("pz-prompt-sub").textContent = isMine ? "Find a better move than you played" : "Find the best move";
+  $("pz-prompt-sub").textContent = puzzlePrompt(isMine);
   renderPuzzleBadge(isMine ? puzzleData : null);
   $("pz-next").textContent = "Next puzzle →";
   setGhosts(null);
@@ -624,7 +627,7 @@ async function loadNextPuzzle() {
   }
   if (myGen !== puzzleGen) return; // superseded by another load
   const served = p?.source || "lichess";
-  const matches = src === "defense" ? served === "lichess" && p?.themes?.includes("defensiveMove") :
+  const matches = src === "defense" ? served === "lichess" && trainsDefense(p) :
     served === src || (src === "lichess" && served === "your_games");
   if (!p?.fen || p.error || !matches) {
     if (src === "lines") puzzleBusy = false;
@@ -697,7 +700,7 @@ function applyPuzzle(p) {
     renderDeckStatus(p.deck);
     refreshQuizDay();
   }
-  $("pz-prompt-sub").textContent = isMine ? "Find a better move than you played" : "Find the best move";
+  $("pz-prompt-sub").textContent = puzzlePrompt(isMine);
   renderPuzzleBadge(isMine || scan || safety ? p : null);
   $("pz-scan").hidden = !scan;
   $("pz-safety").hidden = !safety;
@@ -754,6 +757,15 @@ function mistakePlayedShape(p) {
   if (!p || p.source !== "your_games" || !p.played_uci) return [];
   const u = p.played_uci;
   return [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "grey" }];
+}
+
+function trainsDefense(p) {
+  return p?.trained_themes?.join() === "defensiveMove";
+}
+
+function puzzlePrompt(isMine) {
+  if (isMine) return "Find a better move than you played";
+  return puzzleSource === "defense" ? "Find the best answer to their last move" : "Find the best move";
 }
 
 function isScan(p = puzzleData) {

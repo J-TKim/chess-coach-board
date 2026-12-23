@@ -21,12 +21,13 @@ import json
 import os
 import random
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Collection, Iterable, Iterator, Optional
 
 import chess
 
 from .. import config
 from ..insights.report import TOP
+from ..insights.tagger import creates_threat
 from . import puzzle_shards
 from .lines import parse_move
 
@@ -38,6 +39,10 @@ _BAND = 100
 _MIN_POOL = 12
 _MIXES: dict[tuple[str, ...], dict[str, dict[str, int]]] = {
     (): {"kind": {"quiet move": 4, "capture": 3, "check": 3}, "phase": {"opening": 4, "middlegame": 4, "endgame": 2}},
+    ("defensiveMove",): {
+        "kind": {"quiet move": 5, "out of check": 2, "capture": 2, "check": 1},
+        "phase": {"opening": 4, "middlegame": 4, "endgame": 2},
+    },
 }
 # "Train my weaknesses" only kicks in once there's enough signal to trust — otherwise the very first
 # game or puzzle skews the whole stream (the user explicitly asked not to be biased that early).
@@ -230,28 +235,29 @@ def weakness_themes(state: dict) -> list[str]:
     return themes[:4]
 
 
-def _candidates(rating: float, themes: Optional[Iterable[str]]) -> list[dict]:
-    """Puzzles within a rating band around `rating`, widened until the pool is usable."""
+def _ranges(rating: float, themes: Optional[Iterable[str]], band: int, seen: Collection[str]) -> Iterator[list[dict]]:
+    """Unseen puzzles around `rating`, each time from a wider band: first the narrowest one that holds
+    enough of them, at last the whole list for these themes."""
     pool = _merged_pool()
-    if not pool:
-        return []
-    want = set(themes) if themes else None
+    want = set(themes or ())
     if want:
         pool = [p for p in pool if want & set(p.get("themes", []))]
-    if not pool:
-        return []
     # Only serve well-established puzzles that will actually move the Glicko rating. The ~5% with a
     # high RatingDeviation play "unrated", which confuses users ("why didn't my rating change?"), so
     # drop them from selection — falling back to the unfiltered pool only if that empties it.
     rated_pool = [p for p in pool if float(p.get("rd", 999)) < config.PUZZLE_MAX_RD]
     pool = rated_pool or pool
-    band = _BAND
     while band <= 1200:
-        near = [p for p in pool if abs(float(p.get("rating", 1500)) - rating) <= band]
+        near = [p for p in pool if abs(float(p.get("rating", 1500)) - rating) <= band and p.get("id") not in seen]
         if len(near) >= _MIN_POOL:
-            return near
+            yield near
         band += _BAND
-    return pool  # whole (theme-filtered) pool as a last resort
+    yield [p for p in pool if p.get("id") not in seen]  # whole (theme-filtered) pool as a last resort
+
+
+def _candidates(rating: float, themes: Optional[Iterable[str]], seen: Collection[str] = ()) -> list[dict]:
+    """Puzzles within a rating band around `rating` that are not in `seen`, widened until the pool is usable."""
+    return next(_ranges(rating, themes, _BAND, seen))
 
 
 def daily_goal() -> int:
@@ -266,7 +272,7 @@ def move_kind(board: chess.Board, move: chess.Move) -> str:
 
 @functools.lru_cache(maxsize=None)
 def _first_move_kind(fen: str, moves: tuple[str, ...]) -> Optional[str]:
-    """The kind of the solver's first move. None for a quiet move out of check or an unreadable puzzle."""
+    """The kind of the solver's first move, "out of check" for a quiet one in check. None for an unreadable puzzle."""
     try:
         setup, first, *_ = moves
         board = chess.Board(fen)
@@ -274,25 +280,62 @@ def _first_move_kind(fen: str, moves: tuple[str, ...]) -> Optional[str]:
         kind = move_kind(board, board.parse_uci(first))
     except ValueError:
         return None
-    return None if kind == "quiet move" and board.is_check() else kind
+    return "out of check" if kind == "quiet move" and board.is_check() else kind
 
 
-def _first_fit(order: list[dict], kind: str, phase: str) -> dict:
-    def first(*phases: str) -> Optional[dict]:
-        return next((
-            p for p in order
-            if (not phases or set(phases) & set(p.get("themes", [])))
-            and _first_move_kind(p.get("fen", ""), tuple(p.get("moves", []))) == kind
-        ), None)
+@functools.lru_cache(maxsize=None)
+def _answers_threat(fen: str, moves: tuple[str, ...]) -> bool:
+    """Does the solver answer a check or a new threat, other than by taking back? False for an unreadable puzzle."""
+    if _first_move_kind(fen, moves) is None:
+        return False
+    board = chess.Board(fen)
+    setup, first = (chess.Move.from_uci(uci) for uci in moves[:2])
+    taking_back = board.is_capture(setup) and first.to_square == setup.to_square
+    return not taking_back and creates_threat(board, setup)
 
-    return first(phase) or first("opening", "middlegame") or first() or order[0]
+
+def _shuffled(puzzles: list[dict], seed: Optional[int]) -> list[dict]:
+    order = puzzles[:]
+    random.Random(seed if seed is not None else 0).shuffle(order)
+    return order
+
+
+def _first_fit(order: list[dict], kind: Optional[str], phases: set[str], defense: bool) -> Optional[dict]:
+    for p in order:
+        if phases and phases.isdisjoint(p.get("themes", [])):
+            continue
+        line = p.get("fen", ""), tuple(p.get("moves", []))
+        if (kind is None or _first_move_kind(*line) == kind) and (not defense or _answers_threat(*line)):
+            return p
+    return None
+
+
+def _draw(
+    rating: float, themes: tuple[str, ...], seen: Collection[str], seed: Optional[int], mix: dict[str, dict[str, int]]
+) -> Optional[dict]:
+    """The first unseen puzzle of the shuffle for a drawn kind and phase, or of any kind when that one is used
+    up. None when no puzzle is left, for Defense none with a threat."""
+    rng = random.Random(f"{seed}:{len(seen)}")
+    kind = rng.choices(list(mix["kind"]), list(mix["kind"].values()))[0]
+    phase = rng.choices(list(mix["phase"]), list(mix["phase"].values()))[0]
+    defense = themes == ("defensiveMove",)
+    where = (rating, (), 2 * _BAND, seen) if defense else (rating, themes, _BAND, seen)
+    for near in _ranges(*where):
+        order = _shuffled(near, seed)
+        for phases in ({phase}, {"opening", "middlegame"}, set()):
+            if puzzle := _first_fit(order, kind, phases, defense):
+                return puzzle
+    for near in _ranges(*where):
+        if puzzle := _first_fit(_shuffled(near, seed), None, set(), defense):
+            return puzzle
+    return None
 
 
 def next_puzzle(
     rating: float,
     *,
     themes: Optional[Iterable[str]] = None,
-    exclude: Optional[set[str]] = None,
+    exclude: Optional[Iterable[str]] = None,
     seed: Optional[int] = None,
     difficulty: Optional[str] = None,
     rd: Optional[float] = None,
@@ -305,7 +348,14 @@ def next_puzzle(
     background regardless). `mix` holds the weights for drawing the kind of the solver's first move and
     the phase of the game: None takes them from `_MIXES` by the themes, {} draws nothing. The first puzzle
     of the shuffle that fits both draws is served. If none does, opening and middlegame stand in for each
-    other, then the phase is given up, then the kind. Returns the parsed puzzle (with a derived
+    other, then the phase is given up, then the same is tried in wider bands, then the kind is given up.
+
+    With a mix, Defense (`defensiveMove` alone) picks from all themes, in a band twice as wide: puzzles where
+    the opponent's move gives check or makes a new threat and the answer is not taking back. The tag decides
+    only when none of them is left.
+
+    `exclude` lists the seen puzzles, the one seen longest ago first. When no other one can be served for
+    the themes, the first of them near `rating` comes again. Returns the parsed puzzle (with a derived
     `side_to_move`) or None when nothing is available.
     """
     target = float(rating)
@@ -319,25 +369,17 @@ def next_puzzle(
     puzzle_shards.ensure_all_bands()
 
     themes = tuple(themes or ())
-    candidates = _candidates(target, themes)
-    exclude = exclude or set()
-    fresh = [p for p in candidates if p.get("id") not in exclude]
-    pool = fresh or candidates  # everything seen? fall back to the full band rather than nothing
-    if not pool:
-        return None
-
-    rng = random.Random(seed if seed is not None else 0)
-    order = pool[:]
-    rng.shuffle(order)
-    chosen = order[0]
+    seen = dict.fromkeys(exclude or ())
     if mix is None:
         mix = _MIXES.get(themes, {})
-    if mix:
-        rng = random.Random(f"{seed}:{len(exclude)}")
-        kind = rng.choices(list(mix["kind"]), list(mix["kind"].values()))[0]
-        phase = rng.choices(list(mix["phase"]), list(mix["phase"].values()))[0]
-        chosen = _first_fit(order, kind, phase)
-    return _with_side(chosen)
+    chosen = _draw(target, themes, seen, seed, mix) if mix else None
+    if not chosen:
+        if unseen := _candidates(target, themes, seen):
+            chosen = _shuffled(unseen, seed)[0]
+        else:
+            usual = {p.get("id"): p for p in _candidates(target, themes)}
+            chosen = next((usual[puzzle_id] for puzzle_id in seen if puzzle_id in usual), None)
+    return _with_side(chosen) if chosen else None
 
 
 def get_puzzle(puzzle_id: str) -> Optional[dict]:

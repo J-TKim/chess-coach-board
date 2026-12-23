@@ -58,6 +58,13 @@ def test_save_state_writes_the_bytes_of_json_dump(tmp_path):
     assert Path(pr._state_path(str(tmp_path))).read_bytes() == expected.getvalue().encode("utf-8")
 
 
+def test_a_puzzle_that_is_served_again_moves_to_the_end_of_the_seen_ones():
+    state = pr._default_state()
+    for puzzle_id in ("a", "b", "c", "", "a", "c", "c"):
+        pr.mark_seen(state, puzzle_id)
+    assert state["seen_ids"] == ["b", "a", "c"]
+
+
 def test_record_result_rd_gate(tmp_path):
     # A puzzle with high RD (>= PUZZLE_MAX_RD) plays UNRATED: rating must not move.
     state = pr.load_state(data_dir=str(tmp_path))
