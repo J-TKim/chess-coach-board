@@ -160,7 +160,7 @@ uv run python -m server.doctor || true
 progress 98 "Starting the board…"
 echo
 bold "Done."
-echo "Easiest: double-click \"Chess Coach Board.command\" to open the board with your latest Lichess game."
+echo "Easiest: double-click \"Chess Coach Board.command\" to open the board with your latest game."
 echo "Or try a review from the terminal:"
-echo "    uv run python scripts/run_web.py example_pgns/game1.pgn white"
+echo "    uv run python scripts/run_web.py my-game.pgn white"
 echo "Or open Claude Code in this folder and ask it to analyze a game (the 'chess' MCP server is registered)."

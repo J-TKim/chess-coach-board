@@ -2311,7 +2311,7 @@ async function checkUpdateFromSettings() {
   if (!info.update_available) {
     status.textContent = info.latest
       ? `Up to date (v${info.latest} is the latest).`
-      : "Up to date.";
+      : "No newer release found.";
     return;
   }
   status.textContent = `v${info.latest} is available.`;
@@ -4196,8 +4196,8 @@ async function renderPhonePop(st) {
     title +
     `<div>Review your games on a phone or tablet on the same Wi-Fi. Turning this on lets devices on ` +
     `your network connect to this computer; it takes effect after you restart the app.</div>` +
-    `<div class="pp-note">Anyone on the same network could open the board, so only turn this on on ` +
-    `a network you trust, like your home Wi-Fi.</div>` +
+    `<div class="pp-note">Each device has to scan the code first. The connection is not encrypted, so only ` +
+    `turn this on on a network you trust, like your home Wi-Fi.</div>` +
     `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-turn-on">Turn on</button>` +
     `<button type="button" class="linklike" id="pp-settings">More in Settings</button></div>`;
   $("pp-turn-on").onclick = turnOnPhoneAccess;

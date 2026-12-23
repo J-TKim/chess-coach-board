@@ -47,6 +47,8 @@ function toggle(open) {
 }
 assert.match(ui.ratingCurveSvg([1200, 1201]), /M0\.0,44\.0 L260\.0,4\.0/);
 assert.doesNotMatch(ui.ratingCurveSvg([1200, 1201]), /<circle/);
+assert.match(ui.ratingCurveSvg([1200, 1201]), /d="M0,48 L0\.0,44\.0 L260\.0,4\.0 L260,48 Z"/);
+assert.match(ui.ratingCurveSvg([1200, 1201], true), /d="M4,48 L4\.0,44\.0 L256\.0,4\.0 L256,48 Z"/);
 const text = () => body.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 function checkWording() {
   assert.equal(card["aria-label"], desktop.textContent);
