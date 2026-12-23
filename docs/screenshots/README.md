@@ -1,17 +1,14 @@
-# Screenshots — TODO
+# Screenshots
 
-Capture from the web board (`python scripts/run_web.py <pgn> <color>` → http://127.0.0.1:8765).
+These pictures are used in the main [README](../../README.md) and on the project page
+([`docs/index.html`](../index.html)). They were taken from the running app in a browser at double resolution, in a window
+1280 pixels wide (desktop) and at a phone size of 393x696. All games in them are made up.
 
-**Used in `README.md`:**
-
-- [ ] **hero.png** — full board UI: a mistake selected with the grey played-move arrow + green
-      best-move arrows + red refutation arrow, the eval bar, the win graph underneath, and the
-      right sidebar (mistake list + an answered "Ask why?" chat).
-
-**Optional** — the README links below are currently commented out; uncomment a link if you add its
-image:
-
-- [ ] **mistakes-and-comment.png** — the "Mistakes" sidebar list + the green comment box.
-- [ ] **best-move-arrows.png** — "Show best move" on: a bold best arrow + a thinner alternative.
-- [ ] **win-graph.png** — the graph strip: two-tone fill, mistake dots, current-move marker.
-- [ ] **chat.png** — the chat panel with a "why?" question and Claude's grounded answer.
+| File | Size | What it shows |
+| --- | --- | --- |
+| `review.jpg` | Desktop | A reviewed game: the board with the move played (red) and the better move (green) as arrows, the comment on the mistake, the box for your own note, and the win chance graph |
+| `today.jpg` | Phone | The **Today** page with the daily goals and the training streak |
+| `drill.jpg` | Phone | A **Tactic or not?** card before the answer |
+| `drill-result.jpg` | Phone | The same card after the right answer **No tactic**, with the explanation |
+| `insights.jpg` | Desktop | **Insights** on the **Games** page: results and recurring themes, and **What costs you most** |
+| `openings.jpg` | Desktop | The **Openings** page: the repertoire tree with the results of each line |
