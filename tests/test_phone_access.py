@@ -2,9 +2,11 @@
 and the AI chat, plus the chat picking it up on phone questions."""
 from __future__ import annotations
 
+import re
 import subprocess
 import time
 import types
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -115,11 +117,13 @@ def test_chat_explains_how_to_turn_it_on_when_off(net):
     assert "PHONE ACCESS RIGHT NOW: OFF" in p
     assert "Allow other devices on my network to connect" in p
     assert "http://192.168.1.20:8765" in p
+    assert "scan the QR code with a phone" in p and "typing the address alone is refused" in p
 
 
 def test_chat_mentions_restart_when_pending(net):
     net.setattr(config, "WEB_HOST", "0.0.0.0")
-    assert "restarted" in _prompt("how do I use this on my phone?")
+    p = _prompt("how do I use this on my phone?")
+    assert "after restarting, press 📱 Phone and scan the QR code (the board will be at http://192.168.1.20:8765)" in p
 
 
 def test_chat_knows_the_connection_troubleshooting(net):
@@ -127,6 +131,15 @@ def test_chat_knows_the_connection_troubleshooting(net):
     p = _prompt("my phone can't connect, why?")
     for hint in ("same Wi-Fi", "guest", "firewall", "router", "VPN", "Not secure"):
         assert hint in p, hint
+
+
+def test_the_app_help_only_names_controls_the_page_has():
+    # The help once still described a mode switch and a Games panel that were long gone.
+    frontend = Path(config.PROJECT_ROOT) / "frontend"
+    page = "".join((frontend / name).read_text(encoding="utf-8") for name in ("index.html", "main.js"))
+    labels = set(re.findall(r'"([^"]+)"', claude_bridge._APP_HELP)) - {"Not secure"}  # the browser's own label
+    assert len(labels) > 20
+    assert sorted(label for label in labels if label not in page) == []
 
 
 def test_pure_chess_question_gets_no_phone_facts(net):
