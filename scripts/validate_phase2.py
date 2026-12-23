@@ -1,10 +1,11 @@
-"""Phase 2 validation: analyse the sample PGNs and print the mistake lists.
+"""Phase 2 validation: analyse a PGN and print the mistake list.
 
 Usage:
     uv run python scripts/validate_phase2.py my-game.pgn white
 """
 from __future__ import annotations
 
+import argparse
 import sys
 import time
 from pathlib import Path
@@ -16,15 +17,17 @@ from server.core.game_analysis import analyze_game
 
 
 def main() -> int:
-    path = sys.argv[1] if len(sys.argv) > 1 else "example_pgns/game1.pgn"
-    player = sys.argv[2] if len(sys.argv) > 2 else "auto"
-    pgn = Path(path).read_text()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("pgn", help="the PGN file")
+    parser.add_argument("player", nargs="?", default="auto", help="white, black or auto (default)")
+    args = parser.parse_args()
+    pgn = Path(args.pgn).read_text()
 
     t = time.time()
-    session = analyze_game(pgn, player=player)
+    session = analyze_game(pgn, player=args.player)
     dt = time.time() - t
 
-    print(f"=== {path} (player={session.player}) analysed in {dt:.1f}s ===")
+    print(f"=== {args.pgn} (player={session.player}) analysed in {dt:.1f}s ===")
     print(f"Result: {session.result}")
     print(f"Accuracy  white={session.accuracy_white}  black={session.accuracy_black}")
     print(f"My moves analysed: {len(session.all_moves)}  mistakes: {len(session.mistakes)}")
