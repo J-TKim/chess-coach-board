@@ -202,7 +202,8 @@ def puzzle_next(
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
     of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
-    commas) serve only the positions of that opening branch. The resolved themes are echoed as
+    commas) serve only the positions of that opening branch. `theme=defensiveMove` is the Defense
+    drill: answers to a check or a new threat, whatever their tags. The resolved themes are echoed as
     `trained_themes`.
     """
     if not config.PUZZLES_ENABLED:
@@ -249,16 +250,18 @@ def puzzle_next(
     puzzle = puzzles_mod.next_puzzle(
         state["rating"] - (3 if theme == "defensiveMove" else 2) * puzzles_mod._BAND,
         themes=themes,
-        exclude=set(state.get("seen_ids", [])),
+        exclude=state.get("seen_ids", []),
         seed=state.get("user_seed"),
         difficulty=difficulty,
         rd=state.get("rd"),
+        mix={} if weakness and themes else None,
     )
     if not puzzle:
         return JSONResponse({"error": "No puzzles available."}, status_code=404)
 
     puzzle_rating.mark_seen(state, puzzle["id"])
     puzzle_rating.save_state(state)
+    puzzle["trained_themes"] = themes or []
     if themes and not weakness:
         puzzle["theme"] = theme
     puzzle_session.set_current(puzzle)
@@ -273,7 +276,7 @@ def puzzle_next(
         "rating": int(round(float(puzzle.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
         "game_url": puzzle.get("game_url"),
-        "trained_themes": themes or [],
+        "trained_themes": puzzle["trained_themes"],
     })
 
 
@@ -589,8 +592,9 @@ def puzzle_current() -> JSONResponse:
     """The in-progress puzzle, so a browser reload can resume the same puzzle at the same spot.
 
     Returns the position the solver is currently facing (the forced line replayed up to the current
-    ply) plus the solving colour, never the solution. `{active: false}` if nothing is in progress
-    (e.g. the server restarted) -> the frontend just loads a fresh puzzle.
+    ply), the opponent's move that led to it and the solving colour, never the solution.
+    `{active: false}` if nothing is in progress (e.g. the server restarted) -> the frontend just loads
+    a fresh puzzle.
     """
     if not config.PUZZLES_ENABLED:
         return JSONResponse({"active": False})
@@ -632,13 +636,17 @@ def puzzle_current() -> JSONResponse:
         })
 
     enriched = puzzles_mod._with_side(p)  # gives the solver's colour
+    setup_move = p["moves"][prog.ply_index - 1] if p.get("moves") else None
     return JSONResponse({
         "active": True,
         "finished": prog.finished,
         "id": p.get("id"),
         "fen": puzzles_mod.position_fen(p, prog.ply_index),  # the spot to resume at
+        "setup_move": setup_move,
+        "setup_san": puzzle_flow._reply_san(p, prog.ply_index - 1, setup_move),
         "side_to_move": enriched.get("side_to_move", "white"),
         "themes": p.get("themes", []),
+        "trained_themes": p.get("trained_themes", []),
         "rating": int(round(float(p.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
         "failed": prog.failed,

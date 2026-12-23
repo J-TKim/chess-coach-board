@@ -275,7 +275,8 @@ def next_puzzle(
 
     Args:
         theme: Optional theme filter (e.g. "fork", "pin", "backRankMate"); comma-separated for
-            several. Ignored when `weakness` is set.
+            several. "defensiveMove" is the Defense drill: answers to a check or a new threat, whatever
+            their tags. Ignored when `weakness` is set.
         difficulty: "easier" or "harder" to nudge the target rating one band from yours.
         weakness: Bias selection toward the user's weak themes (from game history + puzzle stats).
         source: "lichess" (curated tactics, rated) or "your_games" (your mistake deck: cards due for
@@ -332,15 +333,17 @@ def next_puzzle(
     puzzle = puzzles_mod.next_puzzle(
         state["rating"] - (3 if theme == "defensiveMove" else 2) * puzzles_mod._BAND,
         themes=themes,
-        exclude=set(state.get("seen_ids", [])),
+        exclude=state.get("seen_ids", []),
         seed=state.get("user_seed"),
         difficulty=difficulty,
         rd=state.get("rd"),
+        mix={} if weakness and themes else None,
     )
     if not puzzle:
         return {"error": "No puzzles available."}
     puzzle_rating.mark_seen(state, puzzle["id"])
     puzzle_rating.save_state(state)
+    puzzle["trained_themes"] = themes or []
     if themes and not weakness:
         puzzle["theme"] = theme
     puzzle_session.set_current(puzzle)
@@ -352,7 +355,7 @@ def next_puzzle(
         "themes": puzzle.get("themes", []),
         "rating": int(round(float(puzzle.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
-        "trained_themes": themes or [],
+        "trained_themes": puzzle["trained_themes"],
         "note": (
             "Show the user the side to move and ask them to find the best move (do NOT reveal the "
             "solution - it isn't provided). Pass their move(s) to solve_puzzle (UCI or SAN). For a "

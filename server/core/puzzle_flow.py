@@ -322,6 +322,6 @@ def _reply_san(puzzle: dict, ply_index: int, reply_uci: Optional[str]) -> Option
         board = chess.Board(puzzle["fen"])
         for m in puzzle.get("moves", [])[:ply_index]:
             board.push_uci(m)
-        return board.san(chess.Move.from_uci(reply_uci))
+        return board.san(board.parse_uci(reply_uci))
     except (ValueError, KeyError):
         return None
