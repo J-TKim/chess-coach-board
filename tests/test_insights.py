@@ -173,6 +173,7 @@ def test_games_without_stored_engine_tags_add_a_static_line_and_the_window_count
     pytest.param("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1", 13, "middlegame", id="move-13"),
     pytest.param("3qk3/8/8/8/8/8/8/RNB1KBN1 w - - 0 1", 5, "endgame", id="six-pieces-with-a-queen"),
     pytest.param("r2qk3/8/8/8/8/8/8/RNB1KBN1 w - - 0 1", 5, "opening", id="seven-pieces-with-a-queen"),
+    pytest.param("rnb1kbn1/8/8/8/8/8/8/R2QK3 w - - 0 1", 5, "opening", id="seven-pieces-with-a-white-queen"),
     pytest.param("rnb1k1n1/8/8/8/8/8/8/RNB1K1N1 w - - 0 1", 30, "endgame", id="eight-pieces-without-queens"),
     pytest.param("rnb1k1nr/8/8/8/8/8/8/RNB1K1N1 w - - 0 1", 30, "middlegame", id="nine-pieces-without-queens"),
     pytest.param("4k3/pppppppp/8/8/8/8/PPPPPPPP/4K3 w - - 0 1", 5, "endgame", id="pawns-are-no-pieces"),
