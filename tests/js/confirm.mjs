@@ -1309,7 +1309,6 @@ for (const [source, fields, hidden] of [
   }, true],
   ["safety", { empty: "No Safety cards yet - analyse some of your rapid games first.", day: { goal: 0, text: "Today 0/0" } }, false],
   ["endgame", { empty: "No endgames due. Analyse more rapid games or try again later." }, true],
-  ["lines", { empty: "No Line vision cards are ready. Try again later." }, true],
 ]) {
   // The new page can still get a 404 from the old server until it restarts.
   for (card of [fields, { error: fields.empty, deck: fields.deck, day: fields.day }]) {

@@ -184,7 +184,7 @@ quiet move that makes a threat. A half-move is one move by one side.
 | **Tactics** | Find the best moves | [Lichess puzzle database](https://database.lichess.org/#puzzles) | Every move, without a wrong try or a hint |
 | **From your games** | Find a better move than you played | Mistakes and blunders from all your reviewed games | Any move that loses less win chance than an inaccuracy |
 | **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | The result still stands after five moves, at the first try |
-| **Line vision** | Read a line of 3 to 7 half-moves without seeing it on the board, then show where the best move goes | Lichess puzzle database | The right start and target square |
+| **Line vision** | Read the next 3 to 7 half-moves of a game without seeing them on the board, then show the first move of the tactic that follows | Lichess puzzle database and the games its puzzles come from | The right start and target square |
 | **⚡ Storm** | Solve as many puzzles as you can in three minutes | Lichess puzzle database | See below |
 
 **From your games** and **Endgames** need Stockfish. **Tactic or not?** needs it only for a move that is not in the stored
@@ -215,9 +215,10 @@ check. **Train my weaknesses** prefers the motifs you miss. About one in five pu
 as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles is included. The full set loads in the
 background after your first puzzle.
 
-**Line vision** starts with 4 half-moves. With 8 of 10 right the lines get longer, with 5 or fewer they get shorter. **Storm**
-adds 5 seconds for every five solved in a row and takes 8 seconds for a wrong move. It is unrated and keeps your best score. The
-training streak counts the days on which you finished a card or started a Storm.
+**Line vision** starts with 4 half-moves. After ten cards with 8 or more right, the lines get longer or the tactics harder, in
+turn. With 5 or fewer right it goes the other way. **Storm** adds 5 seconds for every five solved in a row and takes 8 seconds
+for a wrong move. It is unrated and keeps your best score. The training streak counts the days on which you finished a card or
+started a Storm.
 
 ## Insights and openings
 
@@ -310,7 +311,8 @@ before this project was renamed is moved there at the first start.
 **What goes over the internet:** requests for games to Lichess, Chess.com and your Supabase project, the download of puzzles,
 positions with few pieces to the Lichess endgame tablebase (a database of solved endings), the update check, a short check with
 lichess.org whether you are online, and what the AI needs: your question or note, the position, or the facts of the reviewed
-game with both players' names. Your game history stays on your computer, apart from the summary of it that the AI receives.
+game with both players' names. For **Line vision** the app sends Lichess the ids of the games its puzzles come from and gets
+their moves. Your game history stays on your computer, apart from the summary of it that the AI receives.
 
 Most people need no environment variables. Values from **Settings** win over them. Almost all are in `server/config.py`.
 
@@ -434,7 +436,7 @@ irm https://claude.ai/install.ps1 | iex           # Windows (PowerShell)
 ```
 
 **Can I use the app offline?** Yes, after the first start. Loading games, the full puzzle set, the tablebase and an AI on the
-internet need a connection. An AI model on your own computer does not.
+internet need a connection. An AI model on your own computer does not. **Line vision** needs one now and then, for new cards.
 
 **The page says that Stockfish was not found.** Download it from [stockfishchess.org](https://stockfishchess.org/download/),
 unpack it and enter the path of the program in **Settings → Engine & AI**. If you install it with Homebrew or a Linux package
