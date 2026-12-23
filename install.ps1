@@ -119,8 +119,8 @@ Write-Host ""
 if ($env:CHESS_NONINTERACTIVE) {
     Info "Set your Lichess/Chess.com username on the app's first-run screen (or in Settings)."
 } else {
-    Info "Your Lichess/Chess.com username lets the tool tell which side is 'you' in a game."
-    $ChessUser = Read-Host "Username (press Enter to skip)"
+    Info "Your Lichess username lets the tool tell which side is 'you' in a game. A Chess.com username goes into the app's Settings."
+    $ChessUser = Read-Host "Lichess username (press Enter to skip)"
     if ($ChessUser) {
         $py = @"
 import sys

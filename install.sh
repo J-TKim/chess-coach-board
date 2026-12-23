@@ -138,8 +138,8 @@ echo
 if [ -n "${CHESS_NONINTERACTIVE:-}" ] || [ ! -t 0 ]; then
   info "Set your Lichess/Chess.com username on the app's first-run screen (or in ⚙ Settings)."
 else
-  info "Your Lichess/Chess.com username lets the tool tell which side is 'you' in a game."
-  read -r -p "Username (press Enter to skip): " CHESS_USER || CHESS_USER=""
+  info "Your Lichess username lets the tool tell which side is 'you' in a game. A Chess.com username goes into the app's Settings."
+  read -r -p "Lichess username (press Enter to skip): " CHESS_USER || CHESS_USER=""
   if [[ -n "${CHESS_USER}" ]]; then
     uv run python - "$CHESS_USER" <<'PY'
 import sys
