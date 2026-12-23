@@ -27,6 +27,7 @@ def client(monkeypatch):
     monkeypatch.setattr(config, "ANALYSIS_CACHE_ENABLED", True)
     monkeypatch.setattr(config, "DAY_START_HOUR", 3)
     monkeypatch.setattr(routes_insights, "_REPORTS", {})
+    monkeypatch.setattr(dataset, "_DERIVED", {})
     return TestClient(app.create_app())
 
 
