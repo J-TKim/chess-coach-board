@@ -169,7 +169,7 @@ insights and the exercises.
 ## Train every day
 
 <p align="center">
-  <img src="docs/screenshots/today.jpg" width="250" alt="The Today page on a phone: 2 of 7 daily goals done, the training streak, and the daily goal of each exercise">
+  <img src="docs/screenshots/today.jpg" width="250" alt="The Today page on a phone: 2 of 6 daily goals done, the training streak, and the daily goal of each exercise">
   <img src="docs/screenshots/drill.jpg" width="250" alt="A Tactic or not? card on a phone before the answer: the position and the buttons Tactic, No tactic and Confirm">
   <img src="docs/screenshots/drill-result.jpg" width="250" alt="The same card after the answer: No tactic was right, and the explanation shows why the tempting move fails">
 </p>
@@ -182,7 +182,6 @@ quiet move that makes a threat. A half-move is one move by one side.
 | **Tactic or not?** | Say whether the position has a tactic. After **Tactic**, play it | Your reviewed rapid games | **No tactic** on a card without one, or **Tactic** and every move at the first try |
 | **Safety** | Is the marked move **Safe** or **Unsafe**? After **Unsafe**, tap the piece you lose, or your king if it is mate | Your reviewed rapid games: moves that lost a piece or allowed mate, and safe moves from the same games | The right answer and the right piece |
 | **Tactics** | Find the best moves | [Lichess puzzle database](https://database.lichess.org/#puzzles) | Every move, without a wrong try or a hint |
-| **Defense** | Find the best answer to the opponent's last move | The same database, puzzles where that move gives check or makes a threat | As in **Tactics** |
 | **From your games** | Find a better move than you played | Mistakes and blunders from all your reviewed games | Any move that loses less win chance than an inaccuracy |
 | **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | The result still stands after five moves, at the first try |
 | **Line vision** | Read a line of 3 to 7 half-moves without seeing it on the board, then show where the best move goes | Lichess puzzle database | The right start and target square |
@@ -199,24 +198,22 @@ solution. The exercises from your own games need reviewed games first.
   cards that are due plus up to 10 new ones, at most 30. **✓ Done** marks a finished exercise. A training day starts at 3 AM.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
 - **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
-  after two right first tries in a row, at least three days apart. In **Tactics** and **Defense** each puzzle comes only once
-  as long as there are new ones.
+  after two right first tries in a row, at least three days apart. In **Tactics** each puzzle comes only once as long as there
+  are new ones.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
 - **Confirm.** On a touch screen you confirm **Tactic**, a move, a tapped square, a hint or **Show solution** with the
   **Confirm** button, so a slip of the finger does not count. **No tactic** and **Safe** need no confirmation.
-- **✨ Explain why** asks the AI for the idea behind the solution. You find it in **Tactics**, **Defense** and
-  **From your games**, on **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
+- **✨ Explain why** asks the AI for the idea behind the solution. You find it in **Tactics** and **From your games**, on
+  **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
 
-**Your puzzle rating** changes only with **Tactics** and **Defense**. It uses Glicko-2, a rating system that also tracks how
-certain the rating is, and starts at 1500. The puzzles are easier than your rating: about 200 points in **Tactics** and 300 in
-**Defense**. **Difficulty** makes the next ones easier or harder. By default, about 4 of 10 **Tactics** puzzles start with a
-quiet move (no check, no capture), 3 with a capture and 3 with a check. 4 of 10 are from the opening, 4 from the middlegame and
-2 from the endgame. Without this mix most of them would start with a check. In **Defense** about 5 of 10 start with a quiet
-move, 2 with a quiet move that gets out of check, 2 with a capture and 1 with a check, from the same phases. In **Tactics**,
-**Train my weaknesses** prefers the motifs you miss. About one in five puzzles there is a position from your own games, as long
-as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles is included. The full set loads in
-the background after your first puzzle.
+**Your puzzle rating** changes only with **Tactics**. It uses Glicko-2, a rating system that also tracks how certain the rating
+is, and starts at 1500. The puzzles are about 200 points easier than your rating. **Difficulty** makes the next ones easier or
+harder. By default, about 4 of 10 puzzles start with a quiet move (no check, no capture), 3 with a capture and 3 with a check.
+4 of 10 are from the opening, 4 from the middlegame and 2 from the endgame. Without this mix most of them would start with a
+check. **Train my weaknesses** prefers the motifs you miss. About one in five puzzles is a position from your own games, as long
+as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles is included. The full set loads in the
+background after your first puzzle.
 
 **Line vision** starts with 4 half-moves. With 8 of 10 right the lines get longer, with 5 or fewer they get shorter. **Storm**
 adds 5 seconds for every five solved in a row and takes 8 seconds for a wrong move. It is unrated and keeps your best score. The
@@ -381,7 +378,7 @@ file and your colour (`white`, `black` or `auto`): `uv run python scripts/run_we
 | `build` | Writes a report on what costs you most to `insights/` in the data folder |
 | `retag` | Adds the mistake tags to games from older versions |
 | `import-review-cache <folder>` | Imports reviews saved as JSON files |
-| `attempts` | Prints your answers as JSON, except those in **Tactics**, **Defense** and **Storm**. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
+| `attempts` | Prints your answers as JSON, except those in **Tactics** and **Storm**. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
 | `explain --fen "<FEN>" e4 e5` | Says what each move does, without the engine. FEN is the text form of a position |
 
 ```bash

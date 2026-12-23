@@ -2154,11 +2154,13 @@ nav[aria-label="Main"] {
 .drill-row .chevron { margin-left: auto; }
 .choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }
-.choice:nth-child(even) { border-left: 1px solid var(--rule); }
-.choice:nth-child(n+3) { border-top: 1px solid var(--rule); }
+.choice:first-child { grid-column: 1 / -1; }
+.choice + .choice { border-top: 1px solid var(--rule); }
+.choice:last-child { border-left: 1px solid var(--rule); }
 @media (min-width: 600px) {
-  .choices { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .choice:nth-child(n+3) { border-top: 0; border-left: 1px solid var(--rule); }
+  .choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .choice:first-child { grid-column: auto; }
+  .choice + .choice { border-top: 0; border-left: 1px solid var(--rule); }
 }
 .group > button:enabled:is(:hover, :active), #train-stats summary:hover { background-color: var(--wash); }
 [data-source].active { box-shadow: inset 0 -3px var(--action); }
@@ -2189,14 +2191,9 @@ nav[aria-label="Main"] {
   color: var(--muted);
   text-wrap: balance;
 }
-#today-train .choices { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-#today-train :is([data-source="your_games"], [data-source="endgame"]) {
-  grid-column: 1 / -1;
-  border-left: 0;
-  border-top: 1px solid var(--rule);
-  padding-inline: 16px;
-  text-align: left;
-}
+#today-train .choices { grid-template-columns: minmax(0, 1fr); }
+#today-train .choice { border-left: 0; padding-inline: 16px; text-align: left; }
+#today-train .choice + .choice { border-top: 1px solid var(--rule); }
 #today-view .streak {
   grid-column: 1 / -1;
   display: flex;
@@ -2419,7 +2416,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 }
 #pz-lines li + li { margin-top: var(--space); }
 [data-view="solve"] .question { display: block; padding: 18px var(--inset); }
-[data-view="solve"]:not(.puzzle-unrated):has(#pz-src-tactics.active) .question {
+[data-view="solve"]:not(.puzzle-unrated) .question {
   position: absolute;
   width: 1px;
   height: 1px;

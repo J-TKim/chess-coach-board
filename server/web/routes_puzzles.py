@@ -202,8 +202,7 @@ def puzzle_next(
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
     of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
-    commas) serve only the positions of that opening branch. `theme=defensiveMove` is the Defense
-    drill: answers to a check or a new threat, whatever their tags. The resolved themes are echoed as
+    commas) serve only the positions of that opening branch. The resolved themes are echoed as
     `trained_themes`.
     """
     if not config.PUZZLES_ENABLED:
@@ -248,20 +247,18 @@ def puzzle_next(
     else:
         themes = [t.strip() for t in theme.split(",") if t.strip()] if theme else None
     puzzle = puzzles_mod.next_puzzle(
-        state["rating"] - (3 if theme == "defensiveMove" else 2) * puzzles_mod._BAND,
+        state["rating"] - 2 * puzzles_mod._BAND,
         themes=themes,
         exclude=state.get("seen_ids", []),
         seed=state.get("user_seed"),
         difficulty=difficulty,
         rd=state.get("rd"),
-        mix={} if weakness and themes else None,
     )
     if not puzzle:
         return JSONResponse({"error": "No puzzles available."}, status_code=404)
 
     puzzle_rating.mark_seen(state, puzzle["id"])
     puzzle_rating.save_state(state)
-    puzzle["trained_themes"] = themes or []
     if themes and not weakness:
         puzzle["theme"] = theme
     puzzle_session.set_current(puzzle)
@@ -276,7 +273,7 @@ def puzzle_next(
         "rating": int(round(float(puzzle.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
         "game_url": puzzle.get("game_url"),
-        "trained_themes": puzzle["trained_themes"],
+        "trained_themes": themes or [],
     })
 
 
@@ -549,13 +546,12 @@ def puzzle_day(day: str | None = None):
     for entry in sorted(entries, key=lambda e: puzzle_mistakes._moment(e["date"])):
         firsts.setdefault(entry["id"], entry)
     goal = puzzles_mod.daily_goal()
-    for mode, theme in (("tactics", None), ("defense", "defensiveMove")):
-        answered = [first for first in firsts.values() if first.get("theme") == theme]
-        if answered:
-            clean = sum(1 for first in answered if first["result"] == 1)
-            result[mode] = puzzle_safety.format_goal(len(answered), goal, clean)
-        else:
-            goals[mode] = goal
+    answered = [first for first in firsts.values() if first.get("theme") is None]
+    if answered:
+        clean = sum(1 for first in answered if first["result"] == 1)
+        result["tactics"] = puzzle_safety.format_goal(len(answered), goal, clean)
+    else:
+        goals["tactics"] = goal
     result["goals"] = goals
     result["your_games"] = puzzle_mistakes.day_status(state, today=result["day"])
     if day is None:
@@ -646,7 +642,6 @@ def puzzle_current() -> JSONResponse:
         "setup_san": puzzle_flow._reply_san(p, prog.ply_index - 1, setup_move),
         "side_to_move": enriched.get("side_to_move", "white"),
         "themes": p.get("themes", []),
-        "trained_themes": p.get("trained_themes", []),
         "rating": int(round(float(p.get("rating", 1500)))),
         "your_rating": int(round(state["rating"])),
         "failed": prog.failed,

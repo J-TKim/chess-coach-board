@@ -364,9 +364,8 @@ const sources = new Map();
 
 export function trainingChoice(source = lsGet(PZ_SOURCE_KEY) || "lichess") {
   const option = sources.get(source);
-  const reason = option ? "" : "Unknown saved activity. Choose a new start.";
   const available = !!option && (!option.requiresEngine || !!puzzleConfigCache?.has_engine);
-  return { source, reason, available, title: option?.title || "Train", kind: QUIZ_TITLES[source] ? "drill" : "solve" };
+  return { source, known: !!option, available, title: option?.title || "Train", kind: QUIZ_TITLES[source] ? "drill" : "solve" };
 }
 
 export function trainingSnapshot() {
@@ -521,7 +520,6 @@ async function resumeCurrentPuzzle(expectedId) {
   if (puzzleSource === "your_games" && cur.source !== "your_games") return false;
   const isMine = cur.source === "your_games";
   if (cur.source && !isMine && cur.source !== "lichess") return false;
-  if (puzzleSource === "defense" && (isMine || !trainsDefense(cur))) return false;
   puzzleData = {
     id: cur.id,
     source: cur.source || "lichess",
@@ -544,7 +542,7 @@ async function resumeCurrentPuzzle(expectedId) {
     played_san: cur.played_san,
   };
   const requested = puzzleSource;
-  if (puzzleSource !== "defense") puzzleSource = puzzleData.source;
+  puzzleSource = puzzleData.source;
   if (requested !== puzzleSource) {
     lsSet(PZ_SOURCE_KEY, puzzleSource);
     updateTrainingRoute(puzzleSource);
@@ -605,9 +603,8 @@ async function loadNextPuzzle() {
   pzStatus("Loading…");
   const q = new URLSearchParams();
   const src = puzzleSource;
-  if (src === "defense") q.set("theme", "defensiveMove");
-  else if (src && src !== "lichess") q.set("source", src);
-  if (puzzleDifficulty && (src === "lichess" || src === "defense")) q.set("difficulty", puzzleDifficulty);
+  if (src && src !== "lichess") q.set("source", src);
+  if (puzzleDifficulty && src === "lichess") q.set("difficulty", puzzleDifficulty);
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
   if (branchRun) {
     q.set("side", branchRun.side);
@@ -627,8 +624,7 @@ async function loadNextPuzzle() {
   }
   if (myGen !== puzzleGen) return; // superseded by another load
   const served = p?.source || "lichess";
-  const matches = src === "defense" ? served === "lichess" && trainsDefense(p) :
-    served === src || (src === "lichess" && served === "your_games");
+  const matches = served === src || (src === "lichess" && served === "your_games");
   if (!p?.fen || p.error || !matches) {
     if (src === "lines") puzzleBusy = false;
     lockCardInput(false);
@@ -759,13 +755,8 @@ function mistakePlayedShape(p) {
   return [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "grey" }];
 }
 
-function trainsDefense(p) {
-  return p?.trained_themes?.join() === "defensiveMove";
-}
-
 function puzzlePrompt(isMine) {
-  if (isMine) return "Find a better move than you played";
-  return puzzleSource === "defense" ? "Find the best answer to their last move" : "Find the best move";
+  return isMine ? "Find a better move than you played" : "Find the best move";
 }
 
 function isScan(p = puzzleData) {
@@ -2825,7 +2816,6 @@ async function puzzleHint() {
 }
 
 function syncSourceUI() {
-  const defense = puzzleSource === "defense";
   const mine = puzzleSource === "your_games" || puzzleSource === "endgame";
   const scan = puzzleSource === "scan";
   const safety = puzzleSource === "safety";
@@ -2835,7 +2825,6 @@ function syncSourceUI() {
     button.setAttribute("aria-current", String(active));
   }
   $("pz-controls").style.display = mine || scan || safety ? "none" : "";
-  document.querySelector("label.pz-weakness").hidden = defense;
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
   document.body.classList.toggle("puzzle-unrated", isUnratedSource());
@@ -2873,7 +2862,7 @@ async function refreshQuizDay() {
 
 async function setPuzzleSource(src, opts) {
   const choice = trainingChoice(src);
-  if (!src || choice.reason || choice.kind !== opts.kind || (!choice.available && !opts.resume)) return false;
+  if (!src || !choice.known || choice.kind !== opts.kind || (!choice.available && !opts.resume)) return false;
   puzzleSource = src;
   deckStats = null;
   $("pz-progress").hidden = true;

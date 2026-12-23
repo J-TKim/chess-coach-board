@@ -164,7 +164,7 @@ def test_daily_streak_carries_stored_dates_forward(streak_clock, last, shown, to
     assert state["last_active_date"] == "2026-12-16"
 
 
-@pytest.mark.parametrize("theme", [None, "defensiveMove"])
+@pytest.mark.parametrize("theme", [None, "fork"])
 @pytest.mark.parametrize("rated", [True, False])
 @pytest.mark.parametrize("score", [0.0, 1.0])
 def test_record_result_advances_daily_streak(tmp_path, streak_clock, theme, rated, score):

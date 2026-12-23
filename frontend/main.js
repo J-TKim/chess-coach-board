@@ -1618,7 +1618,7 @@ function renderTrain(statsOpen = $("train-stats").open) {
   $("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
   $("today-train").hidden = !trainingEnabled;
   if (trainingEnabled) {
-    $("train-status").textContent = trainingChoice().reason;
+    $("train-status").textContent = "";
     if ($("train-stats").open !== statsOpen) $("train-stats").open = statsOpen;
     else if (route.kind === "train") refreshCatalogue();
   }
@@ -1709,7 +1709,7 @@ function validWeekDay(days) {
   return days.goals && typeof days.goals === "object" && !Array.isArray(days.goals) &&
     Object.values(days.goals).every(count) &&
     ["scan", "safety", "your_games"].every(key => valid(days[key])) &&
-    ["lines", "tactics", "defense", "endgame"].every(key => !(key in days) || valid(days[key]));
+    ["lines", "tactics", "endgame"].every(key => !(key in days) || valid(days[key]));
 }
 
 async function renderWeek(day) {
@@ -1996,7 +1996,7 @@ async function boot() {
   }
   if (saved === "puzzles") {
     const choice = trainingChoice();
-    if (!trainingEnabled || choice.reason) navigate("train", { replace: true, message: "Choose an available activity." });
+    if (!trainingEnabled || !choice.known) navigate("train", { replace: true, message: "Choose an available activity." });
     else navigate(choice.kind, { ...choice, root: "train", resume: true, replace: true });
   } else if (saved === "openings") navigate("openings", { replace: true });
   else if (legacy === "analyze" && liveReview) navigate("review", { ...liveReview, root: "games", replace: true });
@@ -3935,7 +3935,7 @@ export function applyBoardSize({ showingCard = false } = {}) {
       workspace.style.setProperty("--board-extras", Math.ceil(window.scrollY + board.top) + "px");
       wrap.style.removeProperty("--board-user");
       const room = parseFloat(getComputedStyle(wrap).maxWidth);
-      const floor = Math.min(Math.ceil(window.innerWidth * (route.source === "defense" ? 0.7 : 0.8)), room);
+      const floor = Math.min(Math.ceil(window.innerWidth * 0.8), room);
       const size = Math.min(wrap.clientWidth, Math.max(floor, room - controls - 8));
       wrap.style.setProperty("--board-user", Math.max(1, Math.floor(size)) + "px");
       if (showingCard || $("board").style.visibility !== "hidden") boardSizeRoute = route;

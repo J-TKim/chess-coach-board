@@ -265,7 +265,7 @@ def test_new_puzzles_come_in_one_shuffled_order_that_a_larger_set_keeps(monkeypa
         assert served == [card_id for card_id in order if card_id in ids][:9]
 
 
-def test_a_puzzle_met_in_tactics_or_defense_is_not_new(monkeypatch):
+def test_a_puzzle_met_in_tactics_is_not_new(monkeypatch):
     set_pool(monkeypatch, SHIPPED["f9cbF"], SHIPPED["p7Os9"])
     state = puzzle_rating.load_state()
     first = pl.next_card(state)
@@ -436,7 +436,7 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
     url = f"/api/puzzle/day?day={config.training_day(NOW)}"
     day = client.get(url).json()
     assert "lines" not in day and "lines" in ATTEMPT_MODES
-    assert day["goals"] == {"endgame": 0, "lines": 10, "tactics": 10, "defense": 10}
+    assert day["goals"] == {"endgame": 0, "lines": 10, "tactics": 10}
     monkeypatch.setattr(puzzle_session, "time", SimpleNamespace(time=lambda: 100.0))
     monkeypatch.setattr(pl, "time", SimpleNamespace(time=lambda: 112.34))
     set_pool(monkeypatch, SHIPPED["p7Os9"])
@@ -473,7 +473,7 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
     }
     assert client.get(url).json() == {
         **day, "lines": result["day"],
-        "goals": {"endgame": 0, "tactics": 10, "defense": 10},
+        "goals": {"endgame": 0, "tactics": 10},
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
     assert serve(client) == {"empty": "No Line vision cards are ready. Try again later."}
