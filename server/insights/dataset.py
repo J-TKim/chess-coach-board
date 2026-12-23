@@ -1,8 +1,11 @@
+import copy
 import datetime
 import os
 import re
+import threading
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from typing import Any
 
 import chess
 
@@ -41,6 +44,9 @@ RESIDUAL_TAGS = ("endgame_technique", "opening_inaccuracy", "positional", "other
 NO_TACTIC = "no_tactical_motif"
 TIME_TROUBLE = "time_trouble"
 PHASES = ("opening", "middlegame", "endgame")
+_DERIVED: dict[tuple, Any] = {}
+_DERIVED_MAX = 10_000
+_LOCK = threading.RLock()
 
 
 @dataclass
@@ -55,6 +61,7 @@ class Game:
     thresholds: list
     opening_name: str
     opening_family: str
+    stamp: tuple | None = None
 
 
 def iso_week(day):
@@ -155,20 +162,20 @@ def _file_key(path: str) -> tuple[int, int] | None:
     return stat.st_mtime_ns, stat.st_size
 
 
+def _record_key(record):
+    game_id, side = record.get("game_id"), record.get("reviewed_side")
+    try:
+        stat = os.stat(analysis_cache._path(game_id or "", side or ""))
+        cache_key = (stat.st_ino, stat.st_size)
+    except OSError:
+        cache_key = None
+    return game_id, side, record.get("analyzed_at"), cache_key
+
+
 def history_key(records=None):
-    keys = []
     if records is None:
         records = history.my_records()
-    for record in records:
-        game_id, side = record.get("game_id"), record.get("reviewed_side")
-        path = analysis_cache._path(game_id or "", side or "")
-        try:
-            stat = os.stat(path)
-            cache_key = (stat.st_ino, stat.st_size)
-        except OSError:
-            cache_key = None
-        keys.append((game_id, side, record.get("analyzed_at"), cache_key))
-    return tuple(keys)
+    return tuple(map(_record_key, records))
 
 
 def load_games(records=None):
@@ -177,6 +184,7 @@ def load_games(records=None):
     if records is None:
         records = history.my_records()
     for record in sorted(records, key=lambda r: r.get("analyzed_at") or ""):
+        key = _record_key(record)
         sess = analysis_cache.read(record.get("game_id") or "", record.get("reviewed_side") or "")
         if sess is None:
             skipped["not_cached"] += 1
@@ -185,10 +193,32 @@ def load_games(records=None):
         if game is None:
             skipped["no_clock_or_moves"] += 1
             continue
+        if key[-1] is not None:
+            game.stamp = key
         if game.game_id in games:
             skipped["other_side"] += 1
         games[game.game_id] = game
     return list(games.values()), dict(skipped)
+
+
+def _cached(store, limit, key, build):
+    with _LOCK:
+        if key not in store:
+            found = build()
+            if len(store) >= limit:
+                store.pop(next(iter(store)))
+            store[key] = found
+        return store[key]
+
+
+def derived(game, kind, build):
+    if game.stamp is None:
+        return build()
+    key = (
+        kind, game.stamp, game.played.isoformat(), game.opening_name, game.opening_family,
+        game.base, game.increment, tuple(game.thresholds),
+    )
+    return copy.deepcopy(_cached(_DERIVED, _DERIVED_MAX, key, build))
 
 
 def recapture_square(sess, review):
@@ -302,7 +332,10 @@ def move_row(game, review, with_old_tags=True):
 
 
 def move_rows(game, with_old_tags=True):
-    return [move_row(game, review, with_old_tags) for review in game.session.all_moves]
+    return derived(
+        game, ("rows", with_old_tags),
+        lambda: [move_row(game, review, with_old_tags) for review in game.session.all_moves],
+    )
 
 
 def deciding_row(game):

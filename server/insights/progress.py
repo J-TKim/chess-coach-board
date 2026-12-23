@@ -203,8 +203,9 @@ def game_progress(games):
         rows = dataset.move_rows(game, with_old_tags=False)
         weekly[dataset.iso_week(record["day"])].extend(rows)
         date = record["day"].isoformat()
-        detectors = {key for key, (_, studied) in habits.items() if studied <= date}
-        for key, counts in _verdicts(game, rows, detectors).items():
+        detectors = frozenset(key for key, (_, studied) in habits.items() if studied <= date)
+        found = dataset.derived(game, ("verdicts", detectors), lambda: _verdicts(game, rows, detectors))
+        for key, counts in found.items():
             verdicts[game.game_id].update(counts)
             if date == day["date"]:
                 daily[key].update(counts)
