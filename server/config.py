@@ -275,8 +275,6 @@ DEFAULT_DEPTH: int = int(os.environ.get("CHESS_DEFAULT_DEPTH", "18"))
 SWEEP_DEPTH: int = int(os.environ.get("CHESS_SWEEP_DEPTH", "16"))
 PREPARE_DEPTH: int = int(os.environ.get("CHESS_PREPARE_DEPTH", "14"))
 
-DEFAULT_MULTIPV: int = int(os.environ.get("CHESS_DEFAULT_MULTIPV", "1"))
-
 # Engine process pool size. 1-2 is plenty for a single-user local tool. Default 2 so the
 # web /evaluate route and a concurrent MCP call don't serialise behind one engine.
 ENGINE_POOL_SIZE: int = int(os.environ.get("CHESS_ENGINE_POOL_SIZE", "2"))
