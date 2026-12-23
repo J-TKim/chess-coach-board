@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import json
 
+import chess
 import pytest
 
 from server import config
 from server.insights import dataset, principles
 from server.insights.principles import AUTO, MANUAL, load_catalog, status_names
-from test_tactic_cards import LOOSE_KNIGHT, LOOSE_KNIGHT_TAKEN, game, missed_knight
+from test_tactic_cards import LOOSE_KNIGHT, LOOSE_KNIGHT_TAKEN, SCHOLAR, game, missed_knight
 
 
 @pytest.fixture(autouse=True)
@@ -192,6 +193,19 @@ def test_a_quiet_best_move_with_a_newly_loose_knight():
     move = next(move for move in principles.user_moves(played, dataset.move_rows(played)) if move.ply == 5)
     assert move.best_san == "c3"
     assert principles.free_piece_no_recapture(move) is None
+
+
+@pytest.mark.parametrize("moves, ply, squares", [
+    (SCHOLAR, 1, {"mine": "", "theirs": "", "mine_after": "", "mine_previous": None, "theirs_previous": None}),
+    (SCHOLAR, 7, {"mine": "e4 h5", "theirs": "", "mine_after": "e4", "mine_previous": "", "theirs_previous": ""}),
+    (LOOSE_KNIGHT, 7, {"mine": "", "theirs": "f3", "mine_after": "", "mine_previous": "", "theirs_previous": "d4"}),
+], ids=["first move", "queen attacked", "knight takes"])
+def test_the_pieces_that_hang_before_and_after_a_move(moves, ply, squares):
+    played = game(0, moves)
+    move = next(move for move in principles.user_moves(played, dataset.move_rows(played)) if move.ply == ply)
+    for name, expected in squares.items():
+        found = getattr(move, name)
+        assert (None if found is None else " ".join(sorted(map(chess.square_name, found)))) == expected, name
 
 
 def test_the_first_ply_has_no_previous_opponent_position():
