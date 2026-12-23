@@ -1,4 +1,4 @@
-"""The "Tactic or not?" cards (server.insights.tactic_cards): forcing-win cards from the user's games with
+"""The "Tactic or not?" cards (server.insights.tactic_cards): forcing and quiet wins from the user's games with
 their chips, the odds table, the decoys read from the night run's refutations, where each card's line ends,
 and the daily mix. Engine-free: every game is synthetic, built with the openings tests' synthetic_game."""
 from __future__ import annotations
@@ -12,7 +12,7 @@ import pytest
 
 from server import config
 from server.core.puzzle_safety import card_id
-from server.insights import tactic_cards
+from server.insights import dataset, principles, tactic_cards
 from server.insights.tactic_cards import (
     NO_TACTIC,
     TACTIC,
@@ -25,6 +25,7 @@ from server.insights.tactic_cards import (
     tactic_plies,
     tactic_pool,
 )
+from server.insights.tagger import tactic_kind
 from test_insights_openings import synthetic_game
 
 # 2...Nd4 leaves the knight with no defender and 3.Nxd4 wins it; as White I play 3.c3 instead.
@@ -39,12 +40,21 @@ LEGAL = ["e4", "e5", "Nf3", "d6", "Bc4", "Bg4", "Nc3", "g6", "Nxe5", "Bxd1"]
 QUIET = ["e4", "e5", "Nf3", "Nc6", "Bb5"]
 # 2...dxe4 takes the e4 pawn, and 3.Nxe4 takes back on the same square: forced in mid-exchange, not a tactic.
 TAKE_BACK = ["e4", "d5", "Nc3", "dxe4", "Nxe4"]
+# The last move is a quiet pawn move that attacks a knight and a bishop at once. Only one of them can leave.
+PAWN_FORKS = {
+    "white": (["e4", "d6", "d4", "Nc6", "Nf3", "Be6", "d5"], ["d4d5", "e6d7", "d5c6", "d7c6"]),
+    "black": (["Nc3", "d5", "d3", "e5", "Be3", "d4"], ["d5d4", "e3d2", "d4c3", "d2c3"]),
+}
+# 1.Qd2 attacks both knights: 1...Ne6 2.Qxa5.
+DOUBLE_ATTACK = "5rk1/5ppp/8/n5n1/8/8/5PPP/3Q2K1 w - - 0 1", "d1d2 g5e6 d2a5"
+# 1.Ra7 locks the king in, and 2.Rb8# follows.
+QUIET_MATE = "7k/8/8/8/8/8/R7/1R4K1 w - - 0 1", "a2a7 h8g8 b1b8"
 TODAY = datetime.date(2026, 12, 3)
 KST = datetime.timezone(datetime.timedelta(hours=9))
 
 
-def game(number, sans, best=None, lines=None, drops=None, wins=None, url=""):
-    found = synthetic_game(number, "white", sans, drops=drops, best=best)
+def game(number, sans, best=None, lines=None, drops=None, wins=None, url="", side="white", fen=chess.STARTING_FEN):
+    found = synthetic_game(number, side, sans, drops=drops, best=best, fen=fen)
     found.url = url
     for review in found.session.all_moves:
         if review.ply in (lines or {}):
@@ -61,6 +71,28 @@ def missed_knight(url=""):
 def found_mate():
     # Before Black's 3...Nf6 I was already winning (90%), so the mate is not fresh.
     return game(1, SCHOLAR, lines={7: ["h5f7"]}, wins={5: (90.0, 90.0)})
+
+
+def fork_game(number, side="white", played=None, loss=15.0):
+    # Played to the quiet pawn fork, or with the move `played` in its place, which costs `loss`.
+    sans, line = PAWN_FORKS[side]
+    ply = len(sans)
+    return game(number, [*sans[:-1], played or sans[-1]], best={ply: sans[-1]}, lines={ply: line},
+                drops={ply: ("mistake", loss)} if played else None, side=side)
+
+
+def one_move_game(fen, line, side="white"):
+    # The game starts at `fen` and ends after the first move of `line`. For Black the colours are swapped.
+    board, moves = chess.Board(fen), [chess.Move.from_uci(uci) for uci in line.split()]
+    if side == "black":
+        board = board.mirror()
+        moves = [chess.Move(chess.square_mirror(move.from_square), chess.square_mirror(move.to_square), move.promotion)
+                 for move in moves]
+    return game(0, [board.san(moves[0])], lines={1: [move.uci() for move in moves]}, side=side, fen=board.fen())
+
+
+def last_move(played):
+    return list(principles.user_moves(played, dataset.move_rows(played)))[-1]
 
 
 def fen_after(sans):
@@ -140,22 +172,38 @@ def test_cards_carry_the_board_game_the_line_length_and_the_accept_threshold(poo
 def test_one_card_per_position_and_the_missed_copy_wins():
     cards, _ = tactic_pool([game(2, LOOSE_KNIGHT_TAKEN, lines={5: ["f3d4"]}), missed_knight()])
     assert ids(cards) == ["scn-g0-5"]
+    cards, _ = tactic_pool([fork_game(2), fork_game(1, played="a3"), fork_game(3)])
+    assert ids(cards) == ["scn-g1-7"]
 
 
-@pytest.mark.parametrize(("side", "sans", "best", "mate_white", "missed_mate"), [
-    pytest.param("white", [*SCHOLAR[:6], "d3"], "Qxf7#", 1, True, id="white-plays-on"),
-    pytest.param("white", SCHOLAR, "Qxf7#", 1, False, id="white-mates"),
-    pytest.param("white", [*SCHOLAR[:5], "Nge7", "Bxf7#"], "Qxf7#", 1, False, id="white-mates-with-another-piece"),
-    pytest.param("white", [*LEGAL, "Nxd1"], "Bxf7+", 2, False, id="white-misses-mate-in-two"),
-    pytest.param("black", ["f3", "e5", "g4", "d6"], "Qh4#", -1, True, id="black-plays-on"),
-    pytest.param("black", ["f3", "e6", "g4", "Bd6", "h3", "Bg3#"], "Qh4#", -1, False, id="black-mates-with-another-piece"),
+@pytest.mark.parametrize(("side", "sans", "best", "mate_white", "mate"), [
+    pytest.param("white", [*SCHOLAR[:6], "d3"], "Qxf7#", 1, 1, id="white-mates-in-one"),
+    pytest.param("black", ["f3", "e5", "g4", "d6"], "Qh4#", -1, 1, id="black-mates-in-one"),
+    pytest.param("white", [*LEGAL, "Nxd1"], "Bxf7+", 2, 2, id="white-mates-in-two"),
+    # 3.Nxd4 wins a knight. Here White is the one who gets mated in the end.
+    pytest.param("white", LOOSE_KNIGHT[:5], "Nxd4", -1, None, id="black-is-the-one-who-mates"),
+    pytest.param("white", LOOSE_KNIGHT[:5], "Nxd4", None, None, id="no-mate"),
 ])
-def test_a_missed_mate_is_a_mate_in_one_where_the_last_move_did_not_mate(side, sans, best, mate_white, missed_mate):
-    # The last move costs nothing in any of these games, so none of the cards counts as "missed".
-    found = synthetic_game(0, side, sans, best={len(sans): best})
-    found.session.timeline[len(sans) - 1]["mate_white"] = mate_white
-    (only,), _ = tactic_pool([found])
-    assert (only["mate"], only["missed"], only["missed_mate"]) == (abs(mate_white), False, missed_mate)
+def test_a_card_knows_how_soon_it_mates(side, sans, best, mate_white, mate):
+    ply = len(sans)
+    played = game(0, sans, best={ply: best}, lines={ply: ["f3d4"]} if best == "Nxd4" else None, side=side)
+    played.session.timeline[ply - 1]["mate_white"] = mate_white
+    (only,), _ = tactic_pool([played])
+    assert only["mate"] == mate
+
+
+@pytest.mark.parametrize(("best", "loss", "missed"), [
+    (True, 0.0, False), (True, 15.0, False), (False, 11.9, False), (False, 12.0, True),
+], ids=["best-move", "best-move-that-cost-15", "cost-less", "cost-12"])
+def test_a_card_counts_as_missed_when_the_game_move_was_a_mistake(best, loss, missed):
+    # Quiet wins and checks or captures follow the same rule. For the latter it is the verdict of the habit check.
+    # Even the best move can cost something, when the search after it sees more than the one before.
+    quiet = fork_game(0, played="d5" if best else "a3", loss=loss)
+    taking = game(1, [*LOOSE_KNIGHT[:4], "Nxd4" if best else "c3"], best={5: "Nxd4"}, lines={5: ["f3d4"]},
+                  drops={5: ("mistake", loss)})
+    cards, _ = tactic_pool([quiet, taking])
+    assert {found["id"]: found["missed"] for found in cards} == {"scn-g0-7": missed, "scn-g1-5": missed}
+    assert (principles.forcing_with_mate(last_move(taking)) == principles.MISSED) is missed
 
 
 def test_a_tactic_card_is_no_failed_try_and_says_nothing_of_the_game_move():
@@ -211,6 +259,92 @@ def test_games_whose_link_ids_start_with_the_same_digit_keep_separate_cards():
     assert (ids(tactic_pool(games)[0]), [card_id(each, 5) for each in games]) == (["scn-g0-5", "scn-g1-5"], ["saf-g0-5", "saf-g1-5"])
 
 
+# --- quiet wins ----------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("side", ["white", "black"])
+@pytest.mark.parametrize(("fen", "line", "quiet"), [
+    pytest.param(*DOUBLE_ATTACK, True, id="a-double-attack"),
+    pytest.param(*QUIET_MATE, True, id="a-mate-in-two"),
+    # Each of the others breaks one condition and meets all the rest.
+    pytest.param("6k1/5p1p/6p1/n5n1/8/8/5PPP/3Q2K1 w - - 0 1", "d1d8 g8g7 d8g5", False, id="a-check"),
+    pytest.param("5rk1/5ppp/8/n5n1/8/8/3p1PPP/3Q2K1 w - - 0 1", "d1d2 g5e6 d2a5", False, id="a-capture"),
+    pytest.param("8/4P3/7k/8/n7/8/8/4K3 w - - 0 1", "e7e8q a4c5 e8c8", False, id="a-promotion"),
+    pytest.param("6k1/5ppp/8/8/1b1n4/8/1PP2PPP/3QK3 w - - 0 1", "c2c3 d4c6 c3b4 c6b4", False, id="out-of-check"),
+    # 1.e7 queens next, but it attacks no piece and threatens no mate.
+    pytest.param("8/8/4P3/8/7k/8/8/4K3 w - - 0 1", "e6e7 h4g5 e7e8q", False, id="no-threat"),
+    # The rook's check comes in between, so the knight falls on the fifth half-move.
+    pytest.param("1r4k1/5ppp/8/n5n1/8/7P/5PP1/3Q2K1 w - - 0 1", "d1d2 b8b1 g1h2 g5e6 d2a5", False, id="five-half-moves"),
+    pytest.param("6k1/8/8/8/R3R3/8/8/7K w - - 0 1", "a4a7 g8f8 h1g2 f8g8 e4e8", False, id="a-mate-in-three"),
+    # 2.Qxg5 wins a knight, and on the sixth half-move 3...Rxa1 takes one back.
+    pytest.param("1r4k1/5ppp/8/n5n1/8/7P/5PP1/N2Q2K1 w - - 0 1", "d1d2 a5c4 d2g5 b8b1 g1h2 b1a1", False, id="given-back"),
+    pytest.param("6k1/5ppp/8/8/r3p3/8/5PPP/3N2K1 w - - 0 1", "d1c3 a4a5 c3e4", False, id="only-a-pawn"),
+])
+def test_a_quiet_win_threatens_something_and_is_through_within_three_half_moves(fen, line, quiet, side):
+    assert tactic_cards.quiet_win(last_move(one_move_game(fen, line, side))) is quiet
+
+
+def test_without_a_stored_line_a_quiet_move_is_no_win():
+    played = one_move_game(*DOUBLE_ATTACK)
+    played.session.all_moves[0].best_line_uci = []
+    assert tactic_cards.quiet_win(last_move(played)) is False
+    assert tactic_pool([played])[0] == []
+
+
+@pytest.mark.parametrize(("side", "played", "best", "best_san", "line_end"), [
+    ("white", "a3", "d4d5", "d5", "d5c6"), ("black", "a6", "d5d4", "d4", "d4c3"),
+])
+def test_a_quiet_win_is_a_card_whether_it_was_found_or_missed(side, played, best, best_san, line_end):
+    (found,), _ = tactic_pool([fork_game(0, side)])
+    (missed,), _ = tactic_pool([fork_game(0, side, played=played)])
+    assert [(only["missed"], only["loss"]) for only in (found, missed)] == [(False, 0.0), (True, 15.0)]
+    for only in (found, missed):
+        assert {key: only[key] for key in ("expected", "color", "best", "best_san", "motif", "mate", "plies", "failed_try", "note")} == {
+            "expected": TACTIC, "color": side, "best": best, "best_san": best_san, "motif": "quiet", "mate": None, "plies": 3,
+            "failed_try": False, "note": None,
+        }
+        assert only["line"][2] == line_end
+
+
+@pytest.mark.parametrize("side", ["white", "black"])
+@pytest.mark.parametrize(("fen", "line", "kind"), [
+    pytest.param(*DOUBLE_ATTACK, "other", id="a-double-attack"),
+    pytest.param("6k1/5ppp/2n1b3/8/3P4/8/5PPP/3R2K1 w - - 0 1", "d4d5 e6g4 d5c6", "fork", id="a-fork"),
+    pytest.param("4k3/3q4/8/8/P7/8/8/4KB2 w - - 0 1", "f1b5 d7b5 a4b5", "pin", id="a-pin"),
+    pytest.param(*QUIET_MATE, "mate", id="a-mate-in-two"),
+])
+def test_a_quiet_win_is_called_quiet_whatever_else_it_is(side, fen, line, kind):
+    (only,), _ = tactic_pool([one_move_game(fen, line, side)])
+    moves = [chess.Move.from_uci(uci) for uci in only["line"]]
+    assert (tactic_kind(chess.Board(only["fen"]), moves, None, None), only["motif"]) == (kind, "quiet")
+
+
+def test_a_quiet_win_counts_in_the_odds_of_its_band():
+    played, without = fork_game(0), fork_game(0)
+    without.session.all_moves[-1].best_line_uci = []
+    (only,), odds = tactic_pool([played])
+    none, plain = tactic_pool([without])
+    assert none == [] and sum(band["forcing_wins"] for band in plain) == 0
+    plain[only["count"]]["forcing_wins"] = 1
+    assert odds == plain
+
+
+@pytest.mark.parametrize("side", ["white", "black"])
+@pytest.mark.parametrize(("fen", "line", "mate"), [
+    pytest.param(*DOUBLE_ATTACK, None, id="a-double-attack"), pytest.param(*QUIET_MATE, 2, id="a-mate-in-two"),
+])
+def test_a_position_with_a_quiet_win_is_never_a_decoy(side, fen, line, mate):
+    # The night run once found that no check or capture works here, which is true.
+    played = one_move_game(fen, line, side)
+    node = played.session.timeline[0]
+    node["mate_white"] = mate and (mate if side == "white" else -mate)
+    (only,), _ = tactic_pool([played])
+    record = {**refute_record(only["id"], only["game"], 1, [], best=only["best_san"]), "fen": only["fen"], "color": side, "tries": []}
+    assert decoy_pool([record], [played]) == []
+    # Without the stored win the same record is one.
+    node["mate_white"], played.session.all_moves[0].best_line_uci = None, []
+    assert ids(decoy_pool([record], [played])) == [only["id"]]
+
+
 # --- where the line ends --------------------------------------------------------------------------
 
 def _moves(fen, ucis):
@@ -248,8 +382,8 @@ ODDS = [{"conditions": 0, "positions": 7296, "forcing_wins": 374}, {"conditions"
 
 
 def test_the_odds_line_names_the_band_its_share_and_counts():
-    assert odds_line(ODDS, 1) == "With 1 condition, 18% of your positions had a forcing win (596/3382)."
-    assert odds_line(ODDS, 2) == "With 2 conditions, 32% of your positions had a forcing win (345/1063)."
+    assert odds_line(ODDS, 1) == "With 1 condition, 18% of your positions had a tactic (596/3382)."
+    assert odds_line(ODDS, 2) == "With 2 conditions, 32% of your positions had a tactic (345/1063)."
 
 
 def test_three_or_four_share_the_top_band_and_an_empty_band_says_so():
@@ -466,46 +600,6 @@ def test_the_three_failed_tries_stay_the_same_while_the_day_is_played():
         for card_id in order:
             attempts[card_id] = [{"at": "2026-12-02T19:00:00Z", "ok": True}]
             assert ids(daily_mix(cards, attempts, TODAY, KST)) == day
-
-
-def _mate_pool(fresh=5):
-    # The missed mates m0, m1 and m2 stand behind all other cards. Only m1 is fresh.
-    return _mix_pool(fresh) + [dict(card(f"scn-m{n}", fresh=n == 1), missed_mate=True) for n in range(3)]
-
-
-@pytest.mark.parametrize(("right", "missed", "tactics"), [
-    ("", "", "f0 f2 f4 m0 r1"),
-    ("m0", "", "f2 f4 m1 r0 r1"),
-    ("m0 m1 m2", "", "f0 f2 f4 r0 r1"),
-    ("", "m0", "f2 f4 m0 m1 r1"),
-    ("", "f0 f1 r0 r2", "f0 f1 m0 r0 r2"),
-    ("", "f0 f1 f3 r0 r2", "f0 f1 f3 r0 r2"),
-], ids=["fresh-day", "next-one-is-fresh", "none-left", "a-mate-comes-back", "four-come-back", "five-come-back"])
-def test_one_new_missed_mate_takes_a_place_the_returning_cards_leave(right, missed, tactics):
-    # All cards named were answered yesterday, and the missed ones come back today.
-    attempts = {f"scn-{name}": [{"at": "2026-12-02T10:00:00Z", "ok": name in right.split()}] for name in f"{right} {missed}".split()}
-    picked = ids(daily_mix(_mate_pool(), attempts, TODAY, KST, [f"scn-{name}" for name in missed.split()]))
-    assert picked == sorted(f"scn-{name}" for name in f"{tactics} b0 b1 b2 b3 b4".split())
-
-
-@pytest.mark.parametrize(("fresh", "missed", "tactics"), [
-    (2, "", "f0 f1 m0 m1 r1"),
-    (5, "m0", "f2 f4 m0 m1 r1"),
-], ids=["another-mate-in-the-mix", "a-mate-comes-back"])
-def test_the_missed_mate_of_the_day_stays_whatever_is_answered_first(fresh, missed, tactics):
-    # With two other fresh cards m1 is in the mix in any case, and may be answered before m0, the mate of the day.
-    # When m0 comes back after a wrong answer yesterday, m1 is the mate of the day.
-    cards = _mate_pool(fresh)
-    back = [f"scn-{name}" for name in missed.split()]
-    before = {card_id: [{"at": "2026-12-02T10:00:00Z", "ok": False}] for card_id in back}
-    day = ids(daily_mix(cards, before, TODAY, KST, back))
-    chosen = [found for found in day if found[4] in "frm"]
-    assert chosen == [f"scn-{name}" for name in tactics.split()]
-    for order in itertools.permutations(chosen):
-        attempts = dict(before)
-        for card_id in order:
-            attempts[card_id] = [*attempts.get(card_id, []), {"at": "2026-12-02T19:00:00Z", "ok": True}]
-            assert ids(daily_mix(cards, attempts, TODAY, KST, back)) == day
 
 
 def test_the_board_counts_days_in_its_own_local_zone_by_default():

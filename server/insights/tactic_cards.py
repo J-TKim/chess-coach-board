@@ -15,6 +15,7 @@ from server.insights.tagger import (
     captured_value,
     condition_count,
     conditions_on,
+    creates_threat,
     legal_prefix,
     settled,
     tactic_kind,
@@ -22,6 +23,8 @@ from server.insights.tagger import (
 
 TACTIC = "tactic"
 NO_TACTIC = "no_tactic"
+QUIET = "quiet"
+QUIET_PLIES = 3
 BALANCED = (25.0, 75.0)
 ODDS_TOP = 3
 DAILY_TACTICS = 5
@@ -129,6 +132,19 @@ def tactic_plies(board, moves):
     return ends[-1] if ends else 1
 
 
+def quiet_win(user_move):
+    board, line = user_move.board, user_move.best_line
+    return (
+        bool(line)
+        and principles.quiet(user_move.best_san)
+        and "=" not in user_move.best_san
+        and not board.is_check()
+        and (principles.line_gain(board, line) >= NET_LOSS_MIN or mate_ply(board, line) is not None)
+        and tactic_plies(board, line) <= QUIET_PLIES
+        and creates_threat(board, line[0])
+    )
+
+
 def tactic_card(game, rows, user_move, chips):
     board = user_move.board
     line = [move.uci() for move in user_move.best_line] or [board.parse_san(user_move.best_san).uci()]
@@ -137,6 +153,7 @@ def tactic_card(game, rows, user_move, chips):
     mate = user_move.mate_before if user_move.mate_before is not None and user_move.mate_before > 0 else None
     free = sorted(chess.square_name(square) for square in user_move.theirs if board.piece_type_at(square) != chess.PAWN)
     count = condition_count(chips)
+    quiet = principles.quiet(user_move.best_san)
     return {
         "id": card_id(game_ref(game), user_move.ply),
         "expected": TACTIC,
@@ -151,15 +168,14 @@ def tactic_card(game, rows, user_move, chips):
         "best_san": board.san(moves[0]),
         "line": line,
         "mate": mate,
-        "motif": tactic_kind(board, moves, user_move.mate_before, user_move.recapture),
+        "motif": QUIET if quiet else tactic_kind(board, moves, user_move.mate_before, user_move.recapture),
         "conditions": square_names(chips),
         "count": count,
         "tempt": scan_tempt(board, count, hanging=bool(free)),
         "free": free,
         "fresh": balanced(prior),
         "balanced": balanced_at(rows, user_move.ply),
-        "missed": principles.forcing_with_mate(user_move) == principles.MISSED,
-        "missed_mate": mate == 1 and not user_move.after.is_checkmate(),
+        "missed": user_move.bad and user_move.san != user_move.best_san,
         "loss": user_move.loss,
         "failed_try": False,
         "note": None,
@@ -177,7 +193,7 @@ def tactic_pool(games):
         by_ply = {row["ply"]: row for row in rows}
         for user_move in principles.user_moves(game, rows):
             chips = chip_conditions(user_move.board)
-            won = principles.forcing_win(user_move)
+            won = principles.forcing_win(user_move) or quiet_win(user_move)
             band = odds[min(condition_count(chips), ODDS_TOP)]
             band[0] += 1
             band[1] += won
@@ -202,7 +218,7 @@ def odds_line(odds, count):
     if not band["positions"]:
         return f"With {label} {noun}: no positions in your games yet."
     share = round(100.0 * band["forcing_wins"] / band["positions"])
-    return f"With {label} {noun}, {share}% of your positions had a forcing win ({band['forcing_wins']}/{band['positions']})."
+    return f"With {label} {noun}, {share}% of your positions had a tactic ({band['forcing_wins']}/{band['positions']})."
 
 
 def refutations_path():
@@ -334,10 +350,6 @@ def answered_on(card, attempts, today, zone):
     return any(attempt_day(attempt, zone) == today for attempt in attempts.get(card["id"], []))
 
 
-def new_on(card, attempts, today, zone):
-    return all(attempt_day(attempt, zone) == today for attempt in attempts.get(card["id"], []))
-
-
 def serve_key(card, attempts, index):
     tries = attempts.get(card["id"], [])
     if card["expected"] == NO_TACTIC:
@@ -367,7 +379,6 @@ def pick(group, slots, share, favoured, attempts, today, zone, missed=()):
 def daily_mix(cards, attempts, today, zone=None, missed=()):
     tactics = [card for card in cards if card["expected"] == TACTIC]
     decoys = [card for card in cards if card["expected"] == NO_TACTIC]
-    mates = [card["id"] for card in tactics if card.get("missed_mate") and new_on(card, attempts, today, zone)]
-    picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone, [*missed, *mates[:1]])
+    picked = pick(tactics, DAILY_TACTICS, DAILY_FRESH, "fresh", attempts, today, zone, missed)
     picked += pick(decoys, DAILY_DECOYS, DAILY_FAILED, "failed_try", attempts, today, zone, missed)
     return sorted(picked, key=lambda card: card["id"])
