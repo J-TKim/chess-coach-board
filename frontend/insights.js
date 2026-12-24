@@ -659,11 +659,14 @@ async function openRow(row, options) {
   }
 }
 
-function thumbnail(fen, side) {
+export function thumbnail(fen, side, lastMove) {
   const board = document.createElement("div");
   board.className = "op-thumb";
   board.setAttribute("aria-hidden", "true");
-  Chessground(board, { fen, orientation: side, viewOnly: true, coordinates: false });
+  Chessground(board, {
+    fen, orientation: side, viewOnly: true, coordinates: false,
+    lastMove: lastMove ? [lastMove.slice(0, 2), lastMove.slice(2, 4)] : undefined,
+  });
   return board;
 }
 

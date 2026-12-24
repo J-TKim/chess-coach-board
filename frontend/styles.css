@@ -1146,6 +1146,7 @@ body.puzzle-mode .puzzle-rail { display: flex; }
   gap: 16px;
 }
 #pz-solve { display: flex; flex-direction: column; gap: 12px; }
+#pz-ask { display: contents; }
 .pz-stats {
   display: flex;
   flex-wrap: wrap;

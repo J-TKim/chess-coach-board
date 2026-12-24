@@ -373,6 +373,29 @@ export function trainingChoice(source = lsGet(PZ_SOURCE_KEY) || "lichess") {
   return { source, known: !!exercise, available, title: exercise?.title || "Exercise", kind: exercise?.kind || "solve" };
 }
 
+export function drillProgress(days) {
+  let done = 0, total = 0;
+  const modes = [];
+  for (const { source, day: key } of exercises) {
+    const { available } = trainingChoice(source);
+    const day = days[key];
+    const target = day ? day.goal ?? day.total : days.goals?.[key];
+    const enabled = available && target > 0;
+    const complete = enabled && day?.done >= target;
+    if (enabled) total++;
+    if (complete) done++;
+    modes.push({ source, available, day, target, complete });
+  }
+  return { done, total, modes };
+}
+
+export function nextExercise(days, empty = new Set()) {
+  const open = drillProgress(days).modes.filter(({ source, available, target, complete }) =>
+    available && target > 0 && !complete && !empty.has(source));
+  const next = open.find(({ day }) => day?.done > 0) ?? open[0];
+  return next ? { ...next, ...trainingChoice(next.source) } : null;
+}
+
 export function trainingSnapshot() {
   const previous = prevPuzzleSnapshot;
   if (puzzleDone && !stormShown) capturePrevPuzzle();

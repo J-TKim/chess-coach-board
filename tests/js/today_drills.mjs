@@ -6,7 +6,8 @@ const source = readFileSync(new URL("../../frontend/main.js", import.meta.url), 
 const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
 const training = readFileSync(new URL("../../frontend/training.js", import.meta.url), "utf8");
 const exercises = runInNewContext(training.match(/export const exercises = (\[[^]*?\n\]);/)[1]);
-const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|drillProgress|validWeekDay|renderWeek|paintWeekDay|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
+const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|validWeekDay|renderWeek|paintWeekDay|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
+const progress = training.match(/function (?:drillProgress|nextExercise)\([^]*?\n\}/g).join("\n");
 const start = "const startSource = " + source.match(/\$\("today-train"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
 const noop = () => {};
 const originalZone = process.env.TZ;
@@ -79,8 +80,8 @@ const pending = [];
 const opened = [];
 const streaks = [];
 const renderDailyStreak = (...args) => streaks.push(args);
-const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
-  refresh + "\n" + start + "\n({ refreshDrillProgress, startSource })", {
+const { refreshDrillProgress: refreshProgress, startSource, nextExercise } = runInNewContext(
+  [refresh, progress, start, "({ refreshDrillProgress, startSource, nextExercise })"].join("\n"), {
   $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0, renderDailyStreak, exercises, trainingChoice,
   navigate: (kind, choice) => opened.push([kind, choice.source]),
   document: { createElement: tag => { assert.equal(tag, "span"); return {}; } },
@@ -107,6 +108,24 @@ function labels() {
     return [row.dataset.source, children.map(node => node.textContent)];
   }));
 }
+// What comes next: the exercise that was started today, else the first one that is still open.
+const next = (changes, empty) => nextExercise({ ...days, ...changes }, empty && new Set(empty))?.source ?? null;
+const finished = { done: 10, goal: 10 };
+assert.equal(next(), "scan");
+assert.equal(next({ scan: { done: 0, total: 10 } }), "scan", "Nothing is started yet");
+assert.equal(next({ scan: finished }), "lines");
+assert.equal(next({ scan: finished, tactics: { done: 1, goal: 9 } }), "lichess", "The started one comes before the earlier one");
+assert.equal(next({ scan: finished, tactics: { done: 0, goal: 9 } }), "lines", "A day without an answer is not started");
+assert.equal(next({ tactics: { done: 1, goal: 9 } }), "scan", "Of two started ones the first");
+assert.equal(next({}, ["scan", "lines"]), "lichess", "An exercise without a card is left out");
+assert.equal(next({ scan: { done: 12, total: 10 }, goals: { lines: 0, endgame: 6 } }), "your_games", "No goal, no exercise");
+assert.equal(next({ scan: finished, goals: {}, your_games: finished }), null);
+bySource.your_games.disabled = bySource.endgame.disabled = true;
+assert.equal(next({ scan: finished }, ["lines", "lichess"]), null, "Without the engine two exercises are left out");
+bySource.your_games.disabled = bySource.endgame.disabled = false;
+const { source: lead, title, kind, day: today, target } = nextExercise(days);
+assert.deepEqual([lead, title, kind, today, target], ["scan", "Tactic or not?", "drill", days.scan, 10]);
+
 const initial = {
   scan: [days.scan.text], safety: ["✓ Done", days.safety.text],
   lines: ["Today 0/10"], lichess: ["Today 0/9"],
@@ -299,7 +318,7 @@ function makeApp(entry) {
   const activities = [];
   const replies = { config: { enabled: true }, day: days };
   const timers = [];
-  const app = runInNewContext([main, refresh, "initNavigation();", "({ boot, navigate })"].join("\n"), {
+  const app = runInNewContext([main, refresh, progress, "initNavigation();", "({ boot, navigate })"].join("\n"), {
     $, document, window, history, Date: Clock, captureOffsets: noop,
     requestAnimationFrame: fn => fn(), closeStormReview: () => false, modal: noop,
     exercises, trainingChoice,

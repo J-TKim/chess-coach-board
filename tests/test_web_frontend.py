@@ -1276,6 +1276,7 @@ def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
     assert 'import { Chessground } from "/vendor/chessground.min.js";' in insights_js
     thumbnail = _body(insights_js, "function thumbnail(")
     assert "viewOnly: true" in thumbnail and "coordinates: false" in thumbnail
+    assert "lastMove: lastMove ? [lastMove.slice(0, 2), lastMove.slice(2, 4)] : undefined" in thumbnail
     assert "thumbnail(row.fen, row.side)" in _body(insights_js, "function leakCard(")
     assert "if (boards) li.appendChild(thumbnail(row.fen, row.side));" in _body(insights_js, "function openList(")
     css = _served_js("styles.css")
@@ -1542,7 +1543,7 @@ def test_one_list_names_the_exercises_in_the_order_of_today():
     for old in ("QUIZ_TITLES", "mountTodayPicker", "sources.set("):
         assert old not in training + main, old
     assert "for (const { source, title } of exercises) {" in _body(training, "function renderTrainStats(")
-    assert "for (const { source, day: key } of exercises) {" in _body(main, "function drillProgress(")
+    assert "for (const { source, day: key } of exercises) {" in _body(training, "function drillProgress(")
 
 
 def test_clicking_a_choice_selects_its_source():

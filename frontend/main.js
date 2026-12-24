@@ -22,6 +22,7 @@ import {
   winText,
 } from "/notes.js";
 import {
+  drillProgress,
   exercises,
   initTraining,
   refreshCatalogue,
@@ -1767,22 +1768,6 @@ async function refreshDrillProgress() {
   if (!$("week-view").hidden && days.day > $("week-table").querySelector("th:last-child time").dateTime) {
     renderWeek(days.day);
   }
-}
-
-function drillProgress(days) {
-  let done = 0, total = 0;
-  const modes = [];
-  for (const { source, day: key } of exercises) {
-    const { available } = trainingChoice(source);
-    const day = days[key];
-    const target = day ? day.goal ?? day.total : days.goals?.[key];
-    const enabled = available && target > 0;
-    const complete = enabled && day?.done >= target;
-    if (enabled) total++;
-    if (complete) done++;
-    modes.push({ source, available, day, target, complete });
-  }
-  return { done, total, modes };
 }
 
 function validWeekDay(days) {
