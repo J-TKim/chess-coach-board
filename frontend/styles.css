@@ -101,6 +101,8 @@ code, kbd { font-family: var(--mono); }
   outline-offset: -3px;
 }
 :is(.toggle, .set-check, .pz-weakness) input:focus-visible { outline: none; }
+:is(#root-title, #insights-phases-title, #phone-access, #week-link, #week-open, #today-insights, #compare-played, #compare-better, #note-save,
+  details:not(.group) > summary, .brand, .tile, .finished button, .pz-ghosts button, .pz-replay):focus-visible { outline-offset: 2px; }
 :where(.pz-progress, .pz-statcard, .op-card) {
   box-shadow: inset 0 0 0 1px var(--rule);
 }

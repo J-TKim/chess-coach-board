@@ -756,6 +756,15 @@ def test_an_own_game_inside_tactics_has_one_name_in_the_header_of_a_phone():
     assert hidden in _media(css, "(width < 960px)") and css.count(hidden) == 1
 
 
+def test_the_focus_ring_stands_around_words_that_have_no_box():
+    # Drawn inside like on a button, it would lie over the first and the last letter.
+    css = _served_js("styles.css")
+    assert "  outline-offset: -3px;\n}" in css
+    around = re.search(r"\n:is\(([^{]*)\):focus-visible \{ outline-offset: 2px; \}", css)[1]
+    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button"):
+        assert words in around
+
+
 def test_start_storm_stands_before_its_text_on_a_phone():
     css = _served_js("styles.css")
     first = ".pz-storm-line, #pz-storm-start { order: -1; }"
