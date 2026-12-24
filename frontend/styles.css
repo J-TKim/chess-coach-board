@@ -1,38 +1,47 @@
 :root {
-  --paper: #F6F7F0;
+  --paper: #FBFBF6;
   --surface: #FFFFFF;
-  --ink: #102D29;
-  --action: #006551;
-  --wash: #DDF3DD;
-  --error: #A32D22;
-  --muted: #526963;
-  --rule: #D6DED5;
+  --ink: #132D26;
+  --muted: #50635B;
+  --action: #075844;
+  --action-deep: #064638;
+  --on-action: rgb(255 255 255 / 18%);
+  --mint: #CDEBDD;
+  --butter: #FFE39B;
+  --wash: #E6F0E9;
+  --track: #DDE7E0;
+  --rule: #D9E2DA;
+  --edge: #75827A;
+  --good: #096044;
+  --error: #A73114;
   --danger: #FBE6DF;
-  --gutter: 18px;
+  --played: #C93912;
+  --best: #005338;
+  --board-light: #F0EFDB;
+  --board-dark: #90AD91;
+  --gutter: 20px;
   --radius: 14px;
+  --display: 720 2rem/2.25rem system-ui, sans-serif;
+  --section: 700 1.375rem/1.625rem system-ui, sans-serif;
+  --heading: 680 1.1875rem/1.5rem system-ui, sans-serif;
+  --title: 620 1.0625rem/1.375rem system-ui, sans-serif;
+  --prose: 430 1rem/1.375rem system-ui, sans-serif;
+  --control: 600 .9375rem/1.25rem system-ui, sans-serif;
+  --small: 540 .875rem/1.1875rem system-ui, sans-serif;
+  --caption: 520 .8125rem/1.0625rem system-ui, sans-serif;
   --label: .875rem/1.25rem system-ui, sans-serif;
   --body: 1rem/1.5rem system-ui, sans-serif;
-  --section: 700 1.25rem/1.625rem system-ui, sans-serif;
-  --display: 700 2.125rem/2.375rem system-ui, sans-serif;
   --label-size: .875rem;
   --body-size: 1rem;
-  --section-size: 1.25rem;
+  --section-size: 1.375rem;
   font: 100%/1.5 system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   color-scheme: light;
   -webkit-text-size-adjust: 100%;
-  --bg: var(--paper);
-  --panel: var(--surface);
-  --panel2: var(--wash);
-  --text: var(--ink);
-  --accent: var(--action);
   --inaccuracy: var(--ink);
   --mistake: color-mix(in srgb, var(--error) 60%, var(--ink));
   --blunder: var(--error);
-  --best: var(--action);
-  --puzzle-accent: var(--action);
   --puzzle-partial: var(--ink);
-  --border: var(--rule);
   --header-h: 0px;
   --col-width: 100%;
   --board-size: 100cqw;
@@ -92,16 +101,16 @@ code, kbd { font-family: var(--mono); }
 .muted { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 #game-meta > span { font-weight: 600; color: var(--ink); }
 .help-tip { display: grid; gap: 4px; font: var(--label); color: var(--muted); }
-.help-tip b { color: var(--text); margin-bottom: var(--space); }
+.help-tip b { color: var(--ink); margin-bottom: var(--space); }
 .help-tip kbd {
   display: inline-block;
   min-width: 20px;
   padding: 0 var(--space);
-  background: var(--panel2);
-  border: 1px solid var(--border);
+  background: var(--wash);
+  border: 1px solid var(--rule);
   border-radius: 4px;
   font-size: var(--label-size);
-  color: var(--text);
+  color: var(--ink);
   text-align: center;
 }
 
@@ -142,7 +151,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .setup-banner .sb-steps { margin: 8px 0 0; padding-left: 20px; }
 .setup-banner .sb-steps li { margin: var(--space) 0; }
 .setup-banner .sb-msg { flex: 1; min-width: 0; }
-.setup-banner a { color: var(--accent); font-weight: 600; text-underline-offset: 2px; }
+.setup-banner a { color: var(--action); font-weight: 600; text-underline-offset: 2px; }
 .setup-banner.err a { color: var(--blunder); }
 .setup-banner code {
   background: var(--paper); padding-inline: var(--space); border-radius: 4px;
@@ -153,7 +162,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   background: none; border: none; border-radius: var(--radius); color: var(--muted); cursor: pointer;
   font-size: 1.625rem; line-height: 1;
 }
-.setup-banner .sb-x:hover { background: var(--panel2); color: var(--text); }
+.setup-banner .sb-x:hover { background: var(--wash); color: var(--ink); }
 
 /* The board column is pinned to the top of the viewport so the board stays in view while you
    scroll the (taller) analysis column beside it. If the column is ever taller than the viewport
@@ -180,12 +189,12 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
      main.js), so it clears the reserved gutter in every browser. See issue #5. */
   scrollbar-gutter: stable;
   scrollbar-width: thin;
-  scrollbar-color: var(--border) transparent;
+  scrollbar-color: var(--rule) transparent;
 }
 .board-col::-webkit-scrollbar { width: 8px; }
 .board-col::-webkit-scrollbar-track { background: transparent; }
 .board-col::-webkit-scrollbar-thumb {
-  background: var(--border);
+  background: var(--rule);
   border-radius: 4px;
 }
 /* On a short window the column's content can exceed max-height. Don't let flex shrink the
@@ -206,7 +215,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .cg-wrap coords { font: 600 10px/12px system-ui, sans-serif; }
 
-#board { box-shadow: 0 0 0 1px var(--border); }
+#board { box-shadow: 0 0 0 1px var(--rule); }
 
 /* iPad-split-view-style drag handle that sits in the gap between the board column and the
    analysis column. position:fixed (so it stays beside the pinned board while you scroll) with a
@@ -235,8 +244,8 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   width: 8px;
   height: 48px;
   border-radius: 4px;
-  background: var(--panel2);
-  border: 1px solid var(--border);
+  background: var(--wash);
+  border: 1px solid var(--rule);
   transition: background 0.15s ease;
 }
 .col-resizer .grip span {
@@ -248,7 +257,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .col-resizer:hover .grip,
 .col-resizer:focus-visible .grip,
 .col-resizer.dragging .grip {
-  background: var(--accent);
+  background: var(--action);
 }
 .col-resizer:hover .grip span,
 .col-resizer:focus-visible .grip span,
@@ -299,7 +308,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   position: relative;
   width: var(--col-width);
   height: 90px;
-  background: var(--panel);
+  background: var(--surface);
   border-radius: var(--radius);
   overflow: hidden;
 }
@@ -313,7 +322,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   background: var(--surface);
 }
 #analysis-progress-label {
-  color: var(--text);
+  color: var(--ink);
   font-size: var(--label-size);
   line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
@@ -323,14 +332,14 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   max-width: 320px;
   height: 8px;
   border-radius: 4px;
-  background: var(--panel2);
+  background: var(--wash);
   overflow: hidden;
 }
 #analysis-progress-fill {
   height: 100%;
   width: 0%;
   border-radius: 4px;
-  background: var(--accent);
+  background: var(--action);
   transition: width 0.3s ease;
 }
 /* indeterminate state (no ETA yet): a sliding shimmer instead of a measured fill */
@@ -354,9 +363,9 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .controls button, .toggle {
   min-height: var(--tap);
   padding: 6px 8px;
-  background: var(--panel);
-  color: var(--text);
-  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
   cursor: pointer;
 }
@@ -369,8 +378,8 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   line-height: 1.25rem;
   user-select: none;
 }
-.toggle input { margin: 0; accent-color: var(--accent); }
-.controls button:enabled:hover, .toggle:has(input:enabled):hover { background: var(--panel2); }
+.toggle input { margin: 0; accent-color: var(--action); }
+.controls button:enabled:hover, .toggle:has(input:enabled):hover { background: var(--wash); }
 .controls button:disabled, .toggle:has(input:disabled) { cursor: default; }
 .toggle:has(input:disabled) { opacity: .55; }
 #flip-review { max-width: 100%; overflow-wrap: anywhere; }
@@ -384,7 +393,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .status:empty { display: none; }
 .status.away {
-  background: var(--panel);
+  background: var(--surface);
   border-left: 4px solid var(--inaccuracy);
   padding: 8px 12px 8px 8px;
   border-radius: 10px;
@@ -439,7 +448,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .note-actions button, .facts-btn, .lichess-form .set-as-me, #paste-upload {
   background: var(--surface);
   color: var(--action);
-  border: 1px solid var(--border);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
   min-height: var(--tap);
   padding: 6px 8px;
@@ -459,7 +468,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   border-top: 1px solid var(--rule);
 }
 .note-tags { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); }
-.note-tag { padding: 2px 8px; border-radius: 999px; background: var(--panel2); font-size: var(--label-size); line-height: 1.25rem; }
+.note-tag { padding: 2px 8px; border-radius: 999px; background: var(--wash); font-size: var(--label-size); line-height: 1.25rem; }
 .note-tag.covered { color: var(--best); }
 .note-tag.skipped { color: var(--inaccuracy); }
 .note-meta, .note-error:not(:first-child) { margin-top: 8px; }
@@ -468,23 +477,23 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .facts-title { margin-right: var(--space); }
 .facts-line { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space); margin: 8px 0; }
 .step {
-  background: var(--bg);
-  border: 1px solid var(--border);
+  background: var(--paper);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
-  color: var(--text);
+  color: var(--ink);
   min-width: var(--tap);
   min-height: var(--tap);
   padding: var(--space) 8px;
   cursor: pointer;
 }
-.step:hover { background: var(--panel2); }
-.step.on { border-color: transparent; outline: 2px solid var(--accent); outline-offset: -2px; font-weight: 600; }
+.step:hover { background: var(--wash); }
+.step.on { border-color: transparent; outline: 2px solid var(--action); outline-offset: -2px; font-weight: 600; }
 .step-mat, .step-win { color: var(--muted); font-size: var(--label-size); margin-left: var(--space); }
 .step-win:empty { display: none; }
 
 /* --- scoreboard (game report header) ------------------------------------ */
 .scoreboard {
-  background: var(--panel);
+  background: var(--surface);
   border-radius: var(--radius);
   padding: 12px;
   max-width: var(--col-width);
@@ -530,10 +539,10 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 :is(.coach-ai, .note-feedback) ul { margin: 0 0 8px; padding-left: 20px; }
 :is(.coach-ai, .note-feedback) > :last-child { margin-bottom: 0; }
 :is(.coach-ai, .note-feedback) li + li { margin-top: var(--space); }
-:is(.coach-ai, .note-feedback, .chat-panel .chat-msg.bot, .pz-chat .chat-msg.bot) strong { color: var(--text); font-weight: 600; }
-:is(.coach-ai, .note-feedback, .chat-panel .chat-msg.bot, .pz-chat .chat-msg.bot) em { color: var(--accent); }
+:is(.coach-ai, .note-feedback, .chat-panel .chat-msg.bot, .pz-chat .chat-msg.bot) strong { color: var(--ink); font-weight: 600; }
+:is(.coach-ai, .note-feedback, .chat-panel .chat-msg.bot, .pz-chat .chat-msg.bot) em { color: var(--action); }
 :is(.coach-ai, .note-feedback, .chat-panel .chat-msg.bot, .pz-chat .chat-msg.bot) code {
-  background: var(--bg); padding: 0 var(--space); border-radius: 4px; font-size: var(--label-size);
+  background: var(--paper); padding: 0 var(--space); border-radius: 4px; font-size: var(--label-size);
 }
 .coach-ai-tag {
   float: left;                /* leading badge; the summary text wraps to its right */
@@ -544,8 +553,8 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   border-radius: 999px;
   font-size: var(--label-size);
   font-weight: 700;
-  background: var(--panel2);
-  color: var(--accent);
+  background: var(--wash);
+  color: var(--action);
 }
 .coach-ai-refresh {
   min-width: var(--tap);
@@ -554,7 +563,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   border: none;
   border-radius: 50%;
   background: transparent;
-  color: var(--text);
+  color: var(--ink);
   font-size: var(--section-size);
   cursor: pointer;
 }
@@ -583,7 +592,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   cursor: pointer;
 }
 .coach-toggle { margin-bottom: 8px; text-align: left; }
-.coach-toggle:hover, .movelist-expand:hover { color: var(--text); background: var(--panel2); }
+.coach-toggle:hover, .movelist-expand:hover { color: var(--ink); background: var(--wash); }
 
 /* --- move list (clickable notation) ------------------------------------- */
 .movelist-panel { margin-bottom: 12px; }
@@ -598,7 +607,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   list-style: none;
   margin: 0;
   padding: 4px;
-  background: var(--panel);
+  background: var(--surface);
   border-radius: var(--radius);
   overflow-y: auto;
   font-size: var(--label-size);
@@ -614,7 +623,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   column-gap: 4px;
   border-radius: var(--radius);
 }
-.move-row:nth-child(odd) { background: var(--bg); }
+.move-row:nth-child(odd) { background: var(--paper); }
 .move-row .moveno { color: var(--muted); font-size: var(--label-size); text-align: right; padding-right: 4px; }
 .movelist .ply {
   border: none;
@@ -630,9 +639,9 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   white-space: nowrap;
 }
 .movelist .ply.empty { cursor: default; }
-.movelist .ply:not(.empty, .active):hover { background: var(--panel2); }
+.movelist .ply:not(.empty, .active):hover { background: var(--wash); }
 .movelist .ply.active {
-  background: var(--accent);
+  background: var(--action);
   color: var(--surface);
   font-weight: 600;
 }
@@ -650,7 +659,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   margin-bottom: 16px;
   padding: 12px;
   border-radius: var(--radius);
-  background: var(--panel);
+  background: var(--surface);
   font-size: var(--label-size);
   line-height: 1.25rem;
   font-variant-numeric: tabular-nums;
@@ -673,7 +682,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   position: relative; flex: 0 0 var(--tap); display: flex; align-items: flex-end;
   justify-content: center; padding: 0; border: 0; background: transparent; cursor: pointer;
 }
-.time-bar:hover { background: var(--panel2); }
+.time-bar:hover { background: var(--wash); }
 .time-bar > span { width: 12px; height: max(4px, var(--bar-height)); background: var(--muted); }
 .time-bar.rushed .dot { border-top: 2px solid var(--ink); box-shadow: inset 0 1px var(--surface); }
 .time-legend { font-size: var(--label-size); line-height: 1.25rem; }
@@ -682,7 +691,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .mistakes { list-style: none; margin: 0 0 16px; padding: 0; font-variant-numeric: tabular-nums; }
 .mistakes:empty { display: none; }
 .mistakes li {
-  background: var(--panel);
+  background: var(--surface);
   border-radius: var(--radius);
   padding: 8px 12px;
   cursor: pointer;
@@ -695,8 +704,8 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   line-height: 1.25rem;
 }
 .mistakes li + li { margin-top: 8px; }
-.mistakes li:hover { background: var(--panel2); }
-.mistakes li.active { outline: 2px solid var(--accent); outline-offset: -2px; }
+.mistakes li:hover { background: var(--wash); }
+.mistakes li.active { outline: 2px solid var(--action); outline-offset: -2px; }
 .mistake-time { flex-basis: 100%; color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 .rushed-badge {
   padding: 0 4px;
@@ -709,10 +718,10 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .dot.mistake { background: var(--danger); border: 2px solid var(--mistake); }
 .dot.blunder { background: var(--blunder); }
 /* small chess-piece glyph next to each mistake */
-.piece-glyph { font-size: var(--body-size); line-height: 1; color: var(--text); }
+.piece-glyph { font-size: var(--body-size); line-height: 1; color: var(--ink); }
 
 .chat-panel { min-width: 0; border-top: 1px solid var(--rule); padding-top: 12px; }
-.chat-panel h2 { color: var(--text); }
+.chat-panel h2 { color: var(--ink); }
 .chat-hint { margin: 0 0 8px; }
 .chat-panel .chat-messages:empty, .pz-chat .chat-messages:empty { display: none; }
 
@@ -774,10 +783,10 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .game-sources p.meta { margin: 16px 0 0; }
 /* Highlight the whole Games panel while a .pgn file is dragged over it (drop to analyze). */
 .history-col.drag-over {
-  outline: 2px dashed var(--accent);
+  outline: 2px dashed var(--action);
   outline-offset: -4px;
   border-radius: var(--radius);
-  background: color-mix(in srgb, var(--accent) 8%, var(--bg)); /* --accent at low alpha */
+  background: color-mix(in srgb, var(--action) 8%, var(--paper)); /* --accent at low alpha */
 }
 
 /* segmented My games | Lichess control */
@@ -796,7 +805,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .seg button {
   flex: 1 1 auto;
   min-height: var(--tap);
-  background: var(--panel);
+  background: var(--surface);
   color: var(--muted);
   border: none;
   border-radius: var(--radius);
@@ -812,7 +821,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   color: var(--surface);
   font-weight: 700;
 }
-.seg button:not(.active):hover { background: var(--panel2); color: var(--text); }
+.seg button:not(.active):hover { background: var(--wash); color: var(--ink); }
 
 .lichess-form, .paste-form {
   display: grid;
@@ -952,8 +961,8 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   font-size: var(--label-size);
   line-height: 1.25rem;
   color: var(--muted);
-  background: var(--panel2);
-  border-left: var(--space) solid var(--accent);
+  background: var(--wash);
+  border-left: var(--space) solid var(--action);
   border-radius: var(--radius);
 }
 .chesscom-hint .linklike { font-size: inherit; }
@@ -981,9 +990,9 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .meta-open {
   display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
   width: var(--tap); height: var(--tap); border-radius: var(--radius);
-  color: var(--accent); font-size: var(--body-size); font-weight: 700; text-underline-offset: 2px;
+  color: var(--action); font-size: var(--body-size); font-weight: 700; text-underline-offset: 2px;
 }
-.meta-open:hover { color: var(--text); background: var(--panel2); }
+.meta-open:hover { color: var(--ink); background: var(--wash); }
 .mistakes li.ph { background: none; color: var(--muted); font-style: italic; cursor: default; padding: 6px 0; }
 .mistakes li.ph:hover { background: none; }
 
@@ -1222,7 +1231,7 @@ body.puzzle-mode .board-overlay { display: block; }
 }
 /* Solve fill: a soft highlight that eases in and away — no scale, so it sits flush on the square
    and reads as an integrated highlight rather than a floating tile. Colour tells green vs amber. */
-.sq-blink.ok   { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--accent) 50%, transparent); animation: sq-solve 0.7s ease-out 1; }
+.sq-blink.ok   { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--action) 50%, transparent); animation: sq-solve 0.7s ease-out 1; }
 .sq-blink.part { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--puzzle-partial) 50%, transparent); animation: sq-solve 0.7s ease-out 1; }
 .sq-blink.bad  { box-shadow: inset 0 0 0 9999px color-mix(in srgb, var(--blunder) 55%, transparent); animation: sq-flash 0.5s ease-in-out 1; }
 @keyframes sq-flash { 0% { opacity: 0; } 25% { opacity: 1; } 100% { opacity: 0; } }
@@ -1240,7 +1249,7 @@ body.puzzle-mode .board-overlay { display: block; }
   transform-origin: center;
   animation: sq-ripple 0.65s cubic-bezier(0.22, 1, 0.36, 1) 1;
 }
-.sq-ring.ok   { border: 2.5px solid color-mix(in srgb, var(--accent) 90%, transparent); }
+.sq-ring.ok   { border: 2.5px solid color-mix(in srgb, var(--action) 90%, transparent); }
 .sq-ring.part { border: 2.5px solid color-mix(in srgb, var(--puzzle-partial) 90%, transparent); }
 @keyframes sq-ripple {
   0%   { opacity: 0.85; transform: scale(0.8); }
@@ -1310,9 +1319,9 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   width: 11px;
   height: 11px;
   border-radius: 50%;
-  background: var(--panel2);
+  background: var(--wash);
 }
-.pz-pip.ok { background: var(--accent); }
+.pz-pip.ok { background: var(--action); }
 .pz-pip.bad { background: var(--blunder); }
 .pz-streak-n { margin-left: var(--space); font-size: var(--label-size); }
 /* Day-over-day practice streak: a quiet flame chip, brightening once it's a real run. */
@@ -1322,19 +1331,19 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   gap: var(--space);
   padding: var(--space) 8px;
   border-radius: 999px;
-  background: var(--panel);
+  background: var(--surface);
   font-size: var(--label-size);
   line-height: 1.25rem;
   color: var(--muted);
   white-space: nowrap;
 }
 .pz-daily.hot { background: var(--wash); color: var(--action); }
-.pz-daily b { color: var(--text); font-weight: 600; }
+.pz-daily b { color: var(--ink); font-weight: 600; }
 
 /* Rating progress: collapsed to just "Rating <current>" on the rail; a quiet white trend line
    (styled like the analysis win% plot) reveals when the header dropdown is pressed. */
 .pz-progress, .pz-statcard {
-  background: var(--panel);
+  background: var(--surface);
   border-radius: var(--radius);
   font-variant-numeric: tabular-nums;
 }
@@ -1349,14 +1358,14 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   border: none;
   border-radius: inherit;
   cursor: pointer;
-  color: var(--text);
+  color: var(--ink);
   font-size: var(--label-size);
   font-weight: 600;
   text-transform: none;
   letter-spacing: normal;
 }
-.pz-progress-head:hover, .pz-statcard > .pz-statcard-toggle:hover { background: var(--panel2); }
-.pz-progress-title b { color: var(--puzzle-accent); font-weight: 700; margin-left: var(--space); }
+.pz-progress-head:hover, .pz-statcard > .pz-statcard-toggle:hover { background: var(--wash); }
+.pz-progress-title b { color: var(--action); font-weight: 700; margin-left: var(--space); }
 .pz-progress-caret {
   transition: transform 0.15s ease;
   color: var(--muted);
@@ -1369,7 +1378,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   line-height: 1.25rem;
   margin-bottom: 8px;
 }
-.pz-progress-net.up { color: var(--accent); }
+.pz-progress-net.up { color: var(--action); }
 .pz-progress-net.down { color: var(--blunder); }
 .pz-progress-net.flat { color: var(--muted); }
 .pz-curve {
@@ -1380,8 +1389,8 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 }
 
 .pz-card {
-  background: var(--panel);
-  border-left: var(--space) solid var(--puzzle-accent);
+  background: var(--surface);
+  border-left: var(--space) solid var(--action);
   border-radius: var(--radius);
   padding: 12px;
 }
@@ -1393,7 +1402,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-ghosts:not(:has(> :not([hidden]))), #pz-status:empty { display: none; }
 
 .pz-result {
-  background: var(--panel);
+  background: var(--surface);
   border-radius: var(--radius);
   padding: 12px;
   display: flex;
@@ -1410,12 +1419,12 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   font-variant-numeric: tabular-nums;
 }
 .pz-verdict { order: -2; }
-.pz-verdict.ok { color: var(--accent); }
+.pz-verdict.ok { color: var(--action); }
 .pz-verdict.part { color: var(--ink); background: var(--wash); }
 .pz-verdict.bad { color: var(--error); background: var(--danger); }
 .pz-theme { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 .pz-theme:empty { display: none; }
-.pz-theme b { color: var(--text); }
+.pz-theme b { color: var(--ink); }
 .pz-actions { display: flex; width: 100%; gap: 8px; order: -1; }
 #pz-next {
   width: 100%;
@@ -1435,7 +1444,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-explain-out {
   font-size: var(--label-size);
   line-height: 1.5;
-  color: var(--text);
+  color: var(--ink);
   border-top: 1px solid var(--rule);
   padding-top: 10px;
 }
@@ -1549,13 +1558,13 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-review-nav button {
   display: inline-flex; align-items: center; justify-content: center;
   flex: none; width: var(--tap); min-height: var(--tap); padding: 0;
-  background: var(--panel2); color: var(--text);
-  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--wash); color: var(--ink);
+  border: 1px solid var(--rule); border-radius: var(--radius);
   font-size: 1.875rem; line-height: 1; cursor: pointer;
 }
 /* The ‹ › glyphs sit a hair high in most fonts; nudge them onto the optical centre of the box. */
 .pz-review-nav button { padding-bottom: 2px; }
-.pz-review-nav button:hover:not(:disabled) { color: var(--text); border-color: var(--puzzle-accent); background: var(--panel2); }
+.pz-review-nav button:hover:not(:disabled) { color: var(--ink); border-color: var(--action); background: var(--wash); }
 .pz-review-nav button:disabled { background: var(--surface); color: var(--ink); border-color: var(--rule); cursor: default; }
 .pz-review-label { flex: 0 1 10rem; align-self: stretch; display: grid; align-items: center; text-align: center; font-size: var(--label-size); color: var(--muted); font-variant-numeric: tabular-nums; }
 
@@ -1619,7 +1628,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .stats[open] { padding-bottom: 16px; }
 .stats :is(.pz-progress, .pz-statcard) { margin-top: 8px; }
 .pz-weakness { display: inline-flex; align-items: center; gap: 8px; min-height: var(--tap); color: var(--muted); font-size: var(--label-size); cursor: pointer; }
-.pz-weakness input { margin: 0; accent-color: var(--puzzle-accent); }
+.pz-weakness input { margin: 0; accent-color: var(--action); }
 
 .pz-deck {
   padding-top: 18px;
@@ -1650,7 +1659,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-scan-btn {
   min-height: 52px;
   padding: 8px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
   font-size: var(--body-size);
   line-height: 1.5rem;
@@ -1672,7 +1681,7 @@ body.puzzle-unrated #pz-streak,
 body.puzzle-unrated #pz-controls,
 body.puzzle-unrated #pz-progress { display: none; }
 .pz-scan-note {
-  background: var(--panel);
+  background: var(--surface);
   border-left: var(--space) solid var(--blunder);
   border-radius: var(--radius);
   padding: 12px;
@@ -1680,7 +1689,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   line-height: 1.25rem;
 }
 .pz-scan-note.safe { border-left-color: var(--mistake); }
-.pz-scan-retry { margin: 8px 0 0; font-weight: 600; color: var(--text); }
+.pz-scan-retry { margin: 8px 0 0; font-weight: 600; color: var(--ink); }
 .pz-scan-words { margin: 6px 0 0; padding-left: 20px; color: var(--muted); font-size: var(--label-size); line-height: 1.45; }
 .pz-scan-result {
   display: flex;
@@ -1698,15 +1707,15 @@ body.puzzle-unrated #pz-progress { display: none; }
 .pz-scan-result :is(.pz-ghost, .pz-statcard-toggle) {
   min-height: var(--tap);
   padding: 6px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid var(--rule);
   border-radius: var(--radius);
-  color: var(--text);
+  color: var(--ink);
   font-size: var(--label-size);
   text-transform: none;
   letter-spacing: normal;
 }
 .pz-scan-result :is(.pz-ghost, .pz-statcard-toggle):hover,
-.pz-scan-result .pz-statcard-toggle[aria-expanded="true"] { background: var(--panel2); border-color: var(--puzzle-accent); }
+.pz-scan-result .pz-statcard-toggle[aria-expanded="true"] { background: var(--wash); border-color: var(--action); }
 .pz-scan-reveal { font-weight: 600; }
 .pz-scan-h {
   margin-top: 4px;
@@ -1720,19 +1729,19 @@ body.puzzle-unrated #pz-progress { display: none; }
   width: 100%;
   min-height: var(--tap);
   padding: 8px;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  border-left: var(--space) solid var(--accent);
+  background: var(--surface);
+  border: 1px solid var(--rule);
+  border-left: var(--space) solid var(--action);
   border-radius: var(--radius);
-  color: var(--text);
+  color: var(--ink);
   font-size: var(--label-size);
   text-align: left;
 }
 .pz-scan-cmp, button.pz-scan-try { cursor: pointer; }
-.pz-scan-cmp:hover, button.pz-scan-try:hover { background: var(--panel2); }
+.pz-scan-cmp:hover, button.pz-scan-try:hover { background: var(--wash); }
 .pz-scan-cmp { display: grid; gap: var(--space); }
-.pz-scan-cmp.shown { background: var(--panel2); }
-.pz-scan-cmp.shown:not(:focus-visible) { outline: 2px solid var(--puzzle-accent); outline-offset: -2px; }
+.pz-scan-cmp.shown { background: var(--wash); }
+.pz-scan-cmp.shown:not(:focus-visible) { outline: 2px solid var(--action); outline-offset: -2px; }
 .pz-scan-cmp-label { font-weight: 600; }
 .pz-scan-cmp-text { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 .pz-scan-try { border-left-color: var(--blunder); }
@@ -1765,7 +1774,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-.pz-replay:hover { color: var(--text); }
+.pz-replay:hover { color: var(--ink); }
 
 /* Weakest-theme stats card. */
 .pz-statcard { overflow-wrap: anywhere; }
@@ -1780,7 +1789,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   text-transform: uppercase;
   letter-spacing: 0.04em;
 }
-.pz-statcard-toggle:hover { color: var(--text); }
+.pz-statcard-toggle:hover { color: var(--ink); }
 .pz-statcard-caret { font-size: 10px; }
 .pz-statcard .pz-statcard-caret { font-size: var(--label-size); color: var(--muted); }
 .pz-statcard > div { margin-top: 0; padding: 0 12px 12px; }
@@ -1791,14 +1800,14 @@ body.puzzle-unrated #pz-progress { display: none; }
   flex-wrap: wrap;
 }
 .pz-weak-theme {
-  background: var(--panel2);
+  background: var(--wash);
   border-radius: 999px;
   padding: var(--space) 8px;
   font-size: var(--label-size);
   line-height: 1.25rem;
   color: var(--muted);
 }
-.pz-weak-theme b { color: var(--text); }
+.pz-weak-theme b { color: var(--ink); }
 
 .phone-pop {
   position: fixed;
@@ -1854,7 +1863,7 @@ body.puzzle-unrated #pz-progress { display: none; }
 .pp-help summary::-webkit-details-marker { display: none; }
 .pp-help summary::before { content: "▸ "; }
 .pp-help[open] summary::before { content: "▾ "; }
-.pp-help summary:hover { color: var(--text); }
+.pp-help summary:hover { color: var(--ink); }
 .pp-help ul { margin: 8px 0 0; padding-left: 16px; font: var(--label); color: var(--muted); }
 .pp-help li { margin-bottom: 6px; }
 .pp-help li b { color: var(--ink); }
@@ -1904,11 +1913,11 @@ body.puzzle-unrated #pz-progress { display: none; }
   .puzzle-mode .board-wrap { order: 1; }
   .puzzle-rail { order: 3; }
 
-  #board.safety-pick { outline: 3px solid var(--puzzle-accent); outline-offset: -3px; }
+  #board.safety-pick { outline: 3px solid var(--action); outline-offset: -3px; }
   main:has(#board.safety-pick) .pz-prompt-line { display: none; }
   main:has(#board.safety-pick) .pz-safety-instruction {
     display: inline;
-    color: var(--text);
+    color: var(--ink);
     font-size: var(--label-size);
     line-height: 1.25rem;
     font-weight: 600;
@@ -1953,7 +1962,7 @@ body.puzzle-unrated #pz-progress { display: none; }
     height: 22px;
     padding: 0 4px;
     border-radius: 999px;
-    border: 1.5px solid var(--bg);
+    border: 1.5px solid var(--paper);
     background: currentColor;
     display: flex;
     align-items: center;
@@ -2090,19 +2099,71 @@ nav[aria-label="Main"] {
 }
 #mobile-settings button:is(:hover, :active) { background-color: var(--wash); }
 #mobile-settings .lbl { display: none; }
-.primary, .secondary {
-  display: block;
+.primary, .secondary, .butter {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
   width: 100%;
-  padding: 12px 16px;
   min-height: 52px;
-  border-radius: var(--radius);
+  padding: 12px 16px;
   border: 0;
-  font: 650 var(--body);
+  border-radius: var(--radius);
+  font: var(--title);
+  letter-spacing: -.015em;
 }
-.primary { background: var(--action); color: white; }
-.primary:focus-visible { outline: 3px solid white; outline-offset: -5px; }
-.primary:is(:hover, :active) { background: var(--ink); }
-.secondary { background: var(--surface); box-shadow: inset 0 0 0 1px var(--rule); color: var(--action); }
+.primary, .primary:enabled:active { background: var(--action); color: var(--surface); }
+.butter, .butter:enabled:active { background: var(--butter); color: var(--ink); }
+.secondary { background: var(--surface); color: var(--action); box-shadow: inset 0 0 0 1.5px var(--edge); }
+:is(.primary, .secondary, .butter):disabled { background: var(--track); color: var(--muted); box-shadow: none; opacity: 1; }
+:is(.primary, .secondary, .butter):enabled:active { filter: brightness(.94); }
+.pine { background: linear-gradient(var(--action), var(--action-deep)); color: var(--surface); }
+.pine :focus-visible { outline-color: var(--butter); }
+.icon {
+  display: block;
+  flex: none;
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+.bar { height: 8px; border-radius: 4px; background: var(--track); }
+.bar > span { display: block; height: 100%; border-radius: 4px; background: var(--action); }
+.switch {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+}
+.switch::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 8px;
+  border-radius: 11px;
+  background: rgb(0 0 0 / 17%);
+}
+.switch button {
+  position: relative;
+  min-height: var(--tap);
+  padding: 0 8px 8px;
+  border: 0;
+  background: none;
+  color: var(--mint);
+  font: var(--control);
+  isolation: isolate;
+}
+.switch [aria-pressed="true"] { color: var(--ink); }
+.switch [aria-pressed="true"]::before {
+  content: "";
+  position: absolute;
+  inset: 2px 2px 10px;
+  border-radius: 9px;
+  background: var(--wash);
+  z-index: -1;
+}
 :is(.secondary, button.game, #task-back, #week-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
 #train-start, .train-more { display: grid; gap: 24px; align-items: start; }
 #train-start > * { min-width: 0; }
