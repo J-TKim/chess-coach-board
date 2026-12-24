@@ -6,7 +6,7 @@ const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.
 const html = read("index.html");
 const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const main = read("main.js");
-const start = "const startSource = " + main.match(/\$\("today-train"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
+const start = "const startSource = " + main.match(/\$\("today-view"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
 const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat)\([^]*?\n\}/g).join("\n");
 const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
 const helpers = main.match(/const resultClass = .+|function (?:historyRow|remoteResult|timeControl|formatTimeControl|shortGameDate|squareXY)\([^]*?\n\}/g).join("\n");
@@ -38,12 +38,11 @@ note.textContent = html.match(/<p id="train-engine"[^>]*>([^<]+)<\/p>/)[1];
 let buttons;
 Object.defineProperty(today, "innerHTML", {
   set(markup) {
-    buttons = [...markup.matchAll(/<button [^>]*id="([^"]+)"[^>]* data-source="([^"]+)"( disabled)?>/g)]
+    buttons = [...markup.matchAll(/<button [^>]*id="([^"]+)"[^>]* data-source="([^"]+)"( disabled aria-describedby="train-engine")?/g)]
       .map(([, id, source, disabled]) => Object.assign(element(id), { dataset: { source }, disabled: !!disabled }));
   },
 });
-today.querySelector = selector => buttons.find(button => selector === `[data-source="${button.dataset.source}"]`);
-today.querySelectorAll = () => buttons;
+today.contains = () => false;
 const help = $("pz-endgame-help"), retry = $("pz-endgame-retry");
 const summary = element(), advice = element();
 help.querySelector = selector => ({ summary, li: advice })[selector];
@@ -82,22 +81,17 @@ const ctx = {
 };
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
-  ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
+  ({ setPuzzleConfig, renderExercises, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
      maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
 `, ctx);
 const click = button => app.startSource({ target: { closest: () => button } });
-const own = ["your_games", "endgame"].map(source => buttons.find(button => button.dataset.source === source));
-const [mine, endgames] = own;
-assert.equal(buttons.length, 6);
-assert.deepEqual(buttons.filter(button => button.disabled), own, "Off until the page knows that there is an engine");
 for (const enabled of [false, true]) {
   app.setPuzzleConfig({ enabled: true, has_engine: enabled });
-  assert.equal(endgames.title, enabled ? "Play out endings from your own games against the engine" : note.textContent);
-  assert.equal(mine.title, enabled ? "Practice positions from your own analysed games" : note.textContent);
+  app.renderExercises({}, null);
   assert.equal(note.hidden, enabled);
-  for (const button of own) {
+  assert.equal(buttons.length, 6);
+  for (const button of buttons.filter(({ dataset }) => ["your_games", "endgame"].includes(dataset.source))) {
     assert.equal(button.disabled, !enabled);
-    assert.equal(button["aria-describedby"], enabled ? undefined : "train-engine");
     navigation = undefined;
     click(button);
     assert.equal(navigation?.kind, enabled ? "solve" : undefined);

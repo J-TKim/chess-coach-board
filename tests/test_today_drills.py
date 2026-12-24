@@ -245,7 +245,7 @@ def test_today_refresh_on_boot_tab_and_back():
     assert "navigate(entry.kind, { entry, pop: true })" in navigation
     navigate = main.split("function navigate(kind", 1)[1].split("\n}\n", 1)[0]
     assert 'if (kind === "home") refreshDrillProgress();' in navigate.split("return;", 1)[0]
-    assert 'if (kind === "home") {\n    if (!opts.resume) refreshDrillProgress();' in navigate
+    assert 'if (kind === "home" && !opts.resume) {\n    refreshDrillProgress();' in navigate
     assert "configureTraining()" in main.split("function boot()", 1)[1].split("\n}\n", 1)[0]
     config_body = main.split("function configureTraining()", 1)[1].split("\n}\n", 1)[0]
     assert 'if (route.kind === "home") refreshDrillProgress();' in config_body

@@ -5,6 +5,7 @@ import {
   drawArrows,
   escapeHtml,
   ground,
+  isPhone,
   lsGet,
   lsSet,
   openGameAt,
@@ -57,7 +58,12 @@ let treeObserver;
 let selectedNode = null;
 const treeRows = new Map();
 const forwardNodes = [];
-const loads = { summary: 0, progress: 0, importance: 0, openings: 0 };
+const loads = { summary: 0, progress: 0, importance: 0, openings: 0, today: 0 };
+const CAUSES = {
+  missed_tactic: "Missed tactics", small_slips: "Small slips", hung_piece: "Hanging pieces", positional: "Positional",
+  endgame_technique: "Endgame technique", allowed_mate: "Allowed mate", opening_inaccuracy: "Opening",
+  allowed_fork: "Walked into forks", king_safety: "Exposed king", delayed_material: "Material lost later", other: "Other",
+};
 
 function query(days, timeClass) {
   return `days=${days}&time_class=${encodeURIComponent(timeClass)}`;
@@ -90,7 +96,7 @@ export async function loadInsights() {
 
 const count = (n, name, plural = name + "s") => `${n || 0} ${n === 1 ? name : plural}`;
 
-function sessionRating(day) {
+export function sessionRating(day) {
   if (day.start == null) return `—\u00a0→\u00a0${day.end}`;
   const sign = day.change < 0 ? "−" : day.change > 0 ? "+" : "";
   return `${day.start}\u00a0→\u00a0${day.end}\u00a0(${sign}${Math.abs(day.change)})`;
@@ -101,16 +107,18 @@ function swingText(day) {
   return `${day.verdict || "Starting rating unavailable"} (±${day.band})`;
 }
 
-export function renderTodayProgress(day) {
-  const card = $("today-progress");
-  card.hidden = !day;
-  const rating = day ? sessionRating(day) : "";
-  const label = day
-    ? `Last session · ${count(day.games, day.time_class + " game")} · ${rating} · ${swingText(day)}`
-    : "";
-  card.querySelector(".desktop").textContent = label;
-  card.querySelector(".mobile").textContent = rating;
-  card.setAttribute("aria-label", label);
+export async function loadTodayCauses() {
+  if (isPhone()) return;
+  const seq = ++loads.today;
+  const box = $("today-causes");
+  const data = await fetch(`/api/insights/importance?${query(30, insightsClass)}`).then(r => r.json()).catch(() => null);
+  if (seq !== loads.today) return;
+  if (!Array.isArray(data?.causes)) return void (box.textContent = "Could not load.");
+  if (!data.causes.length) return void (box.textContent = "No analyzed games in this period yet.");
+  box.innerHTML = data.causes.filter(({ key }) => CAUSES[key]).slice(0, 3).map(({ key, share, few }) =>
+    `<span><span class="name">${CAUSES[key]}</span>${few ? '<span class="few">Few games so far</span>' : ""}` +
+    `<span class="number">${share}%</span><span class="bar" aria-hidden="true"><span style="width: ${share}%"></span></span></span>`
+  ).join("");
 }
 
 function progressRate(metric, unit = "") {
@@ -137,7 +145,6 @@ function renderProgress(progress) {
   const box = $("insights-progress-body");
   if (!progress || progress.error) return sectionNote(box, "Could not load progress.");
   const { day, weeks } = progress;
-  renderTodayProgress(day);
   if (!day) return sectionNote(box, "No rated games yet");
   const { win, draw, loss } = day.results;
   const spread = day.sigma == null ? "" : `σ = ${day.sigma.toLocaleString("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 })} points per game · `;
@@ -779,10 +786,7 @@ export function initInsights() {
       importanceQuery = "";
     } else if (!importanceQuery) loadImportance();
   });
-  $("today-progress").addEventListener("click", () => {
-    $("insights-progress").open = true;
-    navigate("games", { source: "insights" });
-  });
+  $("today-insights").addEventListener("click", () => navigate("games", { source: "insights" }));
   $("games-insights").addEventListener("click", () => navigate("games", { source: "insights" }));
   $("insights-openings-link").addEventListener("click", () => navigate("openings"));
   openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {

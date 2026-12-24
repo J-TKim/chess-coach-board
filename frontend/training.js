@@ -272,10 +272,11 @@ export function renderDailyStreak(streak, best) {
   if (Number.isFinite(streak)) {
     puzzleDailyStreak = streak;
     $("today-streak").hidden = streak === 0;
-    $("today-streak").querySelector("strong").textContent = streak + "-day training streak";
+    for (const id of ["today-streak", "week-streak"]) $(id).querySelector("strong").textContent = streak + "-day streak";
     if (puzzleConfigCache) puzzleConfigCache.daily_streak = streak;
   }
   if (best != null) puzzleBestDaily = best;
+  $("week-best").textContent = puzzleBestDaily ? `Best ${puzzleBestDaily} day${puzzleBestDaily === 1 ? "" : "s"}` : "";
   const el = $("pz-daily");
   if (!el) return;
   const n = puzzleDailyStreak || 0;
@@ -367,7 +368,7 @@ export const exercises = [
   { source: "endgame", day: "endgame", title: "Endgames", kind: "solve", engine: true },
 ];
 
-export function trainingChoice(source = lsGet(PZ_SOURCE_KEY) || "lichess") {
+export function trainingChoice(source) {
   const exercise = exercises.find(item => item.source === source);
   const available = !!exercise && (!exercise.engine || !!puzzleConfigCache?.has_engine);
   return { source, known: !!exercise, available, title: exercise?.title || "Exercise", kind: exercise?.kind || "solve" };
@@ -2646,12 +2647,11 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
 
 export function refreshCatalogue() {
   if (!puzzleConfigCache?.enabled) return;
-  const { storm_high, storm_best_combo } = puzzleConfigCache;
-  const bests = [];
-  if (Number.isFinite(storm_high)) bests.push(`Best: ${storm_high} solved`);
-  if (Number.isFinite(storm_best_combo)) bests.push(`Best combo: ${storm_best_combo}`);
-  $("train-bests").textContent = bests.join(" · ");
-  if (!$("week-view").hidden && $("train-stats").open) loadPuzzleStatCard(true);
+  const { storm_high, storm_duration } = puzzleConfigCache;
+  $("storm-time").textContent = !Number.isFinite(storm_duration) ? "" :
+    storm_duration % 60 ? fmtClock(storm_duration) : storm_duration / 60 + " min";
+  $("train-bests").textContent = storm_high ? `Best ${storm_high} solved` : "";
+  if (!$("week-view").hidden) loadPuzzleStatCard(true);
 }
 
 function renderTrainStats(st) {
@@ -2675,6 +2675,9 @@ function renderTrainStats(st) {
   if (Number.isFinite(st.best_streak)) scores.push(`Best solve streak: ${st.best_streak}`);
   if (Number.isFinite(st.best_daily_streak)) scores.push(`Best daily streak: ${st.best_daily_streak} days`);
   section("Solve", scores);
+  const { storm_high, storm_best_combo } = puzzleConfigCache;
+  section("Storm", [["Best score", storm_high], ["Best combo", storm_best_combo]]
+    .filter(([, value]) => Number.isFinite(value)).map(line => line.join(": ")));
   section("Work on", (st.weak_themes || []).map(x => `${x.theme} · ${Math.round(x.rate * 100)}%`));
   for (const { source, title } of exercises) {
     const block = st[source === "your_games" ? "deck" : source];
@@ -2707,7 +2710,11 @@ async function loadPuzzleStatCard(catalogue = false) {
     }
     return;
   }
-  if (catalogue) renderTrainStats(st);
+  if (catalogue) {
+    renderTrainStats(st);
+    $("week-rating").hidden = !Number.isFinite(st.rating);
+    $("week-rating").querySelector("strong").textContent = st.rating;
+  }
   // Daily streak + the discrete rating curve ride on the same state fetch.
   renderDailyStreak(st && st.daily_streak, st && st.best_daily_streak);
   if (!puzzleMode || stormShown) return;
@@ -2854,11 +2861,6 @@ function syncSourceUI() {
   const mine = puzzleSource === "your_games" || puzzleSource === "endgame";
   const scan = puzzleSource === "scan";
   const safety = puzzleSource === "safety";
-  for (const button of $("today-train").querySelectorAll("button[data-source]")) {
-    const active = button.dataset.source === puzzleSource;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-current", String(active));
-  }
   $("pz-controls").style.display = mine || scan || safety ? "none" : "";
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
@@ -2940,14 +2942,36 @@ function setPuzzleDifficulty(which) {
   loadNextPuzzle();
 }
 
-function renderExercises() {
-  $("today-train").innerHTML = [["drill", "Drills"], ["solve", "Solve"]].map(([kind, heading]) =>
-    `<section aria-labelledby="today-${kind}"><h2 id="today-${kind}">${heading}</h2><div class="group">` +
-    exercises.filter(item => item.kind === kind).map(({ source, day, title, engine }) =>
-      `<button type="button" id="pz-src-${day}" class="drill-row" data-source="${source}"${engine ? " disabled" : ""}>` +
-      `<strong>${escapeHtml(title)}</strong><span class="chevron" aria-hidden="true">›</span></button>`
-    ).join("") + "</div></section>"
+export function cardCount({ source, day, target }, empty) {
+  if (!target || empty.has(source)) return ["your_games", "endgame"].includes(source) ? "No cards due" : "No cards";
+  return day?.done ? `${day.done} of ${target}` : `${target} card${target === 1 ? "" : "s"}`;
+}
+
+export function renderExercises(days, next, empty = new Set()) {
+  const box = $("today-train");
+  const { total, modes } = drillProgress(days);
+  const focused = box.contains(document.activeElement) && document.activeElement.dataset.source;
+  const check = `<svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">` +
+    `<circle cx="12" cy="12" r="11.5" fill="currentColor" stroke="none"/><path d="m6.7 12 3.6 3.7 7.2-7.4"/></svg>`;
+  const shown = exercises.map((exercise, i) => ({ ...exercise, id: "pz-src-" + exercise.day, ...modes[i] }));
+  const finished = next ? shown.filter(exercise => exercise.complete) : [];
+  const names = finished.map(({ source, id, title }) =>
+    `<button type="button" id="${id}" data-source="${source}" aria-label="${escapeHtml(title)}, done">${check}${escapeHtml(title)}</button>`
   ).join("");
+  const head = finished.length ? `<h2>Other exercises</h2><div class="finished">${names}</div>`
+    : !next && total ? `<h2>Practise more</h2><span>First try</span>` : "";
+  const tiles = shown.filter(({ source }) => source !== next?.source && !finished.some(exercise => exercise.source === source))
+    .map(({ source, id, title, available, day, target, complete }) => {
+      const off = available ? "" : ` disabled aria-describedby="train-engine" title="${escapeHtml($("train-engine").textContent)}"`;
+      const label = complete ? ` aria-label="${escapeHtml(title)}, done, first try ${day.clean}/${day.done}"` : "";
+      const count = !available ? "No Stockfish" : complete ? `${check}${day.clean}/${day.done}` :
+        target == null ? "" : cardCount({ source, day, target }, empty);
+      return `<button type="button" id="${id}" class="tile" data-source="${source}"${off}${label}>` +
+        `<svg class="cover" aria-hidden="true"><use href="#cover-${source}"/></svg>` +
+        `<span class="name">${escapeHtml(title)}</span><span class="count">${count}</span></button>`;
+    }).join("");
+  box.innerHTML = (head && `<div class="shelf-head">${head}</div>`) + (tiles && `<div class="shelf">${tiles}</div>`);
+  if (focused) (next?.source === focused ? $("today-continue") : box.querySelector(`[data-source="${focused}"]`)).focus({ preventScroll: true });
 }
 
 export function initTraining() {
@@ -3005,8 +3029,6 @@ export function initTraining() {
   $("pz-solution").addEventListener("click", puzzleShowSolution);
   $("pz-explain").addEventListener("click", puzzleExplain);
   $("pz-chat-form").addEventListener("submit", sendPuzzleChat);
-  renderExercises();
-  $("train-stats").addEventListener("toggle", refreshCatalogue);
   $("train-stats-retry").addEventListener("click", refreshCatalogue);
   $("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));
   $("pz-safety-unsafe").addEventListener("click", safetyUnsafe);
@@ -3081,19 +3103,7 @@ export function setPuzzleSettings(s) {
 
 export function setPuzzleConfig(cfg) {
   puzzleConfigCache = cfg;
-  const note = $("train-engine");
-  for (const { source } of exercises.filter(item => item.engine)) {
-    const button = $("today-train").querySelector(`[data-source="${source}"]`);
-    const { available } = trainingChoice(source);
-    note.hidden = available;
-    button.disabled = !available;
-    if (available) button.removeAttribute("aria-describedby");
-    else button.setAttribute("aria-describedby", note.id);
-    const title = source === "endgame"
-      ? "Play out endings from your own games against the engine"
-      : "Practice positions from your own analysed games";
-    button.title = available ? title : note.textContent;
-  }
+  $("train-engine").hidden = exercises.every(({ source }) => trainingChoice(source).available);
   $("today-streak").hidden = !Number.isFinite(cfg.daily_streak);
   renderDailyStreak(cfg.daily_streak, cfg.best_daily_streak);
   deckStatus = cfg.deck || null;

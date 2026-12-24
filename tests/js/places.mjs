@@ -104,7 +104,7 @@ const inactive = "This puzzle is no longer active. Start again below.";
 
 const focused = page => page.document.activeElement?.id;
 const back = ({ $ }) => $("root-back").shown ? [text($("root-back")), $("root-back").getAttribute("aria-label")] : null;
-const pick = (page, source) => page.document.querySelector(`#today-train [data-source="${source}"]`);
+const pick = (page, source) => page.document.querySelector(`#today-view [data-source="${source}"]`);
 const scroll = ({ window }, y) => {
   window.scrollY = y;
   window.document?.fire("scroll");
@@ -150,16 +150,15 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
     { source: "your_games", day: "your_games", title: "From your games", kind: "solve", engine: true },
     { source: "endgame", day: "endgame", title: "Endgames", kind: "solve", engine: true },
   ]);
-  const buttons = document.querySelectorAll("#today-train button");
-  assert.deepEqual(buttons.map(button => button.dataset.source), exercises.map(exercise => exercise.source));
-  assert.deepEqual(buttons.map(button => text(button.querySelector("strong")).replace("✓ Done", "")
-    .replace(/Today.*|No cards.*/, "")), exercises.map(exercise => exercise.title));
-  assert.deepEqual(document.querySelectorAll("#today-train h2").map(text), ["Drills", "Solve"]);
+  const buttons = document.querySelectorAll("#today-view [data-source]");
+  assert.deepEqual(buttons.map(button => button.dataset.source), ["safety", "scan", "lichess", "lines", "your_games", "endgame"]);
   assert.ok(buttons.every(button => button.shown && !button.disabled));
-  assert.match(text(pick(page, "lichess")), /Today 10\/10/, "Tactics reads the day of `tactics`");
+  assert.equal(text($("today-next-title")), "Safety");
+  assert.deepEqual(document.querySelectorAll(".finished button").map(text), ["Tactic or not?", "Tactics"], "Tactics reads the day of `tactics`");
+  assert.deepEqual(document.querySelectorAll(".tile .name").map(text), ["Line vision", "From your games", "Endgames"]);
   assert.equal(text($("today-summary")), "2 of 5 done");
   assert.equal($("train-engine").shown, false);
-  assert.equal(text($("train-bests")), "Best: 12 solved · Best combo: 7");
+  assert.equal(text($("train-bests")), "Best 12 solved");
   assert.equal(document.querySelectorAll("#week-view #train-stats").length, 1);
   for (const [source, choice] of [
     ["lichess", { known: true, available: true, title: "Tactics", kind: "solve" }],
@@ -171,7 +170,7 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
 // Without Stockfish the two exercises that need it are off and say why.
 {
   const page = await start({ "/api/puzzle/config": { ...answers["/api/puzzle/config"], has_engine: false } });
-  assert.deepEqual(page.document.querySelectorAll("#today-train button").filter(button => button.disabled).map(button => button.dataset.source),
+  assert.deepEqual(page.document.querySelectorAll("#today-view [data-source]").filter(button => button.disabled).map(button => button.dataset.source),
     ["your_games", "endgame"]);
   assert.equal(text(page.$("train-engine")), "From your games and Endgames require Stockfish.");
   assert.ok(page.$("train-engine").shown);
@@ -183,15 +182,15 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
 
 // When training is gone at the second look, nothing of it stays on Today.
 {
-  let config = { ...answers["/api/puzzle/config"], has_engine: false };
-  const page = await start({ "/api/puzzle/config": () => config, "/api/puzzle/day": never });
+  let config = { ...answers["/api/puzzle/config"], has_engine: false }, days = never;
+  const page = await start({ "/api/puzzle/config": () => config, "/api/puzzle/day": () => days });
   const { $ } = page;
   assert.ok($("train-engine").shown && $("today-streak").shown && $("today-train").shown);
   config = never;
   await page.press("today-training-retry");
   assert.ok(!$("train-engine").shown && !$("today-streak").shown && !$("today-train").shown && !$("pz-mode-storm").shown);
-  assert.equal(text($("today-training-status")), "Could not load training.");
-  config = answers["/api/puzzle/config"];
+  assert.equal(text($("today-training-status")), "Couldn't load today's exercises.");
+  [config, days] = [answers["/api/puzzle/config"], day];
   await page.press("today-training-retry");
   assert.ok(!$("train-engine").shown && $("today-train").shown);
   assert.equal(text($("today-training-status")), "");
@@ -242,13 +241,13 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
   await page.pass(1000);
   assert.match(text(page.$("pz-storm-msg")), /14 solved/);
   await page.press("task-back");
-  assert.equal(text(page.$("train-bests")), "Best: 14 solved · Best combo: 9");
+  assert.equal(text(page.$("train-bests")), "Best 14 solved");
 }
 
 // A review belongs to Games, wherever it was opened.
 {
   const page = await start();
-  await page.press(page.document.querySelector("#recent-games button"));
+  await page.press("today-review");
   assert.deepEqual(place(page), ["workspace", "Game review", "Games"]);
   await page.press("task-back");
   assert.deepEqual(place(page), today);
@@ -258,16 +257,10 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
 {
   const page = await start();
   const { $ } = page;
-  const stats = async open => {
-    $("train-stats").open = open;
-    $("train-stats").fire("toggle");
-    await page.pass(100);
-    return page.asked("/api/puzzle/state").length;
-  };
   scroll(page, 120);
+  assert.equal(page.asked("/api/puzzle/state").length, 0);
   await page.press("week-link");
-  assert.equal(await stats(false), 0);
-  assert.equal(await stats(true), 1);
+  assert.equal(page.asked("/api/puzzle/state").length, 1);
   await page.press("tab-games");
   await page.press("tab-today");
   assert.equal(page.asked("/api/puzzle/state").length, 0, "nobody sees the statistics on Today");
@@ -278,7 +271,7 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
   assert.equal(page.window.scrollY, 0);
   assert.equal($("today-date").shown, false);
   assert.equal($("week-table").tBodies[0].rows.map(row => text(row.cells[0])).join(),
-    "Tactic or not?,Safety,Line vision,Tactics,From your games,Endgames,Done");
+    "Tactic or not?,Safety,Line vision,Tactics,From your games,Endgames");
   assert.equal(page.asked("/api/puzzle/state").length, 1);
   assert.match(text($("train-stats-body")), /Puzzle rating: 1200.*Tactic or not\? ?Four cards\./);
   await page.press("root-back");
@@ -352,9 +345,8 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
 // Today opens Insights too. Then the way back is Today, and the Games tab goes on to the list.
 {
   const page = await start();
-  await page.press("today-progress");
+  await page.press("today-insights");
   assert.deepEqual(place(page), insights);
-  assert.ok(page.$("insights-progress").open);
   assert.deepEqual(back(page), ["Today", "Back to Today"]);
   await page.press("tab-games");
   assert.deepEqual(place(page), games);
@@ -363,8 +355,8 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
   assert.deepEqual(back(page), ["Today", "Back to Today"]);
   await page.press("root-back");
   assert.deepEqual(place(page), today);
-  assert.equal(focused(page), "today-progress");
-  await page.press("today-progress");
+  assert.equal(focused(page), "today-insights");
+  await page.press("today-insights");
   await page.press("tab-games");
   await page.press("games-insights");
   assert.deepEqual(place(page), insights);
@@ -403,13 +395,13 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
 }
 
 // A reload keeps the place. A page of a tab then leads to its tab, because the way that led to it is gone.
-for (const [state, open, label] of [
-  [{ root: "games", kind: "games", source: "insights" }, insights, "Games"],
+for (const [state, open, label, tab] of [
+  [{ root: "games", kind: "games", source: "insights" }, insights, "Games", games],
+  [{ root: "home", kind: "home", source: "progress" }, progress, "Today", today],
   [{ root: "settings", kind: "settings" }, settings],
   [{ root: "openings", kind: "openings" }, openings],
   [{ root: "home", kind: "drill", source: "safety" }, safety],
   [{ root: "home", kind: "solve", source: "lichess" }, tactics],
-  [{ root: "home", kind: "home", source: "progress" }, today],
   [{ root: "openings", kind: "openings", source: "insights" }, openings],
 ]) {
   const page = await start({}, { entry: old("now", { ...state, parent: "gone" }) });
@@ -418,12 +410,12 @@ for (const [state, open, label] of [
   if (!label) continue;
   assert.deepEqual(back(page), [label, "Back to " + label]);
   await page.press("root-back");
-  assert.deepEqual(place(page), games);
+  assert.deepEqual(place(page), tab);
 }
 
 // The Train page is gone. A phone that still has it open gets Today, without a word about it.
 for (const [config, status] of [
-  [answers["/api/puzzle/config"], ""], [{ enabled: false }, "Training is disabled."], [never, "Could not load training."],
+  [answers["/api/puzzle/config"], ""], [{ enabled: false }, "Training is disabled."], [never, "Couldn't load today's exercises."],
 ]) {
   const page = await start({ "/api/puzzle/config": config }, { entry: old("train") });
   assert.deepEqual(place(page), today);
@@ -465,17 +457,20 @@ for (const [changes, state, message] of [
   await page.press("tab-today");
 }
 
-// The app opens again where it was closed, also without an entry in the history.
-{
-  const page = await start({}, { saved: { pzLastMode: "1", pzSource: "safety" } });
-  assert.deepEqual(place(page), safety);
-  assert.equal(page.history.state.root, "home");
+// A new window opens Today, whatever was open before. No card is served for it. An address with a view that cannot be read
+// says so.
+for (const saved of [{ pzLastMode: "1", pzSource: "safety" }, { pzLastMode: "1", pzSource: "gone" }, { pzLastMode: "openings" }, { pzLastMode: "analyze" }]) {
+  const page = await start({}, { saved });
+  assert.deepEqual(place(page), today);
+  assert.equal(text(page.$("route-message")), "");
+  assert.deepEqual([page.history.state.root, page.history.state.kind, page.history.state.source], ["home", "home", undefined]);
+  assert.equal(page.asked("/api/puzzle/day").length, 1);
+  assert.equal(page.asked("/api/puzzle/next?source=safety").length, 0);
 }
 {
-  const page = await start({}, { saved: { pzLastMode: "1", pzSource: "gone" } });
+  const page = await start({}, { entry: old("torn", { kind: "nowhere" }) });
   assert.deepEqual(place(page), today);
-  assert.equal(text(page.$("route-message")), "Choose an available activity.");
-  assert.equal(page.asked("/api/puzzle/day").length, 1);
+  assert.equal(text(page.$("route-message")), "Saved view unavailable. Choose a tab.");
 }
 
 // Settings reads the values of the server each time it is opened, and says while it does.
@@ -774,4 +769,7 @@ for (const [changes, state, message] of [
   assert.equal($("firstrun").shown, false);
   assert.equal(page.document.querySelector("nav").inert, false);
   assert.equal(focused(page), "root-title");
+
+  const open = await start({ "/api/app-config": { app_mode: true }, "/api/session": { pgn: "1. e4 e5", player: "white" } });
+  assert.equal(open.$("firstrun").shown, false, "a game that is open is a second run");
 }

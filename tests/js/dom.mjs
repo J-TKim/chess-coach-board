@@ -220,8 +220,9 @@ function browser(html, { phone = false, still = false, before = [], entry = null
 }
 
 // Runs the code of the page on its html. The server answers at once unless a test keeps an answer back, and the clock only
-// moves when a test says so. `globals` gives the code what is not part of the browser, and gets the clock.
-export function load(html, code, server, globals, { saved = {}, address = "http://localhost/", ...options } = {}) {
+// moves when a test says so. `globals` gives the code what is not part of the browser, and gets the clock. `late` is an address
+// whose first answer is kept back from the start.
+export function load(html, code, server, globals, { saved = {}, address = "http://localhost/", late, ...options } = {}) {
   const { document, window, history } = browser(html, options);
   const $ = document.getElementById;
 
@@ -246,6 +247,17 @@ export function load(html, code, server, globals, { saved = {}, address = "http:
     else arrive();
   });
 
+  // Keeps back the next answer of one address. The returned function lets it through.
+  const hold = url => {
+    let through;
+    held.set(url, arrive => { through = arrive; });
+    return async () => {
+      through();
+      await settle();
+    };
+  };
+  const arrive = late && hold(late);
+
   const storage = kept => ({ getItem: key => kept[key] ?? null, setItem(key, value) { kept[key] = value; }, removeItem(key) { delete kept[key]; } });
   const api = runInNewContext(code, {
     document, window, history, fetch, URL, URLSearchParams, location: new URL(address),
@@ -257,7 +269,7 @@ export function load(html, code, server, globals, { saved = {}, address = "http:
   });
 
   return {
-    $, api, document, window, history,
+    $, api, document, window, history, hold, arrive,
     async pass(ms) {
       const end = now + ms;
       for (await settle(); ; await settle()) {
@@ -269,15 +281,6 @@ export function load(html, code, server, globals, { saved = {}, address = "http:
         next.fn();
       }
       now = end;
-    },
-    // Keeps back the next answer of one address. The returned function lets it through.
-    hold(url) {
-      let through;
-      held.set(url, arrive => { through = arrive; });
-      return async () => {
-        through();
-        await settle();
-      };
     },
     // What was asked of one address since the last look.
     asked(url) {

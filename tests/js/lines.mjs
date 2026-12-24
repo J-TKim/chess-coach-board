@@ -24,9 +24,6 @@ function $(id) {
   return elements.get(id);
 }
 
-$("today-train").querySelector = () => ({ setAttribute: noop });
-$("today-train").querySelectorAll = () => [];
-
 const frames = [];
 const board = {};
 const requests = [];
@@ -81,10 +78,6 @@ const script = training + `
 `;
 runInNewContext(script, context);
 
-const [drills, solve] = $("today-train").innerHTML.split("</section>").map(section =>
-  [...section.matchAll(/ id="pz-src-(\w+)" class="drill-row" data-source="(\w+)"/g)].map(([, day, source]) => [day, source].join()));
-assert.deepEqual(drills, ["scan,scan", "safety,safety", "lines,lines"]);
-assert.deepEqual(solve, ["tactics,lichess", "your_games,your_games", "endgame,endgame"]);
 const choice = context.trainingChoice("lines");
 assert.equal(choice.title, "Line vision");
 assert.equal(choice.kind, "drill");

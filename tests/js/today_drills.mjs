@@ -1,908 +1,968 @@
+// Today and Progress: what comes next, the numbers of the day and the seven days. The whole page runs on the real index.html, in
+// a small browser, with a server that has made-up numbers.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import { load, settle } from "./dom.mjs";
 
-const source = readFileSync(new URL("../../frontend/main.js", import.meta.url), "utf8");
-const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
-const training = readFileSync(new URL("../../frontend/training.js", import.meta.url), "utf8");
-const exercises = runInNewContext(training.match(/export const exercises = (\[[^]*?\n\]);/)[1]);
-const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|validWeekDay|renderWeek|paintWeekDay|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
-const progress = training.match(/function (?:drillProgress|nextExercise)\([^]*?\n\}/g).join("\n");
-const start = "const startSource = " + source.match(/\$\("today-train"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
+const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
+const html = read("index.html");
+const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
+const app = [
+  script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
+  script("main.js"), "({ navigate, nextExercise, exercises })",
+].join("\n");
+const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};
-const originalZone = process.env.TZ;
-process.env.TZ = "Asia/Seoul";
-let now = Date.parse("2026-12-16T00:43:00+09:00");
-class Clock extends Date {
-  constructor(...args) { super(...(args.length ? args : [now])); }
-  static now() { return now; }
-}
-assert.equal(new Clock().getTimezoneOffset(), -540);
-function launcher({ source, title }) {
-  const label = {
-    textContent: title, children: [],
-    append(node) {
-      this.children.push(node);
-      node.parentNode = this;
-      node.remove = () => this.children.splice(this.children.indexOf(node), 1);
-    },
-  };
-  return { dataset: { source }, disabled: false, label };
-}
-// Deliberately vary the order so that even the first drill must be found by source.
-const rows = exercises.map(launcher).reverse();
-const bySource = Object.fromEntries(rows.map(row => [row.dataset.source, row]));
-const trainingChoice = source => {
-  const { title, kind } = exercises.find(item => item.source === source);
-  return { source, title, kind, available: !bySource[source].disabled };
+const text = el => el.textContent.replace(/\s+/g, " ").trim();
+const plain = value => JSON.parse(JSON.stringify(value));
+
+// --- what the server answers ---
+const position = new Chess();
+for (const san of ["e4", "e5", "Bc4", "Nc6"]) position.move(san);
+const fen = position.fen();
+const score = (done, goal, clean = done) => ({ done, goal, clean, text: `Today ${done}/${goal}` });
+const morning = {
+  day: "2026-12-15", daily_streak: 4, best_daily_streak: 9,
+  scan: { done: 0, total: 10, clean: 0, text: "Today 0/10" }, safety: score(0, 10), your_games: score(0, 32),
+  goals: { endgame: 1, lines: 10, tactics: 10 },
 };
-const picker = {
-  addEventListener: noop,
-  querySelector(selector) {
-    const [, source] = selector.match(/^\[data-source="(\w+)"\] strong$/);
-    return bySource[source].label;
-  },
-  querySelectorAll(selector) {
-    assert.equal(selector, ".drill-status, .drill-progress");
-    return rows.flatMap(row => row.label.children).filter(node => selector.split(", ").includes("." + node.className));
-  },
+const running = { ...morning, scan: { done: 3, total: 10, clean: 2, text: "Today 3/10" }, safety: score(10, 10, 6) };
+const all = {
+  ...morning, goals: {}, scan: { done: 10, total: 10, clean: 7, text: "" }, safety: score(12, 10, 6), lines: score(10, 10, 5),
+  tactics: score(10, 10, 8), your_games: score(32, 32, 19), endgame: score(2, 2, 1),
 };
-const element = tag => ({
-  tag, style: {}, dataset: {}, hidden: true, dateTime: "", children: [], text: "",
-  set textContent(value) { this.text = String(value); this.children = []; },
-  get textContent() { return this.text + this.children.map(child => child.textContent).join(""); },
-  append(child) { this.children.push(child); },
-  replaceChildren(...nodes) { this.children = nodes; },
-  setAttribute(name, value) { this[name] = value; },
-  hasAttribute(name) { return Object.hasOwn(this, name); },
-  removeAttribute(name) { delete this[name]; },
-  getClientRects() { return this.hidden ? [] : [{}]; },
-  addEventListener(type, fn) { this["on" + type] = fn; },
-});
-function controls(document = {}) {
-  const nodes = { "today-train": picker };
-  return id => {
-    if (!nodes[id]) {
-      const node = nodes[id] = element();
-      node.focus = () => { if (!node.disabled) document.activeElement = node; };
-      const tag = html.match(new RegExp('<[^>]* id="' + id + '"[^>]*>'))?.[0];
-      node.hidden = !tag || /\shidden\b/.test(tag);
-      node.disabled = /\sdisabled\b/.test(tag);
-    }
-    return nodes[id];
-  };
-}
-const heading = $ => [$("today-date").textContent, $("today-date").dateTime];
-const tuesday = ["Tuesday, December 15", "2026-12-15"];
-const $ = controls();
-const route = { kind: "home" };
-const pending = [];
-const opened = [];
-const streaks = [];
-const renderDailyStreak = (...args) => streaks.push(args);
-const { refreshDrillProgress: refreshProgress, startSource, nextExercise } = runInNewContext(
-  [refresh, progress, start, "({ refreshDrillProgress, startSource, nextExercise })"].join("\n"), {
-  $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0, renderDailyStreak, exercises, trainingChoice,
-  navigate: (kind, choice) => opened.push([kind, choice.source]),
-  document: { createElement: tag => { assert.equal(tag, "span"); return {}; } },
-  fetch: url => {
-    assert.equal(url, "/api/puzzle/day");
-    return new Promise(resolve => pending.push(resolve));
-  },
-});
-const days = {
-  day: "2026-12-15",
-  scan: { done: 4, total: 10, clean: 3, text: "Today 4/10 · right first try 3/4" },
-  safety: { done: 10, goal: 10, clean: 8, text: "Today 10/10 done · right first try 8/10" },
-  goals: { endgame: 6, lines: 10, tactics: 9 },
-  your_games: { done: 0, goal: 32, clean: 0, text: "Today 0/32" },
+const last = {
+  game_id: "game-1", reviewed_side: "black", speed: "blitz", has_pgn: true, white: "Ann", black: "Ben", player_result: "loss",
+  date: "2026.12.14", pgn: '[TimeControl "600"]\n\n1. e4 e5 2. Nf3 Nc6', rating: { before: 1232, after: 1223 },
 };
-const withStreak = { ...days, daily_streak: 4, best_daily_streak: 9 };
-const summary = (get = $) => get("today-summary").textContent;
-function labels() {
-  assert.equal(rows.length, 6, "One launcher per source, even after play");
-  return Object.fromEntries(rows.filter(row => row.label.children.length).map(row => {
-    const children = row.label.children;
-    assert.equal(children.at(-1).className, "drill-status");
-    if (children.length > 1) assert.equal(children[0].className, "drill-progress");
-    return [row.dataset.source, children.map(node => node.textContent)];
+const other = { ...last, game_id: "game-2", white: "Cat", pgn: "1. d4 d5 2. c4 e6" };
+const preview = { fen, side_to_move: "black", last_move: "b8c6" };
+const config = {
+  enabled: true, has_engine: true, your_rating: 1200, daily_streak: 4, best_daily_streak: 9, storm_high: 19, storm_best_combo: 7,
+  storm_duration: 180,
+};
+const answers = {
+  "/api/puzzle/config": config,
+  "/api/puzzle/day": morning,
+  "/api/puzzle/preview": preview,
+  "/api/puzzle/next": { id: "card", source: "scan", side_to_move: "black", fen, question: "Is there a tactic?", choices: [] },
+  "/api/puzzle/state": { rating: 1500, best_streak: 6, best_daily_streak: 9, scan: { n: 4, lines: ["Four cards."] } },
+  "/api/app-config": {},
+  "/api/history": { games: [last, other], day: null },
+  "/api/session": { empty: true },
+  "/api/analyze": { status: "running" },
+  "/api/connectivity": { online: true },
+};
+const offline = new Error("offline");
+// A review that is open on the server.
+function review({ pgn, white, black }, player) {
+  const played = new Chess();
+  played.loadPgn(pgn);
+  const moves = played.history({ verbose: true });
+  const nodes = moves.map(({ before, lan, san, color }, node) => ({
+    node, ply: node + 1, fen: before, move_uci: lan, move_san: san, is_my_move: color === player[0], win_white: 50, mate_white: null,
+    color: color === "w" ? "white" : "black", move_number: Math.floor(node / 2) + 1, classification: null, mistake_index: null,
+    best_uci: lan, best_san: san,
   }));
-}
-// What comes next: the exercise that was started today, else the first one that is still open.
-const next = (changes, empty) => nextExercise({ ...days, ...changes }, empty && new Set(empty))?.source ?? null;
-const finished = { done: 10, goal: 10 };
-assert.equal(next(), "scan");
-assert.equal(next({ scan: { done: 0, total: 10 } }), "scan", "Nothing is started yet");
-assert.equal(next({ scan: finished }), "lines");
-assert.equal(next({ scan: finished, tactics: { done: 1, goal: 9 } }), "lichess", "The started one comes before the earlier one");
-assert.equal(next({ scan: finished, tactics: { done: 0, goal: 9 } }), "lines", "A day without an answer is not started");
-assert.equal(next({ tactics: { done: 1, goal: 9 } }), "scan", "Of two started ones the first");
-assert.equal(next({}, ["scan", "lines"]), "lichess", "An exercise without a card is left out");
-assert.equal(next({ scan: { done: 12, total: 10 }, goals: { lines: 0, endgame: 6 } }), "your_games", "No goal, no exercise");
-assert.equal(next({ scan: finished, goals: {}, your_games: finished }), null);
-bySource.your_games.disabled = bySource.endgame.disabled = true;
-assert.equal(next({ scan: finished }, ["lines", "lichess"]), null, "Without the engine two exercises are left out");
-bySource.your_games.disabled = bySource.endgame.disabled = false;
-const { source: lead, title, kind, day: today, target } = nextExercise(days);
-assert.deepEqual([lead, title, kind, today, target], ["scan", "Tactic or not?", "drill", days.scan, 10]);
-
-const initial = {
-  scan: [days.scan.text], safety: ["✓ Done", days.safety.text],
-  lines: ["Today 0/10"], lichess: ["Today 0/9"],
-  your_games: ["Today 0/32"], endgame: ["Today 0/6"],
-};
-const old = refreshProgress();
-const latest = refreshProgress();
-pending[1]({ ok: true, json: () => withStreak });
-await latest;
-assert.equal(summary(), "1 of 6 done");
-assert.deepEqual(streaks, [[4, 9]]);
-assert.deepEqual(labels(), initial);
-assert.deepEqual(heading($), tuesday, "Seoul at 00:43 still shows the server's training day");
-pending[0]({ ok: true, json: () => ({
-  day: "2026-12-14", safety: { done: 1, goal: 10 }, lines: { done: 1, goal: 2 }, daily_streak: 3, best_daily_streak: 9,
-}) });
-await old;
-assert.equal(summary(), "1 of 6 done", "Older response cannot change the summary");
-assert.deepEqual(streaks, [[4, 9]], "Older response cannot change the streak");
-assert.deepEqual(labels(), initial);
-assert.deepEqual(heading($), tuesday, "Older response cannot change the heading");
-
-const played = {
-  ...days,
-  goals: {},
-  tactics: { done: 11, goal: 10, clean: 7, text: "Today 11/10 done · right first try 7/11" },
-  your_games: { done: 0, goal: 0, clean: 0, text: "Today 0/0" },
-  endgame: { done: 2, goal: 2, clean: 1, text: "Today 2/2 done · right first try 1/2" },
-  lines: { done: 9, goal: 10, clean: 6, text: "Today 9/10 · right first try 6/9" },
-};
-async function show(payload) {
-  const request = refreshProgress();
-  pending.at(-1)({ ok: true, json: () => payload });
-  await request;
-}
-await show(played);
-assert.deepEqual(labels(), {
-  ...initial, lines: [played.lines.text], endgame: ["✓ Done", played.endgame.text],
-  lichess: ["✓ Done", played.tactics.text], your_games: ["No cards due"],
-});
-assert.equal(summary(), "3 of 5 done");
-assert.equal(bySource.endgame.label.textContent, "Endgames");
-assert.equal(bySource.lines.label.textContent, "Line vision");
-const tap = row => startSource({ currentTarget: picker, target: { closest: () => row } });
-tap(bySource.endgame);
-tap(bySource.lines);
-assert.deepEqual(opened, [["solve", "endgame"], ["drill", "lines"]]);
-await show({ ...days, goals: { ...days.goals, lines: 1 }, lines: played.lines });
-assert.deepEqual(labels(), { ...initial, lines: [played.lines.text] });
-const none = { done: 1, goal: 0 };
-await show({ ...days, scan: { done: 0, total: 0 }, safety: none, endgame: none, lines: none });
-assert.deepEqual(labels(), {
-  ...initial, scan: ["No cards"], safety: ["No cards"], endgame: ["No cards due"], lines: ["No cards"],
-});
-await show({ day: days.day, goals: { lines: 0 }, endgame: { done: 1, goal: 0 }, your_games: played.your_games });
-assert.deepEqual(labels(), { endgame: ["No cards due"], lines: ["No cards"], your_games: ["No cards due"] });
-assert.equal(summary(), "No goals due");
-await show(days);
-assert.deepEqual(labels(), initial);
-
-// The page can be newer than the server, whose day answer then still counts Defense, by its answers or by its goal, and
-// Threats. Neither has a row. Today is the same with their fields and without them.
-const answered = { done: 10, goal: 10, clean: 8, text: "Today 10/10 done · right first try 8/10" };
-const uncounted = [
-  { defense: answered }, { defense: null }, { goals: { ...days.goals, defense: 10 } },
-  { threats: answered }, { threats: null }, {},
-];
-for (const field of uncounted) {
-  await show({ ...days, ...field });
-  assert.deepEqual(labels(), initial);
-  assert.equal(summary(), "1 of 6 done", JSON.stringify(field));
-}
-
-bySource.endgame.disabled = bySource.your_games.disabled = true;
-await show({ ...played, your_games: { done: 32, goal: 32, text: "Today 32/32 done · right first try 19/32" } });
-assert.equal(summary(), "2 of 4 done");
-assert.equal(labels().endgame, undefined);
-assert.equal(labels().your_games, undefined);
-tap(bySource.endgame);
-tap(bySource.your_games);
-assert.equal(opened.length, 2);
-bySource.endgame.disabled = bySource.your_games.disabled = false;
-streaks.length = 0;
-const failed = refreshProgress();
-assert.equal(summary(), "Loading…");
-assert.deepEqual(heading($), tuesday, "Pending read keeps the previous date");
-assert.deepEqual(labels(), {});
-pending.at(-1)({ ok: false });
-await failed;
-assert.deepEqual(streaks, [], "Failed read cannot change the streak");
-assert.deepEqual(labels(), {});
-
-async function checkFailureAndRecovery(reason) {
-  assert.equal(summary(), "", reason + " clears the summary");
-  assert.deepEqual(labels(), {});
-  assert.deepEqual(heading($), ["", ""], reason + " clears the date");
-  assert.equal($("today-training-retry").hidden, false, reason + " shows Today retry");
-  await show(days);
-  assert.deepEqual(heading($), tuesday);
-  assert.equal($("today-training-retry").hidden, true);
-}
-await checkFailureAndRecovery("Non-OK response");
-streaks.length = 0;
-const rejected = refreshProgress();
-pending.at(-1)(Promise.reject(new Error("offline")));
-await rejected;
-assert.deepEqual(streaks, [], "Network error cannot change the streak");
-await checkFailureAndRecovery("Network error");
-for (const day of [undefined, "2026-02-29", "2026-4-20", "0000-01-01", ["2026-12-15"]]) {
-  streaks.length = 0;
-  await show({ ...withStreak, day });
-  assert.deepEqual(streaks, [], "Invalid day cannot change the streak");
-  assert.deepEqual(labels(), {});
-  await checkFailureAndRecovery("Invalid day " + JSON.stringify(day));
-}
-await show({ day: "2024-02-29" });
-assert.deepEqual(heading($), ["Thursday, February 29", "2024-02-29"]);
-process.env.TZ = "America/Los_Angeles";
-assert.ok(new Clock().getTimezoneOffset() > 0, "The browser must be west of UTC");
-await show(days);
-assert.deepEqual(heading($), tuesday, "West of UTC keeps the server's calendar date");
-if (originalZone === undefined) delete process.env.TZ;
-else process.env.TZ = originalZone;
-
-const staleFailure = refreshProgress();
-const failOlder = pending.at(-1);
-await show(days);
-failOlder({ ok: false });
-await staleFailure;
-assert.deepEqual(labels(), initial);
-assert.equal(summary(), "1 of 6 done");
-assert.deepEqual(heading($), tuesday);
-assert.equal($("today-training-retry").hidden, true, "Older failure cannot show retry");
-const departed = refreshProgress();
-route.kind = "games";
-pending.at(-1)({ ok: false });
-await departed;
-assert.deepEqual(heading($), tuesday);
-assert.equal($("today-training-retry").hidden, true, "Failure after leaving Home cannot show retry");
-route.kind = "home";
-streaks.length = 0;
-const leftHome = refreshProgress();
-route.kind = "games";
-pending.at(-1)({ ok: true, json: () => withStreak });
-await leftHome;
-assert.deepEqual(streaks, [], "Response after leaving Home cannot change the streak");
-assert.deepEqual(labels(), {});
-assert.equal(summary(), "Loading…", "A response after leaving Home cannot replace the pending summary");
-
-const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|showRoute|labelBack|goBack|finishEntry|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
-function makeApp(entry) {
-  const window = Object.assign(element(), { scrollTo: noop });
-  const document = Object.assign(element(), {
-    body: element(), hidden: false, createElement: element, querySelector: element,
-    querySelectorAll: selector => selector.startsWith(".tabs button") ? [$("tab-today")] : [],
-  });
-  const $ = controls(document);
-  $("tab-today").dataset.root = "home";
-  $("task-back").querySelector = element;
-  $("root-back").querySelector = element;
-  const table = $("week-table");
-  const header = element("tr");
-  table.tHead = { rows: [header] };
-  table.tBodies = [{
-    rows: [],
-    insertRow() {
-      const row = element("tr");
-      row.cells = row.children;
-      row.insertCell = () => row.append(element("td"));
-      this.rows.push(row);
-      return row;
+  nodes.push({ node: moves.length, fen: played.fen(), win_white: 50, color: "white", move_number: 3 });
+  return {
+    "/api/session": {
+      pgn, player, white, black, result: "*", speed: "rapid", num_mistakes: 0, mistakes: [], explain: [], current_index: 0, coach_summary: "",
     },
-  }];
-  table.querySelector = selector => {
-    assert.equal(selector, "th:last-child time");
-    return header.children.at(-1).children[0];
+    "/api/timeline": { player, result: "*", nodes },
+    "/api/notes": { notes: [], coach: [] },
   };
-  const stack = [entry];
-  let index = 0;
-  const history = {
-    get state() { return stack[index]; },
-    get length() { return stack.length; },
-    replaceState(state) { stack[index] = state; },
-    pushState(state) { stack.splice(++index, Infinity, state); },
-    back() { assert.ok(index > 0); window.onpopstate({ state: stack[--index] }); },
-    forward() { assert.ok(index + 1 < stack.length); window.onpopstate({ state: stack[++index] }); },
-  };
-  const requests = [];
-  const dated = [];
-  const activities = [];
-  const replies = { config: { enabled: true }, day: days };
-  const timers = [];
-  const app = runInNewContext([main, refresh, progress, "initNavigation();", "({ boot, navigate })"].join("\n"), {
-    $, document, window, history, Date: Clock, captureOffsets: noop,
-    requestAnimationFrame: fn => fn(), closeStormReview: () => false, modal: noop,
-    exercises, trainingChoice,
-    setTimeout: (fn, delay) => timers.push({ fn, at: now + delay }),
-    sessionStorage: { getItem: () => entry, setItem: noop },
-    savedActivity: () => "analyze", lsGet: noop, ACTIVITY_KEY: "pzLastMode",
-    setPuzzleSettings: noop, setPuzzleConfig: noop, renderDailyStreak, renderTrain: noop, refreshReturn: noop,
-    checkSetup: noop, checkUpdates: noop, checkOnline: noop,
-    refreshCatalogue: noop, chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closeModal: noop,
-    invalidateNotes: noop, setActivity: async name => { activities.push(name); },
-    ground: { cancelMove: () => activities.push("cancel"), stop: noop, setShapes: noop, setAutoShapes: noop },
-    fetch(url, opts) {
-      if (url === "/api/puzzle/config") return Promise.resolve({ ok: !!replies.config, json: () => replies.config });
-      if (url === "/api/chat-reset" || url === "/api/app-config") return Promise.resolve({ json: () => ({}) });
-      assert.equal(opts?.method ?? "GET", "GET");
-      if (url.startsWith("/api/puzzle/day?day=")) {
-        const day = url.split("=")[1];
-        assert.equal(url, "/api/puzzle/day?day=" + day);
-        return new Promise(resolve => dated.push({
-          day, reply: (data = days) => resolve({ ok: true, json: () => ({ ...data, day }) }),
-          respond: resolve,
-        }));
-      }
-      assert.equal(url, "/api/puzzle/day", "Home must never request a card");
-      requests.push(url);
-      return Promise.resolve({ ok: true, json: () => replies.day });
-    },
-  });
-  function fireHint(at) {
-    assert.equal(timers.length, 1);
-    const timer = timers.shift();
-    now = at ?? timer.at;
-    timer.fn();
-    assert.equal(timers.length, 1, "Hint re-arms after firing");
-    assert.equal(timers[0].at, now < timer.at ? timer.at : now + 3600000);
-  }
-  function setHidden(hidden) {
-    document.hidden = hidden;
-    document.onvisibilitychange();
-  }
-  return { $, app, requests, replies, timers, fireHint, setHidden, dated, activities, history, document };
-}
-async function bootPendingDay() {
-  const home = makeApp(null);
-  let finishRead;
-  home.replies.day = new Promise(resolve => { finishRead = resolve; });
-  await home.app.boot();
-  await new Promise(setImmediate);
-  assert.equal(home.requests.length, 1, "Home starts one day read");
-  return { ...home, finishRead };
-}
-for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home" }, {}]) {
-  const { app, requests } = makeApp(entry);
-  await app.boot();
-  await new Promise(setImmediate);
-  assert.deepEqual(labels(), initial);
-  assert.equal(requests.splice(0).length, 1, entry ? "Restored Today boot" : "Fresh Today boot");
-  app.navigate("openings");
-  assert.equal(requests.length, 0);
-  app.navigate("home");
-  await new Promise(setImmediate);
-  assert.deepEqual(labels(), initial);
-  assert.equal(requests.length, 1, "Openings → Today");
-  app.navigate("home");
-  await new Promise(setImmediate);
-  assert.equal(requests.length, 2, "Today reselection makes one more default read");
 }
 
-// "Back to Today" on the finished screen of a drill: Today opens with fresh numbers, and Back returns to the drill.
-for (const from of ["home", "openings"]) {
-  const { $, app, history, requests } = makeApp({ version: 1, id: "start", kind: from, root: from });
-  await app.boot();
-  app.navigate("drill", { source: "scan" });
-  await new Promise(setImmediate);
-  requests.length = 0;
-  $("pz-home").onclick();
-  await new Promise(setImmediate);
-  assert.equal(history.state.kind, "home");
-  assert.deepEqual(requests, ["/api/puzzle/day"]);
-  assert.deepEqual(labels(), initial);
-  history.back();
-  assert.equal(history.state.source, "scan");
-}
-
-// The training day starts at 03:00 in Seoul (18:00Z). Only the server supplies the day.
-const beforeStart = Date.parse("2026-12-15T17:59:58Z");
-const rolloverHint = Date.parse("2026-12-15T18:00:05Z");
-const untouched = {
-  ...days, day: "2026-12-16", daily_streak: 0, best_daily_streak: 10,
-  scan: { done: 0, total: 10, clean: 0, text: "Today 0/10" },
-  safety: { done: 0, goal: 10, clean: 0, text: "Today 0/10" },
-};
-function checkWednesday($, expectedStreaks) {
-  assert.deepEqual(heading($), ["Wednesday, December 16", "2026-12-16"]);
-  assert.equal(summary($), "0 of 6 done");
-  assert.deepEqual(labels(), { ...initial, scan: ["Today 0/10"], safety: ["Today 0/10"] });
-  assert.deepEqual(streaks, expectedStreaks);
-  assert.equal($("today-training-retry").hidden, true);
-}
-
-// B paints first. A's late Tuesday answer must leave all of Wednesday intact.
-now = beforeStart;
-streaks.length = 0;
-const late = await bootPendingDay();
-assert.equal(late.timers[0].at, rolloverHint, "The rollover hint is at 18:00:05Z");
-late.replies.day = untouched;
-late.fireHint(rolloverHint);
-assert.equal(late.requests.length, 2, "The hint reads again while Tuesday is pending");
-await new Promise(setImmediate);
-checkWednesday(late.$, [[0, 10]]);
-late.finishRead(withStreak);
-await new Promise(setImmediate);
-checkWednesday(late.$, [[0, 10]]);
-
-// In order, Tuesday's check stays until the hint and disappears on Wednesday.
-now = beforeStart;
-streaks.length = 0;
-const ordered = makeApp(null);
-ordered.replies.day = withStreak;
-await ordered.app.boot();
-await new Promise(setImmediate);
-assert.equal(ordered.requests.length, 1);
-assert.deepEqual(heading(ordered.$), tuesday);
-assert.deepEqual(labels(), initial);
-assert.equal(summary(ordered.$), "1 of 6 done");
-ordered.replies.day = untouched;
-ordered.fireHint(Date.parse("2026-12-15T18:00:04Z"));
-assert.equal(ordered.requests.length, 1, "One second before the hint the read is still fresh");
-assert.deepEqual(labels(), initial);
-ordered.fireHint(rolloverHint);
-assert.equal(ordered.requests.length, 2, "At 18:00:05Z Home reads exactly once");
-await new Promise(setImmediate);
-checkWednesday(ordered.$, [[4, 9], [0, 10]]);
-
-// With Home hidden, A can finish at the hint before any newer read starts.
-now = beforeStart;
-streaks.length = 0;
-const sleeping = await bootPendingDay();
-sleeping.setHidden(true);
-sleeping.fireHint(rolloverHint);
-sleeping.finishRead(withStreak);
-await new Promise(setImmediate);
-assert.equal(sleeping.requests.length, 1);
-assert.deepEqual(heading(sleeping.$), tuesday);
-sleeping.replies.day = untouched;
-sleeping.setHidden(false);
-assert.equal(sleeping.requests.length, 2, "Unlock must refresh a pre-rollover read that arrived at the hint");
-await new Promise(setImmediate);
-checkWednesday(sleeping.$, [[4, 9], [0, 10]]);
-
-now = Date.parse("2026-12-16T02:43:12.345+09:00");
-const home = makeApp(null);
-await home.app.boot();
-await new Promise(setImmediate);
-assert.equal(home.requests.splice(0).length, 1);
-assert.deepEqual(heading(home.$), tuesday);
-assert.deepEqual(labels(), initial);
-assert.equal(home.timers[0].at, Date.parse("2026-12-15T18:00:05Z"), "Hint is five seconds past the next UTC hour");
-home.replies.day = { day: "2026-12-16", safety: { done: 2, goal: 10, text: "Today 2/10 · right first try 1/2" } };
-home.fireHint();
-await new Promise(setImmediate);
-assert.equal(home.requests.splice(0).length, 1, "Visible Home reads once on the hint");
-assert.deepEqual(heading(home.$), ["Wednesday, December 16", "2026-12-16"]);
-assert.deepEqual(labels(), { safety: [home.replies.day.safety.text] });
-assert.equal(home.$("today-summary").textContent, "0 of 1 done");
-
-home.setHidden(true);
-home.fireHint();
-assert.equal(home.requests.length, 0, "Hidden hint skips the read");
-home.setHidden(false);
-await new Promise(setImmediate);
-assert.equal(home.requests.splice(0).length, 1, "Returning after the hint reads once");
-home.setHidden(true);
-now += 60000;
-home.setHidden(false);
-assert.equal(home.requests.length, 0, "Same-hour unlock skips the read");
-home.setHidden(true);
-now = home.timers[0].at;
-home.setHidden(false);
-await new Promise(setImmediate);
-home.fireHint();
-assert.equal(home.requests.splice(0).length, 1, "A hint after a successful unlock read skips the read");
-home.app.navigate("openings");
-home.fireHint();
-assert.equal(home.requests.length, 0, "Hint off Home skips the read");
-home.setHidden(true);
-home.setHidden(false);
-assert.equal(home.requests.length, 0, "Unlock off Home skips the read");
-
-// A read started before the hint is already stale when it finishes after it.
-now = Date.parse("2026-12-15T21:59:59Z");
-const slow = await bootPendingDay();
-slow.setHidden(true);
-slow.fireHint();
-slow.finishRead(days);
-await new Promise(setImmediate);
-assert.deepEqual(heading(slow.$), tuesday);
-assert.equal(slow.requests.splice(0).length, 1);
-slow.setHidden(false);
-assert.equal(slow.requests.length, 1, "Staleness uses the read's start time");
-await new Promise(setImmediate);
-
-const retry = makeApp(null);
-retry.replies.day = {};
-await retry.app.boot();
-await new Promise(setImmediate);
-assert.equal(retry.$("today-training-retry").hidden, false);
-retry.replies.day = days;
-retry.setHidden(true);
-assert.equal(retry.requests.length, 1);
-retry.setHidden(false);
-await new Promise(setImmediate);
-assert.equal(retry.requests.length, 2, "Unlock retries when no read has succeeded");
-assert.deepEqual(heading(retry.$), tuesday);
-assert.equal(retry.$("today-training-retry").hidden, true);
-
-// A visibility refresh succeeds while the Retry config read is still pending.
-const race = makeApp(null);
-const retryButton = race.$("today-training-retry");
-race.replies.day = {};
-await race.app.boot();
-await new Promise(setImmediate);
-assert.deepEqual(heading(race.$), ["", ""]);
-assert.equal(retryButton.hidden, false);
-
-let finishConfig;
-race.replies.config = new Promise(resolve => { finishConfig = resolve; });
-const configuring = retryButton.onclick();
-race.replies.day = days;
-race.setHidden(true);
-race.setHidden(false);
-await new Promise(setImmediate);
-assert.equal(race.requests.length, 2);
-assert.deepEqual(heading(race.$), tuesday);
-assert.equal(retryButton.hidden, true);
-
-finishConfig(null);
-await configuring;
-assert.deepEqual(heading(race.$), ["", ""], "Failed Retry config clears the date shown on unlock");
-assert.equal(retryButton.hidden, false);
-assert.equal(race.requests.length, 2);
-
-for (const config of [{ enabled: false }, null]) {
-  const disabled = makeApp(null);
-  disabled.replies.config = config;
-  await disabled.app.boot();
-  disabled.fireHint();
-  disabled.setHidden(true);
-  disabled.setHidden(false);
-  assert.equal(disabled.requests.length, 0, "Disabled or unavailable training skips day reads");
-  assert.deepEqual(heading(disabled.$), ["", ""]);
-  assert.equal(disabled.$("today-training-retry").hidden, !!config);
-}
-
-rows.reverse();
-const tick = () => new Promise(setImmediate);
-const dates = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"];
-const rowNames = ["Tactic or not?", "Safety", "Line vision", "Tactics", "From your games", "Endgames", "Done"];
-const weekRows = env => env.$("week-table").tBodies[0].rows;
-const column = (env, i) => weekRows(env).map(row => row.cells[i + 1]);
-const scores = (env, i) => column(env, i).map(cell => cell.textContent);
-const bold = cell => cell.children.some(child => child.tag === "strong");
-const requested = reads => reads.map(read => read.day);
-const link = env => env.$("week-link");
-async function bootHome(data = days, entry = null) {
-  const env = makeApp(entry);
-  env.replies.day = data;
-  await env.app.boot();
-  await tick();
-  assert.equal(env.dated.length, 0, "Boot must not fetch the week");
-  return env;
-}
-function checkWeek(env, expected) {
-  assert.equal(env.$("week-view").hidden, false);
-  assert.equal(env.$("today-view").hidden, true);
-  assert.equal(env.$("workspace").hidden, true);
-  assert.equal(env.$("root-title").textContent, "Progress");
-  assert.equal(env.history.state.kind, "home");
-  const headers = env.$("week-table").tHead.rows[0].children.slice(1);
-  assert.deepEqual(headers.map(th => th.children[0].dateTime), expected, "UTC dates in header order");
-  assert.ok(headers.every(th => th.tag === "th" && th.scope === "col"));
-  assert.equal(headers.at(-1).textContent, "Today");
-  const labels = weekRows(env).map(row => row.cells[0]);
-  assert.deepEqual(labels.map(th => th.textContent), rowNames);
-  assert.ok(labels.every(th => th.tag === "th" && th.scope === "row"));
-}
-function openWeek(env, expected = dates) {
-  const start = env.dated.length;
-  const previous = env.history.state;
-  const visits = env.requests.length;
-  assert.equal(link(env).disabled, false);
-  link(env).onclick();
-  assert.equal(env.dated.length, start + 1, "Only one dated GET starts before the first reply");
-  assert.equal(env.requests.length, visits, "Opening does not repeat the default read");
-  assert.equal(env.history.state.parent, previous.id);
-  checkWeek(env, expected);
-  assert.equal(env.dated[start].day, expected.at(-1), "Today is the first date requested");
-  return env.dated[start];
-}
-function checkLoading(env, i) {
-  const cells = column(env, i);
-  assert.equal(cells.at(-1).textContent, "", "Pending Done must stay empty");
-  assert.ok(cells.slice(0, -1).every(cell => cell.textContent === "Loading…" && !bold(cell)), "Pending cells show only Loading…");
-  assert.ok(cells.every(cell => cell["aria-label"] === "Loading…"));
-}
-function checkFailed(env, i) {
-  const cells = column(env, i);
-  assert.ok(cells.every(cell => cell["aria-label"] === "Failed"));
-  assert.equal(cells.at(-1).textContent, "", "Failed Done must stay empty");
-  assert.deepEqual(scores(env, i), ["Retry", "", "", "", "", "", ""]);
-  const button = cells[0].children[0];
-  assert.equal(button.tag, "button");
-  return button;
-}
-function checkReturn(env) {
-  assert.equal(env.$("week-view").hidden, true);
-  assert.equal(env.$("today-view").hidden, false);
-  assert.equal(env.document.activeElement, link(env), "Back restores focus to the summary button");
-  assert.deepEqual(env.activities, [], "Sheet navigation cannot start, resume or cancel training");
-}
-
-assert.match(html, /<button [^>]*id="week-link" disabled>\s*<strong id="today-summary"><\/strong>\s*<span>7-day progress <span class="chevron" aria-hidden="true">›<\/span><\/span>\s*<\/button>\s*<span id="today-streak"/);
-assert.match(html, /Last 7 training days<\/h2>\s*<p class="meta">Answered \/ goal · Bold means done\. — No cards due<\/p>\s*<div class="group progress-scroll">\s*<table /);
-const waiting = await bootPendingDay();
-assert.equal(link(waiting).disabled, true, "Disabled until the default read succeeds");
-link(waiting).onclick();
-waiting.finishRead({ ...days, day: "2026-02-29" });
-await tick();
-assert.equal(link(waiting).disabled, true, "Invalid default day cannot anchor a week");
-link(waiting).onclick();
-assert.equal(waiting.dated.length, 0);
-const unopened = await bootHome();
-unopened.$("tab-today").onclick();
-await tick();
-unopened.app.navigate("openings");
-unopened.app.navigate("home");
-await tick();
-unopened.fireHint();
-await tick();
-assert.equal(unopened.requests.length, 4);
-assert.equal(unopened.dated.length, 0, "No week reads on Today reselection, return or hint");
-unopened.replies.day = null;
-unopened.$("tab-today").onclick();
-assert.equal(link(unopened).disabled, true);
-await tick();
-assert.equal(link(unopened).disabled, true, "A failed refresh disables a previously valid entry");
-
-// Cross New Year and clock changes in both hemispheres.
-for (const zone of ["UTC", "Asia/Seoul", "America/St_Johns", "Asia/Kolkata", "Asia/Kathmandu",
-  "Pacific/Chatham", "Australia/Lord_Howe", "America/Los_Angeles"]) {
-  process.env.TZ = zone;
-  for (const expected of [
-    ["2026-12-28", "2026-12-29", "2026-12-30", "2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03"],
-    ["2026-03-05", "2026-03-06", "2026-03-07", "2026-03-08", "2026-03-09", "2026-03-10", "2026-03-11"],
-    ["2026-04-02", "2026-04-03", "2026-04-04", "2026-04-05", "2026-04-06", "2026-04-07", "2026-04-08"],
-  ]) {
-    const env = await bootHome({ ...days, day: expected.at(-1) });
-    openWeek(env, expected);
-    const headers = env.$("week-table").tHead.rows[0].children.slice(1);
-    assert.deepEqual(headers.map(th => th.textContent), expected.map((iso, i) => i === 6 ? "Today" :
-      new Date(iso + "T00:00:00Z").toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" }) + Number(iso.slice(-2))), zone);
-    for (let i = 6; i >= 0; i--) {
-      assert.deepEqual(requested(env.dated), expected.slice(i).reverse(), zone);
-      env.dated.at(-1).reply();
-      await tick();
+// `days` are the answers for one day of Progress, `changes` the ones for a whole address. Both can be changed while the page runs.
+async function start(changes = {}, { days = {}, at = "2026-12-16T00:43:00+09:00", ...options } = {}) {
+  const boards = [];
+  let clock;
+  const page = load(html, app, (url, body) => {
+    const [path, query = ""] = url.split("?");
+    const { day } = Object.fromEntries(new URLSearchParams(query));
+    const answer = path === "/api/puzzle/day" && day ? days[day] ?? { ...morning, day } : { ...answers, ...changes }[path] ?? {};
+    return typeof answer === "function" ? answer(url, body) : answer;
+  }, given => {
+    clock = given;
+    class Time extends Date {
+      constructor(...args) { super(...(args.length ? args : [Time.now()])); }
+      static now() { return Date.parse(at) + clock.now(); }
     }
-    assert.equal(env.dated.length, 7);
+    return {
+      Chess, validateFen, AbortSignal, Date: Time,
+      Chessground(box, options) {
+        const calls = [];
+        if (options.viewOnly) boards.push({ box, options: plain(options), calls });
+        const call = name => (...args) => { calls.push([name, ...args]); };
+        return {
+          state: { dom: { bounds: { clear: noop }, redraw: noop }, drawable: { brushes: {} } }, set: call("set"),
+          setShapes: call("setShapes"), setAutoShapes: call("setAutoShapes"), cancelMove: noop, stop: noop, redrawAll: noop,
+        };
+      },
+    };
+  }, options);
+  page.boards = boards;
+  page.changes = changes;
+  page.days = days;
+  page.press = (press => async target => {
+    await press(target);
+    await page.pass(100);
+  })(page.press);
+  for (const way of ["back", "forward"]) page[way] = async () => {
+    page.history[way]();
+    await page.pass(100);
+  };
+  page.look = async () => {
+    await page.press("tab-games");
+    await page.press("tab-today");
+  };
+  page.hide = async hidden => {
+    page.document.hidden = hidden;
+    page.document.fire("visibilitychange");
+    await page.pass(10);
+  };
+  await page.pass(1000);
+  return page;
+}
+
+const daily = "/api/puzzle/day";
+const picture = source => "/api/puzzle/preview?source=" + source;
+const shown = ({ document }, selector) => document.querySelectorAll(selector).filter(el => el.shown);
+const tile = ({ document }, source) => document.querySelector(`#today-train [data-source="${source}"]`);
+const tiles = page => shown(page, "#today-train .tile").map(el => [text(el.querySelector(".name")), text(el.querySelector(".count"))].join(": "));
+const chips = page => shown(page, "#today-train .finished button").map(text);
+// What the green area says: the exercise, its numbers, the button with its full name, and the count in the header.
+function next({ $ }) {
+  assert.ok($("today-invitation").shown && $("today-next-board").shown);
+  assert.ok(!$("today-complete").shown && !$("today-training-retry").shown);
+  const button = $("today-continue");
+  assert.ok(button.shown && !button.disabled);
+  assert.equal(button.getAttribute("aria-label"), `${text(button)} ${text($("today-next-title"))}`);
+  return [text($("today-next-title")), text($("today-next-score")), text(button), text($("today-summary"))];
+}
+const drawn = ({ $ }) => $("today-next-board").childElementCount;
+const date = ({ $ }) => [$("today-date").textContent, $("today-date").dateTime];
+const tuesday = ["Tuesday, December 15", "2026-12-15"], wednesday = ["Wednesday, December 16", "2026-12-16"];
+const focused = ({ document }) => document.activeElement;
+
+// The exercise that was started today comes first, else the first one that is still open.
+{
+  const page = await start();
+  const pick = (changes, empty) => page.api.nextExercise({ ...running, ...changes }, empty && new Set(empty))?.source ?? null;
+  const finished = score(10, 10);
+  assert.equal(pick(), "scan");
+  assert.equal(pick({ scan: { done: 0, total: 10 } }), "scan", "nothing is started yet");
+  assert.equal(pick({ scan: finished }), "lines");
+  assert.equal(pick({ scan: finished, tactics: score(1, 9) }), "lichess", "the started one comes before the earlier one");
+  assert.equal(pick({ scan: finished, tactics: score(0, 9) }), "lines", "a day without an answer is not started");
+  assert.equal(pick({ tactics: score(1, 9) }), "scan", "of two started ones the first");
+  assert.equal(pick({}, ["scan", "lines"]), "lichess", "an exercise without a card is left out");
+  assert.equal(pick({ scan: score(12, 10), goals: { lines: 0, endgame: 6 } }), "your_games", "no goal, no exercise");
+  assert.equal(pick({ scan: finished, goals: {}, your_games: finished }), null);
+}
+
+// Until the first answer the places are empty and nothing can be pressed. The streak and the count stand on Today only.
+{
+  const page = await start({}, { late: "/api/puzzle/config" });
+  const { $ } = page;
+  assert.ok($("today-view").hasAttribute("aria-busy") && $("week-link").disabled && $("pz-mode-storm").disabled);
+  assert.ok(!$("today-continue").shown && !$("today-done-count").shown && !$("today-training-retry").shown);
+  assert.equal(page.document.querySelectorAll("#today-train .tile").length, 5);
+  await page.arrive();
+  await page.pass(100);
+  assert.deepEqual(next(page), ["Tactic or not?", "10 cards", "Start", "0 of 6 done"]);
+  assert.ok(!$("today-view").hasAttribute("aria-busy") && $("week-link").shown);
+  for (const tab of ["tab-games", "mode-openings", "tab-settings"]) {
+    await page.press(tab);
+    assert.ok(!$("week-link").shown, tab);
   }
 }
-if (originalZone === undefined) delete process.env.TZ;
-else process.env.TZ = originalZone;
 
-// The week does not look at the uncounted fields either: a day is never Failed for one, and its column is the same.
-const counted = ["4/10", "10/10", "0/10", "0/9", "0/32", "0/6", "1/6"];
-const plain = await bootHome();
-openWeek(plain);
-for (const [i, field] of [uncounted[0], ...uncounted].entries()) {
-  plain.dated.at(-1).reply({ ...days, ...field });
-  await tick();
-  assert.deepEqual(scores(plain, 6 - i), counted, JSON.stringify(field));
+// The first picture takes seconds after a start of the server. Everything else is there before it, and works.
+{
+  const page = await start({}, { days: {} });
+  const { $ } = page;
+  assert.deepEqual(next(page), ["Tactic or not?", "10 cards", "Start", "0 of 6 done"]);
+  assert.equal(drawn(page), 1);
+  assert.equal(page.document.querySelector(".shelf-head"), null, "nothing is finished yet");
+
+  const slow = await start({ "/api/puzzle/config": offline, "/api/puzzle/day": running });
+  const arrive = slow.hold(picture("scan"));
+  slow.changes["/api/puzzle/config"] = config;
+  await slow.press("today-training-retry");
+  assert.deepEqual(next(slow), ["Tactic or not?", "3 of 10 · First try 2/3", "Continue", "1 of 6 done"]);
+  assert.deepEqual(tiles(slow), ["Line vision: 10 cards", "Tactics: 10 cards", "From your games: 32 cards", "Endgames: 1 card"]);
+  assert.deepEqual(chips(slow), ["Safety"]);
+  assert.equal(drawn(slow), 0, "its place holds an empty board until then");
+  await slow.press("today-continue");
+  assert.deepEqual([slow.history.state.kind, slow.history.state.source], ["drill", "scan"]);
+  assert.equal(slow.asked("/api/puzzle/next?source=scan").length, 1);
+  await arrive();
+  assert.equal(slow.boards.length, 0, "it comes too late for a Today that was left");
+  await slow.press("task-back");
+  assert.equal(drawn(slow), 1);
+  assert.equal($("today-next-board").getAttribute("aria-hidden"), "true");
 }
 
-// D is fresh, and a slow earlier day must not borrow any of its numbers.
-const sheet = await bootHome();
-openWeek(sheet);
-assert.equal(sheet.history.length, 2, "One push for Progress");
-assert.deepEqual(sheet.activities, []);
-for (let i = 0; i < 7; i++) checkLoading(sheet, i);
-await tick();
-assert.deepEqual(requested(sheet.dated), [dates[6]], "Today is the only GET in flight");
-let finishRead;
-sheet.dated[0].respond({ ok: true, json: () => new Promise(resolve => { finishRead = resolve; }) });
-await tick();
-assert.equal(sheet.dated.length, 1, "The next GET waits for Today's JSON");
-checkLoading(sheet, 6);
-finishRead(played);
-await tick();
-assert.deepEqual(scores(sheet, 6), ["4/10", "10/10", "9/10", "11/10", "—", "2/2", "3/5"], "Fresh Today column arrives first");
-assert.equal(summary(sheet.$), "1 of 6 done");
-const current = column(sheet, 6);
-assert.ok(bold(current[1]), "Done at target");
-assert.ok(bold(current[3]), "Done above target");
-assert.ok(!bold(current[2]), "One short is not done");
-assert.ok(!bold(current[4]), "Zero target is not done");
-assert.equal(current[1]["aria-label"], "10/10 done");
-assert.equal(current[4]["aria-label"], "No cards due");
-for (let i = 0; i < 6; i++) checkLoading(sheet, i);
-for (let i = 5; i >= 0; i--) {
-  assert.deepEqual(requested(sheet.dated), dates.slice(i).reverse(), "Each reply starts just the next older date");
-  sheet.dated.at(-1).reply({ ...days, scan: { ...days.scan, done: i + 1, clean: 0, text: "Today must never appear here" },
-    goals: { lines: 0, tactics: 9 } });
-  await tick();
-  assert.deepEqual(scores(sheet, i), [(i + 1) + "/10", "10/10", "—", "0/9", "0/32", "—", "1/4"],
-    "Past day uses only numbers, including goals-only, zero and missing modes");
+// Looking at Today never serves a card, and the picture shows only the position: turned to the side that moves, without a hint.
+{
+  const page = await start();
+  assert.deepEqual(page.boards.map(({ options }) => options), [
+    { fen, orientation: "black", viewOnly: true, coordinates: false, lastMove: ["b8", "c6"] },
+  ]);
+  assert.deepEqual(page.boards[0].calls, []);
+  assert.deepEqual(page.$("today-next-board").querySelectorAll("button, a, [tabindex]"), []);
+  await page.look();
+  assert.equal(page.boards.length, 1, "the same position is not drawn twice");
+  assert.equal(page.asked(picture("scan")).length, 2);
+  page.changes["/api/puzzle/preview"] = { ...preview, side_to_move: "white", last_move: null };
+  await page.look();
+  assert.deepEqual(page.boards.at(-1).options, { fen, orientation: "white", viewOnly: true, coordinates: false });
+  assert.equal(drawn(page), 1);
 }
-assert.equal(sheet.dated.length, 7, "The sequence ends at D−6");
-assert.deepEqual(dates.map((_, i) => scores(sheet, i)[0]), ["1/10", "2/10", "3/10", "4/10", "5/10", "6/10", "4/10"]);
 
-// Browser history, on-page Back and Today all leave the task workspace alone.
-const reloaded = await bootHome(days, sheet.history.state);
-assert.equal(reloaded.history.state.kind, "home");
-assert.equal(reloaded.history.state.source, undefined, "Reload removes the saved scoresheet entry");
-assert.equal(reloaded.$("week-view").hidden, true);
-assert.equal(reloaded.$("today-view").hidden, false);
-sheet.$("root-back").onclick();
-checkReturn(sheet);
-sheet.history.forward();
-assert.deepEqual(requested(sheet.dated.slice(7)), [dates[6]]);
-checkWeek(sheet, dates);
-for (let i = 0; i < 7; i++) checkLoading(sheet, i);
-sheet.dated[7].reply();
-await tick();
-assert.equal(sheet.dated[8].day, dates[5]);
-sheet.history.back();
-checkReturn(sheet);
-sheet.dated[8].reply(played);
-await tick();
-assert.equal(sheet.dated.length, 9, "Closing midweek stops the sequence after the pending reply");
-checkLoading(sheet, 5);
-sheet.history.forward();
-sheet.history.back();
-const latestWeek = openWeek(sheet);
-latestWeek.reply();
-await tick();
-sheet.dated[9].reply(played);
-await tick();
-assert.equal(scores(sheet, 6).at(-1), "1/6", "An earlier open cannot overwrite the new answer for the same day");
-assert.deepEqual(requested(sheet.dated.slice(9)), [dates[6], dates[6], dates[5]], "Only the reopened week continues");
-sheet.$("tab-today").onclick();
-checkReturn(sheet);
+// Without a picture the place holds an empty board, and nothing else changes.
+for (const answer of [{}, offline, { error: "broken" }, null]) {
+  const page = await start({ "/api/puzzle/preview": answer });
+  assert.deepEqual(next(page), ["Tactic or not?", "10 cards", "Start", "0 of 6 done"]);
+  assert.equal(drawn(page), 0);
+  assert.equal(text(page.$("today-training-status")), "");
+  assert.deepEqual(page.asked(picture("safety")), []);
+  await page.press("today-continue");
+  assert.equal(page.history.state.source, "scan");
+}
 
-// Failure, echo mismatch and malformed counts are isolated to their own dates.
-const partial = await bootHome();
-openWeek(partial);
-for (let i = 6; i >= 0; i--) {
-  if (i === 3) partial.dated.at(-1).respond({ ok: false });
-  else partial.dated.at(-1).reply();
-  await tick();
-  if (i === 3) {
-    checkFailed(partial, 3);
-    assert.equal(scores(partial, 6).at(-1), "1/6", "A failed read keeps Today's score");
-    assert.deepEqual(requested(partial.dated), dates.slice(2).reverse(), "A failed read still starts the next date");
+// A picture of an older look at Today does not replace the one of the exercise that is next now.
+{
+  const page = await start({ "/api/puzzle/day": running });
+  const late = page.hold(picture("scan"));
+  await page.look();
+  page.changes["/api/puzzle/day"] = { ...running, scan: { done: 10, total: 10, clean: 8, text: "" } };
+  page.changes["/api/puzzle/preview"] = {};
+  await page.look();
+  assert.deepEqual(next(page), ["Line vision", "10 cards", "Start", "2 of 6 done"]);
+  assert.equal(drawn(page), 0);
+  await late();
+  await page.pass(100);
+  assert.equal(drawn(page), 0);
+}
+
+// The picture of the card before goes at once, and a new card with the same position is drawn again.
+{
+  const page = await start({ "/api/puzzle/day": running });
+  const fourth = { ...running, scan: { done: 4, total: 10, clean: 3, text: "" }, lines: score(4, 10, 2) };
+  page.changes["/api/puzzle/day"] = fourth;
+  let arrive = page.hold(picture("scan"));
+  await page.look();
+  assert.deepEqual([next(page)[1], drawn(page)], ["4 of 10 · First try 3/4", 0]);
+  await arrive();
+  assert.equal(drawn(page), 1);
+  page.changes["/api/puzzle/preview"] = url => url === picture("scan") ? { empty: true } : preview;
+  arrive = page.hold(picture("lines"));
+  await page.look();
+  assert.deepEqual([next(page).slice(0, 2), drawn(page)], [["Line vision", "4 of 10 · First try 2/4"], 0]);
+  await arrive();
+  assert.equal(drawn(page), 1);
+}
+
+// Tactics has a drawing in place of the position, and it comes first when it is the one that was started.
+{
+  const page = await start({ "/api/puzzle/day": { ...morning, tactics: score(4, 10, 3), goals: { lines: 10, endgame: 1 } } });
+  assert.deepEqual(next(page), ["Tactics", "4 of 10 · First try 3/4", "Continue", "0 of 6 done"]);
+  assert.equal(page.document.querySelector("#today-next-board use").getAttribute("href"), "#cover-lichess");
+  assert.deepEqual([page.boards.length, page.asked(picture("lichess")).length], [0, 0]);
+  assert.deepEqual(tiles(page).map(line => line.split(":")[0]), ["Tactic or not?", "Safety", "Line vision", "From your games", "Endgames"]);
+  await page.press("today-continue");
+  assert.deepEqual([page.history.state.kind, page.history.state.source], ["solve", "lichess"]);
+}
+
+// An exercise without a card is passed over. When none has one, the day is done.
+{
+  const blank = new Set(["scan"]);
+  const page = await start({ "/api/puzzle/preview": url => blank.has(url.split("=")[1]) ? { empty: true } : preview });
+  assert.deepEqual(next(page), ["Safety", "10 cards", "Start", "0 of 6 done"]);
+  assert.deepEqual(tiles(page)[0], "Tactic or not?: No cards");
+  for (const source of ["safety", "lines", "your_games", "endgame"]) blank.add(source);
+  page.changes["/api/puzzle/day"] = { ...morning, tactics: score(10, 10), goals: { lines: 10, endgame: 1 } };
+  page.asked(picture("scan"));
+  await page.look();
+  assert.ok(page.$("today-complete").shown && !page.$("today-invitation").shown && !page.$("today-next-board").shown);
+  for (const source of blank) assert.equal(page.asked(picture(source)).length >= 1, true, source);
+  assert.deepEqual(tiles(page), ["Tactic or not?: No cards", "Safety: No cards", "Line vision: No cards", "Tactics: 10/10",
+    "From your games: No cards due", "Endgames: No cards due"]);
+  blank.clear();
+  await page.look();
+  assert.deepEqual(next(page).slice(0, 1), ["Tactic or not?"], "every look asks again");
+}
+
+// When everything is done, the green area says so and leads to Progress, and the shelf shows the first tries.
+{
+  const page = await start({ "/api/puzzle/day": all });
+  assert.match(text(page.$("today-complete")), /^All done View progress$/);
+  assert.equal(text(page.$("today-summary")), "6 of 6 done");
+  assert.match(text(page.document.querySelector("#today-train .shelf-head")), /^Practise moreFirst try$/);
+  assert.deepEqual(tiles(page), ["Tactic or not?: 7/10", "Safety: 6/12", "Line vision: 5/10", "Tactics: 8/10", "From your games: 19/32", "Endgames: 1/2"]);
+  assert.equal(tile(page, "safety").getAttribute("aria-label"), "Safety, done, first try 6/12");
+  await page.press("today-to-progress");
+  assert.ok(page.$("week-view").shown);
+  await page.back();
+  await page.press(tile(page, "endgame"));
+  assert.equal(page.history.state.source, "endgame");
+}
+
+// With one exercise left the others stand there by name only.
+{
+  const page = await start({ "/api/puzzle/day": { ...all, endgame: score(0, 2) } });
+  assert.deepEqual(next(page), ["Endgames", "2 cards", "Start", "5 of 6 done"]);
+  assert.deepEqual(chips(page), ["Tactic or not?", "Safety", "Line vision", "Tactics", "From your games"]);
+  assert.equal(page.document.querySelector("#today-train .shelf"), null);
+}
+
+// Exercises without cards, a server that still counts Threats and Defense, and one card.
+{
+  const page = await start({ "/api/puzzle/day": {
+    ...running, your_games: score(0, 0), goals: { lines: 1, endgame: 0, tactics: 10, defense: 10 }, defense: score(10, 10), threats: null,
+  } });
+  assert.deepEqual(next(page).slice(3), ["1 of 4 done"]);
+  assert.deepEqual(tiles(page), ["Line vision: 1 card", "Tactics: 10 cards", "From your games: No cards due", "Endgames: No cards due"]);
+  page.changes["/api/puzzle/day"] = { day: "2026-12-15", goals: { lines: 0 }, scan: { done: 0, total: 0 } };
+  await page.look();
+  assert.equal(text(page.$("today-summary")), "No goals due");
+  assert.equal(text(page.$("today-training-status")), "No goals due");
+  assert.ok(!page.$("today-invitation").shown && !page.$("today-complete").shown && !page.$("today-training-retry").shown);
+}
+
+// Without Stockfish two exercises are off, say why and are not counted.
+{
+  const page = await start({ "/api/puzzle/config": { ...config, has_engine: false }, "/api/puzzle/day": { ...running, your_games: score(32, 32) } });
+  assert.deepEqual(next(page).slice(3), ["1 of 4 done"]);
+  assert.deepEqual(tiles(page).slice(2), ["From your games: No Stockfish", "Endgames: No Stockfish"]);
+  for (const source of ["your_games", "endgame"]) {
+    assert.ok(tile(page, source).disabled);
+    assert.equal(tile(page, source).getAttribute("aria-describedby"), "train-engine");
   }
-  if (i === 2) assert.equal(scores(partial, 2).at(-1), "1/6", "The next date paints after the failure");
+  assert.ok(page.$("train-engine").shown);
 }
-const known = scores(partial, 0);
-assert.equal(known.at(-1), "1/6");
-for (const i of [0, 1, 2, 4, 5, 6]) assert.deepEqual(scores(partial, i), known, "Other dates survive a failed read");
-checkFailed(partial, 3).onclick();
-assert.deepEqual(requested(partial.dated.slice(7)), [dates[3]], "Retry reads only the failed date");
-checkLoading(partial, 3);
-partial.dated.at(-1).respond({ ok: true, json: () => ({ ...played, day: dates[2] }) });
-await tick();
-checkFailed(partial, 3).onclick();
-for (const malformed of [
-  { ...days, scan: undefined }, { ...days, goals: [] }, { ...days, goals: { lines: -1 } },
-  { ...days, safety: { ...days.safety, goal: "10" } }, { ...played, tactics: { ...played.tactics, done: 1.5 } },
+
+// After an answer the exercise of a tile can be the next one. The focus goes along.
+{
+  const page = await start();
+  tile(page, "safety").focus();
+  page.changes["/api/puzzle/day"] = { ...morning, safety: score(1, 10) };
+  page.api.navigate("home");
+  await page.pass(100);
+  assert.equal(focused(page), page.$("today-continue"));
+  assert.equal(page.$("today-continue").dataset.source, "safety");
+  tile(page, "lines").focus();
+  page.api.navigate("home");
+  await page.pass(100);
+  assert.equal(focused(page), tile(page, "lines"));
+  page.$("today-continue").focus();
+  page.changes["/api/puzzle/day"] = all;
+  page.api.navigate("home");
+  await page.pass(100);
+  assert.equal(focused(page), page.$("root-title"), "the button is gone");
+  tile(page, "lines").focus();
+  page.api.navigate("home");
+  await page.pass(100);
+  assert.equal(focused(page), tile(page, "lines"));
+}
+
+// While newer numbers are on their way the old ones stay, and an older answer never replaces a newer one.
+{
+  const page = await start({ "/api/puzzle/day": running });
+  const older = page.hold(daily);
+  await page.look();
+  assert.deepEqual(next(page).slice(1), ["3 of 10 · First try 2/3", "Continue", "1 of 6 done"]);
+  assert.deepEqual(date(page), tuesday);
+  page.changes["/api/puzzle/day"] = { ...running, day: "2026-12-16", daily_streak: 5, scan: { done: 5, total: 10, clean: 4, text: "" } };
+  await page.look();
+  assert.deepEqual(next(page).slice(1, 2), ["5 of 10 · First try 4/5"]);
+  await older();
+  await page.pass(100);
+  assert.deepEqual(next(page).slice(1, 2), ["5 of 10 · First try 4/5"]);
+  assert.deepEqual(date(page), wednesday);
+  assert.equal(text(page.$("today-streak")), "5-day streak");
+
+  const lost = page.hold(daily);
+  page.changes["/api/puzzle/day"] = { ...running, day: "2026-12-17" };
+  await page.press("tab-games");
+  await page.press("tab-today");
+  await page.press("today-continue");
+  await lost();
+  await page.pass(100);
+  assert.deepEqual(date(page), wednesday, "an answer for a Today that was left changes nothing");
+}
+
+// Numbers that cannot be read say so, in the words for the computer or for the phone, and are asked for again.
+for (const [address, words] of [
+  ["http://localhost/", "Couldn't load today's exercises."], ["http://192.0.2.7:8765/", "Can't reach the board on your Mac. Is it awake?"],
 ]) {
-  partial.dated.at(-1).reply(malformed);
-  await tick();
-  checkFailed(partial, 3).onclick();
+  for (const answer of [offline, { ...morning, day: undefined }, { ...morning, day: "2026-02-29" }, { ...morning, day: "2026-4-20" },
+    { ...morning, day: "0000-01-01" }, { ...morning, day: ["2026-12-15"] }]) {
+    const page = await start({ "/api/puzzle/day": answer }, { address });
+    const { $ } = page;
+    assert.equal(text($("today-training-status")), words);
+    assert.ok($("today-training-retry").shown && !$("today-invitation").shown && !$("today-next-board").shown);
+    assert.deepEqual(date(page), ["", ""]);
+    assert.ok($("week-link").disabled && !$("today-done-count").shown);
+    assert.deepEqual(tiles(page), ["Tactic or not?: ", "Safety: ", "Line vision: ", "Tactics: ", "From your games: ", "Endgames: "]);
+    assert.equal(page.document.querySelector(".shelf-head"), null);
+    assert.equal(text($("today-streak")), "4-day streak", "the streak of the first answer stays");
+    page.changes["/api/puzzle/day"] = morning;
+    await page.press("today-training-retry");
+    assert.deepEqual(next(page), ["Tactic or not?", "10 cards", "Start", "0 of 6 done"]);
+    assert.equal(text($("today-training-status")), "");
+    assert.deepEqual(date(page), tuesday);
+    assert.ok(!$("week-link").disabled);
+  }
 }
-partial.dated.at(-1).respond(Promise.reject(new Error("offline")));
-await tick();
-const retryDay = checkFailed(partial, 3);
-retryDay.onclick();
-const oldRetry = partial.dated.at(-1);
-retryDay.onclick();
-partial.dated.at(-1).reply(played);
-await tick();
-oldRetry.reply();
-await tick();
-assert.equal(scores(partial, 3).at(-1), "3/5", "Older retry cannot overwrite the newest retry");
-for (const i of [0, 1, 2, 4, 5, 6]) assert.deepEqual(scores(partial, i), known);
 
-// Retry while the next date is pending must not advance or restart the sequence.
-const batch = await bootHome();
-openWeek(batch).respond(Promise.reject(new Error("offline")));
-await tick();
-checkFailed(batch, 6);
-assert.deepEqual(requested(batch.dated), dates.slice(5).reverse(), "A network error still starts the next date");
-batch.dated[1].respond({ ok: true, json: () => days });
-await tick();
-checkFailed(batch, 5);
-assert.deepEqual(requested(batch.dated), dates.slice(4).reverse(), "A wrong day echo still starts the next date");
-batch.dated[2].reply({ ...days, goals: [] });
-await tick();
-checkFailed(batch, 4).onclick();
-assert.deepEqual(requested(batch.dated), [dates[6], dates[5], dates[4], dates[3], dates[4]], "Retry starts immediately");
-batch.dated[4].reply(played);
-await tick();
-assert.equal(scores(batch, 4).at(-1), "3/5");
-assert.equal(batch.dated.length, 5, "Retry does not start another date");
-batch.dated[3].reply();
-await tick();
-assert.equal(scores(batch, 3).at(-1), "1/6");
-assert.deepEqual(requested(batch.dated.slice(5)), [dates[2]], "The original sequence continues");
+// The date is the one of the server, west of Greenwich too.
+{
+  const zone = process.env.TZ;
+  process.env.TZ = "America/Los_Angeles";
+  assert.deepEqual(date(await start()), tuesday);
+  assert.deepEqual(date(await start({ "/api/puzzle/day": { ...morning, day: "2024-02-29" } })), ["Thursday, February 29", "2024-02-29"]);
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+}
 
-bySource.your_games.disabled = bySource.endgame.disabled = true;
-const engineOff = { ...played, your_games: { done: 32, goal: 32, clean: 19, text: "Today 32/32" } };
-const noEngine = await bootHome(engineOff);
-openWeek(noEngine).reply(engineOff);
-await tick();
-assert.equal(summary(noEngine.$), "2 of 4 done");
-assert.deepEqual(scores(noEngine, 6).slice(4), ["32/32", "2/2", "2/4"], "Done excludes engine-disabled launchers");
-assert.ok(column(noEngine, 6).slice(4).every(cell => !bold(cell)));
-bySource.your_games.disabled = bySource.endgame.disabled = false;
+// Training that is off or cannot be read leaves nothing of itself on Today, and asks for no numbers.
+for (const [answer, words, retry] of [
+  [{ enabled: false }, "Training is disabled.", false], [offline, "Couldn't load today's exercises.", true], [{ error: "broken" }, "Couldn't load today's exercises.", true],
+]) {
+  const page = await start({ "/api/puzzle/config": answer });
+  const { $ } = page;
+  assert.equal(text($("today-training-status")), words);
+  assert.equal($("today-training-retry").shown, retry);
+  for (const id of ["today-train", "pz-mode-storm", "today-invitation", "today-complete", "train-engine", "today-streak", "today-done-count"]) {
+    assert.equal($(id).shown, false, id);
+  }
+  await page.hide(true);
+  await page.hide(false);
+  await page.pass(3600000);
+  assert.deepEqual([page.asked(daily).length, page.asked(picture("scan")).length], [0, 0]);
+  assert.equal(text($("today-opponent")), "Ann", "the last game is there");
+}
 
-// A same-day hint keeps the week. A new server date invalidates every old column.
-now = beforeStart;
-const rolling = await bootHome();
-openWeek(rolling).reply(played);
-await tick();
-rolling.replies.day = untouched;
-rolling.fireHint(rolloverHint);
-await tick();
-const nextDates = [...dates.slice(1), untouched.day];
-assert.deepEqual(requested(rolling.dated), [dates[6], dates[5], untouched.day], "One fresh week on rollover");
-checkWeek(rolling, nextDates);
-for (let i = 0; i < 7; i++) checkLoading(rolling, i);
-rolling.dated[1].reply();
-await tick();
-assert.equal(rolling.dated.length, 3, "The old week cannot continue after rollover");
-checkLoading(rolling, 5);
-rolling.dated[2].reply(played);
-rolling.fireHint();
-await tick();
-assert.deepEqual(requested(rolling.dated.slice(2)), nextDates.slice(5).reverse(), "Same-day hint cannot restart the week");
-assert.equal(scores(rolling, 6).at(-1), "3/5");
-checkLoading(rolling, 5);
-rolling.app.navigate("openings");
-rolling.dated[3].reply(played);
-await tick();
-checkLoading(rolling, 5);
-assert.equal(rolling.dated.length, 4, "Leaving Home stops the sequence");
-assert.equal(rolling.$("week-view").hidden, true);
+// A read that works while the way back to training is asked for does not hide that training is gone.
+{
+  const page = await start({ "/api/puzzle/day": offline });
+  const { $ } = page;
+  const finish = page.hold("/api/puzzle/config");
+  page.changes["/api/puzzle/config"] = offline;
+  await page.press("today-training-retry");
+  page.changes["/api/puzzle/day"] = morning;
+  await page.hide(true);
+  await page.hide(false);
+  assert.deepEqual(date(page), tuesday);
+  await finish();
+  assert.deepEqual(date(page), ["", ""]);
+  assert.ok($("today-training-retry").shown && !$("today-train").shown);
+  assert.ok($("week-link").disabled && !$("today-done-count").shown);
+}
 
-// A failed default read clears the anchor while the old sheet is in forward history.
-const lostAnchor = await bootHome();
-openWeek(lostAnchor);
-lostAnchor.history.back();
-lostAnchor.replies.day = null;
-lostAnchor.fireHint();
-await tick();
-lostAnchor.history.forward();
-await tick();
-assert.equal(lostAnchor.$("week-view").hidden, true);
-assert.equal(lostAnchor.dated.length, 1, "Forward after losing the anchor cannot request invalid dates");
+// The training day starts at 03:00 in Seoul. Five seconds later an open Today reads the new numbers, a hidden one when it is looked at.
+{
+  const at = "2026-12-16T02:59:50+09:00";
+  const page = await start({ "/api/puzzle/day": running }, { at });
+  assert.equal(page.asked(daily).length, 1);
+  page.changes["/api/puzzle/day"] = { ...morning, day: "2026-12-16", daily_streak: 0 };
+  await page.pass(13000);
+  assert.deepEqual([page.asked(daily).length, date(page)], [0, tuesday]);
+  await page.pass(1500);
+  assert.deepEqual([page.asked(daily).length, date(page)], [1, wednesday]);
+  assert.deepEqual(next(page), ["Tactic or not?", "10 cards", "Start", "0 of 6 done"]);
+  assert.equal(page.$("today-streak").shown, false, "a streak of no day is not shown");
 
-// Back during the hourly refresh must still focus the inactive button.
-const refreshing = await bootHome();
-openWeek(refreshing);
-let finishHint;
-refreshing.replies.day = new Promise(resolve => { finishHint = resolve; });
-refreshing.fireHint();
-refreshing.history.back();
-checkReturn(refreshing);
-assert.equal(link(refreshing)["aria-disabled"], "true");
-link(refreshing).onclick();
-finishHint(null);
-await tick();
-link(refreshing).onclick();
-assert.equal(refreshing.dated.length, 1, "Pending and failed refreshes keep the returned button inactive");
-refreshing.replies.day = days;
-refreshing.$("tab-today").onclick();
-await tick();
-openWeek(refreshing);
+  await page.hide(true);
+  await page.pass(3600000);
+  assert.equal(page.asked(daily).length, 0);
+  await page.hide(false);
+  assert.equal(page.asked(daily).length, 1);
+  await page.hide(true);
+  await page.pass(60000);
+  await page.hide(false);
+  assert.equal(page.asked(daily).length, 0, "it is still the same hour");
+  await page.press("mode-openings");
+  await page.pass(3600000);
+  assert.equal(page.asked(daily).length, 0, "nobody looks at Today");
+}
+{
+  const page = await start({ "/api/puzzle/day": running }, { at: "2026-12-16T02:59:50+09:00" });
+  const slow = page.hold(daily);
+  await page.look();
+  page.asked(daily);
+  await page.hide(true);
+  await page.pass(20000);
+  await slow();
+  page.changes["/api/puzzle/day"] = { ...morning, day: "2026-12-16" };
+  await page.hide(false);
+  assert.equal(page.asked(daily).length, 1, "an answer is as old as its question");
+  assert.deepEqual(date(page), wednesday);
+}
+
+// Storm is one line: how long it takes and the best score.
+for (const [changes, time, best] of [[{}, "3 min", "Best 19 solved"], [{ storm_high: 0, storm_duration: 90 }, "1:30", ""],
+  [{ storm_high: undefined, storm_duration: undefined }, "", ""]]) {
+  const page = await start({ "/api/puzzle/config": { ...config, ...changes } });
+  assert.deepEqual([text(page.$("storm-time")), text(page.$("train-bests"))], [time, best]);
+  await page.press("pz-mode-storm");
+  assert.equal(page.history.state.kind, "storm");
+}
+
+// The last game, whatever its time control: who, how and what it did to the rating.
+for (const [rating, words] of [
+  [{ before: 1232, after: 1223 }, "1232 → 1223 (−9)"], [{ before: 900, after: 912 }, "900 → 912 (+12)"], [{ before: 900, after: 900 }, "900 → 900 (0)"],
+  [{ before: null, after: 1223 }, "1223"], [undefined, ""], [null, ""], [{ before: 1232, after: null }, ""],
+]) {
+  const page = await start({ "/api/history": { games: [{ ...last, rating }, other] } });
+  const { $ } = page;
+  assert.deepEqual(["today-opponent", "today-game-meta", "today-game-rating"].map(id => text($(id))), ["Ann", "Black · 10+0 · Loss", words]);
+  assert.ok($("today-review").shown && !$("today-return").shown && !$("today-import").shown && !$("today-retry").shown);
+  assert.equal(text($("recent-status")), "");
+}
+{
+  const { $ } = await start({ "/api/history": { games: [{ ...other, reviewed_side: "white", black: "", player_result: null }] } });
+  assert.deepEqual([text($("today-opponent")), text($("today-game-meta"))], ["Opponent", "White"], "what is not known is left out");
+}
+
+// Its review goes on when it is open here. The review of another game stays one press away.
+{
+  const page = await start(review(last, "black"));
+  const { $ } = page;
+  assert.deepEqual([text($("today-review")), $("today-return").shown], ["Return to review", false]);
+  await page.press("today-review");
+  assert.equal(page.history.state.kind, "review");
+  assert.equal(page.asked("/api/analyze").length, 0, "the game is not analysed again");
+  await page.press("task-back");
+  assert.equal(text($("today-review")), "Return to review");
+  Object.assign(page.changes, review(other, "black"));
+  await page.press("today-review");
+  assert.equal(page.history.state.kind, "games");
+  assert.equal(text($("route-message")), "This review is no longer active. Reopen the game below.");
+  await page.press("tab-today");
+  assert.deepEqual([text($("today-review")), $("today-return").shown], ["Review game", true]);
+}
+{
+  const page = await start({ "/api/session": { pgn: other.pgn, player: "white" } });
+  const { $ } = page;
+  assert.deepEqual([text($("today-review")), text($("today-return")), $("today-return").shown], ["Review game", "Return to review", true]);
+  await page.press("today-review");
+  assert.deepEqual(page.asked("/api/analyze").map(({ pgn }) => pgn), [last.pgn]);
+  await page.press("task-back");
+  assert.equal(focused(page), $("today-review"));
+}
+{
+  const page = await start({ "/api/analyze": { status: "ready" } });
+  Object.assign(page.changes, review(last, "black"));
+  const arrive = page.hold("/api/history");
+  await page.press("today-review");
+  await page.press("task-back");
+  assert.equal(text(page.$("today-review")), "Return to review", "it does not wait for the list of games");
+  await arrive();
+}
+{
+  const page = await start({ "/api/session": offline });
+  assert.deepEqual([text(page.$("today-review")), page.$("today-review-retry").shown], ["Review game", true]);
+  page.changes["/api/session"] = { pgn: last.pgn, player: "black" };
+  await page.press("today-review-retry");
+  assert.deepEqual([text(page.$("today-review")), page.$("today-review-retry").shown], ["Return to review", false]);
+}
+
+// Until the games are read there is no way back to a review, so that nothing changes its place.
+{
+  const page = await start(review(last, "black"), { late: "/api/history" });
+  assert.ok(!page.$("today-return").shown && !page.$("today-review").shown);
+  await page.arrive();
+  assert.deepEqual([text(page.$("today-review")), page.$("today-return").shown], ["Return to review", false]);
+}
+
+// A game without moves has no review. Without a game there is one to import, and an unread list is asked for again.
+for (const missing of [{ has_pgn: false }, { pgn: "" }]) {
+  const page = await start({ ...review(last, "black"), "/api/history": { games: [{ ...last, ...missing }] } });
+  assert.deepEqual([text(page.$("today-opponent")), page.$("today-review").shown, page.$("today-return").shown], ["Ann", false, true]);
+}
+{
+  const page = await start({ "/api/history": offline });
+  const { $ } = page;
+  assert.deepEqual([text($("recent-status")), $("today-game").shown, $("today-review").shown, $("today-import").shown], ["Could not load games.", false, false, false]);
+  page.changes["/api/history"] = { games: [] };
+  await page.press("today-retry");
+  assert.deepEqual([text($("recent-status")), $("today-import").shown, $("today-retry").shown], ["No games to review yet.", true, false]);
+}
+
+// A laptop shows what cost the most, the phone does not ask for it.
+{
+  const cause = (key, share, few = false) => ({ key, share, moves: 9, games: 5, few, examples: [] });
+  const url = "/api/insights/importance?days=30&time_class=all";
+  const causes = [cause("missed_tactic", 34), cause("made_up", 20), cause("small_slips", 12, true), cause("hung_piece", 9), cause("other", 1)];
+  const page = await start({ "/api/insights/importance": { games: 12, causes } });
+  const rows = () => page.document.querySelectorAll("#today-causes > span").map(text);
+  assert.deepEqual(rows(), ["Missed tactics34%", "Small slipsFew games so far12%", "Hanging pieces9%"]);
+  assert.deepEqual(page.document.querySelectorAll("#today-causes .bar > span").map(bar => bar.getAttribute("style")), ["width: 34%", "width: 12%", "width: 9%"]);
+  assert.equal(page.asked(url).length, 1);
+  for (const [answer, words] of [[{ games: 12 }, "Could not load."], [offline, "Could not load."], [{ games: 0, causes: [] }, "No analyzed games in this period yet."]]) {
+    page.changes["/api/insights/importance"] = answer;
+    await page.look();
+    assert.equal(text(page.$("today-causes")), words);
+    assert.deepEqual(next(page).slice(0, 1), ["Tactic or not?"]);
+  }
+  const late = page.hold(url);
+  page.changes["/api/insights/importance"] = { games: 12, causes };
+  await page.look();
+  page.changes["/api/insights/importance"] = { games: 12, causes: causes.slice(3) };
+  await page.look();
+  await late();
+  assert.deepEqual(rows(), ["Hanging pieces9%", "Other1%"]);
+  await page.press("today-insights");
+  assert.ok(page.$("insights").shown);
+  for (const [id, value] of [["insights-period", "7"], ["insights-class", "rapid"]]) {
+    page.$(id).value = value;
+    page.$(id).fire("change");
+  }
+  await page.pass(100);
+  await page.back();
+  assert.equal(page.asked("/api/insights/importance?days=30&time_class=rapid").length, 1, "the games that were chosen in Insights");
+
+  const again = await start({ "/api/insights/importance": { games: 12, causes } }, { entry: plain(page.history.state) });
+  assert.ok(again.$("today-view").shown);
+  assert.deepEqual([daily, url].map(address => again.asked(address).length), [1, 1], "a reload asks once");
+
+  const alone = await start({ "/api/history": offline, "/api/insights/importance": offline });
+  assert.equal(text(alone.$("today-causes")), "Could not load.");
+  const phone = await start({}, { phone: true });
+  assert.equal(phone.asked(url).length, 0);
+}
+
+// --- Progress ---
+const dates = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"];
+const dated = iso => daily + "?day=" + iso;
+const button = ({ document }, iso) => document.querySelector(`#week-days [data-day="${iso}"]`);
+const stack = (page, iso) => [text(button(page, iso).querySelector("strong")),
+  button(page, iso).querySelectorAll(".stack i").filter(cell => !cell.hidden).map(cell => cell.classList.contains("filled") ? "x" : "-").join("")];
+const column = ({ $ }, i) => $("week-table").tBodies[0].rows.map(row => text(row.cells[i + 1]));
+const spoken = ({ $ }, i) => $("week-table").tBodies[0].rows.map(row => row.cells[i + 1].getAttribute("aria-label"));
+const met = ({ document }) => document.querySelectorAll("#week-day-cards .met").map(row => text(row.children[0]));
+const list = ({ document }, id) => document.querySelectorAll(`#${id} li`).map(row => [text(row.children[0]), text(row.querySelector("b"))].join(" "));
+const bars = ({ document }, id) => document.querySelectorAll(`#${id} .bar > span`).map(bar => bar.style.width);
+const pressed = ({ document }) => document.querySelectorAll("#week-days [aria-pressed=true]").map(el => el.dataset.day);
+const report = ({ $ }) => [text($($("week-day").getAttribute("aria-labelledby"))), text($("week-day-done"))];
+async function progress(changes, options) {
+  const page = await start(changes, options);
+  await page.press("week-link");
+  return page;
+}
+
+// The seven days end with the training day, newest first on the wire. Today is pressed.
+{
+  const page = await progress({}, { days: {
+    "2026-12-15": running, "2026-12-14": { ...all, day: "2026-12-14" },
+    "2026-12-13": { ...morning, day: "2026-12-13", goals: { lines: 0, tactics: 9 }, tactics: score(4, 9, 1) },
+  } });
+  const { $, document } = page;
+  assert.equal(page.history.state.source, "progress");
+  assert.equal(text($("week-streak")), "4-day streakBest 9 days");
+  assert.deepEqual(document.querySelectorAll("#week-days button").map(el => el.dataset.day), dates);
+  assert.deepEqual(dates.map(iso => page.asked(dated(iso)).length), [1, 1, 1, 1, 1, 1, 1]);
+  assert.deepEqual([stack(page, dates[6]), stack(page, dates[5]), stack(page, dates[4])], [["1", "x-----"], ["6", "xxxxxx"], ["0", "----"]]);
+  assert.equal(button(page, dates[6]).getAttribute("aria-label"), "Tuesday, December 15, 1 of 6 done");
+  assert.deepEqual([pressed(page), report(page)], [[dates[6]], ["Today, Dec 15", "1 of 6 done"]]);
+  assert.deepEqual(list(page, "week-day-cards"), ["Tactic or not? 3/10", "Safety 10/10", "Line vision 0/10", "Tactics 0/10", "From your games 0/32", "Endgames 0/1"]);
+  assert.deepEqual(bars(page, "week-day-cards").slice(0, 3), ["30%", "100%", "0%"]);
+  assert.deepEqual(met(page), ["Safety"]);
+  assert.deepEqual(column(page, 6), ["3/10", "10/10", "0/10", "0/10", "0/32", "0/1"]);
+  assert.deepEqual(column(page, 5), ["10/10", "12/10", "10/10", "10/10", "32/32", "2/2"]);
+  assert.deepEqual(column(page, 4), ["0/10", "0/10", "—", "4/9", "0/32", "—"], "a goal of nothing is a line");
+  assert.deepEqual(spoken(page, 6), ["3/10", "10/10 done", "0/10", "0/10", "0/32", "0/1"]);
+  assert.deepEqual(spoken(page, 4), ["0/10", "0/10", "No cards due", "4/9", "0/32", "No cards due"]);
+  assert.deepEqual($("week-table").tBodies[0].rows.map(row => row.cells[5].className), ["empty", "empty", "", "started", "empty", ""]);
+  assert.deepEqual($("week-table").tHead.rows[0].cells.map(cell => cell.className ?? ""), ["", "", "", "", "", "", "", "pressed"]);
+  assert.deepEqual($("week-table").tBodies[0].rows.map(row => row.cells[7].className), ["started pressed", "met pressed", "empty pressed", "empty pressed", "empty pressed", "empty pressed"]);
+
+  // Right on the first try is the sum of the days, as numbers and not as a percentage.
+  assert.deepEqual(list(page, "week-first-rows"), ["Tactic or not? 9/13", "Safety 12/22", "Line vision 5/10", "Tactics 9/14", "From your games 19/32", "Endgames 1/2"]);
+  assert.equal(bars(page, "week-first-rows").at(-1), "50%");
+  assert.equal(text($("week-range")), "Dec 9–15");
+  assert.equal(text($("week-heading")), "Cards done · Dec 9–15");
+  assert.equal(text($("week-rating")), "Puzzle rating 1500");
+  assert.match(text($("train-stats-body")), /Puzzle rating: 1500.*Best solve streak: 6.*Best score: 19.*Best combo: 7.*Tactic or not\? ?Four cards\./);
+  assert.equal($("train-stats").open, false);
+
+  await page.press(button(page, dates[5]));
+  assert.deepEqual([list(page, "week-day-cards")[1], bars(page, "week-day-cards")[1]], ["Safety 12/10", "100%"], "more than asked for");
+
+  // The pressed day stays pressed over the way back, and over a reload.
+  await page.press(button(page, dates[4]));
+  assert.deepEqual([pressed(page), report(page)], [[dates[4]], ["Sunday, Dec 13", "0 of 4 done"]]);
+  assert.deepEqual(list(page, "week-day-cards").slice(2, 4), ["Line vision —", "Tactics 4/9"]);
+  assert.equal(bars(page, "week-day-cards")[2], "0%");
+  assert.deepEqual(met(page), []);
+  assert.deepEqual($("week-table").tHead.rows[0].cells.map(cell => cell.classList.contains("pressed")).indexOf(true), 5);
+  assert.deepEqual($("week-table").tBodies[0].rows[3].cells.map(cell => cell.className).slice(5), ["started pressed", "met", "empty"]);
+  assert.equal(focused(page), button(page, dates[4]));
+  assert.equal(page.asked(dated(dates[4])).length, 0, "its numbers are there");
+  await page.press("tab-games");
+  await page.back();
+  assert.deepEqual(pressed(page), [dates[4]]);
+  const again = await start({}, { entry: plain(page.history.state), days: page.days });
+  assert.ok(again.$("week-view").shown);
+  assert.deepEqual([pressed(again), report(again)], [[dates[4]], ["Sunday, Dec 13", "0 of 4 done"]]);
+  assert.equal(again.asked(daily).length, 1);
+  await again.press("root-back");
+  assert.deepEqual(next(again), ["Tactic or not?", "10 cards", "Start", "0 of 6 done"]);
+  await again.press("week-link");
+  assert.deepEqual(pressed(again), [dates[6]], "a new visit starts with today");
+}
+
+// A reload of Progress without its numbers leads to Today, which says why.
+for (const [changes, words] of [[{ "/api/puzzle/day": offline }, "Couldn't load today's exercises."], [{ "/api/puzzle/config": { enabled: false } }, "Training is disabled."]]) {
+  const page = await start(changes, { entry: { version: 1, id: "week", parent: null, root: "home", kind: "home", source: "progress" } });
+  assert.ok(page.$("today-view").shown);
+  assert.equal(text(page.$("today-training-status")), words);
+  assert.equal(page.history.state.source, undefined);
+}
+
+// The numbers at the bottom that could not be read are asked for again.
+{
+  const page = await progress({ "/api/puzzle/state": offline });
+  const { $ } = page;
+  $("train-stats").open = true;
+  assert.equal(text($("train-stats-body")), "Could not load stats.");
+  page.changes["/api/puzzle/state"] = { rating: 1500 };
+  await page.press("train-stats-retry");
+  assert.deepEqual([text($("week-rating")), $("train-stats-retry").shown], ["Puzzle rating 1500", false]);
+}
+
+// A best streak has a unit. What there is no number for is not named.
+for (const [best_daily_streak, words] of [[1, "4-day streakBest 1 day"], [0, "4-day streak"]]) {
+  const page = await progress({
+    "/api/puzzle/config": { ...config, best_daily_streak, storm_high: undefined, storm_best_combo: undefined },
+    "/api/puzzle/day": { ...morning, best_daily_streak }, "/api/puzzle/state": {},
+  });
+  assert.equal(text(page.$("week-streak")), words);
+  assert.equal(page.$("week-rating").shown, false);
+  assert.doesNotMatch(text(page.$("train-stats-body")), /Storm|Best score|Best combo|undefined/);
+}
+
+// A reload of Progress does not wait for the numbers. They bring the week, and without them Today says why.
+for (const [answer, view] of [[morning, "week-view"], [offline, "today-view"]]) {
+  const entry = { version: 1, id: "week", parent: null, root: "home", kind: "home", source: "progress" };
+  const page = await start({ "/api/puzzle/day": answer }, { entry, late: daily });
+  assert.ok(page.$("week-view").shown);
+  assert.equal(page.document.querySelectorAll("#week-days button").length, 0);
+  await page.arrive();
+  await page.pass(100);
+  assert.ok(page.$(view).shown);
+  assert.equal(page.document.querySelectorAll("#week-days button").length, answer === morning ? 7 : 0);
+}
+
+// The days are read one after another. One that fails says so in its own place only, and is asked for again alone.
+{
+  const page = await start({}, { days: { "2026-12-12": offline } });
+  const second = page.hold(dated(dates[5]));
+  await page.press("week-link");
+  assert.deepEqual(dates.map(iso => page.asked(dated(iso)).length), [0, 0, 0, 0, 0, 1, 1]);
+  assert.deepEqual([stack(page, dates[5]), stack(page, dates[6])], [["", "------"], ["0", "------"]]);
+  assert.match(button(page, dates[5]).getAttribute("aria-label"), /loading$/);
+  assert.equal(text(page.$("week-range")), "Dec 9–15");
+  assert.ok(column(page, 5).every(cell => cell === "") && spoken(page, 5).every(label => label === "Loading…"));
+  await second();
+  await page.pass(100);
+  assert.deepEqual(dates.map(iso => page.asked(dated(iso)).length), [1, 1, 1, 1, 1, 0, 0]);
+  assert.deepEqual([stack(page, dates[3])[0], column(page, 3)], ["Retry", ["Retry", "", "", "", "", ""]]);
+  assert.ok(spoken(page, 3).every(label => label === "Failed"));
+  assert.match(button(page, dates[3]).getAttribute("aria-label"), /could not be loaded, retry$/);
+  for (const i of [0, 1, 2, 4, 5, 6]) assert.equal(stack(page, dates[i])[0], "0", "the others are there");
+  assert.equal(text(page.$("week-range")), "Dec 9–15 · 6 of 7 days");
+
+  for (const answer of [
+    { ...morning, day: "2026-12-11" }, { ...morning, scan: undefined }, { ...morning, goals: [] }, { ...morning, goals: { lines: -1 } },
+    { ...morning, safety: { ...morning.safety, goal: "10" } }, { ...morning, tactics: score(1.5, 10) },
+  ]) {
+    page.days["2026-12-12"] = { day: "2026-12-12", ...answer, ...(answer.day === "2026-12-15" && { day: "2026-12-12" }) };
+    await page.press(button(page, dates[3]));
+    assert.equal(stack(page, dates[3])[0], "Retry", JSON.stringify(answer));
+    assert.deepEqual(report(page), ["Saturday, Dec 12", "Could not load this day."]);
+    assert.ok(page.document.querySelectorAll("#week-day-cards b").every(number => text(number) === ""));
+  }
+  assert.deepEqual(dates.map(iso => page.asked(dated(iso)).length), [0, 0, 0, 6, 0, 0, 0]);
+  page.days["2026-12-12"] = { ...running, day: "2026-12-12" };
+  const older = page.hold(dated(dates[3]));
+  await page.press(page.$("week-table").tBodies[0].rows[0].cells[4].querySelector("button"));
+  assert.deepEqual([stack(page, dates[3])[0], report(page)[1], column(page, 3)[0]], ["", "Loading…", ""]);
+  await page.press(button(page, dates[3]));
+  assert.equal(page.asked(dated(dates[3])).length, 1, "a day on its way is not asked for twice");
+  await older();
+  await page.pass(100);
+  assert.deepEqual([stack(page, dates[3]), text(page.$("week-range"))], [["1", "x-----"], "Dec 9–15"]);
+}
+
+// Leaving closes the window with the full week and stops the reading, and an answer for the week that was left does not enter
+// the next one.
+{
+  const page = await start();
+  let closed = 0;
+  page.$("week-full").hidePopover = () => { closed++; };
+  const held = page.hold(dated(dates[5]));
+  await page.press("week-link");
+  await page.press("root-back");
+  await held();
+  await page.pass(100);
+  assert.equal(page.asked(dated(dates[4])).length, 0);
+  assert.equal(focused(page), page.$("week-link"));
+  assert.equal(closed, 1);
+  page.days["2026-12-15"] = running;
+  const older = page.hold(dated(dates[6]));
+  await page.press("week-link");
+  await page.press("root-back");
+  page.days["2026-12-15"] = { ...all, day: "2026-12-15" };
+  await page.press("week-link");
+  await older();
+  await page.pass(100);
+  assert.deepEqual(stack(page, dates[6]), ["6", "xxxxxx"]);
+}
+
+// A new training day replaces the week, the same day leaves it alone, and a week that lost its day cannot be opened.
+{
+  const page = await progress({}, { at: "2026-12-16T02:59:30+09:00" });
+  for (const iso of dates) page.asked(dated(iso));
+  page.changes["/api/puzzle/day"] = { ...morning, day: "2026-12-16" };
+  page.document.activeElement.blur();
+  await page.pass(40000);
+  assert.deepEqual(page.document.querySelectorAll("#week-days button").map(el => el.dataset.day), [...dates.slice(1), "2026-12-16"]);
+  assert.deepEqual(report(page)[0], "Today, Dec 16");
+  assert.ok(list(page, "week-first-rows").every(row => row.endsWith(" —")), "no answer, no share");
+  assert.equal(page.asked(dated(dates[6])).length, 1);
+  await page.pass(3600000);
+  assert.equal(page.asked(dated(dates[6])).length, 0);
+  page.changes["/api/puzzle/day"] = offline;
+  await page.pass(3600000);
+  assert.ok(page.$("week-view").shown);
+  await page.press("root-back");
+  assert.equal(focused(page), page.$("week-link"), "the way back leads to the button, although it is off");
+  page.$("week-link").click();
+  await page.pass(100);
+  assert.ok(page.$("today-view").shown);
+  await page.forward();
+  assert.ok(page.$("today-view").shown);
+  page.changes["/api/puzzle/day"] = { ...morning, day: "2026-12-16" };
+  await page.press("today-training-retry");
+  await page.press("week-link");
+  assert.ok(page.$("week-view").shown);
+}
+
+// The dates of the week are the ones of the server in every time zone, also over the New Year and a change of the clocks.
+{
+  const zone = process.env.TZ;
+  for (const name of ["UTC", "Asia/Seoul", "America/St_Johns", "Asia/Kathmandu", "Pacific/Chatham", "America/Los_Angeles"]) {
+    process.env.TZ = name;
+    for (const [iso, first, names, range] of [
+      ["2027-01-03", "2026-12-28", "Mon28 Tue29 Wed30 Thu31 Fri1 Sat2 Sun3", "Dec 28–Jan 3"],
+      ["2026-03-11", "2026-03-05", "Thu5 Fri6 Sat7 Sun8 Mon9 Tue10 Wed11", "Mar 5–11"],
+      ["2026-04-08", "2026-04-02", "Thu2 Fri3 Sat4 Sun5 Mon6 Tue7 Wed8", "Apr 2–8"],
+    ]) {
+      const page = await progress({ "/api/puzzle/day": { ...morning, day: iso } });
+      const buttons = page.document.querySelectorAll("#week-days button");
+      assert.deepEqual([buttons[0].dataset.day, buttons[6].dataset.day], [first, iso]);
+      assert.equal(buttons.map(el => text(el.querySelector(".weekday")) + text(el.querySelector(".number"))).join(" "), names, name);
+      assert.equal(page.document.querySelectorAll("#week-table thead time").map(text).join(" "), names);
+      assert.equal(text(page.$("week-range")), range);
+    }
+  }
+  if (zone === undefined) delete process.env.TZ;
+  else process.env.TZ = zone;
+}
+
+// --- the notices ---
+const notice = ({ document }, id) => {
+  const box = document.querySelector("#" + id);
+  if (!box.shown) return null;
+  return [text(box.querySelector("summary")), box.querySelector("details").open, box.classList.contains("err"), ...box.querySelectorAll(".sb-btn").filter(el => el.shown).map(text)];
+};
+const update = { update_available: true, latest: "9.9.9", can_self_update: true, severity: "minor" };
+
+// On the phone each is one line. Its sentence opens the rest. On a laptop the rest is open.
+for (const [address, answer, id, lead, more, ...action] of [
+  ["/api/connectivity", { online: false }, "offline-banner", "You're offline.", /Lichess game fetch.*endgame tablebase.*AI chat & coach summary.*Paste or upload a PGN/],
+  ["/api/connectivity", { online: false, local_llm: true }, "offline-banner", "You're offline.", /tablebase need internet and won't be available\. Paste or upload/],
+  ["/api/doctor", { checks: { stockfish: { ok: false, hint: "Run <brew>." } } }, "setup-banner", "Stockfish engine not found.", /^Run <brew>\.$/],
+  ["/api/doctor", { checks: { stockfish: { ok: true, arch: { suboptimal: true } } } }, "setup-banner", "Stockfish is the Intel build.", /Rosetta.*noticeably faster/, "Download"],
+  ["/api/doctor", { checks: { claude: { ok: false } } }, "setup-banner", "AI chat & AI coach summary are off", /claude CLI isn't installed.*Everything else works.*claude auth login/],
+  ["/api/update-check", update, "update-banner", "v9.9.9 is available.", /Click Update now, then restart the server/, "Update now"],
+  ["/api/update-check", { ...update, severity: "major", can_self_update: false }, "update-banner", "Major update v9.9.9.", /^A new version is ready\.$/, "How to update"],
+]) {
+  const red = id !== "offline-banner" && /not found|Major/.test(lead);
+  for (const phone of [true, false]) {
+    const page = await start({ [address]: answer }, { phone });
+    assert.deepEqual(notice(page, id), [lead, !phone, red, ...action]);
+    assert.match(text(page.document.querySelector(`#${id} .sb-more`)), more);
+    await page.press(page.document.querySelector(`#${id} .sb-x`));
+    assert.equal(notice(page, id), null);
+  }
+}
+
+// A missing Stockfish is said again at every start. What was closed for good is not.
+{
+  const doctor = checks => ({ "/api/doctor": { checks } });
+  for (const [changes, id, again] of [
+    [doctor({ stockfish: { ok: false } }), "setup-banner", true], [doctor({ claude: { ok: false } }), "setup-banner", false],
+    [doctor({ stockfish: { ok: true, arch: { suboptimal: true } } }), "setup-banner", false], [{ "/api/update-check": update }, "update-banner", false],
+  ]) {
+    const saved = {};
+    const page = await start(changes, { saved });
+    await page.press(page.document.querySelector(`#${id} .sb-x`));
+    assert.equal(!!notice(await start(changes, { saved }), id), again);
+  }
+}
+
+// An update that runs says so in its line and cannot be closed. Then it says what to do, or what went wrong.
+{
+  const page = await start({ "/api/update-check": update, "/api/apply-update": { ok: false, error: "No room." } }, { phone: true });
+  const { $, document } = page;
+  const run = async () => {
+    const arrive = page.hold("/api/apply-update");
+    await page.press(document.querySelector("#update-now"));
+    assert.deepEqual(notice(page, "update-banner").slice(3), ["Updating…"]);
+    assert.ok(document.querySelector("#update-now").disabled && !document.querySelector("#update-banner .sb-x").shown);
+    await page.look();
+    assert.deepEqual(notice(page, "update-banner").slice(3), ["Updating…"]);
+    await arrive();
+    assert.ok(document.querySelector("#update-banner .sb-x").shown);
+  };
+  await run();
+  assert.deepEqual(notice(page, "update-banner"), ["Couldn't update.", true, false, "Update now"]);
+  assert.equal(text(document.querySelector("#update-banner .sb-more")), "No room.");
+  page.changes["/api/apply-update"] = { ok: true };
+  await run();
+  assert.deepEqual(notice(page, "update-banner"), ["Updated. Restart the app.", false, false]);
+  assert.match(text(document.querySelector("#update-banner .sb-more")), /re-run it to load the new version/);
+}
+for (const severity of ["minor", "major"]) {
+  const page = await start({ "/api/update-check": { ...update, severity, can_self_update: false, release_url: "https://example.test/new" } }, { phone: true });
+  await page.press(page.document.querySelector("#update-guide"));
+  assert.deepEqual(notice(page, "update-banner"), ["Update to v9.9.9", true, severity === "major"]);
+  assert.equal(page.document.querySelectorAll("#update-banner .sb-steps li").length, 6);
+}
+
+// The faster Stockfish: it says while it is loaded, what went wrong, and that it is there.
+{
+  const page = await start({
+    "/api/doctor": { checks: { stockfish: { ok: true, arch: { suboptimal: true } } } }, "/api/fix-stockfish-arch": offline,
+  }, { phone: true });
+  const fix = () => page.document.querySelector("#setup-banner .sb-btn");
+  assert.equal(fix().getAttribute("aria-label"), "Download arm64 build");
+  await page.press(fix());
+  assert.deepEqual(notice(page, "setup-banner"), ["Stockfish is the Intel build.", true, false, "Retry"]);
+  await page.press(fix());
+  assert.deepEqual(page.document.querySelectorAll("#setup-banner .sb-err").map(text), ["Download failed — check your internet connection."]);
+  page.changes["/api/fix-stockfish-arch"] = { ok: true };
+  const arrive = page.hold("/api/fix-stockfish-arch");
+  await page.press(fix());
+  assert.equal(text(fix()), "Downloading…");
+  await arrive();
+  assert.deepEqual(notice(page, "setup-banner"), ["Now using the native arm64 Stockfish.", false, false]);
+}
+await settle();

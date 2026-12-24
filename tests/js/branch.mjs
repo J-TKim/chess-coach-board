@@ -7,7 +7,7 @@ const html = read("index.html");
 const page = name => read(name).split('from "/main.js";')[1].replace(/^export /gm, "");
 const training = page("training.js"), insights = page("insights.js");
 const main = read("main.js")
-  .match(/const ACTIVIT.+|const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|setRoute|remember|showRoute|labelBack|updateTrainingRoute|goBack|navigate|configureTraining|renderTrain|boot|savedActivity|setActivity|initNavigation)\([^]*?\n\}/g)
+  .match(/const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|setRoute|remember|showRoute|labelBack|updateTrainingRoute|goBack|navigate|configureTraining|unreachable|showNext|renderTrain|boot|setActivity|initNavigation)\([^]*?\n\}/g)
   .join("\n").replace(/^export /gm, "");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const start = new Chess().fen();
@@ -162,7 +162,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   `, {
     ...shared, ...app, structuredClone, chatGen: 0, coachAiToken: 0, searchGen: 0, CSS: { escape: String },
     get puzzleMode() { return app.puzzleMode(); },
-    reviewKey: noop, restoreInsights: noop,
+    reviewKey: noop, restoreInsights: noop, loadTodayCauses: noop, renderReview: noop, isLocalPage: () => true,
     captureOffsets: noop, closeModal: noop, invalidateNotes: noop, modal: () => null,
     finishEntry: noop, scheduleDayHint: noop, refreshDayIfStale: noop, setTodayDate: noop,
     refreshDrillProgress: noop, refreshReturn: noop, startHeartbeat: noop,
@@ -426,9 +426,9 @@ for (const [end, sent, lead] of [
   await press(asked, "pz-skip");
 }
 
-// Threats and Defense have left the list, but a browser can still have one of them saved and the server can still have
-// one of their cards open. The player lands on Today, or gets a card of the activity that was saved. No puzzle is asked for
-// in their name. The saved entries are from a page that still had Train.
+// Threats and Defense have left the list, but a tab can still be on one of them and the server can still have one of their
+// cards open. The player lands on Today, or gets a card of the activity that was open. No puzzle is asked for in their name.
+// The entries are from a page that still had Train. A new tab opens Today, whatever was open before.
 const lost = "This puzzle is no longer active. Start again below.";
 const entryOf = (kind, source) => ({ version: 1, id: kind + "-" + source, parent: null, root: "train", kind, source });
 const landing = app => ({
@@ -448,13 +448,11 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
     // The puzzle of a Defense card is one like those in Tactics, so Tactics goes on with it.
     const inTactics = current.source === "lichess" ? [goesOn("lichess"), [day]] : ["lichess", [tactics, day]];
     for (const [saved, entry, expected, sent] of [
-      [onGone, null, view("home", "Choose an available activity."), []],
+      [onGone, null, view("home", ""), []],
       [onGone, entryOf(kind, gone), view("home", lost), []],
-      [{ pzSource: gone }, null, view("home", ""), []],
-      [{ pzLastMode: "1", pzSource: "lichess" }, null, ...inTactics],
-      [{ pzLastMode: "1", pzSource: "lichess" }, entryOf("solve", "lichess"), ...inTactics],
-      [{ pzLastMode: "1", pzSource: "your_games" }, null, "your_games", [next, day]],
-      [{ pzLastMode: "1", pzSource: "your_games" }, entryOf("solve", "your_games"), "your_games", [next, day]],
+      [{ pzLastMode: "1", pzSource: "lichess" }, null, view("home", ""), []],
+      [{}, entryOf("solve", "lichess"), ...inTactics],
+      [{}, entryOf("solve", "your_games"), "your_games", [next, day]],
     ]) {
       const reopened = load(entry, { ...saved });
       await reopened.boot();
@@ -466,7 +464,7 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
 
     // Back and Forward to one of its cards lead to Today too, and the entry does not name it any longer.
     for (const way of ["back", "forward"]) {
-      const walk = load(null, { ...onGone, pzLastMode: "analyze" });
+      const walk = load();
       await walk.boot();
       if (way === "back") walk.history.replaceState(entryOf(kind, gone));
       walk.navigate("openings");
@@ -487,13 +485,13 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
 // From your games without its engine is not an unknown activity: an open card goes on, and without one the message is
 // about the card. One of these cards that was open in Tactics goes on in From your games.
 engine = false;
-for (const [saved, card, expected, sent] of [
+for (const [at, card, expected, sent] of [
   ["your_games", open("your_games"), goesOn("your_games"), [day]],
   ["your_games", { active: false }, view("home", lost), []],
   ["lichess", open("your_games"), goesOn("your_games"), [day]],
 ]) {
   current = card;
-  const reopened = load(null, { pzLastMode: "1", pzSource: saved });
+  const reopened = load(entryOf("solve", at));
   await reopened.boot();
   await tick();
   assert.deepEqual(landing(reopened), expected);
@@ -503,7 +501,7 @@ engine = true;
 
 // The difficulty and the weaknesses belong to Tactics. No other activity asks for them.
 current = open("lichess");
-const steered = load(null, { pzLastMode: "1", pzSource: "lichess" });
+const steered = load(entryOf("solve", "lichess"));
 await steered.boot();
 await tick();
 assert.deepEqual(requests.splice(0), [day]);
