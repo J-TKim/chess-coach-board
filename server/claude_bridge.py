@@ -1780,7 +1780,7 @@ def ask(
     ]
     # Pre-approve the chess MCP tools so Claude can fetch deeper/alternative lines the embedded
     # facts don't cover.
-    cmd += ["--mcp-config", str(_MCP_CONFIG), "--allowedTools", _ALLOWED_TOOLS]
+    cmd += ["--mcp-config", str(_MCP_CONFIG), "--allowedTools", _ALLOWED_TOOLS, "--permission-mode", "dontAsk"]
     if session_id:
         cmd += ["--resume", session_id]
 

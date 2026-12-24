@@ -96,6 +96,9 @@ def test_chat_call_denies_builtin_tools_but_keeps_chess_allowlist(monkeypatch, n
     cmd = captured[0]
     _denied(cmd)
     assert "--allowedTools" in cmd and "mcp__chess__get_engine_line" in cmd[cmd.index("--allowedTools") + 1]
+    # without its own mode the call takes over the user's default one, and in bypassPermissions the
+    # allowlist has no effect: the chat could then call every chess tool, also save_coach_note
+    assert cmd[cmd.index("--permission-mode") + 1] == "dontAsk"
     # the chess server is still passed explicitly, so strict mode keeps it
     assert "--mcp-config" in cmd and cmd[cmd.index("--mcp-config") + 1] == str(cb._MCP_CONFIG)
     # chat stays on its MCP path: safe mode would drop the chess server it needs
