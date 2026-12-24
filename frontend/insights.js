@@ -670,7 +670,7 @@ function selectTreeNode(node, clickEvent) {
   treeBoard.setAutoShapes(children.map((child) => ({
     orig: child.uci.slice(0, 2),
     dest: child.uci.slice(2, 4),
-    brush: child.weak ? "red" : "paleBlue",
+    brush: child.weak ? "red" : "paleGrey",
     modifiers: { lineWidth: 4 + Math.floor(9 * child.games / node.games) },
   })));
   activeLeakButton = null;

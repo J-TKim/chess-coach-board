@@ -127,6 +127,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     setTimeout: fn => { fn(); }, clearTimeout: noop, requestAnimationFrame: noop, sleep: async () => {},
     sessionStorage: { getItem: () => null, setItem: noop }, reducedMotion: { matches: true },
     escapeHtml: String, renderMarkdown: String, drawArrows: noop,
+    arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }),
     fetch: async (url, options) => {
       const body = options?.body && JSON.parse(options.body);
       if (url.startsWith("/api/puzzle/next?") || url === "/api/puzzle/day" || body) requests.push(body ? [url, body] : url);

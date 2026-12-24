@@ -47,6 +47,7 @@ let context = {
     cancelMove: noop, stop: noop, setShapes: noop, setAutoShapes: noop,
   },
   turnColor: () => chess.turn() === "w" ? "white" : "black",
+  arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }),
   drawArrows: () => { board.shapes = structuredClone(context.snapshot().shapes); },
   computeDests() { assert.fail("A Line vision card must never enable moves"); },
   sleep: tick,

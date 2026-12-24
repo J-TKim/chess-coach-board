@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|drawArrows|shortGameDate)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|arrowShape|boardShapes|drawArrows|shortGameDate)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -97,7 +97,7 @@ const ctx = {
   },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
   setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn),
-  isPhone: () => true,
+  isPhone: () => true, drawnShape: shape => shape,
   lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, updateTrainingRoute: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) {
@@ -203,7 +203,7 @@ assert.deepEqual(board.bounds, { width: 0, height: 0 });
 // The first played-move arrow needs fresh bounds before the resize observer runs.
 surface.offsetWidth = 375;
 await enter("your_games", { played_uci: "e2e4" });
-assert.deepEqual(board.shapes, [{ orig: "e2", dest: "e4", brush: "grey" }]);
+assert.deepEqual(board.shapes, [{ orig: "e2", dest: "e4", brush: "played" }]);
 
 // Choosing, confirming, the result, the next card and the one before it: none of them touches the board's size or place.
 coarse.change(true);
@@ -869,7 +869,7 @@ for (const ready of [
     assert.deepEqual(buttons(), ["pz-hint", "pz-solution", "pz-skip"]);
     assert.equal($("pz-solution-label").textContent, "Show solution");
   }
-  const unplayed = (text = "") => fresh(text, [{ orig: "b1", dest: "c3", brush: "grey" }]);
+  const unplayed = (text = "") => fresh(text, [{ orig: "b1", dest: "c3", brush: "played" }]);
   const takenBack = text => fresh(text, [{ orig: "d8", dest: "h4", brush: "red" }]);
   function asking(text) {
     assert.equal(board.fen, ask.fen);

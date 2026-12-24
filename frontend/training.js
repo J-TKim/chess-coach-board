@@ -2,6 +2,7 @@ import { Chess, validateFen } from "/vendor/chess.min.js";
 import {
   $,
   addChatMsg,
+  arrowShape,
   chess,
   clearBoardShapes,
   COARSE_MQ,
@@ -786,9 +787,7 @@ function applyPuzzle(p) {
 // Grey "you played" arrow for a mistake puzzle: the move the player actually made in that game, so
 // they can see what to beat. Curated tactics (or a puzzle missing the data) get no arrow -> [].
 function mistakePlayedShape(p) {
-  if (!p || p.source !== "your_games" || !p.played_uci) return [];
-  const u = p.played_uci;
-  return [{ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "grey" }];
+  return p?.source === "your_games" && p.played_uci ? [arrowShape(p.played_uci, "played")] : [];
 }
 
 function askForMove({ source, played_san, win_drop }) {
@@ -808,7 +807,7 @@ function isScan(p = puzzleData) {
 }
 
 function refutationShapes(ucis) {
-  return (ucis || []).slice(0, 3).map((u) => ({ orig: u.slice(0, 2), dest: u.slice(2, 4), brush: "red" }));
+  return (ucis || []).slice(0, 3).map((uci) => arrowShape(uci, "red"));
 }
 
 async function playLine(ucis, myGen) {
@@ -1261,8 +1260,8 @@ function isUnratedSource() {
 
 function answerShapes(marks) {
   const shapes = [];
-  if (marks.move) shapes.push({ orig: marks.move.slice(0, 2), dest: marks.move.slice(2, 4), brush: "blue" });
-  if (marks.threat) shapes.push({ orig: marks.threat.slice(0, 2), dest: marks.threat.slice(2, 4), brush: "red" });
+  if (marks.move) shapes.push(arrowShape(marks.move, "blue"));
+  if (marks.threat) shapes.push(arrowShape(marks.threat, "red"));
   for (const square of marks.squares) shapes.push({ orig: square, brush: "red" });
   if (marks.pick) shapes.push({ orig: marks.pick, brush: marks.pick_ok ? "green" : "yellow" });
   return shapes;
@@ -1536,7 +1535,7 @@ function showBetterMove() {
   $("pz-endgame-show").hidden = true;
   renderEndgameDetails(result);
   solutionPlay = Object.assign(puzzleData._play, { rest: 0 });
-  solutionPlay.arrows[0] = [moveArrow(better_uci, "green")];
+  solutionPlay.arrows[0] = [arrowShape(better_uci, "green")];
   solutionGotoStep(0);
 }
 
@@ -2175,7 +2174,7 @@ function openStormReview(entry, row) {
   puzzleSolveColor = entry.side_to_move || "white";
   setOrient(puzzleSolveColor);
   // A miss shows the move the solver played, in red, so the review has a concrete starting point.
-  puzzleShapes = !entry.solved && entry.your_move ? [moveArrow(entry.your_move, "red")] : [];
+  puzzleShapes = !entry.solved && entry.your_move ? [arrowShape(entry.your_move, "red")] : [];
 
   // Swap the storm scoreboard for the Solve result card (we stay in the storm sub-mode).
   $("pz-storm").hidden = true;
@@ -2221,10 +2220,6 @@ function uciMove(uci) {
   return { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined };
 }
 
-function moveArrow(uci, brush) {
-  return { orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush };
-}
-
 function solutionSteps({ base, ucis, scenes, apart, played }, { start = [], punished = false, rest } = {}) {
   const setup = base === puzzleData.solve_fen && puzzleData.setup_move;
   const steps = { fens: [base], lastMoves: [setup ? [setup.slice(0, 2), setup.slice(2, 4)] : null], arrows: [start], idx: 0, apart };
@@ -2239,7 +2234,7 @@ function solutionSteps({ base, ucis, scenes, apart, played }, { start = [], puni
     }
     steps.fens.push(board.fen());
     steps.lastMoves.push([uci.slice(0, 2), uci.slice(2, 4)]);
-    steps.arrows.push([moveArrow(uci, uci === played ? "grey" : punished && theirs ? "red" : "green")]);
+    steps.arrows.push([arrowShape(uci, uci === played ? "played" : punished && theirs ? "red" : "green")]);
   }
   steps.rest = Math.min(scenes?.at(-1).plies ?? rest ?? ucis.length, steps.fens.length - 1);
   steps.scenes = scenes?.length > 1 ? [{ label: "Before", plies: 0 }, ...scenes] : null;

@@ -213,7 +213,7 @@ def test_the_task_header_has_a_top_line_and_a_sub_line():
 def test_a_long_title_ends_in_dots_and_a_short_one_keeps_every_letter():
     css = _served_js("styles.css")
     assert ".task-name { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }" in css
-    assert ".task-header h1, .review-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" in css
+    assert ".task-header h1, #game-meta, .review-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" in css
     # The room of the focus ring stands outside the words on both sides, so it may not count as a part of their width.
     title = re.search(r"\n\.task-header h1 \{ (margin: .*?) \}", css)[1]
     assert title.startswith("margin: 0 -6px; padding-inline: 6px; max-width: calc(100% + 12px);")
@@ -322,6 +322,14 @@ def test_the_board_wears_the_palette_and_a8_is_a_light_square():
     assert "var(--check)" in _declared("cg-board square.check") and tokens["check"] == "#F35235"
     chosen = _declared("cg-board square.selected")
     assert "background-color: var(--butter);" in chosen and "var(--ink)" in chosen
+
+
+def test_a_mark_stands_out_from_the_light_and_the_dark_squares():
+    # Butter is nearly as light as a light square, so a yellow mark has a dark edge. All the others have a light one.
+    for plain, yellow in ((".arrow", ".arrow.yellow"), (".ring.edge", ".ring.edge:has(+ .yellow)")):
+        assert "stroke: var(--surface);" in _declared(plain), plain
+        assert "stroke: var(--ink);" in _declared(yellow), yellow
+    assert "stroke: var(--ink);" in _declared(".ring")
 
 
 def test_the_numbers_stand_in_the_first_file_and_the_letters_in_a_strip_under_the_board():
@@ -450,10 +458,10 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     assert re.search(r"(?<!-)height: var\(--sub-line\);", _declared(".task-header > .sub-line"))
     board = _declared(".board-col", PHONE)
     assert "order: -1;" in board and "margin-bottom: 8px;" in board
-    assert "width: calc(var(--measure) - 28px);" in _declared(".transport", PHONE)
-    assert "width: var(--measure);" in _declared("#analysis-progress, .puzzle-rail, .reading", PHONE)
+    for part in (".puzzle-rail", ".reading"):
+        assert "width: var(--measure); margin-inline: auto;" in _declared(part, PHONE), part
     # While a game loads there is no board yet, and the message about it stands right under the lines.
-    assert "order: -1;" in _declared("main:has(> #workspace[inert]) > :is(#route-message, #analysis-progress)", PHONE)
+    assert "order: -1;" in _declared("main:has(> #workspace[inert]) > #route-message", PHONE)
     assert "display: none;" in _declared('[data-view="review"] #task-back span', PHONE)
     # A task has no tabs at the bottom, so what the page scrolls to may stand closer to the lower edge.
     assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
@@ -468,17 +476,16 @@ def test_the_laptop_spreads_the_lines_over_the_columns_and_the_board_stays_in_si
     for part, area in ((".task-header > .sub-line", "1 / 1"), (".task-header > .top-line", "1 / 2 / 3 / 3"), (".board-col", "2 / 1 / -1 / 2")):
         assert f"grid-area: {area};" in _declared(part, LAPTOP), part
     assert "position: sticky; top: 12px; align-self: start;" in _declared(".board-col", LAPTOP)
-    beside = "main:has(> #task-header:not([hidden])) > #route-message, #analysis-progress, .puzzle-rail, .reading"
-    assert "grid-column: 2;" in _declared(beside, LAPTOP)
+    for part in ("main:has(> #task-header:not([hidden])) > #route-message, .puzzle-rail", ".reading > *"):
+        assert "grid-column: 2;" in _declared(part, LAPTOP), part
 
 
 def test_an_exercise_shows_nothing_of_the_review_above_the_board():
-    hidden = "body.puzzle-mode .transport, body.puzzle-mode #analysis-progress, body.puzzle-mode .side-col, "
-    assert "display: none !important;" in _declared(hidden + "body.puzzle-mode .review-place, body.puzzle-mode #win-chance")
+    hidden = "body.puzzle-mode .side-col, body.puzzle-mode .review-place, body.puzzle-mode #win-chance"
+    assert "display: none !important;" in _declared(hidden)
 
 
 def test_the_small_words_of_the_header_are_big_enough_for_a_finger():
-    assert "width: var(--tap); height: var(--tap);" in _declared(".meta-open::after")
     # The line of the difficulty is 17px high: 28 above it, on the title, and 2 below make more than 44.
     assert "margin-top: -28px; padding: 28px 12px 2px;" in _declared(".difficulty summary")
 
@@ -514,13 +521,14 @@ def test_the_low_and_narrow_laptop_brings_the_two_columns_closer():
     assert "@media (min-width: 960px) and (max-width: 1120px), (min-width: 960px) and (max-height: 740px)" in css
 
 
-def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
+def test_the_review_stands_in_the_order_of_use():
     index = _served_js("index.html")
     reading = index.split('class="side-col reading"', 1)[1].split("</aside>", 1)[0]
     sequence = [
-        'id="coach-excerpt"', 'id="comment"', "<summary>Move list", "<summary>Win chance graph",
-        "<summary>Timing", 'id="time-usage"', "<summary>Mistakes</summary>", 'id="mistakes"',
-        "<summary>Full summary", 'id="coach-ai"', "<summary>Chat",
+        'id="review-now"', 'class="transport"', 'id="graph"', 'id="coach-lesson"', 'id="note"', "<summary>Line facts</summary>",
+        "<summary>Mistakes</summary>", 'id="mistakes"', "<summary>Move list</summary>", 'id="movelist"',
+        "<summary>Time used</summary>", 'id="time-usage"', "<summary>Full summary</summary>", 'id="coach-ai"',
+        "<summary>Chat</summary>", 'id="chat-messages"', "<summary>Review tools</summary>", 'id="flip-board"', 'id="scoreboard"',
     ]
     positions = [reading.index(item) for item in sequence]
     assert positions == sorted(positions)
@@ -534,9 +542,61 @@ def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
     js = _served_main_js()
     assert "selectMistake(currentMistake + 1)" in _body(js, "function init(")
     assert "selectMistake(i)" in _body(js, "function renderMistakeList(")
-    assert '$("review-graph").addEventListener("toggle", renderGraph)' in js
     assert 'setCoachAI("ready", session.coach_ai_text)' in _body(js, "function prepareCoachAI(")
-    assert "currentMistake !== 0" in _body(js, "function syncCoachExcerpt(")
+
+
+def test_every_part_below_the_note_belongs_to_a_tab_of_the_laptop():
+    more = _served_js("index.html").split('id="review-more"', 1)[1].split("</aside>", 1)[0]
+    tabs = re.findall(r'<button type="button" data-tab="(\w+)"[^>]*>([^<]+)</button>', more)
+    assert tabs == [("mistakes", "Mistakes"), ("moves", "All moves"), ("coach", "Coach"), ("tools", "Tools")]
+    parts = re.findall(r'<details[^>]* data-tab="(\w+)"', more)
+    assert more.count("<details") == len(parts) and set(parts) == {name for name, _ in tabs}
+    # The phone has the summary of each part in place of the tabs, and the coach's title above the board in place of the row under it.
+    phone, laptop = (
+        {name for media, names, text in _rules(_served_js("styles.css")) if media == screen and "display: none;" in text
+         for name in re.split(r", (?![^(]*\))", names)}
+        for screen in ("@media (width < 960px)", "@media (min-width: 960px)")
+    )
+    assert {"#review-tabs", "#coach-lesson"} <= phone and {".more details > summary", "#coach-show"} <= laptop
+    # A window that grows from the one to the other opens the parts of the tab that is pressed.
+    assert """openReviewTab($("review-tabs").querySelector('[aria-pressed="true"]').dataset.tab);""" in _body(_served_main_js(), "function init(")
+
+
+def test_the_buttons_of_a_review_that_show_only_an_icon_have_a_name():
+    index = _served_js("index.html")
+    for element, name in (("back", "Previous move"), ("fwd", "Next move"), ("coach-back", "Previous step"), ("coach-close", "Close the coach's note")):
+        assert f'aria-label="{name}"' in _tag(index, element), element
+
+
+def test_what_changes_under_the_board_of_a_review_is_read_aloud():
+    index = _served_js("index.html")
+    for element in ("verdict", "analysis-progress", "analysis-error", "note-status"):
+        assert 'role="status"' in _tag(index, element), element
+    for element in ("coach-opening", "note-feedback"):
+        assert 'aria-live="polite"' in _tag(index, element), element
+
+
+def test_the_title_of_the_coach_stands_in_the_place_of_the_line_of_the_game_on_the_phone():
+    narrow = {names: text for media, names, text in _rules(_served_js("styles.css")) if media == "@media (width < 960px)"}
+    assert "visibility: hidden;" in narrow[".task-name:has(#coach-show:not([hidden])) #game-meta"]
+    assert "position: absolute;" in narrow["#coach-show"] and "min-height: var(--tap);" in narrow["#coach-show"]
+
+
+def test_what_stands_under_the_board_of_a_review_has_the_room_that_the_board_leaves():
+    rules = _rules(_served_js("styles.css"))
+    sizes = {media: dict(values) for media, conditions, values in _page_sizes() if conditions == [("", "view", "review")]}
+    # 124 + 69 on a phone, 110 + 60 on a low one: the rows and the buttons together are the room under the board.
+    phone, low = sizes["@media (width < 960px)"], sizes["@media (width < 960px) and (max-height: 625px)"]
+    assert (phone["--reserve"], phone["--now"], low["--reserve"], low["--now"]) == ("193px", "124px", "170px", "110px")
+    heights = {name: text for media, name, text in rules if not media and name in (".review-now", ".review-now > *")}
+    assert "height: var(--now);" in heights[".review-now"] and "height: 100%;" in heights[".review-now > *"]
+    assert any(name == ".transport" and "height: calc(var(--reserve) - var(--now));" in text for _, name, text in rules)
+    # The board never asks what stands beside it: no state of the review may move or resize it.
+    for _, selector, text in rules:
+        if re.search(r"#board\b(?!\.)|\.board-(wrap|col)", selector) and "review" in selector:
+            assert ":has(" not in selector and "[hidden]" not in selector, selector
+        if ":has(" in selector and re.search(r"--(board-size|reserve|letters|top-line|sub-line|now)\s*:", text):
+            assert "review" not in selector and "coach" not in selector, selector
 
 
 def test_phone_puzzle_answers_precede_review_and_settings():
@@ -730,44 +790,56 @@ def test_time_legend_below_the_strip_uses_server_text_and_classification_dots():
     assert 'swatch.classList.add("dot", classification)' in render
     assert 'label.append(swatch, ` ${classification}`)' in render and 'legend.append(" · ", label)' in render
     assert "block.append(summary, strip, legend)" in render
-    assert ".time-legend .dot, .mistakes li .dot" in _served_js("styles.css")
+
+
+def test_an_inaccuracy_a_mistake_and_a_blunder_differ_in_shape_and_not_only_in_colour():
+    css = _served_js("styles.css")
+    assert ":is(.graph-legend, .time-legend, .mistakes, .movelist, .time-bar) .dot {" in css
+    circle, diamond, square = (re.search(rf"\n\.dot\.{name} {{ (.*?) }}", css)[1] for name in ("inaccuracy", "mistake", "blunder"))
+    assert "border-radius: 50%;" in circle and "background" not in circle
+    assert "rotate(45deg)" in diamond and "background: var(--error);" in diamond
+    assert square == "background: var(--error);"
+    marks = _served_main_js().split("const GRAPH_MARKS = {", 1)[1].split("};", 1)[0]
+    assert re.findall(r"(\w+): `<(\w+)", marks) == [("inaccuracy", "circle"), ("mistake", "path"), ("blunder", "rect")]
+    legend = _served_js("index.html").split('class="graph-legend"', 1)[1].split("</div>", 1)[0]
+    assert re.findall(r'class="dot (\w+)"></span>(\w+)<', legend) == [
+        ("inaccuracy", "Inaccuracy"), ("mistake", "Mistake"), ("blunder", "Blunder")]
 
 
 def test_rushed_mistakes_show_the_badge_and_the_matching_move_label():
     js = _served_js()
-    assert "renderMistakeList(session.time_view?.moves)" in _body(js, "function applySession(")
+    assert "applyTimeline(tl);\n  renderMistakeList(session.time_view?.moves);" in _body(js, "async function loadAll(")
     render = _body(js, "function renderMistakeList(")
     assert "[move.ply, move.label]" in render
     rushed = render.split("if (m.rushed)", 1)[1].split("li.addEventListener", 1)[0]
     assert ">RUSHED</b>" in rushed and "labels.get(m.ply)" in rushed
 
 
-def test_the_verdict_status_and_comment_block_live_in_notes_js():
-    # P1 extends the comment block with the explainer lines, so the verdict / status section and the
-    # comment line moved out of main.js into notes.js in the same change (no deferred refactor).
+def test_the_verdict_the_rows_and_the_line_facts_live_in_notes_js():
     main_js, notes_js = _served_main_js(), _served_js("notes.js")
-    for name in ("renderVerdict", "updateStatus", "renderMoveBadge", "renderComment"):
+    for name in ("renderVerdict", "renderCompare", "renderTriedFacts", "updateStatus", "renderMoveBadge", "renderExplanations"):
         assert f"export function {name}(" in notes_js, name
         assert f"function {name}(" not in main_js, f"{name} is still defined in main.js"
     assert 'from "/notes.js"' in main_js
-    assert '$("comment")' not in main_js, "the comment block is written only by notes.js"
-    assert "renderComment(mistakes[i])" in _body(main_js, "async function selectMistake(")
+    for element in ("verdict", "tried-facts", "explanations"):
+        assert f'$("{element}")' not in main_js, f"#{element} is written only by notes.js"
+    assert "renderExplanations(mistakes[i])" in _body(main_js, "async function selectMistake(")
 
 
-def test_the_comment_shows_the_best_and_played_line_explanations():
-    body = _body(_served_js("notes.js"), "export function renderComment(")
-    assert "escapeHtml(mistake.comment" in body
+def test_the_line_facts_show_the_best_and_played_line_explanations():
+    body = _body(_served_js("notes.js"), "export function renderExplanations(")
     assert '"Better line", explain.best' in body and '"Played line", explain.played' in body
-    # applySession keeps each mistake's explanation from /api/session (index-aligned `explain`).
-    assert "session.explain" in _body(_served_main_js(), "function applySession(")
+    # applySession keeps each mistake's explanation and its two sentences from /api/session (index-aligned).
+    session = _body(_served_main_js(), "function applySession(")
+    assert "session.explain" in session and "session.compare" in session
 
 
-def test_the_note_box_sits_under_the_comment_and_talks_only_to_the_note_routes():
+def test_the_note_box_stands_above_the_line_facts_and_talks_only_to_the_note_routes():
     index = TestClient(app_module.create_app()).get("/").text
     reading = index.split('class="side-col reading"', 1)[1].split("</aside>", 1)[0]
-    analysis = reading.split('class="analysis"', 1)[1].split('class="more"', 1)[0]
-    assert analysis.index('id="comment"') < analysis.index('id="note"') < analysis.index('id="verdict"')
-    note = analysis.split('id="note"', 1)[1].split("</section>", 1)[0]
+    lines = reading.split('id="review-lines"', 1)[1].split("</details>", 1)[0]
+    assert lines.index('id="tried-facts"') < lines.index('id="explanations"') < lines.index('id="note-facts"')
+    note = reading.split('id="note"', 1)[1].split("</section>", 1)[0]
     assert _tag(note, "note-text").startswith("<textarea")
     for element in ('id="note-save"', 'id="note-check"', "Check my reasoning", 'id="note-feedback"'):
         assert element in note, element
@@ -786,8 +858,8 @@ def test_the_note_box_sits_under_the_comment_and_talks_only_to_the_note_routes()
 def test_a_tried_move_shows_its_line_facts_and_feeds_the_check():
     main_js, notes_js = _served_main_js(), _served_js("notes.js")
     body = _body(main_js, "async function onUserMove(")
-    assert "recordTriedLine(" in body and "renderVerdict(res, line)" in body
-    assert "factsHtml(payload.facts, line" in _body(notes_js, "export function renderVerdict(")
+    assert "recordTriedLine(" in body and "renderTriedFacts(res.facts && { ...res.facts, move: res.move }, line)" in body
+    assert "factsHtml(facts, line" in _body(notes_js, "export function renderTriedFacts(")
     # The game move it is compared with comes back from /api/evaluate at the tried move's depth, not
     # from the timeline's sweep numbers.
     assert "move: uci, played })" in body
@@ -934,6 +1006,11 @@ def test_four_tabs_lead_to_four_places():
     assert re.findall(r'data-root="(\w+)"', tabs) == ["home", "games", "openings", "settings"]
     assert re.findall(r'<button id="([\w-]+)"', tabs) == ["tab-today", "tab-games", "mode-openings", "tab-settings"]
     assert re.findall(r"</svg>(.*?)</button>", tabs, re.S) == ["Today", "Games", "Openings", "Settings"]
+    # The tab that is open has a filled icon, and the other three have lines.
+    icons = re.findall(r'class="icon (\w+)"', tabs)
+    assert len(icons) == 4
+    for icon in icons:
+        assert re.search(rf"^\.tabs [^{{]*\[aria-current\][^{{]*\.{icon} ", _served_js("styles.css"), re.M), icon
     roots = main.split("const roots = {", 1)[1].split("};", 1)[0]
     views = dict(re.findall(r'(\w+): "([\w-]+)"', roots))
     assert views == {"home": "today-view", "games": "history-col", "openings": "openings-view", "settings": "settings-view"}
@@ -1054,8 +1131,7 @@ def test_opening_a_game_leaves_openings_and_the_hotkeys_skip_it():
     # Leaving redraws chessground, whose cached bounds went stale while the board was hidden.
     assert "ground.redrawAll();\n      drawArrows();" in mode and "loadOpenings()" in mode
     # The hidden board has no size, so its arrows would get NaN coordinates: Openings draws none.
-    arrows = _body(main_js, "export function drawArrows(")
-    assert "if (openingsMode) {\n    ground.setAutoShapes([]);" in arrows
+    assert "if (openingsMode || hiddenAnswerNode >= 0) return [];" in _body(main_js, "function boardShapes(")
 
 
 def test_practise_and_open_select_the_mistake_and_practice_turns_the_arrows_off():
@@ -1066,7 +1142,7 @@ def test_practise_and_open_select_the_mistake_and_practice_turns_the_arrows_off(
     assert "mistakes.findIndex((m) => m.node_index === node)" in ready and "selectMistake(at)" in ready
     assert "practicing = pendingPractice" in ready
     assert '$("best-toggle").checked = false' in ready and '$("threat-toggle").checked = false' in ready
-    assert "!practicing && " in _body(main_js, "export function drawArrows(")
+    assert "!practicing && " in _body(main_js, "function boardShapes(")
     assert "practicing = false" in _body(main_js, "function beginProvisional(")
 
 
@@ -1076,36 +1152,32 @@ def test_a_practice_landing_hides_the_answer_until_a_move_or_show_answer():
     client = TestClient(app_module.create_app())
     index = client.get("/").text
     assert "hidden" in _tag(index, "show-answer") and ">Show answer</button>" in index
-    assert index.index('id="show-answer"') < index.index('id="comment"') < index.index('id="note"')
+    assert "Find a better move." in index.split('id="practice"', 1)[1].split("</div>", 1)[0]
     main_js, notes_js = _served_main_js(), _served_js("notes.js")
     ready = _body(main_js, "async function onAnalysisReady(")
     start = ready.index("if (practicing) {")
     assert "hideAnswerAt(node)" in ready[start : ready.index("}", start)]
     sync = _body(notes_js, "function syncAnswer(")
-    for toggle in ('$("comment").hidden = hidden', '$("note-facts").hidden = hidden', '$("show-answer").hidden = !hidden'):
-        assert toggle in sync, toggle
+    assert 'return ["practice", "show-answer"];' in _body(main_js, "function reviewPlace(").splitlines()[1]
     assert '$("show-answer").addEventListener("click", revealAnswer)' in _body(notes_js, "export function initNotes(")
     # A move from that position, even the game's own move, goes through /api/evaluate: its verdict
     # shows first, then the rest. A failed evaluation reveals nothing.
     move = _body(main_js, "async function onUserMove(")
     assert "if (!exploring && cur !== hiddenAnswerNode && timeline[cur] && timeline[cur].move_uci === uci)" in move
-    assert move.index("renderVerdict(res, line);") < move.index("if (line.node === hiddenAnswerNode) revealAnswer();")
+    assert move.index("renderTriedFacts(res.facts") < move.index("if (line.node === hiddenAnswerNode) revealAnswer();")
     failed = move.index("} catch (err) {")
     assert "revealAnswer" not in move[failed : move.index("return;", failed)]
-    analysis = index.split('class="analysis"', 1)[1].split('class="more"', 1)[0]
-    assert analysis.split(">", 1)[1].lstrip().startswith(_tag(index, "show-answer"))
-    assert 'id="comment"' in analysis and 'id="note"' in analysis
     for gate in (
-        '$("review-more").hidden = hidden', '$("coach-excerpt").hidden = true', '$("note").hidden = true',
-        '$("review-lines").hidden = true', '$("win-chance").hidden = hidden',
+        '$("review-more").hidden = hidden', '$("review-graph").hidden = hidden', '$("note").hidden = true',
+        '$("review-lines").hidden = true', '$("note-facts").hidden = hidden', '$("win-chance").hidden = hidden',
     ):
         assert gate in sync
     more = index.split('id="review-more"', 1)[1].split("</aside>", 1)[0]
-    for element in ("movelist", "graph", "time-usage", "mistakes", "coach-ai", "chat-messages", "status"):
+    for element in ("movelist", "time-usage", "mistakes", "coach-ai", "chat-messages", "scoreboard"):
         assert f'id="{element}"' in more
     assert "hiddenAnswerNode >= 0" in _body(notes_js, "function ownMoveNode(")
-    assert "hiddenAnswerNode >= 0" in _body(main_js, "function syncCoachExcerpt(")
-    assert "hiddenAnswerNode >= 0" in _body(main_js, "export function drawArrows(")
+    assert "hiddenAnswerNode >= 0" in _body(main_js, "function renderGraph(")
+    assert "hiddenAnswerNode >= 0" in _body(main_js, "function boardShapes(")
     assert move.index("if (!res?.move || res.error) throw") < failed
 
 
@@ -1189,7 +1261,7 @@ def test_the_openings_board_draws_weak_arrows_last_and_weights_by_games():
     select = _body(_served_js("insights.js"), "function selectTreeNode(")
     order = "const children = [...node.children].sort((a, b) => Number(a.weak) - Number(b.weak));"
     assert select.index(order) < select.index("treeBoard.setAutoShapes(children.map(")
-    assert 'brush: child.weak ? "red" : "paleBlue"' in select
+    assert 'brush: child.weak ? "red" : "paleGrey"' in select
     assert "lineWidth: 4 + Math.floor(9 * child.games / node.games)" in select
 
 
