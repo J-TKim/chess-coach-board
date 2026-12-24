@@ -44,6 +44,7 @@ RESIDUAL_TAGS = ("endgame_technique", "opening_inaccuracy", "positional", "other
 NO_TACTIC = "no_tactical_motif"
 TIME_TROUBLE = "time_trouble"
 PHASES = ("opening", "middlegame", "endgame")
+TIME_BUCKETS = ("<5s", "5-10s", "10-30s", "30s+")
 _DERIVED: dict[tuple, Any] = {}
 _DERIVED_MAX = 10_000
 _LOCK = threading.RLock()

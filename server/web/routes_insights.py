@@ -11,11 +11,13 @@ from server import config
 from server.core import history, puzzle_mistakes, puzzle_rating
 from server.insights import dataset, explainer, filters, openings, principles, progress, report, sessions, stats
 from server.insights.openings import ALL, SIDES
+from server.insights.tagger import BELOW_THRESHOLD
 
 router = APIRouter()
 
 _REPORTS: dict[tuple, dict] = {}
 _REPORTS_MAX = 8
+_EXAMPLES_MAX = 8
 
 
 def _refusal(time_class: str) -> JSONResponse | None:
@@ -31,6 +33,23 @@ def _target(game_id: str, side: str, node: int) -> dict:
     return {"game_id": game_id, "side": side, "node": node}
 
 
+def _tenths(value: float) -> int:
+    return round(10 * value)
+
+
+def _percent(part: float, whole: float) -> int:
+    return stats.half_up(100 * _tenths(part) / _tenths(whole)) if whole else 0
+
+
+def _results(group: dict) -> dict:
+    return {
+        "wins": group["wins"],
+        "draws": group["draws"],
+        "losses": group["losses"],
+        "score": _percent(group["wins"] + group["draws"] / 2, group["games"]),
+    }
+
+
 def _tree_node(side: str, node: dict, weak: set[str]) -> dict:
     return {
         "label": node["label"],
@@ -39,6 +58,7 @@ def _tree_node(side: str, node: dict, weak: set[str]) -> dict:
         "fen": node["fen"],
         "uci": node["uci"],
         "games": node["games"],
+        **_results(node),
         "text": report.branch_summary(node),
         "weak": node["line"] in weak,
         **_target(node["game_id"], side, node["plies"]),
@@ -53,6 +73,7 @@ def _side(block: dict, side: str) -> dict | None:
     weak = {node["line"] for node in block["weakest_branches"][side]}
     return {
         "summary": report.opening_line(played) + report.scarce(played["not_enough_data"]),
+        **_results(played),
         "families": report.counted(played["families"][: report.TOP]),
         "tree": [_tree_node(side, node, weak) for node in block["tree"][side]],
     }
@@ -72,6 +93,44 @@ def _opening_tags(rows: list[dict]) -> dict:
 
 def _factor(name: str, title: str, lines: list[str], unranked: str | None = None, note: str | None = None) -> dict:
     return {"factor": name, "title": title, "lines": lines, "unranked": unranked, "note": note}
+
+
+def _example(row: dict, headers: dict) -> dict:
+    side = row["color"]
+    board = chess.Board(row["fen_before"])
+    move = board.push_san(row["san"])
+    return {
+        **_target(row["game_id"], side, row["ply"] - 1),
+        "fen": board.fen(),
+        "uci": move.uci(),
+        "san": row["san"],
+        "opponent": headers.get("Black" if side == "white" else "White", "?"),
+        "day": row["date"],
+        "loss": stats.half_up(row["loss"]),
+    }
+
+
+def _causes(window: dict, games: list, rows: list[dict]) -> list[dict]:
+    headers = {(game.game_id, game.session.player): game.session.headers for game in games}
+    costliest = sorted(rows, key=lambda row: -row["loss"])
+    causes = []
+    for level in sorted(window["factors"]["tag"], key=lambda level: -level["total_loss"]):
+        small = level["level"] == BELOW_THRESHOLD
+        shown = [] if small else [row for row in costliest if row["tag"] == level["level"]][:_EXAMPLES_MAX]
+        causes.append({
+            "key": "small_slips" if small else level["level"],
+            "share": _percent(level["total_loss"], window["total_loss"]),
+            "moves": None if small else level["n_moves"],
+            "games": None if small else level["n_games"],
+            "few": level["not_enough_data"] and not small,
+            "examples": [_example(row, headers[row["game_id"], row["color"]]) for row in shown],
+        })
+    return causes
+
+
+def _shares(window: dict, factor: str, order: tuple[str, ...]) -> list[dict]:
+    losses = {level["level"]: level["total_loss"] for level in window["factors"][factor]}
+    return [{"key": key, "share": _percent(losses[key], window["total_loss"])} for key in order if key in losses]
 
 
 def _importance(head: dict, games: list, rows: list[dict], cached: list) -> dict:
@@ -97,7 +156,14 @@ def _importance(head: dict, games: list, rows: list[dict], cached: list) -> dict
         )
         for name, levels in block["factors"].items()
     ]
-    return {**head, "summary": report.window_summary(window), "factors": factors}
+    return {
+        **head,
+        "summary": report.window_summary(window),
+        "factors": factors,
+        "causes": _causes(window, games, rows),
+        "phases": _shares(window, "phase", dataset.PHASES),
+        "times": _shares(window, "time_bucket", dataset.TIME_BUCKETS),
+    }
 
 
 def _before(plies: dict, game_id: str, side: str, fen: str) -> dict:
@@ -180,7 +246,7 @@ def _build(wanted: dict, as_of: datetime.date) -> dict:
     head = {"filter": filters.describe(wanted, as_of), "games": len(games), "counted": report.counted_line(len(games), analysed)}
     if not games:
         return {
-            "importance": {**head, "summary": None, "factors": []},
+            "importance": {**head, "summary": None, "factors": [], "causes": [], "phases": [], "times": []},
             "openings": {
                 **head,
                 "scope": None,
