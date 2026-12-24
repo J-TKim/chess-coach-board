@@ -3,6 +3,7 @@ denies the built-in tools."""
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from types import SimpleNamespace
 
@@ -233,24 +234,32 @@ def test_a_slow_ai_summary_says_so_in_its_own_words(monkeypatch, summary_facts):
 # `_child_env` keeps that variable away from `claude`.
 
 SIGN_IN_HINT = (
-    "Claude isn't signed in on this computer, or the sign-in has ended. Open a terminal, run "
-    "`claude auth login`, approve it in the browser, then try again."
+    "Claude isn't signed in on the computer that runs this board, or the sign-in has ended. Open a terminal "
+    "there, run `claude auth login`, approve it in the browser, then try again."
 )
 
 
-@pytest.fixture(params=[lambda: cb.ask("why?"), lambda: cb._run_coach("hello", 5)], ids=["chat", "coach"])
-def failing_call(request, monkeypatch, no_byo):
-    """The error the page shows when `claude -p` fails with a given reply, from both places that start it."""
+@pytest.fixture(params=[
+    lambda: cb.ask("why?", timeout=5)["answer"],
+    lambda: cb._run_coach("hello", 5)[0],
+], ids=["chat", "coach"])
+def answer_of_claude(request, monkeypatch, no_byo):
+    """Both places that start `claude -p`: each returns the answer to a question that needs no engine."""
     for name in ("_engine_facts", "_profile_facts", "_speed_context"):
         monkeypatch.setattr(cb, name, lambda *a, **k: None)
+    return request.param
 
+
+@pytest.fixture
+def failing_call(answer_of_claude, monkeypatch):
+    """The error the page shows when `claude -p` fails with a given reply."""
     def call(returncode, result):
-        # the reply carries numbers of its own, and a "401" among them says nothing about the sign-in
-        reply = {"result": result, "is_error": returncode != 0, "duration_ms": 1401, "session_id": "00000000-4010-4000-8000-000000000401"}
-        out = json.dumps(reply, ensure_ascii=False)
-        monkeypatch.setattr(cb.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, returncode, out, ""))
+        # a warning on stderr says nothing about the sign-in: the text of the reply counts
+        reply = json.dumps({"result": result, "is_error": returncode != 0}, ensure_ascii=False)
+        done = subprocess.CompletedProcess(["claude"], returncode, reply, "Warning: something else\n")
+        monkeypatch.setattr(cb.subprocess, "run", lambda cmd, **kw: done)
         with pytest.raises(cb.ChatError) as caught:
-            request.param()
+            answer_of_claude()
         return str(caught.value)
 
     return call
@@ -261,7 +270,9 @@ def failing_call(request, monkeypatch, no_byo):
     (1, "Not logged in · Please run /login"),
     (1, "Login expired · Please run /login"),
     (1, "Login reached its time limit · Please run /login"),
+    (1, "OAuth token revoked · Please run /login"),
     (1, "Failed to authenticate: this login reached its time limit and cannot be renewed."),
+    (1, "Failed to authenticate: OAuth token revoked. Log in again."),
     (1, "API Error: 401 Invalid authentication credentials"),
     (1, "API Error: 401 status code (no body)"),
 ])
@@ -275,6 +286,73 @@ def test_a_usage_limit_is_not_taken_for_an_ended_login(failing_call, result):
     assert "usage limit looks exhausted" in error and "claude auth login" not in error
 
 
-def test_the_api_key_of_the_environment_never_reaches_claude(monkeypatch):
+def test_claude_starts_in_the_app_folder_with_a_time_limit_and_without_the_api_key(answer_of_claude, monkeypatch):
+    started = {}
+
+    def run(cmd, **kwargs):
+        started.update(kwargs)
+        return subprocess.CompletedProcess(cmd, 0, '{"result": "ok"}', "")
+
     monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
-    assert "ANTHROPIC_API_KEY" not in cb._child_env()
+    monkeypatch.setattr(cb.subprocess, "run", run)
+    assert answer_of_claude() == "ok"
+    assert started["cwd"] == str(cb._REPO_ROOT) and started["timeout"] == 5
+    assert "ANTHROPIC_API_KEY" not in started["env"]
+
+
+@pytest.mark.parametrize("returncode, out, err, error", [
+    (1, '{"result": "Overloaded"}', "", "Overloaded"),
+    (0, '{"result": "Overloaded", "is_error": true}', "", "Overloaded"),
+    (0, '{"result": "Overloaded", "subtype": "error_during_execution"}', "", "Overloaded"),
+    # A reply without text: what `claude` printed instead.
+    (1, "", "error: unknown option '--safe-mode'\n", "error: unknown option '--safe-mode'"),
+    (1, "Killed\n", "", "Killed"),
+    (1, '{"is_error": true}', "No conversation found\n", "No conversation found"),
+    (0, '{"result": "  "}', "", '{"result": "  "}'),
+    # A "401" among the numbers of a reply says nothing about the sign-in.
+    (1, '{"is_error": true, "duration_ms": 1401}', "", '{"is_error": true, "duration_ms": 1401}'),
+])
+def test_a_failed_call_shows_the_words_of_claude(answer_of_claude, monkeypatch, returncode, out, err, error):
+    monkeypatch.setattr(cb.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, returncode, out, err))
+    with pytest.raises(cb.ChatError) as caught:
+        answer_of_claude()
+    assert str(caught.value) == f"Chat failed: {error}"
+
+
+def test_a_chat_goes_on_in_the_session_of_its_last_answer(monkeypatch, no_byo):
+    captured = []
+    monkeypatch.setattr(cb.subprocess, "run", _fake_run(captured))
+    assert cb.ask("and then?", session_id="s0") == {"answer": "ok", "session_id": "s1"}
+    assert captured[0][captured[0].index("--resume") + 1] == "s0"
+
+
+def test_a_warning_on_stderr_does_not_spoil_a_good_answer(answer_of_claude, monkeypatch):
+    done = subprocess.CompletedProcess(["claude"], 0, json.dumps({"result": "Nf3 develops a piece.\n"}), "Warning: something else\n")
+    monkeypatch.setattr(cb.subprocess, "run", lambda cmd, **kw: done)
+    assert answer_of_claude() == "Nf3 develops a piece."
+
+
+# --- the stdin of the board -----------------------------------------------------------------------
+# The board can run inside the MCP server, whose stdin is a pipe that stays open and carries the messages of
+# its client. A `claude` that inherits that pipe waits for input and takes a message that is not for it.
+
+@pytest.fixture
+def stdin_with_a_message():
+    """This process gets a pipe that stays open as its stdin, with one message waiting in it."""
+    read_end, write_end = os.pipe()
+    own_stdin = os.dup(0)
+    os.dup2(read_end, 0)
+    os.write(write_end, b"a message for the server\n")
+    yield read_end
+    os.dup2(own_stdin, 0)
+    for descriptor in (read_end, write_end, own_stdin):
+        os.close(descriptor)
+
+
+def test_claude_never_reads_the_stdin_of_the_board(answer_of_claude, stdin_with_a_message, monkeypatch, tmp_path):
+    claude = tmp_path / "claude"
+    claude.write_text("""#!/bin/sh\nread -r line\nprintf '{"result": "read [%s]"}' "$line"\n""")
+    claude.chmod(0o755)
+    monkeypatch.setattr(cb.shutil, "which", lambda name: str(claude))
+    assert answer_of_claude() == "read []"
+    assert os.read(stdin_with_a_message, 100) == b"a message for the server\n"

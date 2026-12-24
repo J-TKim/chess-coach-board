@@ -66,9 +66,7 @@ _AUTH_MARKERS = (
     "unauthorized",
     "invalid x-api-key",
     "invalid api key",
-    "not logged in",
-    "login expired",
-    "login reached its time limit",
+    "please run /login",
 )
 
 
@@ -81,8 +79,8 @@ class ChatError(Exception):
 # NO `is_error`, `subtype == "success"`, zero tokens and zero cost. That sails past the normal
 # error checks, so without this the user sees the raw `/login` JSON instead of a real message.
 _LOGIN_HINT = (
-    "Claude isn't signed in on this computer, or the sign-in has ended. Open a terminal, run "
-    "`claude auth login`, approve it in the browser, then try again."
+    "Claude isn't signed in on the computer that runs this board, or the sign-in has ended. Open a terminal "
+    "there, run `claude auth login`, approve it in the browser, then try again."
 )
 
 
@@ -1341,6 +1339,26 @@ _NO_CLI = (
 _TIMED_OUT = "Claude took too long to answer (timed out)."
 
 
+def _run_claude(cmd: list[str], timeout: int, timed_out: str) -> tuple[str, str | None]:
+    try:
+        proc = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+            cwd=str(_REPO_ROOT), env=_child_env(),
+        )
+    except subprocess.TimeoutExpired:
+        raise ChatError(timed_out)
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
+    answer = (data.get("result") or "").strip()
+    if _is_login_response(data, answer):
+        raise ChatError(_LOGIN_HINT)
+    if proc.returncode != 0 or data.get("is_error") or data.get("subtype") not in (None, "success") or not answer:
+        raise ChatError(_friendly_error(answer or proc.stderr or proc.stdout))
+    return answer, data.get("session_id")
+
+
 def _run_coach(
     prompt: str, timeout: int, *, no_cli: str = _NO_CLI, timed_out: str = _TIMED_OUT
 ) -> tuple[str, str | None]:
@@ -1360,25 +1378,7 @@ def _run_coach(
     if not claude:
         raise ChatError(no_cli)
     cmd = [claude, "-p", prompt, "--output-format", "json", *_tool_lockdown_args(), "--safe-mode"]
-    env = _child_env()
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
-        )
-    except subprocess.TimeoutExpired:
-        raise ChatError(timed_out)
-    if proc.returncode != 0:
-        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise ChatError(_friendly_error(proc.stdout))
-    answer = (data.get("result") or "").strip()
-    if _is_login_response(data, answer):
-        raise ChatError(_LOGIN_HINT)
-    if data.get("is_error") or data.get("subtype") not in (None, "success") or not answer:
-        raise ChatError(_friendly_error(answer or proc.stdout))
-    return answer, data.get("session_id")
+    return _run_claude(cmd, timeout, timed_out)
 
 
 _NOTE_TRIED_LINES = 6
@@ -1780,27 +1780,7 @@ def ask(
     cmd += ["--mcp-config", str(_MCP_CONFIG), "--allowedTools", _ALLOWED_TOOLS]
     if session_id:
         cmd += ["--resume", session_id]
-
-    env = _child_env()
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
-        )
-    except subprocess.TimeoutExpired:
-        raise ChatError("Claude took too long to respond (timed out). Try again or use the terminal.")
-
-    if proc.returncode != 0:
-        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
-
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise ChatError(_friendly_error(proc.stdout))
-
-    answer = data.get("result") or ""
-    if _is_login_response(data, answer):
-        raise ChatError(_LOGIN_HINT)
-    if data.get("is_error") or data.get("subtype") not in (None, "success"):
-        raise ChatError(_friendly_error(answer or proc.stdout))
-
-    return {"answer": answer, "session_id": data.get("session_id")}
+    answer, session_id = _run_claude(
+        cmd, timeout, "Claude took too long to respond (timed out). Try again or use the terminal."
+    )
+    return {"answer": answer, "session_id": session_id}
