@@ -551,6 +551,8 @@ def take_back_square(board, move):
 
 def reply_text(board, move, reply_line, player):
     after = play(board, [move])
+    if after.is_stalemate():
+        return f"Stalemate: {side_name(after.turn, None)} has no move left, so the game is a draw."
     reply = legal_prefix(after, reply_line[:1])
     return answer_text(after, reply[0], player, take_back_square(board, move)) if reply else None
 
@@ -649,6 +651,8 @@ def mate_reason(board, moves):
         replay.push(move)
         if replay.is_checkmate():
             return f"{label} is mate"
+        if replay.is_stalemate():
+            return f"{label} is stalemate"
         if replay.is_check():
             continue
         null = play(replay, [chess.Move.null()])

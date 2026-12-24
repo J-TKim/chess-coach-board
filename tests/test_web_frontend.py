@@ -548,7 +548,7 @@ def test_the_review_stands_in_the_order_of_use():
     transport = index.split('class="transport"', 1)[1].split("</section>", 1)[0]
     assert transport.index('id="back"') < transport.index('id="fwd"') < transport.index('id="next-mistake"')
     js = _served_main_js()
-    assert "selectMistake(currentMistake + 1)" in _body(js, "function init(")
+    assert "selectMistake(nextMistake())" in _body(js, "function init(")
     assert "selectMistake(i)" in _body(js, "function renderMistakeList(")
     assert 'setCoachAI("ready", session.coach_ai_text)' in _body(js, "function prepareCoachAI(")
 

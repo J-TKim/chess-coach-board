@@ -258,11 +258,8 @@ function atMistakeAnchor() {
   return currentMistake >= 0 && cur === anchorNode;
 }
 
-// The timeline node whose move is "under review" at the cursor: at a mistake anchor it's this
-// node's own OUTGOING move (you're before it, playing it back); while browsing it's the move that
-// just landed us here (cur - 1). Returns -1 at the very start (no move to show).
 function reviewedMoveNode() {
-  return atMistakeAnchor() ? cur : cur - 1;
+  return coachNoteOpen() || atMistakeAnchor() ? cur : cur - 1;
 }
 
 export function drawArrows() {
@@ -494,6 +491,7 @@ function undoOne() {
   chatFen = chess.fen(); // backed up mid-line: ask about the position, no single move
   chatMove = null;
   exploreVerdict = null; // no specific move under judgement at the backed-up position
+  evalShapes = [];
   boardChance = null;
   renderBoard();
   renderTriedFacts(null);
@@ -594,17 +592,20 @@ function openCoachNote(step = 0) {
   if (isPhone()) window.scrollTo(0, 0);
 }
 
-function visitCoachNote(note) {
+function visitCoachNote(note, step) {
   const node = note.ply - 1;
-  if (timeline[node].mistake_index != null) return selectMistake(timeline[node].mistake_index);
+  if (timeline[node].mistake_index != null) return selectMistake(timeline[node].mistake_index, step);
+  currentMistake = -1;
+  anchorNode = node;
+  for (const line of $("mistakes").children) line.classList.remove("active");
   gotoNode(node);
-  openCoachNote();
+  openCoachNote(step);
 }
 
 function toggleCoachNote() {
   const note = coachNoteHere();
   if (coachNoteOpen()) gotoNode(note.ply - 1);
-  else openCoachNote(note.step);
+  else visitCoachNote(note, note.step);
 }
 
 function nextCoachStep() {
@@ -683,6 +684,7 @@ async function onUserMove(orig, dest) {
   updateStatus();
   updateNav();
   renderGraph();
+  highlightCurrentMove();
   refreshBestMoves(); // live best-move arrows for the new position
 
   let res;
@@ -706,7 +708,9 @@ async function onUserMove(orig, dest) {
   }
   if (gen !== positionGen) return;
   exploreVerdict = { ...res.move, answer: res.answer };
-  setWinChance(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
+  const { win_after, mate_after } = res.move;
+  if (moverColor === "white") setWinChance(win_after, mate_after);
+  else setWinChance(100 - win_after, -mate_after);
   updateStatus();
   renderTriedFacts(res.facts && { ...res.facts, move: res.move }, line);
   if (line.node === hiddenAnswerNode) revealAnswer();
@@ -873,7 +877,7 @@ function renderMistakeList(timeMoves = []) {
   });
 }
 
-async function selectMistake(i) {
+async function selectMistake(i, step) {
   if (!mistakes[i] || (practicing && mistakes[i].node_index !== hiddenAnswerNode)) return;
   currentMistake = i;
   anchorNode = mistakes[i].node_index;
@@ -882,8 +886,16 @@ async function selectMistake(i) {
   );
   gotoNode(anchorNode);
   renderExplanations(mistakes[i]);
-  openCoachNote();
+  openCoachNote(step);
   await fetch(`/api/position/${i}`).catch(() => {});
+}
+
+function nextMistake() {
+  return currentMistake < 0 ? mistakes.findIndex((m) => m.node_index >= cur) : currentMistake + 1;
+}
+
+function previousMistake() {
+  return currentMistake < 0 ? mistakes.findLastIndex((m) => m.node_index < cur) : currentMistake - 1;
 }
 
 // --- scoreboard (game report header) -------------------------------------
@@ -978,7 +990,6 @@ function highlightCurrentMove() {
   if (!ol) return;
   let active = null;
   ol.querySelectorAll(".ply[data-node]").forEach((el) => {
-    // Highlight the move under review: the mistake's own move at an anchor, else the last move.
     const on = Number(el.dataset.node) === reviewedMoveNode();
     el.classList.toggle("active", on);
     if (on) active = el;
@@ -1004,8 +1015,9 @@ function toggleMoveList() {
 function reviewPlace() {
   if (hiddenAnswerNode >= 0 && !exploring) return ["practice", "show-answer"];
   if (coachNoteOpen()) return ["coach-excerpt", "coach-next"];
+  if (!reviewReady && !analyzing) return ["analysis-error", "review-retry"];
   if (exploring) return ["verdict", "reset"];
-  if (!reviewReady) return analyzing ? ["analysis-progress"] : ["analysis-error", "review-retry"];
+  if (!reviewReady) return ["analysis-progress"];
   if (atMistakeAnchor()) return ["compare", "next-mistake"];
   if (cur !== anchorNode) return ["verdict", "reset"];
   return mistakes.length ? ["verdict", "next-mistake"] : ["no-mistakes"];
@@ -1024,7 +1036,7 @@ function updateNav() {
   $("coach-back").hidden = $("coach-count").hidden = $("coach-mark").hidden = !inNote;
   $("back").hidden = $("fwd").hidden = inNote || panel === "practice";
   $("reset").textContent = exploring ? "Back to the game" : "Return";
-  const move = timeline[note ? note.ply - 1 : reviewedMoveNode()];
+  const move = timeline[reviewedMoveNode()];
   $("review-meta").textContent = move ? "Move " + move.move_number : "Start";
   $("flag-index").textContent = !reviewReady || inNote ? "" :
     atMistakeAnchor() ? `Mistake ${currentMistake + 1} of ${mistakes.length}` :
@@ -1032,8 +1044,8 @@ function updateNav() {
   $("best-toggle").checked = bestArrowOn ?? ((!exploring || inNote) && atMistakeAnchor());
   $("back").disabled = !exploring && (practicing || cur <= 0);
   $("fwd").disabled = practicing || exploring || cur >= timeline.length - 1;
-  $("prev-mistake").disabled = currentMistake <= 0;
-  $("next-mistake").disabled = practicing || currentMistake >= mistakes.length - 1;
+  $("prev-mistake").disabled = practicing || !mistakes[previousMistake()];
+  $("next-mistake").disabled = practicing || !mistakes[nextMistake()];
 }
 
 export function finishPractice() {
@@ -2950,11 +2962,11 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
   else if ((restore || !provisionalMoved) && (coachNotes.length || mistakes.length)) {
     const at = restore && mistakes[session.current_index] ? session.current_index : 0;
     if (at || !coachNotes.length) await selectMistake(at);
-    else {
-      anchorNode = coachNotes[0].ply - 1;
-      await visitCoachNote(coachNotes[0]);
-    }
-  } else gotoNode(clamp(prevCur, 0, timeline.length - 1));
+    else await visitCoachNote(coachNotes[0]);
+  } else {
+    anchorNode = clamp(prevCur, 0, timeline.length - 1);
+    gotoNode(anchorNode);
+  }
   if (gen !== navGen) return;
   $("workspace").inert = false;
   $("workspace").style.visibility = "";
@@ -4251,12 +4263,9 @@ function init() {
   $("coach-next").addEventListener("click", stepForward);
   for (const id of ["coach-show", "coach-lesson", "coach-close"]) $(id).addEventListener("click", toggleCoachNote);
   for (const id of ["compare-played", "compare-better"]) $(id).addEventListener("click", () => chooseRow(id));
-  $("prev-mistake").addEventListener("click", () => currentMistake > 0 && selectMistake(currentMistake - 1));
-  $("next-mistake").addEventListener(
-    "click",
-    () => currentMistake < mistakes.length - 1 && selectMistake(currentMistake + 1)
-  );
-  $("reset").addEventListener("click", () => gotoNode(anchorNode));
+  $("prev-mistake").addEventListener("click", () => selectMistake(previousMistake()));
+  $("next-mistake").addEventListener("click", () => selectMistake(nextMistake()));
+  $("reset").addEventListener("click", () => gotoNode(exploring ? exploreBaseNode : anchorNode));
   $("flip-board").addEventListener("click", flipBoard);
   $("flip-review").addEventListener("click", reviewOtherSide);
   $("best-toggle").addEventListener("change", (e) => {
@@ -4270,10 +4279,10 @@ function init() {
   // Crossing the phone breakpoint (rotating a tablet, resizing a window) swaps layouts.
   PHONE_MQ.addEventListener("change", () => {
     if (route.kind === "home") loadTodayCauses();
+    openReviewTab($("review-tabs").querySelector('[aria-pressed="true"]').dataset.tab);
     if (!reviewReady) return;
     renderMoveBadge();
     highlightCurrentMove();
-    openReviewTab($("review-tabs").querySelector('[aria-pressed="true"]').dataset.tab);
   });
   for (const tab of $("review-tabs").children) tab.addEventListener("click", () => openReviewTab(tab.dataset.tab));
   $("review-moves").addEventListener("toggle", highlightCurrentMove);
@@ -4458,10 +4467,10 @@ function init() {
       toggleThreatArrows(); // t = toggle threat arrows
     } else if (e.key === "n" || e.key === "N") {
       e.preventDefault();
-      if (currentMistake < mistakes.length - 1) selectMistake(currentMistake + 1); // next mistake
+      selectMistake(nextMistake());
     } else if (e.key === "p" || e.key === "P") {
       e.preventDefault();
-      if (currentMistake > 0) selectMistake(currentMistake - 1); // previous mistake
+      selectMistake(previousMistake());
     }
   });
 

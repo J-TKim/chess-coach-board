@@ -60,11 +60,12 @@ export function renderVerdict() {
   const { uci, san, grade } = moveOnBoard() || { san: "Start", grade: "" };
   const reply = verdict?.refutation_line_san?.[0];
   const answer = verdict?.answer || "";
+  const best = reply && !answer.includes(reply) ? `<b>Best reply ${escapeHtml(reply)}</b> ` : "";
   $("verdict").innerHTML =
     `<div class="move-line">${uci ? moveIcon(uci) : ""}<b>${escapeHtml(san)}</b>` +
     `<span class="grade ${grade}">${grade === "pending" ? "Evaluating…" : capitalize(grade)}</span></div>` +
     (boardChance ? `<div class="chance-line"><span>Win chance</span>${chanceBar(boardChance)}${chanceText(boardChance)}</div>` : "") +
-    (reply ? `<p>${answer.includes(reply) ? "" : `<b>Best reply ${escapeHtml(reply)}</b> `}${escapeHtml(answer)}</p>` : "");
+    (best || answer ? `<p>${best}${escapeHtml(answer)}</p>` : "");
 }
 
 function renderRow(id, { uci, san }, word, chance, before, sentence) {
