@@ -229,6 +229,11 @@ function browser(html, { phone = false, still = false, before = [], entry = null
   return { document, window, history };
 }
 
+// An answer of the server with an error status. It can say something like any other answer.
+export class Failure {
+  constructor(body) { this.body = body; }
+}
+
 // Runs the code of the page on its html. The server answers at once unless a test keeps an answer back, and the clock only
 // moves when a test says so. `globals` gives the code what is not part of the browser, and gets the clock. `late` is an address
 // whose first answer is kept back from the start.
@@ -249,8 +254,9 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
   const fetch = (url, options) => new Promise((resolve, reject) => {
     const body = options?.body && JSON.parse(options.body);
     requests.push(body ? [url, body] : [url]);
-    const answer = structuredClone(server(url, body));
-    const arrive = () => answer instanceof Error ? reject(answer) : resolve({ ok: true, json: async () => answer });
+    const sent = server(url, body), ok = !(sent instanceof Failure);
+    const answer = structuredClone(ok ? sent : sent.body);
+    const arrive = () => answer instanceof Error ? reject(answer) : resolve({ ok, json: async () => answer });
     const keep = held.get(url);
     held.delete(url);
     if (keep) keep(arrive);

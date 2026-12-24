@@ -256,6 +256,17 @@ for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["w
   assert.deepEqual([place(page), text(page.$("route-message"))], [today, ""]);
 }
 
+// Nor is there a way back to a puzzle that was left before it came: the one that the server has may be another one.
+{
+  const page = await start(), served = "/api/puzzle/next?";
+  page.hold(served);
+  await page.press(pick(page, "lichess"));
+  assert.deepEqual([place(page), page.asked(served).length], [tactics, 1]);
+  await page.press("task-back");
+  await page.forward();
+  assert.deepEqual([place(page), text(page.$("route-message"))], [today, inactive]);
+}
+
 // A new best of Storm is on its button when the player is back on Today.
 {
   const page = await start({

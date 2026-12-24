@@ -844,6 +844,28 @@ for (const late of [true, false]) {
   assert.deepEqual([page.board.fen, place(page)], [at(second, 10), "compare"]);
 }
 
+// Nor when Retry is pressed twice and only the first answer for its notes is there.
+{
+  const first = lesson(), second = game("white", BLACK, [9]), server = serve(first, second);
+  let fails = false;
+  const page = await start((url, body) => url === "/api/session" && fails ? { error: "busy" } : server(url, body));
+  await page.open();
+  await page.press("task-back");
+  fails = true;
+  await page.open(1);
+  assert.deepEqual([place(page), text(page.$("analysis-error-text"))], ["analysis-error", "Could not load review."]);
+  fails = false;
+  const answers = [];
+  for (let i = 0; i < 2; i++) {
+    answers.push(page.hold("/api/notes"));
+    await page.press("review-retry");
+  }
+  for (const arrive of answers) {
+    await arrive();
+    assert.deepEqual([page.board.fen, place(page), box(page)], [at(second, 9), "compare", null]);
+  }
+}
+
 // A long title or text gets smaller letters, so that the note fits its place.
 for (const [title, words, long] of [[28, 102, false], [29, 102, true], [28, 103, true]]) {
   const page = await start(serve(note(game("white", WHITE, [9]), 9, "t".repeat(title), ["", [], "w".repeat(words)])));
@@ -1034,6 +1056,19 @@ const chosen = ({ $ }) => ["compare-played", "compare-better"].filter(id => $(id
   assert.deepEqual([page.board.fen, text(page.$("explanations"))], [at(white, 16), "Played lineYou: pawn to d3They: castle"]);
 }
 
+// Line facts says each thing once, for the mistake under review and for one that the user has stepped to.
+{
+  const white = game("white", WHITE, [9, 15]);
+  white.session.explain[0].best = ["You: castle"];
+  white.session.explain[1].played = ["They: castle"];
+  const page = await start(serve(white));
+  const said = () => page.$("review-lines").children.filter(el => el.shown).map(text).join().match(/(You|They): castle/g);
+  await page.open();
+  assert.deepEqual(said(), ["You: castle"]);
+  for (let i = 0; i < 6; i++) await page.press("fwd");
+  assert.deepEqual([page.board.fen, said()], [at(white, 15), ["They: castle"]]);
+}
+
 // The better move may stand only in the explanation of the mistake.
 {
   const white = game("white", WHITE, [9]);
@@ -1054,6 +1089,17 @@ for (const better of [{ best_san: null }, { best_uci: null, best_san: "Bb5" }, {
   assert.deepEqual(rows(page), ["h3Mistake49%"]);
   assert.deepEqual(marks(page), ["played h2h3"]);
   assert.doesNotMatch(text(page.$("review-now")), /null/);
+}
+
+// Nor does the better move of the mistake before stay there.
+{
+  const white = game("white", WHITE, [9, 15]);
+  Object.assign(white.nodes[14], { best_uci: "d2d3", best_san: "d3" });
+  const page = await start(serve(white));
+  await page.open();
+  assert.deepEqual(rows(page), ["h3Mistake49%", "Bb5Better48%"]);
+  await page.press("next-mistake");
+  assert.deepEqual(rows(page), ["d3Mistake55%"]);
 }
 
 // An arrow to a piece stops in front of it. A mark on one square is a ring with an edge around it.
@@ -1155,6 +1201,29 @@ for (const better of [{ best_san: null }, { best_uci: null, best_san: "Bb5" }, {
   assert.equal(text(page.$("verdict")), "O-OWin chance29%");
 }
 
+// Back at the mistake nothing of the tried move is left: not its red arrow, and no answer or failure that comes late. The switch of the
+// best moves is off while the move is on the board, because their arrows are not there.
+{
+  const white = game("white", WHITE, [9, 15]), server = serve(white);
+  let fails = false;
+  const page = await start((url, body) => url === "/api/evaluate" && fails ? { error: "busy" } : server(url, body));
+  const stands = () => [page.board.fen, place(page), marks(page), chance(page), page.$("best-toggle").checked];
+  const mistake = [at(white, 9), "compare", ["played h2h3", "green c4b5"], "Win chance 48%", true];
+  await page.open();
+  assert.deepEqual(stands(), mistake);
+  await page.move("e1g1");
+  assert.deepEqual(stands(), [at(white, 9, "O-O"), "verdict", ["red h8h1"], "Win chance 52%", false]);
+  await page.press("reset");
+  assert.deepEqual(stands(), mistake);
+  for (fails of [false, true]) {
+    const late = page.hold("/api/evaluate");
+    await page.move("e1g1");
+    await page.press("reset");
+    await late();
+    assert.deepEqual(stands(), mistake, fails ? "a late failure" : "a late answer");
+  }
+}
+
 // The line facts of a tried move stand in front of those of the game, and go away with the move.
 {
   const step = (uci, san) => ({ uci, san, material: 0 });
@@ -1235,6 +1304,16 @@ for (const [own, word] of [[true, "Best"], [false, "Good"]]) {
   assert.equal(text(page.$("verdict")), "Bc4GoodWin chance47%");
 }
 
+// An answer with an error status is no judgement, whatever it says.
+{
+  const server = serve(game("white", WHITE, [9]));
+  const page = await start((url, body) => url === "/api/evaluate" ? new dom.Failure(server(url, body)) : server(url, body));
+  await page.open();
+  await page.move("e1g1");
+  assert.match(text(page.$("verdict")), /^Couldn't evaluate that move/);
+  assert.deepEqual([marks(page), chance(page)], [[], ""]);
+}
+
 // While the analysis runs the moves can be stepped through. Then the page goes to the first mistake, or stays with the user who moved.
 for (const moved of [false, true]) {
   const white = game("white", WHITE, [9, 15]), server = serve(white);
@@ -1306,6 +1385,66 @@ for (const [error, words] of [["The engine <b>stopped</b>.", "The engine <b>stop
   assert.deepEqual([page.$("workspace").inert, text(page.$("route-message")), place(page)], [false, "", "practice"]);
 }
 
+// Nor can a move be made on that board before.
+{
+  const server = serve(game("white", WHITE, [9]));
+  const page = await start((url, body) => url === "/api/analyze" ? { status: "analyzing" } : server(url, body));
+  await page.openGameAt("game-0", "white", 8, { practice: true });
+  await settle();
+  const { fen } = page.board;
+  assert.ok(page.$("workspace").inert);
+  await page.move("d2d4");
+  assert.deepEqual([page.board.fen, engine(page)], [fen, [0, 0, 0, 0]]);
+}
+
+// The bar shows how far the analysis is. The engine has no time for arrows until it is there or has failed: their keys do nothing, and
+// their switches cannot be pressed.
+for (const end of ["ready", "error"]) {
+  const server = serve(game("white", WHITE, [9]));
+  let status = { status: "analyzing", done: 9, total: 18, eta_seconds: 7 };
+  const page = await start((url, body) => ["/api/analyze", "/api/analysis-status"].includes(url) ? status : server(url, body));
+  const switches = name => ["best-toggle", "threat-toggle"].map(id => page.$(id)[name]);
+  await page.open();
+  await page.pass(1000);
+  assert.equal(page.$("analysis-progress-fill").style.width, "50%");
+  for (const key of ["l", "t"]) await page.key(key);
+  await page.pass(1000);
+  assert.deepEqual([switches("checked"), switches("disabled"), engine(page)], [[false, false], [true, true], [0, 0, 0, 0]]);
+  status = { status: end };
+  await page.pass(1000);
+  assert.deepEqual([place(page), switches("disabled")], [end === "ready" ? "compare" : "analysis-error", [false, false]]);
+}
+
+// Several games pasted at once: the line says which of them is analysed.
+{
+  const white = game("white", WHITE, [9]), black = game("black", BLACK, [10]), server = serve(white, black);
+  const status = { status: "analyzing", current_game: 1, total_games: 2, done: 9, total: 18, eta_seconds: 7 };
+  const page = await start((url, body) => url === "/api/analyze-batch" ? { total_games: 2, first_pgn: white.pgn, first_side: "white" } :
+    url === "/api/analysis-status" ? status : server(url, body));
+  await page.press("tab-games");
+  await page.press("mode-paste");
+  page.$("paste-pgn").value = white.pgn + "\n\n" + black.pgn;
+  page.$("paste-form").fire("submit");
+  for (const number of [1, 2]) {
+    status.current_game = number;
+    await page.pass(1000);
+    assert.equal(text(page.$("analysis-progress-label")), `Game ${number} of 2 · Analyzing… 50% · ~7s left`);
+  }
+}
+
+// A game that was opened at a move goes there after a failure and Retry too.
+{
+  const white = game("white", WHITE, [9, 15]), server = serve(white);
+  let fails = true;
+  const page = await start((url, body) => url === "/api/analyze" && fails ? { status: "error" } : server(url, body));
+  await page.openGameAt("game-0", "white", 12);
+  await settle();
+  assert.equal(place(page), "analysis-error");
+  fails = false;
+  await page.press("review-retry");
+  assert.deepEqual([page.board.fen, place(page)], [at(white, 13), "verdict"]);
+}
+
 // A game without mistakes says so, and has no big button. Away from its start the move under the board has its word.
 {
   const white = game("white", WHITE, []);
@@ -1341,6 +1480,67 @@ for (const [error, words] of [["The engine <b>stopped</b>.", "The engine <b>stop
   assert.equal(page.document.querySelectorAll("#graph .mark").length, 2);
   await page.press("reset");
   assert.equal(place(page), "compare");
+}
+
+// Before the answer is there no key and no swipe leads away from the puzzle or to the other mistake, and none turns on the arrows of the
+// engine. Show answer then stands at this mistake, with the arrows of its two moves.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  const switches = () => [page.$("best-toggle").checked, page.$("threat-toggle").checked];
+  for (const [node, mistake, other, arrows] of [[8, 0, "n", ["played h2h3", "green c4b5"]], [14, 1, "p", ["played d2d3", "green a3a4"]]]) {
+    await page.openGameAt("game-0", "white", node, { practice: true });
+    await settle();
+    const keys = ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " ", "l", "t", other].map(key => [key, () => page.key(key)]);
+    for (const [name, go] of [...keys, ["back", () => page.swipe(80)], ["on", () => page.swipe(-80)]]) {
+      await go();
+      assert.deepEqual([page.board.fen, place(page), row(page)], [at(white, node + 1), "practice", ["Show answer"]], name);
+      assert.deepEqual(switches(), [false, false], name);
+    }
+    await page.press("show-answer");
+    await page.pass(1000);
+    assert.deepEqual([page.board.fen, place(page), above(page)[3]], [at(white, node + 1), "compare", `Mistake ${mistake + 1} of 2`]);
+    assert.deepEqual([marks(page), switches(), engine(page)], [arrows, [true, false], [0, 0, 0, 0]]);
+    await page.press("task-back");
+  }
+}
+
+// What the page hides until then does nothing either: the switches would make the engine look for the better move, and a line of the
+// facts that is left from the review before would show it.
+{
+  const white = game("white", WHITE, [9]);
+  const page = await start(serve(white));
+  const line = () => page.$("note-facts").querySelector(".step");
+  await page.open();
+  assert.ok(line().shown);
+  await page.press("task-back");
+  await page.openGameAt("game-0", "white", 8, { practice: true });
+  await settle();
+  await page.turn("best-toggle");
+  await page.turn("threat-toggle");
+  await page.pass(1000);
+  assert.deepEqual(engine(page), [0, 0, 0, 0]);
+  assert.equal(line().shown, false);
+  line().click();
+  await settle();
+  assert.deepEqual([page.board.fen, place(page), marks(page)], [at(white, 9), "practice", []]);
+}
+
+// One try at a time: a second move while the first one is judged is taken back, and the answer is the one to the first.
+{
+  const white = game("white", WHITE, [9]);
+  const page = await start(serve(white));
+  await page.openGameAt("game-0", "white", 8, { practice: true });
+  await settle();
+  const arrive = page.hold("/api/evaluate");
+  await page.move("e1g1");
+  // The board has moved the piece before it tells the page.
+  page.board.fen = at(white, 9, "O-O d6");
+  await page.move("d7d6");
+  assert.deepEqual([page.board.fen, text(page.$("verdict"))], [at(white, 9, "O-O"), "O-OEvaluating…"]);
+  await arrive();
+  assert.equal(text(page.$("verdict")), "O-OGoodWin chance52%");
+  assert.deepEqual(engine(page), [0, 0, 0, 1]);
 }
 
 // While the move in the puzzle is judged no mark stands on the board of the phone. The mark comes with the answer.
@@ -1445,6 +1645,34 @@ for (const [side, line, ply] of [["white", WHITE, 9], ["black", BLACK, 10]]) {
   assert.equal(page.document.querySelectorAll(".time-strip").length, 1);
 }
 
+// The keyboard reaches the lines of the list, and Enter and Space press them.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.open();
+  const list = page.$("mistakes").children;
+  assert.deepEqual(list.map(line => line.tabIndex), [0, 0]);
+  for (const [key, line, ply] of [["Enter", 1, 15], [" ", 0, 9]]) {
+    list[line].focus();
+    await page.key(key);
+    assert.deepEqual([page.board.fen, place(page)], [at(white, ply), "compare"], key);
+  }
+}
+
+// A count of the report leads to the first mistake of its kind, and a 0 leads nowhere.
+{
+  const white = game("white", WHITE, [5, 9, 15]);
+  for (const mistake of white.session.mistakes.slice(1)) mistake.classification = "blunder";
+  const page = await start(serve(white));
+  await page.open();
+  const counts = page.$("scoreboard").querySelectorAll(".chip");
+  assert.deepEqual(counts.map(text), ["2 Blunders", "1 Mistakes", "0 Inaccuracies"]);
+  for (const [count, ply] of [[0, 9], [2, 9], [1, 5]]) {
+    await page.press(counts[count]);
+    assert.deepEqual([page.board.fen, place(page)], [at(white, ply), "compare"], text(counts[count]));
+  }
+}
+
 // The move list marks the best moves and the mistakes, and says the word of a shape to those who cannot see it.
 {
   const white = game("white", WHITE, [9]);
@@ -1454,6 +1682,18 @@ for (const [side, line, ply] of [["white", WHITE, 9], ["black", BLACK, 10]]) {
   const plies = page.$("movelist").querySelectorAll(".ply").slice(4, 9);
   assert.deepEqual(plies.map(text), ["✓a3", "a6", "Bc4", "h6", "h3"]);
   assert.deepEqual(plies.map(ply => ply.querySelector(".dot")?.getAttribute("aria-label") ?? ""), ["", "", "", "", "mistake"]);
+}
+
+// On the phone the move list is one long line, and it is moved so that the move under review stands in the middle.
+{
+  const page = await start(serve(game("white", WHITE, [9])), { phone: true });
+  await page.open();
+  const strip = page.$("movelist");
+  strip.querySelectorAll(".ply").forEach((ply, i) => Object.defineProperties(ply, { offsetLeft: { value: 50 * i }, offsetWidth: { value: 40 } }));
+  for (const [id, move] of [["fwd", 8], ["fwd", 9], ["back", 8]]) {
+    await page.press(id);
+    assert.equal(strip.scrollLeft + strip.clientWidth / 2, 50 * move + 20);
+  }
 }
 
 // On the laptop a tab shows its parts and no others. On the phone each part opens by itself.
@@ -1529,6 +1769,36 @@ for (const phone of [false, true]) {
   page.$("note-text").focus();
   for (const key of ["ArrowRight", "ArrowLeft", "ArrowUp", "ArrowDown", " ", "n", "p", "f", "l", "t"]) await page.key(key);
   assert.deepEqual([stands(), ...switches()], [14, "white", true, true]);
+}
+
+// A review that is opened again has both switches off, and not one arrow of the engine from before comes back.
+{
+  const white = game("white", WHITE, [9]);
+  const page = await start(serve(white));
+  const switches = () => [page.$("best-toggle").checked, page.$("threat-toggle").checked];
+  await page.open();
+  await page.press("fwd");
+  await page.key("l");
+  await page.key("t");
+  await page.pass(1000);
+  assert.deepEqual([switches(), marks(page).map(mark => mark.split(" ")[0])], [[true, true], ["green", "red"]]);
+  await page.press("task-back");
+  const drawn = [];
+  Object.defineProperty(page.board, "shapes", { set(shapes) { drawn.push(...shapes); } });
+  page.history.forward();
+  await page.pass(100);
+  assert.deepEqual([page.board.fen, switches(), drawn], [at(white, 10), [false, false], []]);
+}
+
+// Previous mistake leads back, and is off at the first one.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.open();
+  assert.ok(page.$("prev-mistake").disabled);
+  await page.press("next-mistake");
+  await page.press("prev-mistake");
+  assert.deepEqual([page.board.fen, page.$("prev-mistake").disabled], [at(white, 9), true]);
 }
 
 // --- the lines above the board ---
