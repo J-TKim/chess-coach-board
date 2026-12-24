@@ -422,9 +422,17 @@ def hit_text(after, move, verb, squares, player, others=()):
     return f"{verb if direct else OPENS} {article(after.turn, player)} {listed([labels[square] for square in told])}"
 
 
+def taken_for_free(after, square):
+    return any(
+        captured_square(after, capture) == square
+        and not any(play(after, [capture]).generate_legal_captures(to_mask=chess.BB_SQUARES[capture.to_square]))
+        for capture in after.generate_legal_captures()
+    )
+
+
 def fork_text(board, after, move, winning, pressing, player):
     forked = [target for target in fork_targets(board, move) if in_danger(after, move, target)]
-    if len(forked) > 1:
+    if len(forked) > 1 and not taken_for_free(after, move.to_square):
         return hit_text(after, move, "forks", forked, player, winning + pressing)
     return hit_text(after, move, "attacks", {*winning, *forked}, player)
 
@@ -595,18 +603,26 @@ def shown_plies(boards, moves, first, lost):
     ]
 
 
+def scene_labels(boards, moves, plies, first, lost):
+    names = [first if first and ply == 0 else scene_label(boards[ply], moves[ply], lost and ply == plies[-1]) for ply in plies]
+    labels = names[:1]
+    for before, name, ply in zip(names, names[1:], plies[1:]):
+        if name != before:
+            labels.append(name)
+        elif recaptured(boards, moves, ply):
+            labels.append("Takes back")
+        else:
+            labels.append(f"{name} {chess.square_name(moves[ply].to_square)}")
+    return labels
+
+
 def shown_line(fen, ucis, player, *, first=None, lost=False):
     board = chess.Board(fen)
     moves = legal_prefix(board, ucis)
     boards = [play(board, moves[:ply]) for ply in range(len(moves))]
     plies = shown_plies(boards, moves, first, lost)
-    scenes = [
-        {
-            "label": first if first and ply == 0 else scene_label(boards[ply], moves[ply], lost and ply == plies[-1]),
-            "plies": ply + 1,
-        }
-        for ply in plies
-    ]
+    labels = scene_labels(boards, moves, plies, first, lost)
+    scenes = [{"label": label, "plies": ply + 1} for label, ply in zip(labels, plies)]
     return {
         "base": fen,
         "ucis": [move.uci() for move in moves],
