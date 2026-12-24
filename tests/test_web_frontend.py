@@ -730,15 +730,15 @@ def test_the_verdict_and_next_stand_right_below_the_board():
     assert "min-height: 68px;" in phone.split("\n  .outcome {", 1)[1].split("}", 1)[0]
     assert ".pz-story { min-height: calc(var(--reserve) - 68px); padding-block: 6px; }" in phone
     # On a laptop they stand in the pine above the rail: 90px up, with 34px of pine left below them.
-    assert ".outcome { position: relative; min-height: 56px; margin: -90px 0 34px; }" in laptop
+    assert ".outcome { min-height: 56px; margin: -90px 0 34px; }" in laptop
     assert "\n.puzzle-mode .puzzle-rail:has(#pz-result:not([hidden])) { padding-top: 0; }" in css
 
 
-def test_on_a_laptop_the_mouse_reaches_next_over_the_header():
-    # The header reaches down behind the verdict. A positioned part of it lies above everything that is not positioned.
-    assert "position: relative;" in _declared(".task-header > .top-line", LAPTOP)
-    assert "position: relative;" in _declared(".outcome", LAPTOP)
-    assert not re.search(r"z-index", _declared(".task-header > .top-line", LAPTOP) + _declared("#pz-more", LAPTOP))
+def test_on_a_laptop_the_mouse_reaches_the_graph_and_next_below_the_title():
+    # Title, graph and verdict share one field. A title as high as the field would lie over both, because it is positioned.
+    css = _media(_served_js("styles.css"), "(min-width: 960px)")
+    assert "  .task-header > .top-line { position: relative; grid-area: 1 / 2 / 3 / 3; align-self: start; }\n" in css
+    assert "grid-area: 1 / 2 / 3 / 3; align-self: end;" in _declared(".reading > #review-graph", LAPTOP)
 
 
 def test_difficulty_beside_the_title_leaves_the_cells_of_the_day_where_every_exercise_has_them():
