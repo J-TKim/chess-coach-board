@@ -1389,7 +1389,7 @@ _SAN_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])(?:O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]"
     r"|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][18]=[QRBN])[+#]?(?![A-Za-z0-9])"
 )
-_SQUARE_TOKEN = re.compile(r"(?<![A-Za-z0-9])[a-h][1-8](?![A-Za-z0-9])")
+_SQUARE_TOKEN = re.compile(r"(?<![A-Za-z0-9])[A-Ha-h][1-8](?![A-Za-z0-9])")
 _TAG_LINE = re.compile(r"^covered:\s*(?P<covered>.*?)\s*\|\s*skipped:\s*(?P<skipped>.*?)\s*$", re.IGNORECASE)
 _NO_TAGS = "none"
 
@@ -1398,9 +1398,13 @@ def _san_key(token: str) -> str:
     return token.rstrip("+#").replace("0", "O")
 
 
+def _square_tokens(text: str) -> list[str]:
+    return list(dict.fromkeys(token.lower() for token in _SQUARE_TOKEN.findall(text)))
+
+
 def _fact_tokens(facts: str) -> tuple[set[str], set[str]]:
     sans = {_san_key(token) for token in _SAN_TOKEN.findall(facts)}
-    squares = set(_SQUARE_TOKEN.findall(facts))
+    squares = set(_square_tokens(facts))
     squares.update(square for san in sans for square in re.findall(r"[a-h][1-8]", san))
     return sans, squares
 
@@ -1486,7 +1490,7 @@ def _legal_in(positions: tuple[chess.Board, ...], token: str) -> tuple[chess.Boa
 def _named_move_facts(board: chess.Board, after: chess.Board, note: str, known: tuple[set[str], set[str]], threshold: float, played: str) -> list[str]:
     known_sans, known_squares = known
     tokens = [token for token in dict.fromkeys(_SAN_TOKEN.findall(note)) if _san_key(token) not in known_sans]
-    tokens += [square for square in dict.fromkeys(_SQUARE_TOKEN.findall(note)) if square not in known_squares]
+    tokens += [square for square in _square_tokens(note) if square not in known_squares]
     out, calls = [], 0
     for token in tokens:
         found = _legal_in((board, after), token)
@@ -1517,7 +1521,7 @@ def _square_pieces(board: chess.Board, color: chess.Color, square: chess.Square)
 
 def _square_facts(board: chess.Board, note: str) -> list[str]:
     out = []
-    for name in list(dict.fromkeys(_SQUARE_TOKEN.findall(note)))[:_NOTE_NAMED_SQUARES]:
+    for name in _square_tokens(note)[:_NOTE_NAMED_SQUARES]:
         square = chess.parse_square(name)
         piece = board.piece_at(square)
         if piece is None:
@@ -1621,7 +1625,7 @@ def _grounding(answer: str, facts: str, catalog: list[dict]) -> tuple[str, list[
         feedback, covered, skipped, misses = answer.strip(), [], [], []
     fact_sans, fact_squares = _fact_tokens(facts)
     strays = [token for token in _SAN_TOKEN.findall(feedback) if _san_key(token) not in fact_sans]
-    strays += [square for square in _SQUARE_TOKEN.findall(feedback) if square not in fact_squares]
+    strays += [square for square in _square_tokens(feedback) if square not in fact_squares]
     if strays:
         misses = [f"moves or squares that are not in the facts: {', '.join(dict.fromkeys(strays))}"] + misses
     return feedback, covered, skipped, misses

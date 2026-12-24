@@ -268,14 +268,27 @@ def test_a_stored_mistake_is_checked_with_no_engine_call(claude, catalog, engine
     assert engine_calls == []
 
 
-def test_a_move_or_square_outside_the_facts_gets_one_retry_naming_it(claude, catalog, engine_calls):
-    claude["answers"] = ["Bxf7 was the move, hitting h5.\nCovered: none | Skipped: none", GROUNDED]
+@pytest.mark.parametrize("square", ["h5", "H5"])
+def test_a_move_or_square_outside_the_facts_gets_one_retry_naming_it(claude, catalog, engine_calls, square):
+    claude["answers"] = [f"Bxf7 was the move, hitting {square}.\nCovered: none | Skipped: none", GROUNDED]
     client = _client()
     client.post("/api/note", json={"ply": 1, "note": NOTE})
     note = _check(client).json()["note"]
     assert note["feedback"] == GROUNDED.splitlines()[0]
     retry = claude["cmds"][1][2]
     assert "moves or squares that are not in the facts: Bxf7, h5" in retry
+
+
+@pytest.mark.parametrize("facts", ["- c4 (white bishop): attacked by none.", "- C4 (white bishop): attacked by none."])
+@pytest.mark.parametrize("answer", ["The bishop on c4 is safe.", "The bishop on C4 is safe."])
+def test_feedback_may_name_a_square_of_the_facts_in_either_case(answer, facts):
+    assert cb._grounding(answer, facts, []) == (answer, [], [], [])
+
+
+def test_moves_are_still_read_by_their_case():
+    # "B" is a bishop and "b" a file, so "BC4" is no move, and the square inside it is not read either.
+    misses = cb._grounding("Bc4, bxc4 or BC4.", "", [])[3]
+    assert misses == ["moves or squares that are not in the facts: Bc4, bxc4"]
 
 
 def test_a_second_miss_is_not_saved_but_the_note_stays(claude, catalog, engine_calls):
@@ -334,6 +347,41 @@ def test_the_note_names_at_most_two_extra_moves_for_the_engine(claude, engine_ca
     assert "- Bc4: " in prompt and "- Qh7: " in prompt and "- a4: " not in prompt
     assert "- Qxf7: not a legal move here or after Kf1." in prompt
     assert set(engine_calls) == {GAME2, _after(GAME2, "b3c4"), _after(GAME2, "h8h7")}
+
+
+@pytest.mark.parametrize("text, squares", [
+    ("c4 and e6", ["c4", "e6"]),
+    ("C4 and E6", ["c4", "e6"]),
+    ("E6, then c4, then C4 and e6 again", ["e6", "c4"]),
+    ("Bc4, bxc4, BC4 and C44", []),
+])
+def test_squares_are_read_in_either_case_once_each_in_order(text, squares):
+    assert cb._square_tokens(text) == squares
+
+
+@pytest.mark.parametrize("note", [
+    "c4 bishop is blocked by e6.",
+    "C4 bishop is blocked by E6.",
+    # The same in Korean, where a particle follows the square without a space.
+    "C4\uc5d0 \uc788\ub294 \ube44\uc20d\uc774 E6\uc5d0 \ub9c9\ud614\ub2e4.",
+])
+def test_the_squares_a_note_names_get_their_facts_in_either_case(note):
+    board = chess.Board(_after(chess.STARTING_FEN, "e2e4", "e7e6", "f1c4"))
+    assert cb._square_facts(board, note) == [
+        "- c4 (white bishop): defended by none; attacked by none.",
+        "- e6 (black pawn): defended by pawn d7, pawn f7; attacked by bishop c4.",
+    ]
+
+
+def test_a_note_in_capital_letters_gets_the_same_facts_and_engine_lines(engine_calls):
+    sess = session_mod.get_session()
+    small = cb._note_facts(sess, 1, "The b3 bishop looks at d5; a4 was the other plan.", [])
+    # b3 and d5 are in the facts already; a4 is a pawn move that takes an engine line.
+    assert "- a4: " in small and "- b3 (white bishop): " in small and "- d5 (black pawn): " in small
+    assert set(engine_calls) == {GAME2, _after(GAME2, "a2a4")}
+    engine_calls.clear()
+    assert cb._note_facts(sess, 1, "The B3 bishop looks at D5; A4 was the other plan.", []) == small
+    assert set(engine_calls) == {GAME2, _after(GAME2, "a2a4")}
 
 
 def test_an_unflagged_own_move_takes_one_engine_line(claude, engine_calls):
