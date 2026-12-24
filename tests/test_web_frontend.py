@@ -120,7 +120,7 @@ def test_vendored_assets_are_served():
         "/vendor/chessground.base.css",
         "/vendor/chessground.brown.css",
         "/vendor/chessground.cburnett.css",
-        "/vendor/qrcode.js",  # 📱 Phone popover's QR code (loaded lazily)
+        "/vendor/qrcode.js",  # the QR code of Settings → Phone (loaded lazily)
     ):
         r = client.get(path)
         assert r.status_code == 200, f"{path} should be served, not {r.status_code}"
@@ -156,7 +156,7 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
     startup = [
         _body(main, f"function {name}(")
         for name in (
-            "init", "initNavigation", "moveSettings", "initTransport", "initPgnDrop", "observeBoardLayout",
+            "init", "initNavigation", "initTransport", "initPgnDrop", "observeBoardLayout",
             "setTodayDate", "nextDayHint", "refreshDayIfStale", "scheduleDayHint",
             "configureTraining", "loadAll", "loadHistory", "renderRecent", "checkSetup",
         )
@@ -164,24 +164,15 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
     for name in ("training", "insights", "notes"):
         startup.append(_body(_served_js(f"{name}.js"), f"function init{name.title()}("))
 
-    # Collect both operands of responsive lookups as well as plain literal lookups.
-    lookups = re.findall(
-        r'(\$|document\s*\.querySelector(?:All)?)\(\s*'
-        r'(?:isPhone\(\)\s*\?\s*"([^"]+)"\s*:\s*)?"([^"]+)"\s*\)',
-        "\n".join(startup),
-    )
-    selectors = {
-        "#" + value if method == "$" else value
-        for method, phone, default in lookups
-        for value in (phone, default) if value
-    }
-    assert {"#mobile-settings", "#desktop-settings", ".brand", ".set-tab-btn"} <= selectors
+    lookups = re.findall(r'(\$|document\s*\.querySelector(?:All)?)\(\s*"([^"]+)"\s*\)', "\n".join(startup))
+    selectors = {"#" + value if method == "$" else value for method, value in lookups}
+    assert {"#root-back", "#settings-retry", ".brand", ".set-tab-btn"} <= selectors
     available = set(re.findall(r"<([\w-]+)\b", index))
     available.update("#" + key for key in re.findall(r'\sid="([^"]+)"', index))
     available.update("." + cls for group in re.findall(r'\sclass="([^"]+)"', index) for cls in group.split())
     tabs = index.split('class="tabs"', 1)[1].split("</div>", 1)[0]
-    if re.search(r'<button\b(?![^>]*id="tab-train")', tabs):
-        available.add(".tabs button:not(#tab-train)")
+    if "<button " in tabs:
+        available.add(".tabs button")
     sources = index.split('class="game-sources"', 1)[1].split('class="game-library"', 1)[0]
     if "<form " in sources:
         available.add(".game-sources form")
@@ -224,7 +215,6 @@ def test_the_line_about_the_game_shows_only_in_the_review_and_never_moves():
     assert "document.body.dataset.view = kind;" in route
     assert '$("game-meta").hidden = kind !== "review";' in route
     assert "[hidden] { display: none !important; }" in _served_js("styles.css")
-    assert "game-meta" not in _body(main, "function moveSettings(")
 
 
 def _rules(css: str) -> list[tuple[str, str, str]]:
@@ -492,8 +482,8 @@ def test_the_board_and_what_belongs_to_it_fit_in_every_window(view, source):
 def test_the_pine_of_a_laptop_task_runs_on_from_the_menu_into_the_page():
     laptop = _body(_served_js("styles.css"), "@media (min-width: 960px)")
     # Both end at the same height, and the page paints its paper in the same picture: a colour under it would show as a line.
-    assert ("background: linear-gradient(var(--action), var(--action-deep)) 0 0 / 100% "
-            "calc(var(--mast) + var(--upper)) no-repeat var(--paper);") in laptop
+    assert "background: linear-gradient(var(--action), var(--action-deep)) 0 0 / 100% var(--field) no-repeat var(--paper);" in laptop
+    assert "body:has(#task-header:not([hidden])) { --wrap: var(--measure); --field: calc(var(--mast) + var(--upper)); }" in laptop
     assert ("background: linear-gradient(var(--action) calc(-1 * var(--mast)), var(--action-deep) var(--upper), "
             "var(--paper) 0);") in laptop
 
@@ -883,9 +873,9 @@ def test_today_opens_progress_and_the_weekly_table_scrolls_inside_insights():
     assert 'aria-live="polite"' in _tag(html, "insights-progress-body")
     history = _body(main, "async function loadHistory(")
     assert "renderTodayProgress(data.day)" in history and "/api/history?time_class=" in history
-    assert 'if (route.kind === "games") loadInsights()' in history
-    assert 'navigate("games", { anchor: "insights-progress-title" })' in _body(insights, "function initInsights(")
-    assert "target.scrollIntoView" in _body(main, "function finishEntry(")
+    assert "if (subPage(route) === pages.insights) loadInsights()" in history
+    init = _body(insights, "function initInsights(")
+    assert '$("insights-progress").open = true;' in init and init.count('navigate("games", { source: "insights" })') == 2
     assert 'class="progress-scroll"' in insights and "ratingCurveSvg(ratings, true)" in insights
     assert "overflow-x: auto" in css.split(".progress-scroll {", 1)[1].split("}")[0]
     assert "min-width: 0" in css.split(".progress-weeks {", 1)[1].split("}")[0]
@@ -910,20 +900,74 @@ def _tag(index: str, element_id: str) -> str:
     return index[start : index.index(">", start) + 1]
 
 
+def test_four_tabs_lead_to_four_places():
+    import re
+
+    index, main = _served_js("index.html"), _served_main_js()
+    tabs = index.split('class="tabs"', 1)[1].split("</div>", 1)[0]
+    assert re.findall(r'data-root="(\w+)"', tabs) == ["home", "games", "openings", "settings"]
+    assert re.findall(r'<button id="([\w-]+)"', tabs) == ["tab-today", "tab-games", "mode-openings", "tab-settings"]
+    assert re.findall(r"</svg>(.*?)</button>", tabs, re.S) == ["Today", "Games", "Openings", "Settings"]
+    roots = main.split("const roots = {", 1)[1].split("};", 1)[0]
+    views = dict(re.findall(r'(\w+): "([\w-]+)"', roots))
+    assert views == {"home": "today-view", "games": "history-col", "openings": "openings-view", "settings": "settings-view"}
+    for view in (*views.values(), "week-view", "insights"):
+        assert index.count(f'id="{view}"') == 1, view
+
+
+def test_the_train_page_is_gone():
+    for name in ("index.html", "main.js", "training.js", "insights.js", "styles.css"):
+        text = _served_js(name)
+        assert "train-view" not in text and "tab-train" not in text, name
+
+
+def test_a_help_text_names_only_places_that_exist():
+    # The help of the Phone tab, what the AI chat knows about the app, and the page a phone gets before it is paired.
+    import re
+
+    from server import claude_bridge
+    from server.web import pairing
+
+    pairing_page = Path(pairing.__file__).read_text(encoding="utf-8")
+    texts = {
+        "PHONE_HELP_HTML": _served_main_js().split("const PHONE_HELP_HTML =", 1)[1].split(";\n", 1)[0],
+        "_APP_HELP": claude_bridge._APP_HELP,
+        "phone facts": Path(claude_bridge.__file__).read_text(encoding="utf-8").split("def _phone_access_facts(", 1)[1].split("\ndef ", 1)[0],
+        "pairing.py": pairing_page,
+    }
+    for place, text in texts.items():
+        assert not re.search(r"\bTrain\b|📱|⚙", text), place
+        assert "Settings → Phone" in text, place
+
+
+def test_the_pairing_code_is_read_only_on_the_phone_tab():
+    # Opening the page or Settings never asks for the key. The tab does, and leaving it takes the code off the page.
+    main, index = _served_main_js(), _served_js("index.html")
+    readers = [name for name in ("openPhoneAccess", "runPhoneAction") if "/api/phone-access" in _body(main, f"async function {name}(")]
+    assert readers == ["openPhoneAccess", "runPhoneAction"]
+    assert main.count('fetch("/api/phone-access")') == 2
+    assert main.count("openPhoneAccess()") == 2
+    assert 'if (name === "phone") openPhoneAccess();' in _body(main, "function activateSettingsTab(")
+    assert '$("phone-access").replaceChildren();' in _body(main, "function closePhoneAccess(")
+    assert "closePhoneAccess();" in _body(main, "function leaveSettings(")
+    assert '<div id="phone-access" tabindex="-1"></div>' in index
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_places_of_the_app_and_the_way_between_them():
+    subprocess.run(["node", Path(__file__).parent / "js/places.mjs"], check=True, timeout=30)
+
+
 def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     index = TestClient(app_module.create_app()).get("/").text
     nav = index.split('<nav aria-label="Main">', 1)[1].split("</nav>", 1)[0]
-    tabs = {"tab-today": "home", "tab-train": "train", "tab-games": "games", "mode-openings": "openings"}
-    order = [nav.index(f'id="{key}"') for key in tabs]
-    assert order == sorted(order)
-    for key, root in tabs.items():
-        assert f'data-root="{root}"' in _tag(nav, key) and "hidden" not in _tag(nav, key)
-    assert 'aria-current="page"' in _tag(nav, "tab-today")
-    for key in ("train-start", "pz-mode-storm", "task-back", "today-train", "today-return", "today-import"):
+    for key in ("tab-today", "tab-games", "mode-openings", "tab-settings"):
+        assert "hidden" not in _tag(nav, key)
+    assert 'aria-current="page"' in _tag(nav, "tab-today") and nav.count("aria-current=") == 1
+    for key in ("root-back", "pz-mode-storm", "task-back", "today-train", "today-return", "today-import"):
         assert index.count(f'id="{key}"') == 1
-    assert "hidden" in _tag(index, "train-start") and "hidden" in _tag(index, "pz-mode-storm")
+    assert "hidden" in _tag(index, "today-train") and "hidden" in _tag(index, "pz-mode-storm")
     assert "pz-mode-solve" not in index and index.count('id="board"') == 1
-    assert index.count('id="settings-toggle"') == 1
     workspace = index.split('id="workspace"', 1)[1].split("</main>", 1)[0]
     slots = ["board", "pz-prompt", "pz-result", "pz-review-nav", "pz-source", "pz-statcard"]
     positions = [workspace.index(f'id="{key}"') for key in slots]
@@ -933,8 +977,8 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     activity = _body(main_js, "export async function setActivity(")
     show = _body(main_js, "function showRoute(")
     assert 'tab.dataset.root === selected' in show and 'tab.setAttribute("aria-current", "page")' in show
-    assert 'tab.removeAttribute("aria-current")' in show and 'kind === "review" ? "games" : "train"' in show
-    assert '$(id).hidden = kind !== key' in show and '$("workspace").hidden = !task' in show
+    assert 'tab.removeAttribute("aria-current")' in show and 'kind === "review" ? "games" : "home"' in show
+    assert '$(id).hidden = kind !== key || !!page' in show and '$("workspace").hidden = !task' in show
     assert 'lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name)' in activity
     assert 'setOpeningsMode(name === "openings", opts.report)' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
     assert 'if (saved === "1") return "puzzles";' in _body(main_js, "function savedActivity(")
@@ -942,9 +986,8 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert 'ACTIVITIES.includes(saved)' in _body(main_js, "function savedActivity(")
     init = _body(main_js, "function initNavigation(")
     assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in init
-    assert '$("task-back").addEventListener("click", goBack)' in init and 'navigate("storm")' in init
-    assert 'navigate(choice.kind, choice)' in init
-    assert 'navigate("train")' in init and 'setMode("paste")' in init
+    assert '$("task-back").addEventListener("click", goBack)' in init and '$("root-back").addEventListener("click", goBack)' in init
+    assert 'navigate("storm")' in init and 'navigate(choice.kind, choice)' in init and 'setMode("paste")' in init
     assert 'navigate("review", liveReview)' in init and 'history.back()' in _body(main_js, "function goBack(")
     recent = _body(main_js, "function renderRecent(")
     assert 'g.speed === "rapid" && g.has_pgn && g.pgn' in recent and ".slice(0, 6)" in recent
@@ -956,7 +999,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert "setActivity(activity," in route and "resume: opts.resume || opts.pop" in route
     config = _body(main_js, "async function configureTraining(")
     assert '/api/puzzle/config' in config and 'trainingEnabled = !!cfg?.enabled' in config
-    assert '$("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled' in _body(main_js, "function renderTrain(")
+    assert '$("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled' in _body(main_js, "function renderTrain(")
     boot = _body(main_js, "async function boot(")
     assert 'saved === "puzzles"' in boot and 'resume: true' in boot and 'saved === "openings"' in boot
     assert 'legacy === "analyze" && liveReview' in boot
@@ -971,8 +1014,17 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
         assert leftover not in training_js, leftover
     css = _served_js("styles.css")
     assert "[hidden] { display: none !important; }" in css
-    assert 'body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }' in css
-    assert "@media (min-width: 960px)" in css and "width: 184px;" in css
+
+
+def test_the_menu_leaves_the_board_to_a_phone_and_stays_above_it_on_a_laptop():
+    css = _served_js("styles.css")
+    away = 'body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }'
+    assert css.count(away) == 1 and away in _body(css, "@media (width < 960px)")
+    menu = _body(css, 'nav[aria-label="Main"] {')
+    assert "position: fixed" in menu and "inset: auto 0 0" in menu and "env(safe-area-inset-bottom)" in menu
+    laptop = _body(css, "@media (min-width: 960px) {").split('nav[aria-label="Main"] {', 1)[1].split("}", 1)[0]
+    assert "position: relative" in laptop and "min-height: var(--mast)" in laptop
+    assert "184px" not in css
 
 
 def test_opening_a_game_leaves_openings_and_the_hotkeys_skip_it():
@@ -1168,8 +1220,8 @@ def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles
 
 def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
     css = _served_js("styles.css")
-    assert 'id="root-header" class="today"' in _served_js("index.html")
-    assert "position: sticky" not in css.split(".today {", 1)[1].split("}", 1)[0]
+    assert '<header id="root-header" class="pine">' in _served_js("index.html")
+    assert "position: sticky" not in css.split("#root-header {", 1)[1].split("}", 1)[0]
     layout = _body(css, ".op-board-tree {")
     assert "display: grid;" in layout and "align-items: start;" in layout and "gap: var(--gutter);" in layout
     assert "grid-template-columns: minmax(0, var(--default-track)) minmax(0, 1fr);" in layout
@@ -1235,9 +1287,10 @@ def test_the_drawer_points_to_the_openings_tab():
     start = index.index('id="insights-openings"')
     pointer = index[start : index.index("</p>", start)]
     games = index.split('id="history-col"', 1)[1].split("</aside>", 1)[0]
-    assert games.index('id="insights"') < games.index(pointer)
+    insights = index.split('id="insights"', 1)[1].split('id="openings-view"', 1)[0]
+    assert pointer in insights and 'id="insights' not in games
     assert 'id="insights-openings-link"' in pointer and ">Explore openings →</button>" in pointer
-    assert 'id="openings-body"' not in games
+    assert 'id="openings-body"' not in games + insights
     insights_js = _served_js("insights.js")
     assert "Most played openings" not in insights_js
     init = _body(insights_js, "export function initInsights(")
@@ -1246,7 +1299,7 @@ def test_the_drawer_points_to_the_openings_tab():
     route = _body(main_js, "export function navigate(")
     assert route.index("remember()") < route.index('"pushState"')
     assert 'if (!opts.pop)' in route and 'if (kind === "games") restoreGames(state.games)' in route
-    assert 'navigate(e.state.kind, { entry: e.state, pop: true })' in _body(main_js, "function initNavigation(")
+    assert 'navigate(entry.kind, { entry, pop: true })' in _body(main_js, "function initNavigation(")
     assert 'restoreInsights(opts.report)' in _body(main_js, "export async function setActivity(")
     assert 'state.focus = outgoing.returnKey' in route and 'state.y' in _body(main_js, "function finishEntry(")
 
@@ -1375,7 +1428,7 @@ def test_the_puzzle_panel_lives_in_training_js():
         assert f"export function {name}(" in training_js or f"export async function {name}(" in training_js, name
     assert 'from "/training.js"' in main_js and "initTraining();" in main_js
     wiring = _body(training_js, "export function initTraining(")
-    assert '$("pz-next")' in wiring and '$("pz-src-mine")' in wiring
+    assert '$("pz-next")' in wiring and "renderExercises();" in wiring
     assert 'from "/main.js"' in training_js
 
 
@@ -1424,13 +1477,13 @@ def test_a_solve_from_your_games_shows_the_move_played_and_a_reveal_the_stored_o
 
 def test_from_your_games_statcard_renders_the_server_lines():
     stats = _body(_served_js("training.js"), "function renderQuizStats(")
-    assert 'puzzleSource === "your_games"' in stats and 'mine ? "From your games"' in stats
+    assert 'puzzleSource === "your_games"' in stats and 'trainingChoice(mine ? "your_games" : puzzleSource)' in stats
     assert 'st[mine ? "deck" : puzzleSource]' in stats and "escapeHtml(line)" in stats
 
 
-def test_the_phone_popover_names_the_interface_and_says_when_a_vpn_is_on():
+def test_the_phone_tab_names_the_interface_and_says_when_a_vpn_is_on():
     # /api/phone-access reports the interface the QR address belongs to and whether a VPN tunnel is
-    # up (tests/test_phone_access.py); the popover turns that into one note.
+    # up (tests/test_phone_access.py); the Phone tab turns that into one note.
     main_js = _served_main_js()
     note = _body(main_js, "function phoneNetworkNote(")
     assert "new URL(st.address || st.url).hostname" in note
@@ -1438,100 +1491,73 @@ def test_the_phone_popover_names_the_interface_and_says_when_a_vpn_is_on():
     assert 'if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");' in note
     assert '`<div class="pp-note">${notes.join(" ")}</div>`' in note
     # Under the QR code's address, and with "not on a network" (when only a VPN tunnel has one).
-    popover = _body(main_js, "async function renderPhonePop(")
-    assert popover.count("phoneNetworkNote(st) +") == 2
-    qr = popover[popover.index("if (st.active && st.url)") : popover.index("if (st.active) {")]
+    page = _body(main_js, "async function renderPhoneAccess(")
+    assert page.count("phoneNetworkNote(st) +") == 2
+    qr = page[page.index("if (st.active && st.url)") : page.index("if (st.active) {")]
     assert qr.index('<div class="pp-url">') < qr.index("phoneNetworkNote(st)")
-    no_address = popover[popover.index("if (st.active) {") : popover.index("if (st.enabled)")]
+    no_address = page[page.index("if (st.active) {") : page.index("if (st.enabled)")]
     assert "phoneNetworkNote(st)" in no_address
 
 
-def test_the_phone_popover_can_make_a_new_pairing_key():
-    # The key now survives restarts (tests/test_pairing.py), so the popover offers a new one on purpose,
+def test_the_phone_tab_can_make_a_new_pairing_key():
+    # The key now survives restarts (tests/test_pairing.py), so the Phone tab offers a new one on purpose,
     # as a button in the same row style as "Turn on", next to the note that explains what it does.
     main_js = _served_main_js()
-    popover = _body(main_js, "async function renderPhonePop(")
-    qr = popover[popover.index("if (st.active && st.url)") : popover.index("if (st.active) {")]
+    page = _body(main_js, "async function renderPhoneAccess(")
+    qr = page[page.index("if (st.active && st.url)") : page.index("if (st.active) {")]
     button = '<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>'
     assert button in qr
     assert qr.index("private pairing key") < qr.index(button) < qr.index("PHONE_HELP_HTML")
     assert "Paired phones stay paired when the app restarts." in qr
     assert '$("pp-new-key").onclick = newPairingKey;' in qr
     action = _body(main_js, "function newPairingKey(")
-    assert 'runPhonePopAction($("pp-new-key"), "Making a new key…",' in action
+    assert 'runPhoneAction($("pp-new-key"), "Making a new key…",' in action
     assert 'fetch("/api/phone-access/new-key", { method: "POST" })' in action
     # Same busy-button / redraw flow as "Turn on": the QR is redrawn from /api/phone-access.
-    assert "runPhonePopAction(" in _body(main_js, "function turnOnPhoneAccess(")
-    runner = _body(main_js, "async function runPhonePopAction(")
-    assert 'fetch("/api/phone-access")' in runner and "await renderPhonePop(st);" in runner
+    assert "runPhoneAction(" in _body(main_js, "function turnOnPhoneAccess(")
+    runner = _body(main_js, "async function runPhoneAction(")
+    assert 'fetch("/api/phone-access")' in runner and "await renderPhoneAccess(st, gen);" in runner
     # Nothing on the page still says a restart changes the key.
     assert "changes the key" not in main_js and "changes the pairing key" not in main_js
 
 
-def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
-    train = index.split('id="train-view"', 1)[1].split('id="history-col"', 1)[0]
-    assert index.count(" data-picker") == 1 and index.count(" data-source=") == 6
-    picker, extra = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('class="train-more"', 1)
-    assert picker.count(" data-source=") == 5
-    assert re.findall(r' data-source="([^"]+)"', extra) == ["lines"]
-    groups = {}
-    for name, body in re.findall(r"<h2[^>]*>(.*?)</h2>(.*?)</section>", picker, re.S):
-        buttons = []
-        for tag, content in re.findall(r"(<button [^>]*>)(.*?)</button>", body, re.S):
-            key = tag.split('id="')[1].split('"')[0]
-            source = tag.split('data-source="')[1].split('"')[0]
-            label = re.sub(r'<span [^>]*aria-hidden="true">.*?</span>', "", content)
-            assert 'type="button"' in tag and index.count(f'id="{key}"') == 1
-            buttons.append((key, source, re.sub(r"<[^>]+>", "", label).strip()))
-        groups[name] = buttons
-    assert list(groups) == ["Drills", "Solve"]
-    return groups
+def _exercises() -> list[dict[str, str]]:
+    listed = _served_js("training.js").split("export const exercises = [", 1)[1].split("];", 1)[0]
+    return [dict(re.findall(r'(\w+): "?([^",}]+?)"?(?:,| })', line)) for line in listed.strip().splitlines()]
 
 
-def test_solve_offers_three_choices_without_a_hole_between_them():
-    # On a phone Tactics has the first row of Train and the other two share the second one. From 600 px on they are
-    # three columns. Today shows three rows at every width. A line is only where two of them meet.
-    assert _source_groups(_served_js("index.html"))["Solve"] == [
-        ("pz-src-tactics", "lichess", "Tactics"),
-        ("pz-src-mine", "your_games", "From your games"),
-        ("pz-src-endgame", "endgame", "Endgames"),
+def test_one_list_names_the_exercises_in_the_order_of_today():
+    # Today, Progress and Insights take the order, the names and the key of the day's numbers from here.
+    keys = ("source", "day", "title", "kind", "engine")
+    assert [tuple(exercise[key] for key in keys) for exercise in _exercises()] == [
+        ("scan", "scan", "Tactic or not?", "drill", "false"),
+        ("safety", "safety", "Safety", "drill", "false"),
+        ("lines", "lines", "Line vision", "drill", "false"),
+        ("lichess", "tactics", "Tactics", "solve", "false"),
+        ("your_games", "your_games", "From your games", "solve", "true"),
+        ("endgame", "endgame", "Endgames", "solve", "true"),
     ]
-    styles = _served_js("styles.css")
-    assert """
-.choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-.choice { min-height: 68px; padding: 8px 6px; line-height: 1.25rem; color: var(--action); }
-.choice:first-child { grid-column: 1 / -1; }
-.choice + .choice { border-top: 1px solid var(--rule); }
-.choice:last-child { border-left: 1px solid var(--rule); }
-@media (min-width: 600px) {
-  .choices { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .choice:first-child { grid-column: auto; }
-  .choice + .choice { border-top: 0; border-left: 1px solid var(--rule); }
-}
-""" in styles
-    assert """
-#today-train .choices { grid-template-columns: minmax(0, 1fr); }
-#today-train .choice { border-left: 0; padding-inline: 16px; text-align: left; }
-#today-train .choice + .choice { border-top: 1px solid var(--rule); }
-""" in styles
+    main, training = _served_main_js(), _served_js("training.js")
+    assert "data-source=" not in _served_js("index.html")
+    for old in ("QUIZ_TITLES", "mountTodayPicker", "sources.set("):
+        assert old not in training + main, old
+    assert "for (const { source, title } of exercises) {" in _body(training, "function renderTrainStats(")
+    assert "for (const { source, day: key } of exercises) {" in _body(main, "function drillProgress(")
 
 
 def test_clicking_a_choice_selects_its_source():
     index = _served_js("index.html")
     main, training = _served_main_js(), _served_js("training.js")
     init = _body(main, "function initNavigation(")
-    assert init.count('$("train-start").addEventListener("click"') == 1
-    click = init.split('$("train-start").addEventListener("click"', 1)[1].split("});", 1)[0]
-    assert 'e.target.closest("button[data-source]")' in click and 'route.kind !== "train"' in click
-    assert "trainingChoice(button.dataset.source)" in click and "button.disabled" in click
+    assert init.count('$("today-train").addEventListener("click"') == 1
+    click = init.split('$("today-train").addEventListener("click"', 1)[1].split("});", 1)[0]
+    assert 'e.target.closest("button[data-source]")' in click and 'route.kind !== "home"' in click
+    assert "!trainingEnabled" in click and "button.disabled" in click
+    assert "trainingChoice(button.dataset.source)" in click
     assert "if (choice.available) navigate(choice.kind, choice)" in click and click.count("navigate(") == 1
     assert '$("pz-src-tactics").addEventListener' not in main + training
-    wiring = _body(training, "export function initTraining(")
-    assert '$("train-start").querySelectorAll("button[data-source]")' in wiring
-    assert 'const mine = $("pz-src-mine")' in wiring and "requiresEngine: button === mine" in wiring
-    assert "sources.set(button.dataset.source," in wiring
-    choice = _body(training, "function trainingChoice(")
-    assert "sources.get(source)" in choice and "puzzleConfigCache?.has_engine" in choice
+    choice = _body(training, "export function trainingChoice(")
+    assert "exercises.find(item => item.source === source)" in choice and "!exercise.engine || !!puzzleConfigCache?.has_engine" in choice
     assert "return { source," in choice
     assert "source: route.source" in _body(main, "export function navigate(")
     assert "return setPuzzleSource(opts.source, opts)" in _body(training, "export async function setPuzzleMode(")
@@ -1542,17 +1568,14 @@ def test_clicking_a_choice_selects_its_source():
     assert start.index("if (opts.resume && !opts.snapshot?.result)") < start.index("!isQuizSource() && (await resumeCurrentPuzzle(")
     assert start.index("if (!choice.available) return false;") < start.index("loadNextPuzzle()")
     assert "loadNextPuzzle" not in _body(training, "function refreshCatalogue(")
-    assert 'id="train-stats"' in index and 'aria-describedby="train-engine"' in _tag(index, "pz-src-mine")
+    assert 'id="train-stats"' in index
 
 
 def test_selecting_a_source_activates_its_button_only():
-    groups = _source_groups(_served_js("index.html"))
-    sources = [source for buttons in groups.values() for _, source, _ in buttons]
-    assert len(sources) == len(set(sources)) == 5
     sync = _body(_served_js("training.js"), "function syncSourceUI(")
-    assert 'for (const button of document.querySelectorAll("[data-picker] button[data-source]"))' in sync
+    assert 'for (const button of $("today-train").querySelectorAll("button[data-source]"))' in sync
     assert "const active = button.dataset.source === puzzleSource;" in sync
-    assert 'button.classList.toggle("active", active);' in sync
+    assert 'button.classList.toggle("active", active);' in sync and 'button.setAttribute("aria-current", String(active));' in sync
 
 
 def test_train_my_weaknesses_belongs_to_tactics():
@@ -1565,11 +1588,8 @@ def test_train_my_weaknesses_belongs_to_tactics():
     assert load.count('q.set("weakness",') == 1
 
 
-def test_tactic_or_not_is_in_the_second_puzzle_source_row():
+def test_tactic_or_not_has_its_own_answers_and_result():
     index = TestClient(app_module.create_app()).get("/").text
-    groups = _source_groups(index)
-    assert [source for _, source, _ in groups["Solve"]] == ["lichess", "your_games", "endgame"]
-    assert ("pz-src-scan", "scan", "Tactic or not?") in groups["Drills"]
     result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
     assert result.index('id="pz-next"') < result.index('id="pz-quiz-result"')
     assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in _served_js("styles.css")
@@ -1579,13 +1599,10 @@ def test_tactic_or_not_is_in_the_second_puzzle_source_row():
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
-    assert "sources.set(button.dataset.source," in wiring
-    assert "trainingChoice(button.dataset.source)" in _body(_served_main_js(), "function initNavigation(")
     assert '$("pz-scan-yes").addEventListener("click", () => scanCall("tactic"));' in wiring
     assert '$("pz-scan-no").addEventListener("click", () => scanCall("no_tactic"));' in wiring
     sync = _body(training_js, "function syncSourceUI(")
     assert 'const scan = puzzleSource === "scan";' in sync
-    assert "button.dataset.source === puzzleSource" in sync and 'classList.toggle("active", active)' in sync
     assert '$("pz-controls").style.display = mine || scan || safety ? "none" : "";' in sync
     assert '$("pz-quiz-stats").hidden = true;' in sync
     assert "loadPuzzleStatCard();" in _body(training_js, "function setPuzzleSource(")
@@ -1657,32 +1674,22 @@ def test_the_scan_result_and_stats_show_only_server_text():
         assert formatting not in section, formatting
 
 
-def test_the_sources_sit_in_two_rows_and_safety_ends_the_second():
+def test_safety_has_its_own_two_answers():
     index = TestClient(app_module.create_app()).get("/").text
-    groups = _source_groups(index)
-    assert groups["Drills"] == [
-        ("pz-src-scan", "scan", "Tactic or not?"),
-        ("pz-src-safety", "safety", "Safety"),
-    ]
     for element in ("pz-safety", "pz-safety-safe", "pz-safety-unsafe"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
-    assert "sources.set(button.dataset.source," in wiring
-    assert "trainingChoice(button.dataset.source)" in _body(_served_main_js(), "function initNavigation(")
     assert '$("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));' in wiring
     assert '$("pz-safety-unsafe").addEventListener("click", safetyUnsafe);' in wiring
     sync = _body(training_js, "function syncSourceUI(")
     assert 'const safety = puzzleSource === "safety";' in sync
-    assert "button.dataset.source === puzzleSource" in sync and 'classList.toggle("active", active)' in sync
 
 
 def test_line_vision_and_endgames_share_the_day_count_beside_the_title():
     header = _served_js("index.html").split('id="task-header"', 1)[1].split("</header>", 1)[0]
     assert "hidden" in _tag(header.split('class="task-side"', 1)[1], "pz-quiz-day")
     training = _served_js("training.js")
-    titles = training.split("const QUIZ_TITLES =", 1)[1].split(";", 1)[0]
-    assert 'lines: "Line vision stats"' in titles and "endgame" not in titles
     count = _body(training, "function renderQuizDay(")
     assert "const show = !stormShown && !!day?.text;" in count and "classList" not in count
     for finish in ("finishAnswer", "finishEndgame"):
@@ -1709,7 +1716,7 @@ def test_back_to_today_sits_right_below_the_message():
 
 def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
     training_js = _served_js("training.js")
-    assert 'safety: "Safety stats"' in training_js
+    assert 'kind === "drill" ? title + " stats" : title' in _body(training_js, "function renderQuizStats(")
     assert 'p.source === "safety"' in _body(training_js, "function isSafety(")
     apply = _body(training_js, "function applyPuzzle(")
     assert "const safety = isSafety(p);" in apply and "renderPuzzleBadge(isMine || scan || safety ? p : null);" in apply
@@ -1774,7 +1781,7 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     for element in ("#pz-rating", "#pz-streak", "#pz-progress"):
         assert f"body.puzzle-unrated {element}" in styles, element
     training_js = _served_js("training.js")
-    assert "return !stormShown && !!QUIZ_TITLES[puzzleSource];" in _body(training_js, "function isQuizSource(")
+    assert 'return !stormShown && trainingChoice(puzzleSource).kind === "drill";' in _body(training_js, "function isQuizSource(")
     assert 'return isQuizSource() || (!stormShown && puzzleSource === "your_games");' in _body(training_js, "function isUnratedSource(")
     assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function syncSourceUI(")
     assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function setStormMode(")
@@ -1817,64 +1824,42 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     assert "renderQuizStats(st);" in _body(training_js, "async function loadPuzzleStatCard(")
 
 
-def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
+def test_today_draws_a_button_for_every_exercise():
     index, training = _served_js("index.html"), _served_js("training.js")
-    home = index.split('id="today-view"', 1)[1].split('id="train-view"', 1)[0]
-    assert home.index('id="today-streak"') < home.index('id="today-train"') < home.index('id="recent-games"')
+    home = index.split('id="today-view"', 1)[1].split('id="week-view"', 1)[0]
+    assert home.index('id="today-streak"') < home.index('id="today-train"') < home.index('id="train-engine"') < home.index('id="pz-mode-storm"')
+    assert home.index('id="pz-mode-storm"') < home.index('id="train-bests"') < home.index('id="recent-games"')
     assert "hidden" in _tag(home, "today-train") and 'id="board"' not in home
-    groups = _source_groups(index)
-    assert [(src, label) for _, src, label in groups["Drills"]] == [
-        ("scan", "Tactic or not?"), ("safety", "Safety"),
-    ]
-    assert [(src, label) for _, src, label in groups["Solve"]] == [
-        ("lichess", "Tactics"), ("your_games", "From your games"), ("endgame", "Endgames"),
-    ]
-    assert _body(training, "export function initTraining(").count("mountTodayPicker();") == 1
-    mount = _body(training, "function mountTodayPicker(")
-    assert '$("train-start").querySelector("[data-picker]").cloneNode(true)' in mount
-    append = 'picker.querySelector(".drills").append($("pz-src-lines").cloneNode(true))'
-    assert mount.count(append) == 1 and mount.index(append) < mount.index('picker.querySelectorAll("[id]")')
-    assert 'picker.querySelectorAll("[id]")) el.id = "today-" + el.id' in mount
-    assert '["aria-labelledby", "aria-describedby"]' in mount and 'el.setAttribute(attr, "today-" + el.getAttribute(attr))' in mount
-    assert '$("today-train").replaceChildren(picker)' in mount and "data-source" not in mount
-    picker = index.split(" data-picker>", 1)[1].split('class="train-more"', 1)[0]
-    picker += _tag(index, "pz-src-lines")
-    ids = re.findall(r' id="([^"]+)"', picker)
-    assert len(ids) == len(set(ids)) and all(f'id="today-{key}"' not in index for key in ids)
-    assert set(re.findall(r'aria-(?:labelledby|describedby)="([^"]+)"', picker)) <= set(ids)
+    assert _body(training, "export function initTraining(").count("renderExercises();") == 1
+    draw = _body(training, "function renderExercises(")
+    assert '[["drill", "Drills"], ["solve", "Solve"]]' in draw and "exercises.filter(item => item.kind === kind)" in draw
+    assert 'id="pz-src-${day}"' in draw and 'data-source="${source}"' in draw and "escapeHtml(title)" in draw
+    ids = ["pz-src-" + exercise["day"] for exercise in _exercises()]
+    assert len(set(ids)) == 6 and all(f'id="{key}"' not in index for key in ids)
 
 
-def test_today_and_train_start_one_chosen_source_and_share_availability_and_selection():
-    main, training = _served_main_js(), _served_js("training.js")
-    init = _body(main, "function initNavigation(")
-    for host in ("today-train", "train-start"):
-        assert init.count(f'$("{host}").addEventListener("click", startSource)') == 1
-    start = init.split("function startSource(e) {", 1)[1].split("\n  }", 1)[0]
-    assert 'e.target.closest("button[data-source]")' in start and "button.disabled" in start
-    assert '!trainingEnabled' in start and 'route.kind !== "train"' in start and 'route.kind !== "home"' in start
-    assert start.count("navigate(") == 1 and "trainingChoice(button.dataset.source)" in start
-    assert "if (choice.available) navigate(choice.kind, choice)" in start
-    assert 'kind: QUIZ_TITLES[source] ? "drill" : "solve"' in _body(training, "function trainingChoice(")
+def test_an_exercise_that_needs_stockfish_is_off_with_the_reason_until_there_is_one():
+    index, training = _served_js("index.html"), _served_js("training.js")
+    note = index.split(_tag(index, "train-engine"), 1)[1].split("</p>", 1)[0]
+    assert note.endswith("require Stockfish.") and "hidden" in _tag(index, "train-engine")
     config = _body(training, "export function setPuzzleConfig(")
-    assert 'document.querySelectorAll("[data-picker]")' in config and '[data-source="your_games"]' in config
-    assert "trainingChoice(mine.dataset.source)" in config and "mine.disabled = !available" in config
-    assert "note.hidden = available" in config and 'mine.setAttribute("aria-describedby", note.id)' in config
-    sync = _body(training, "function syncSourceUI(")
-    assert '[data-picker] button[data-source]' in sync and "const active = button.dataset.source === puzzleSource" in sync
-    assert 'button.setAttribute("aria-current", String(active))' in sync
+    assert "exercises.filter(item => item.engine)" in config and "trainingChoice(source)" in config
+    assert "note.hidden = available" in config and "button.disabled = !available" in config
+    assert 'button.setAttribute("aria-describedby", note.id)' in config
+    assert '${engine ? " disabled" : ""}' in _body(training, "function renderExercises(")
 
 
 def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_start():
     main, training = _served_main_js(), _served_js("training.js")
     boot = _body(main, "async function boot(")
     assert boot.index("await refreshReturn(") < boot.index("if (gen !== navGen || userActions) return;") < boot.index("if (validRoute(entry))")
-    for body in (_body(training, "function mountTodayPicker("), _body(training, "export function setPuzzleConfig("),
+    for body in (_body(training, "function renderExercises("), _body(training, "export function setPuzzleConfig("),
                  _body(main, "function renderTrain("), _body(main, "function renderRecent(")):
         assert "loadNextPuzzle(" not in body and "resumeCurrentPuzzle(" not in body and "fetch(" not in body
     config = _body(main, "async function configureTraining(")
     assert config.index("if (gen !== configGen) return;") < config.index("setPuzzleConfig(cfg)")
     assert '$("today-training-retry").hidden = !failed' in config
-    assert '$("today-train").hidden = !trainingEnabled' in _body(main, "function renderTrain(")
+    assert '$("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled' in _body(main, "function renderTrain(")
     assert "renderDailyStreak(cfg.daily_streak," in _body(training, "export function setPuzzleConfig(")
     streak = _body(training, "export function renderDailyStreak(")
     assert streak.index("if (Number.isFinite(streak))") < streak.index('streak + "-day training streak"')

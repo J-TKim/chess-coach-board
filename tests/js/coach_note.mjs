@@ -2,7 +2,7 @@
 // DOM, with a board that records what is drawn, a server with made-up games, and a clock that only moves when a test says so.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import * as dom from "./dom.mjs";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
@@ -10,171 +10,7 @@ const script = name => read(name).split('from "/training.js";')[1].replace(/^exp
 const review = script("notes.js") + script("main.js") + "\n({ openGameAt, navigate, entries })";
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};
-const settle = () => new Promise(resolve => setImmediate(resolve));
-
-// --- the DOM, as far as the two files use it ---
-const dashed = name => "data-" + name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-const unescaped = text => text.replace(/&(amp|lt|gt|quot);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"' })[name]);
-
-class El {
-  constructor(tag) {
-    Object.assign(this, {
-      tagName: tag.toUpperCase(), attributes: {}, childNodes: [], parentElement: null, heard: [],
-      style: { setProperty: noop, removeProperty: noop }, clientWidth: 320, clientHeight: 100, scrollTop: 0,
-    });
-    this.dataset = new Proxy(this.attributes, {
-      get: (attributes, name) => attributes[dashed(name)],
-      set: (attributes, name, value) => Reflect.set(attributes, dashed(name), String(value)),
-      deleteProperty: (attributes, name) => Reflect.deleteProperty(attributes, dashed(name)),
-    });
-  }
-  get children() { return this.childNodes.filter(node => node instanceof El); }
-  get childElementCount() { return this.children.length; }
-  get firstElementChild() { return this.children[0] ?? null; }
-  get inside() { return this.children.flatMap(child => [child, ...child.inside]); }
-  get root() { return this.parentElement ? this.parentElement.root : this; }
-  get isConnected() { return this.root.tagName === "#DOCUMENT"; }
-  put(node, next) {
-    if (node instanceof El) {
-      if (node === next) return;
-      node.remove();
-      node.parentElement = this;
-    } else node = { textContent: String(node.textContent ?? node) };
-    const at = this.childNodes.indexOf(next);
-    this.childNodes.splice(at < 0 ? this.childNodes.length : at, 0, node);
-  }
-  append(...nodes) { for (const node of nodes) this.put(node); }
-  appendChild(node) { this.put(node); }
-  prepend(node) { this.put(node, this.childNodes[0]); }
-  before(node) { this.parentElement.put(node, this); }
-  after(node) {
-    const around = this.parentElement.childNodes;
-    this.parentElement.put(node, around[around.indexOf(this) + 1]);
-  }
-  remove() {
-    const around = this.parentElement?.childNodes;
-    if (around) around.splice(around.indexOf(this), 1);
-    this.parentElement = null;
-  }
-  replaceChildren(...nodes) {
-    for (const child of this.children) child.remove();
-    this.childNodes = [];
-    this.append(...nodes);
-  }
-  get textContent() { return this.childNodes.map(node => node.textContent).join(""); }
-  set textContent(text) { this.replaceChildren(...[text ?? ""].map(String).filter(Boolean)); }
-  set innerHTML(markup) {
-    this.replaceChildren();
-    parse(markup, this);
-  }
-  insertAdjacentHTML(_, markup) { parse(markup, this); }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  getAttribute(name) { return this.attributes[name] ?? null; }
-  hasAttribute(name) { return name in this.attributes; }
-  removeAttribute(name) { delete this.attributes[name]; }
-  get classList() {
-    const names = () => new Set(this.className.split(/\s+/).filter(Boolean));
-    const list = {
-      contains: name => names().has(name),
-      add: (...added) => { this.className = [...names(), ...added].join(" "); },
-      remove: (...gone) => { this.className = [...names()].filter(name => !gone.includes(name)).join(" "); },
-      toggle(name, on = !list.contains(name)) {
-        list.remove(name);
-        if (on) list.add(name);
-        return on;
-      },
-    };
-    return list;
-  }
-  get value() { return this.typed ?? this.attributes.value ?? (this.tagName === "SELECT" ? this.children[0].value : ""); }
-  set value(typed) { this.typed = String(typed); }
-  matches(selector) { return matches(this, selector); }
-  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
-  contains(el) { return !!el && (el === this || this.contains(el.parentElement)); }
-  querySelectorAll(selector) { return this.inside.filter(el => el.matches(selector)); }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
-  get shown() { return !this.hidden && (!this.parentElement || this.parentElement.shown); }
-  get offsetWidth() { return this.shown ? 320 : 0; }
-  get offsetHeight() { return this.offsetWidth; }
-  getClientRects() { return this.shown ? [1] : []; }
-  getBoundingClientRect() { return { left: 0, top: 0, right: 320, bottom: 320, width: 320, height: 320 }; }
-  scrollIntoView() {}
-  scrollTo(left, top) { this.scrollTop = top; }
-  focus() { this.root.activeElement = this; }
-  blur() { this.root.activeElement = null; }
-  addEventListener(type, fn, options) { this.heard.push({ type, fn, capture: options === true || !!options?.capture }); }
-  removeEventListener(type, fn) { this.heard = this.heard.filter(entry => entry.type !== type || entry.fn !== fn); }
-  fire(type, init = {}) {
-    const path = [];
-    for (let at = this; at; at = at.parentElement ?? at.window) path.push(at);
-    let stopped = false;
-    const event = {
-      type, target: this, cancelable: true, defaultPrevented: false,
-      preventDefault() { event.defaultPrevented = true; }, stopPropagation() { stopped = true; }, ...init,
-    };
-    for (const [at, capture] of [...[...path].reverse().map(at => [at, true]), ...path.map(at => [at, false])]) {
-      if (stopped) break;
-      event.currentTarget = at;
-      for (const heard of at.heard) if (heard.type === type && heard.capture === capture) heard.fn(event);
-      if (!capture) at["on" + type]?.(event);
-    }
-    return event;
-  }
-  click() { this.fire("click", { detail: 1 }); }
-}
-for (const name of ["hidden", "disabled", "open", "checked", "inert"]) {
-  Object.defineProperty(El.prototype, name, {
-    get() { return name in this.attributes; },
-    set(on) {
-      if (on) this.attributes[name] = "";
-      else delete this.attributes[name];
-    },
-  });
-}
-for (const [name, attribute] of [["id", "id"], ["className", "class"], ["type", "type"], ["title", "title"]]) {
-  Object.defineProperty(El.prototype, name, {
-    get() { return this.attributes[attribute] ?? ""; },
-    set(value) { this.attributes[attribute] = String(value); },
-  });
-}
-
-function parse(markup, root) {
-  let at = root;
-  const tokens = /<!--[^]*?-->|<![^>]*>|<\/([\w-]+)>|<([\w-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
-  for (const [, closed, tag, attributes, single, text] of markup.matchAll(tokens)) {
-    if (text) at.append(unescaped(text));
-    if (closed) at = at.closest(closed)?.parentElement ?? at;
-    if (!tag) continue;
-    const el = new El(tag);
-    for (const [, name, double, quoted, bare] of attributes.matchAll(/([\w:-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)) {
-      el.attributes[name] = unescaped(double ?? quoted ?? bare ?? "");
-    }
-    at.append(el);
-    if (!single && !/^(br|hr|img|input|link|meta)$/.test(tag)) at = el;
-  }
-}
-
-function matches(el, selector) {
-  return selector.split(/,(?![^(]*\))/).some(parts => fits(el, parts.trim().split(/\s+/)));
-}
-
-function fits(el, parts) {
-  const before = parts.slice(0, -1);
-  if (!el || !is(el, parts.at(-1))) return false;
-  if (!before.length) return true;
-  if (before.at(-1) === ">") return fits(el.parentElement, before.slice(0, -1));
-  for (let at = el.parentElement; at; at = at.parentElement) if (fits(at, before)) return true;
-  return false;
-}
-
-function is(el, simple) {
-  const tests = /^[\w-]+|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]|:([\w-]+)(?:\((.*)\))?/g;
-  return [...simple.matchAll(tests)].every(([tag, id, name, attribute, value, pseudo, inner]) =>
-    id ? el.id === id : name ? el.classList.contains(name) :
-    attribute ? el.hasAttribute(attribute) && (value === undefined || el.attributes[attribute] === value) :
-    pseudo === "not" ? !matches(el, inner) : pseudo === "is" ? matches(el, inner) :
-    pseudo === "last-child" ? el.parentElement?.children.at(-1) === el : el.tagName === tag.toUpperCase());
-}
+const { settle } = dom;
 
 // --- made-up games, as the server answers for them ---
 const other = (fen, not) => new Chess(fen).moves({ verbose: true }).find(move => move.lan !== not);
@@ -277,135 +113,42 @@ function serve(...games) {
 }
 
 // --- one load of the page ---
-function load(server, { phone = false, still = false, entry = null } = {}) {
-  const document = new El("#document"), ids = new Map();
-  parse(html, document);
-  const body = document.querySelector("body");
-  const window = Object.assign(new El("window"), {
-    scrollY: 0, innerWidth: phone ? 393 : 1280, innerHeight: phone ? 696 : 800, scrollTo(_, y) { window.scrollY = y; },
-    matchMedia: query => Object.assign(new El("media"), { matches: /reduce/.test(query) ? still : phone }),
-    getSelection: () => ({ isCollapsed: true }),
-  });
-  Object.assign(document, {
-    window, body, documentElement: document.querySelector("html"),
-    createElement: tag => new El(tag), createTextNode: textContent => ({ textContent }),
-    getElementById(id) {
-      if (ids.get(id)?.id !== id || !ids.get(id).isConnected) ids.set(id, document.inside.find(el => el.id === id));
-      return ids.get(id) ?? null;
-    },
-  });
-  const $ = document.getElementById;
-
-  const stack = [entry];
-  let index = 0;
-  const history = {
-    get state() { return stack[index]; },
-    replaceState(state) { stack[index] = structuredClone(state); },
-    pushState(state) { stack.splice(++index, Infinity, structuredClone(state)); },
-    back() { window.fire("popstate", { state: stack[--index] }); },
-    forward() { window.fire("popstate", { state: stack[++index] }); },
-  };
-
-  let now = 0, timers = [];
-  const later = (fn, ms = 0, every) => {
-    const timer = { at: now + ms, fn, every };
-    timers.push(timer);
-    return timer;
-  };
-  const stop = timer => { timers = timers.filter(one => one !== timer); };
-
+function load(server, options) {
   const board = { drawn: [], shapes: [], placed: 0, measured: 0 };
   const watched = [];
-  const Chessground = (_, { events }) => {
-    board.play = events.move;
-    return {
-      state: { dom: { bounds: { clear() { board.measured++; } } }, drawable: { brushes: {} } },
-      set(config) {
-        if (config.fen && config.fen !== board.fen) board.drawn.push([now, config.fen]);
-        Object.assign(board, config);
-      },
-      setAutoShapes(shapes) { board.shapes = shapes; },
-      setShapes: noop, cancelMove: noop, stop: noop, redrawAll() { board.placed++; },
-    };
-  };
-
-  const requests = [], held = new Map();
-  const fetch = (url, options) => new Promise((resolve, reject) => {
-    const body = options?.body && JSON.parse(options.body);
-    requests.push(body ? [url, body] : [url]);
-    const answer = structuredClone(server(url, body));
-    const arrive = () => answer instanceof Error ? reject(answer) : resolve({ ok: true, json: async () => answer });
-    const keep = held.get(url);
-    held.delete(url);
-    if (keep) keep(arrive);
-    else arrive();
-  });
-
-  const storage = kept => ({ getItem: key => kept[key] ?? null, setItem(key, value) { kept[key] = value; }, removeItem(key) { delete kept[key]; } });
-  const { openGameAt, navigate, entries } = runInNewContext(review, {
-    document, window, history, Chess, Chessground, fetch, URL, URLSearchParams, location: new URL("http://localhost/"),
-    localStorage: storage({}), sessionStorage: storage({ chessAppSession: "1" }), CSS: { escape: String },
-    setTimeout: later, clearTimeout: stop, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: stop,
-    requestAnimationFrame: fn => later(fn, 16), performance: { now: () => now },
+  const page = dom.load(html, review, server, ({ now }) => ({
+    Chess,
+    Chessground: (_, { events }) => {
+      board.play = events.move;
+      return {
+        state: { dom: { bounds: { clear() { board.measured++; } } }, drawable: { brushes: {} } },
+        set(config) {
+          if (config.fen && config.fen !== board.fen) board.drawn.push([now(), config.fen]);
+          Object.assign(board, config);
+        },
+        setAutoShapes(shapes) { board.shapes = shapes; },
+        setShapes: noop, cancelMove: noop, stop: noop, redrawAll() { board.placed++; },
+      };
+    },
     ResizeObserver: class {
       constructor(changed) { this.changed = changed; }
       observe(el) { watched.push([el, this.changed]); }
     },
     // The other pages: the review only asks whether one of them is open.
-    puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [],
+    puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [], exercises: [],
     initTraining: noop, initInsights: noop, loadInsights: noop, restoreInsights: noop, reportState: noop, renderTodayProgress: noop,
     refreshCatalogue: noop, refreshDrillSource: noop, closeStormReview: noop, trainingSnapshot: noop, renderDailyStreak: noop,
     trainingChoice: () => ({ title: "Tactics" }), setPuzzleConfig: noop, setPuzzleSettings: noop, onPuzzleSquare: noop,
     setPuzzleMode: async () => true, setOpeningsMode: async () => {},
-  });
+  }), options);
 
-  const page = {
-    $, board, document, window, history, openGameAt, navigate, entries, watched,
-    async pass(ms) {
-      const end = now + ms;
-      for (await settle(); ; await settle()) {
-        const [next] = timers.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at);
-        if (!next) break;
-        now = next.at;
-        if (next.every) next.at += next.every;
-        else stop(next);
-        next.fn();
-      }
-      now = end;
-    },
-    // Keeps back the next answer of one address. The returned function lets it through.
-    hold(url) {
-      let through;
-      held.set(url, arrive => { through = arrive; });
-      return async () => {
-        through();
-        await settle();
-      };
-    },
+  return Object.assign(page, {
+    board, watched, ...page.api,
     // The positions that were drawn since the last look, and the times between them.
     drawn() {
       const seen = board.drawn.splice(0);
       page.gaps = seen.slice(1).map(([time], i) => time - seen[i][0]);
       return seen.map(([, fen]) => fen);
-    },
-    // What was asked of one address since the last look.
-    asked(url) {
-      const found = requests.filter(([asked]) => asked === url);
-      for (const request of found) requests.splice(requests.indexOf(request), 1);
-      return found.map(([, body]) => body);
-    },
-    async press(target) {
-      const el = typeof target === "string" ? $(target) : target;
-      assert.ok(el?.shown && !el.disabled, `${el?.id || target} can be pressed`);
-      el.focus();
-      el.click();
-      await settle();
-    },
-    async key(key) {
-      const focused = document.activeElement;
-      const target = focused?.isConnected && focused.shown ? focused : body;
-      if (!target.fire("keydown", { key }).defaultPrevented && key === " " && target.tagName === "BUTTON") target.click();
-      await settle();
     },
     async swipe(dx) {
       const el = page.document.querySelector(".transport .primary:not([hidden])");
@@ -421,15 +164,14 @@ function load(server, { phone = false, still = false, entry = null } = {}) {
       await settle();
     },
     async turn(id) {
-      $(id).checked = !$(id).checked;
-      $(id).fire("change");
+      page.$(id).checked = !page.$(id).checked;
+      page.$(id).fire("change");
       await settle();
     },
     async open(i = 0) {
-      await page.press(document.querySelectorAll("#recent-games button")[i]);
+      await page.press(page.document.querySelectorAll("#recent-games button")[i]);
     },
-  };
-  return page;
+  });
 }
 
 const text = el => el.textContent.replace(/\s+/g, " ").trim();

@@ -4,8 +4,10 @@ import { runInNewContext } from "node:vm";
 
 const source = readFileSync(new URL("../../frontend/main.js", import.meta.url), "utf8");
 const html = readFileSync(new URL("../../frontend/index.html", import.meta.url), "utf8");
+const training = readFileSync(new URL("../../frontend/training.js", import.meta.url), "utf8");
+const exercises = runInNewContext(training.match(/export const exercises = (\[[^]*?\n\]);/)[1]);
 const refresh = source.match(/(?:async )?function (?:refreshDrillProgress|drillProgress|validWeekDay|renderWeek|paintWeekDay|setTodayDate|nextDayHint|refreshDayIfStale|scheduleDayHint)\([^]*?\n\}/g).join("\n");
-const start = source.match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const start = "const startSource = " + source.match(/\$\("today-train"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
 const noop = () => {};
 const originalZone = process.env.TZ;
 process.env.TZ = "Asia/Seoul";
@@ -15,38 +17,31 @@ class Clock extends Date {
   static now() { return now; }
 }
 assert.equal(new Clock().getTimezoneOffset(), -540);
-function launcher(source, content) {
-  const title = content.match(/<strong>([^<]+)<\/strong>/)?.[1];
+function launcher({ source, title }) {
   const label = {
-    textContent: title || content, children: [],
+    textContent: title, children: [],
     append(node) {
       this.children.push(node);
       node.parentNode = this;
       node.remove = () => this.children.splice(this.children.indexOf(node), 1);
     },
   };
-  return {
-    dataset: { source }, disabled: false, label,
-    querySelector(selector) {
-      assert.equal(selector, "strong");
-      return title ? label : null;
-    },
-    append: node => label.append(node),
-    cloneNode: () => launcher(source, content),
-  };
+  return { dataset: { source }, disabled: false, label };
 }
 // Deliberately vary the order so that even the first drill must be found by source.
-const rows = [...html.matchAll(/<button [^>]*data-source="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)]
-  .map(([, source, content]) => launcher(source, content)).reverse();
+const rows = exercises.map(launcher).reverse();
 const bySource = Object.fromEntries(rows.map(row => [row.dataset.source, row]));
+const trainingChoice = source => {
+  const { title, kind } = exercises.find(item => item.source === source);
+  return { source, title, kind, available: !bySource[source].disabled };
+};
 const picker = {
   addEventListener: noop,
   querySelector(selector) {
-    assert.equal(selector, ".drills");
-    return { append: row => rows.push(row) };
+    const [, source] = selector.match(/^\[data-source="(\w+)"\] strong$/);
+    return bySource[source].label;
   },
   querySelectorAll(selector) {
-    if (selector === "button[data-source]") return rows;
     assert.equal(selector, ".drill-status, .drill-progress");
     return rows.flatMap(row => row.label.children).filter(node => selector.split(", ").includes("." + node.className));
   },
@@ -86,8 +81,7 @@ const streaks = [];
 const renderDailyStreak = (...args) => streaks.push(args);
 const { refreshDrillProgress: refreshProgress, startSource } = runInNewContext(
   refresh + "\n" + start + "\n({ refreshDrillProgress, startSource })", {
-  $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0, renderDailyStreak,
-  trainingChoice: source => ({ source, available: true, kind: source === "lines" ? "drill" : "solve" }),
+  $, route, Date: Clock, trainingEnabled: true, drillProgressGen: 0, dayStaleAt: 0, renderDailyStreak, exercises, trainingChoice,
   navigate: (kind, choice) => opened.push([kind, choice.source]),
   document: { createElement: tag => { assert.equal(tag, "span"); return {}; } },
   fetch: url => {
@@ -210,7 +204,6 @@ async function checkFailureAndRecovery(reason) {
   assert.deepEqual(labels(), {});
   assert.deepEqual(heading($), ["", ""], reason + " clears the date");
   assert.equal($("today-training-retry").hidden, false, reason + " shows Today retry");
-  assert.equal($("train-retry").hidden, true);
   await show(days);
   assert.deepEqual(heading($), tuesday);
   assert.equal($("today-training-retry").hidden, true);
@@ -248,7 +241,7 @@ assert.equal(summary(), "1 of 6 done");
 assert.deepEqual(heading($), tuesday);
 assert.equal($("today-training-retry").hidden, true, "Older failure cannot show retry");
 const departed = refreshProgress();
-route.kind = "train";
+route.kind = "games";
 pending.at(-1)({ ok: false });
 await departed;
 assert.deepEqual(heading($), tuesday);
@@ -256,14 +249,14 @@ assert.equal($("today-training-retry").hidden, true, "Failure after leaving Home
 route.kind = "home";
 streaks.length = 0;
 const leftHome = refreshProgress();
-route.kind = "train";
+route.kind = "games";
 pending.at(-1)({ ok: true, json: () => withStreak });
 await leftHome;
 assert.deepEqual(streaks, [], "Response after leaving Home cannot change the streak");
 assert.deepEqual(labels(), {});
 assert.equal(summary(), "Loading…", "A response after leaving Home cannot replace the pending summary");
 
-const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|showRoute|labelBack|goBack|finishEntry|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
+const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|showRoute|labelBack|goBack|finishEntry|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
 function makeApp(entry) {
   const window = Object.assign(element(), { scrollTo: noop });
   const document = Object.assign(element(), {
@@ -273,6 +266,7 @@ function makeApp(entry) {
   const $ = controls(document);
   $("tab-today").dataset.root = "home";
   $("task-back").querySelector = element;
+  $("root-back").querySelector = element;
   const table = $("week-table");
   const header = element("tr");
   table.tHead = { rows: [header] };
@@ -306,15 +300,15 @@ function makeApp(entry) {
   const replies = { config: { enabled: true }, day: days };
   const timers = [];
   const app = runInNewContext([main, refresh, "initNavigation();", "({ boot, navigate })"].join("\n"), {
-    $, document, window, history, Date: Clock, moveSettings: noop, captureOffsets: noop,
+    $, document, window, history, Date: Clock, captureOffsets: noop,
     requestAnimationFrame: fn => fn(), closeStormReview: () => false, modal: noop,
-    trainingChoice: source => ({ title: bySource[source].label.textContent }),
+    exercises, trainingChoice,
     setTimeout: (fn, delay) => timers.push({ fn, at: now + delay }),
     sessionStorage: { getItem: () => entry, setItem: noop },
     savedActivity: () => "analyze", lsGet: noop, ACTIVITY_KEY: "pzLastMode",
     setPuzzleSettings: noop, setPuzzleConfig: noop, renderDailyStreak, renderTrain: noop, refreshReturn: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
-    chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closePhonePop: noop, closeModal: noop,
+    refreshCatalogue: noop, chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closeModal: noop,
     invalidateNotes: noop, setActivity: async name => { activities.push(name); },
     ground: { cancelMove: () => activities.push("cancel"), stop: noop, setShapes: noop, setAutoShapes: noop },
     fetch(url, opts) {
@@ -363,19 +357,19 @@ for (const entry of [null, { version: 1, id: "saved", kind: "home", root: "home"
   await new Promise(setImmediate);
   assert.deepEqual(labels(), initial);
   assert.equal(requests.splice(0).length, 1, entry ? "Restored Today boot" : "Fresh Today boot");
-  app.navigate("train");
+  app.navigate("openings");
   assert.equal(requests.length, 0);
   app.navigate("home");
   await new Promise(setImmediate);
   assert.deepEqual(labels(), initial);
-  assert.equal(requests.length, 1, "Train → Today");
+  assert.equal(requests.length, 1, "Openings → Today");
   app.navigate("home");
   await new Promise(setImmediate);
   assert.equal(requests.length, 2, "Today reselection makes one more default read");
 }
 
 // "Back to Today" on the finished screen of a drill: Today opens with fresh numbers, and Back returns to the drill.
-for (const from of ["home", "train"]) {
+for (const from of ["home", "openings"]) {
   const { $, app, history, requests } = makeApp({ version: 1, id: "start", kind: from, root: from });
   await app.boot();
   app.navigate("drill", { source: "scan" });
@@ -488,7 +482,7 @@ home.setHidden(false);
 await new Promise(setImmediate);
 home.fireHint();
 assert.equal(home.requests.splice(0).length, 1, "A hint after a successful unlock read skips the read");
-home.app.navigate("train");
+home.app.navigate("openings");
 home.fireHint();
 assert.equal(home.requests.length, 0, "Hint off Home skips the read");
 home.setHidden(true);
@@ -560,9 +554,7 @@ for (const config of [{ enabled: false }, null]) {
   assert.equal(disabled.$("today-training-retry").hidden, !!config);
 }
 
-// Restore the picker order used on Home, where Line vision is appended to Drills.
 rows.reverse();
-rows.splice(2, 0, rows.pop());
 const tick = () => new Promise(setImmediate);
 const dates = ["2026-12-09", "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14", "2026-12-15"];
 const rowNames = ["Tactic or not?", "Safety", "Line vision", "Tactics", "From your games", "Endgames", "Done"];
@@ -642,7 +634,7 @@ assert.equal(waiting.dated.length, 0);
 const unopened = await bootHome();
 unopened.$("tab-today").onclick();
 await tick();
-unopened.app.navigate("train");
+unopened.app.navigate("openings");
 unopened.app.navigate("home");
 await tick();
 unopened.fireHint();
@@ -732,7 +724,7 @@ assert.equal(reloaded.history.state.kind, "home");
 assert.equal(reloaded.history.state.source, undefined, "Reload removes the saved scoresheet entry");
 assert.equal(reloaded.$("week-view").hidden, true);
 assert.equal(reloaded.$("today-view").hidden, false);
-sheet.$("week-back").onclick();
+sheet.$("root-back").onclick();
 checkReturn(sheet);
 sheet.history.forward();
 assert.deepEqual(requested(sheet.dated.slice(7)), [dates[6]]);
@@ -858,7 +850,7 @@ await tick();
 assert.deepEqual(requested(rolling.dated.slice(2)), nextDates.slice(5).reverse(), "Same-day hint cannot restart the week");
 assert.equal(scores(rolling, 6).at(-1), "3/5");
 checkLoading(rolling, 5);
-rolling.app.navigate("train");
+rolling.app.navigate("openings");
 rolling.dated[3].reply(played);
 await tick();
 checkLoading(rolling, 5);

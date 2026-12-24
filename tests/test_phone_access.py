@@ -1,4 +1,4 @@
-"""Phone access: the shared "can a phone open the board, and where" state behind the 📱 Phone popover
+"""Phone access: the shared "can a phone open the board, and where" state behind Settings → Phone
 and the AI chat, plus the chat picking it up on phone questions."""
 from __future__ import annotations
 
@@ -123,11 +123,11 @@ def test_chat_explains_how_to_turn_it_on_when_off(net):
 def test_chat_mentions_restart_when_pending(net):
     net.setattr(config, "WEB_HOST", "0.0.0.0")
     p = _prompt("how do I use this on my phone?")
-    assert "after restarting, press 📱 Phone and scan the QR code (the board will be at http://192.168.1.20:8765)" in p
+    assert "after restarting, open Settings → Phone and scan the QR code (the board will be at http://192.168.1.20:8765)" in p
 
 
 def test_chat_knows_the_connection_troubleshooting(net):
-    # Same list as the popover's "Problems connecting?" section.
+    # Same list as the "Problems connecting?" section of the Phone tab.
     p = _prompt("my phone can't connect, why?")
     for hint in ("same Wi-Fi", "guest", "firewall", "router", "VPN", "Not secure"):
         assert hint in p, hint
@@ -136,7 +136,7 @@ def test_chat_knows_the_connection_troubleshooting(net):
 def test_the_app_help_only_names_controls_the_page_has():
     # The help once still described a mode switch and a Games panel that were long gone.
     frontend = Path(config.PROJECT_ROOT) / "frontend"
-    page = "".join((frontend / name).read_text(encoding="utf-8") for name in ("index.html", "main.js"))
+    page = "".join((frontend / name).read_text(encoding="utf-8") for name in ("index.html", "main.js", "training.js"))
     labels = set(re.findall(r'"([^"]+)"', claude_bridge._APP_HELP)) - {"Not secure"}  # the browser's own label
     assert len(labels) > 20
     assert sorted(label for label in labels if label not in page) == []

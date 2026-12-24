@@ -3,7 +3,7 @@
 Bound to loopback, only this computer can reach the board. Bound to the network, anyone on the Wi-Fi
 could otherwise call the API (spend the user's Claude quota, read game history). So when the server
 listens beyond loopback, every request from ANOTHER device must carry a secret that only the person at
-this computer can hand over: it is shown as a QR code / link in the 📱 Phone popover (the token is only
+this computer can hand over: it is shown as a QR code / link in Settings → Phone (the token is only
 ever returned to this computer). Scanning it sets an HttpOnly, SameSite=Lax cookie on the phone.
 
 Requests from this computer never need it.
@@ -108,11 +108,11 @@ def with_token(url: str | None) -> str | None:
 _UNPAIRED_HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pair this device</title>
-<style>html{color-scheme:light;background:#F6F7F0;color:#102D29;font:100%/1.5 system-ui,sans-serif}body{max-width:30rem;margin:clamp(1.5rem,10vh,6rem) auto;padding:0 clamp(18px,5vw,32px);overflow-wrap:anywhere}h1{font:700 2.125rem/2.375rem system-ui,sans-serif;letter-spacing:-.045em;margin:0}</style>
+<style>html{color-scheme:light;background:#FBFBF6;color:#132D26;font:100%/1.5 system-ui,sans-serif}body{max-width:30rem;margin:clamp(1.5rem,10vh,6rem) auto;padding:0 clamp(18px,5vw,32px);overflow-wrap:anywhere}h1{font:700 2.125rem/2.375rem system-ui,sans-serif;letter-spacing:-.045em;margin:0}</style>
 </head><body>
 <h1>Pair this device</h1>
 <p>This board needs a pairing key before another device can use it.</p>
-<p>On the computer running the app, press <b>📱 Phone</b> in the app and scan the QR code
+<p>On the computer running the app, open <b>Settings → Phone</b> and scan the QR code
 with this device's camera.</p>
 <p>(Typing the address by hand isn't enough. If this device was paired before, scan the code again.)</p>
 </body></html>"""
@@ -121,7 +121,7 @@ with this device's camera.</p>
 def _unpaired(request: Request) -> Response:
     if request.url.path.startswith("/api/"):
         return JSONResponse(
-            {"error": "Not paired. On the computer running the app, press 📱 Phone and scan the QR code."},
+            {"error": "Not paired. On the computer running the app, open Settings → Phone and scan the QR code."},
             status_code=401,
         )
     return HTMLResponse(_UNPAIRED_HTML, status_code=401)

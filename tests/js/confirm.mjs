@@ -98,7 +98,7 @@ const ctx = {
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
   setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn),
   isPhone: () => true,
-  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, closeHistoryDrawer: noop, updateTrainingRoute: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, updateTrainingRoute: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) {
       return { ok: !card.error, status: card.error ? 404 : 200, json: () => ({ ...card }) };
@@ -112,7 +112,6 @@ const ctx = {
 };
 runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "") + `
   initTraining();
-  for (const source of ["lichess", "your_games", "scan", "safety", "lines", "endgame"]) sources.set(source, {});
   setPuzzleConfig({ enabled: true, has_engine: true });
 `, ctx);
 

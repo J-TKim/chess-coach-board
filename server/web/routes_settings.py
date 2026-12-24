@@ -88,7 +88,7 @@ def get_settings(request: Request) -> dict:
 
 @router.get("/phone-access")
 def get_phone_access(request: Request) -> dict:
-    """For the 📱 Phone popover: can a phone on this Wi-Fi open the board right now, and where.
+    """For Settings → Phone: can a phone on this Wi-Fi open the board right now, and where.
 
     `address` is the bare board address. `url` is the pairing link (address + key) the QR code
     encodes; the key is only ever handed to this computer, never to another device."""

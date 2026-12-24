@@ -32,8 +32,8 @@ import httpx
 # --- Pinned versions (bump these, then re-run + commit) ------------------------------------------
 CHESSGROUND_VERSION = "9.2.1"
 CHESS_JS_VERSION = "1.4.0"
-# QR code for the 📱 Phone popover. A classic (non-module) script defining a global `qrcode`, loaded
-# lazily by main.js only when the popover opens. MIT licensed (header kept in the file).
+# QR code for Settings → Phone. A classic (non-module) script defining a global `qrcode`, loaded
+# lazily by main.js only when that tab opens. MIT licensed (header kept in the file).
 QRCODE_GENERATOR_VERSION = "2.0.4"
 
 _VENDOR_DIR = Path(__file__).resolve().parents[1] / "frontend" / "vendor"

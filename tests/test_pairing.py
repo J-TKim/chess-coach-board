@@ -1,5 +1,5 @@
 """Pairing key for network access: with the board listening beyond loopback, another device must
-present the key (scanned from the 📱 Phone QR code) before it can use any route."""
+present the key (scanned from the QR code in Settings → Phone) before it can use any route."""
 from __future__ import annotations
 
 import asyncio

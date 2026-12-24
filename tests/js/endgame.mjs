@@ -6,7 +6,7 @@ const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.
 const html = read("index.html");
 const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const main = read("main.js");
-const start = main.match(/function startSource\(e\) \{[\s\S]*?\n  \}/)[0];
+const start = "const startSource = " + main.match(/\$\("today-train"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
 const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat)\([^]*?\n\}/g).join("\n");
 const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
 const helpers = main.match(/const resultClass = .+|function (?:historyRow|remoteResult|timeControl|formatTimeControl|shortGameDate|squareXY)\([^]*?\n\}/g).join("\n");
@@ -33,25 +33,17 @@ function $(id) {
   return nodes.get(id);
 }
 
-const solve = html.split('id="train-solve"')[1].split("</section>")[0];
-$("pz-src-lines").cloneNode = () => Object.assign(element("pz-src-lines"), { dataset: { source: "lines" } });
-function picker(clone = false) {
-  const buttons = [...solve.matchAll(/<button [^>]*id="([^"]+)" class="choice" data-source="([^"]+)"[^>]*>([^<]+)<\/button>/g)]
-    .map(([, id, source, textContent]) => Object.assign(clone ? element(id) : $(id), { dataset: { source }, textContent }));
-  const note = element("train-engine");
-  note.textContent = solve.match(/<p id="train-engine"[^>]*>([^<]+)<\/p>/)[1];
-  return {
-    buttons, note, cloneNode: () => picker(true),
-    querySelector: selector => selector === ".engine-note" ? note :
-      selector === ".drills" ? { append: button => buttons.push(button) } : null,
-    querySelectorAll: selector => selector === "[id]" ? [...buttons, note] :
-      selector.includes("data-source") ? buttons.filter(b => selector.includes(b.dataset.source)) : [],
-  };
-}
-const train = picker();
-$("train-start").querySelector = () => train;
-$("train-start").querySelectorAll = () => train.buttons;
-const pickers = () => [train, $("today-train").child];
+const today = $("today-train"), note = $("train-engine");
+note.textContent = html.match(/<p id="train-engine"[^>]*>([^<]+)<\/p>/)[1];
+let buttons;
+Object.defineProperty(today, "innerHTML", {
+  set(markup) {
+    buttons = [...markup.matchAll(/<button [^>]*id="([^"]+)"[^>]* data-source="([^"]+)"( disabled)?>/g)]
+      .map(([, id, source, disabled]) => Object.assign(element(id), { dataset: { source }, disabled: !!disabled }));
+  },
+});
+today.querySelector = selector => buttons.find(button => selector === `[data-source="${button.dataset.source}"]`);
+today.querySelectorAll = () => buttons;
 const help = $("pz-endgame-help"), retry = $("pz-endgame-retry");
 const summary = element(), advice = element();
 help.querySelector = selector => ({ summary, li: advice })[selector];
@@ -66,7 +58,7 @@ const json = data => ({ json: () => data });
 let now = 1000, board, navigation;
 const ctx = {
   $, Chess, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
-  lsGet: noop, lsSet: noop, clearBoardShapes: noop, closeHistoryDrawer: noop, drawArrows: noop,
+  lsGet: noop, lsSet: noop, clearBoardShapes: noop, drawArrows: noop,
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,
   computeDests: () => new Map(), reducedMotion: { matches: false },
   COARSE_MQ: element(), isCoarsePointer: () => false,
@@ -75,10 +67,10 @@ const ctx = {
   ground: { set(value) { board = value; }, stop: noop, cancelMove: noop, setShapes: noop, setAutoShapes: noop },
   document: {
     body: element(), createElement: element, addEventListener: noop, querySelector: () => element(),
-    querySelectorAll: selector => selector === "[data-picker]" ? pickers() : pickers().flatMap(p => p.buttons),
+    querySelectorAll: () => [],
   },
   setTimeout: fn => fn(), requestAnimationFrame: noop, sleep: async ms => { now += ms; },
-  window: { scrollTo: noop }, trainingEnabled: true, route: { kind: "train" },
+  window: { scrollTo: noop }, trainingEnabled: true, route: { kind: "home" },
   navigate(kind, opts) { navigation = { kind, ...opts }; },
   fetch(url, options) {
     if (url === "/api/puzzle/state") return Promise.resolve(json({}));
@@ -90,28 +82,24 @@ const ctx = {
 };
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
-  sources.set("scan", {});
-  sources.set("safety", {});
   ({ setPuzzleConfig, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
      maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
 `, ctx);
-const click = (button, currentTarget) => app.startSource({ currentTarget, target: { closest: () => button } });
+const click = button => app.startSource({ target: { closest: () => button } });
+const own = ["your_games", "endgame"].map(source => buttons.find(button => button.dataset.source === source));
+const [mine, endgames] = own;
+assert.equal(buttons.length, 6);
+assert.deepEqual(buttons.filter(button => button.disabled), own, "Off until the page knows that there is an engine");
 for (const enabled of [false, true]) {
   app.setPuzzleConfig({ enabled: true, has_engine: enabled });
-  for (const [i, picker] of pickers().entries()) {
-    ctx.route.kind = i ? "home" : "train";
-    assert.equal(picker.buttons.filter(b => b.dataset.source === "endgame").length, 1);
-    const button = picker.buttons.find(b => b.dataset.source === "endgame");
-    const mine = picker.buttons.find(b => b.dataset.source === "your_games");
-    assert.equal(button.title, enabled ? "Play out endings from your own games against the engine" : picker.note.textContent);
-    assert.equal(mine.title, enabled ? "Practice positions from your own analysed games" : picker.note.textContent);
+  assert.equal(endgames.title, enabled ? "Play out endings from your own games against the engine" : note.textContent);
+  assert.equal(mine.title, enabled ? "Practice positions from your own analysed games" : note.textContent);
+  assert.equal(note.hidden, enabled);
+  for (const button of own) {
     assert.equal(button.disabled, !enabled);
-    assert.equal(mine.disabled, !enabled);
-    assert.equal(picker.note.hidden, enabled);
-    if (!enabled) assert.equal(button["aria-describedby"], picker.note.id);
-    if (!enabled && i) assert.equal(button["aria-describedby"], "today-train-engine");
+    assert.equal(button["aria-describedby"], enabled ? undefined : "train-engine");
     navigation = undefined;
-    click(button, $(i ? "today-train" : "train-start"));
+    click(button);
     assert.equal(navigation?.kind, enabled ? "solve" : undefined);
   }
 }
