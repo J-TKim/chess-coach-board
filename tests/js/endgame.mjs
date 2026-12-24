@@ -19,7 +19,7 @@ function element(id) {
     id, dataset: {}, style: {}, parentElement: { addEventListener: noop }, hidden: true, textContent: "", children: [],
     classList: { add: noop, remove: noop, toggle: noop },
     scrollIntoView: noop, append: noop, focus: noop,
-    addEventListener(event, fn) { this["on" + event] = fn; },
+    addEventListener(event, fn) { this["on" + event] = (e = {}) => fn(e); },
     setAttribute(key, value) { this[key] = value; },
     removeAttribute(key) { delete this[key]; },
     replaceChildren(child) { this.child = child; },

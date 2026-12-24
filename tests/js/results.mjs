@@ -160,6 +160,11 @@ const story = page => page.$("pz-sentences").shown ? page.$("pz-sentences").quer
 const kind = page => page.$("pz-verdict").className.split(" ").at(-1);
 const more = page => page.$("pz-more").shown;
 const lastCard = page => page.$("task-header").classList.contains("last-card");
+// The word about the answer that is kept with the card for Explain.
+const keptOutcome = (page, kept) => {
+  page.window.fire("pagehide");
+  return JSON.parse(kept.pzResult).result.data._outcome;
+};
 // What the page says about the card that was answered.
 function outcome(page) {
   const { $, document, board } = page;
@@ -230,13 +235,37 @@ for (const [result, line, answer] of [
   await press(page, "pz-scan-yes", playedOut);
   assert.deepEqual([text(page.$("pz-verdict-line")), text(page.$("pz-answer"))], [line, answer]);
 }
-// The tactic was found after a miss: only then the long sentence of the server opens the rest.
-{
-  const page = await open("scan", { [done + "answer"]: tactic({ ok: false }) });
-  await press(page, "pz-scan-yes", playedOut);
-  assert.equal(kind(page), "part");
-  assert.deepEqual(outcome(page).verdict, ["Right", "after a miss"]);
-  assert.equal(text(page.$("pz-quiz-result").firstElementChild), "Tactic found · 2/2 moves first time");
+// After Tactic the moves decide. Only a line that the user finished counts as right after a miss, and only then the long sentence of
+// the server opens the rest. Without a tactic the answer itself was wrong, whatever came after it.
+const playing = (moves, solution) => ({
+  [done + "next"]: { ...cards.scan, fen: fork, solve_fen: fork }, [done + "answer"]: { phase: "line" },
+  [done + "move"]: () => moves.shift(), [done + "giveup"]: { solution_uci: forked.ucis, headline: "The tactic was Nc7+.", ...solution },
+});
+const goesOn = { correct: true, is_complete: false, opponent_reply_uci: "e8d8" };
+const tryAgain = { correct: false, can_retry: true, headline: "Not the tactic.", refutation_uci: [], refutation: null };
+const ends = (result, more) => ({ correct: false, is_complete: true, refutation: null, solution_uci: forked.ucis, headline: "The tactic was Nc7+.", result, ...more });
+const noLine = { solution_uci: [], headline: undefined, result: scan({ ok: false, outcome: "false_alarm" }) };
+const unfinished = tactic({ ok: false });
+for (const [tried, moves, solution, verdict, look, kept, opens] of [
+  [["d5c7", "c7a8"], [goesOn, { correct: true, is_complete: true, result: tactic() }], null, ["Right", "First try 3/4"], "ok", "solved_first_try"],
+  [["d5b4", "d5c7", "c7a8"], [tryAgain, goesOn, { correct: true, is_complete: true, result: unfinished }], null,
+    ["Right", "after a miss"], "part", "solved_with_hints", "Tactic found · 2/2 moves first time"],
+  [["d5b4", "d5b4"], [tryAgain, ends(unfinished)], null, ["Wrong", "Two wrong tries"], "bad", "failed", "The tactic was Nc7+."],
+  [["d5b4"], [ends(unfinished, { verdict: "slower", headline: "Good, but the tactic was Nc7+." })], null,
+    ["Wrong", "You played Nb4"], "bad", "failed", "Good, but the tactic was Nc7+."],
+  [["d5b4"], [ends(noLine.result, { false_alarm: true, headline: undefined })], null, ["Wrong", "You chose Tactic"], "bad", "failed"],
+  [[], [], { result: unfinished }, ["Wrong", "Solution shown"], "bad", "failed", "The tactic was Nc7+."],
+  [["d5b4"], [tryAgain], { result: unfinished }, ["Wrong", "Solution shown"], "bad", "failed", "The tactic was Nc7+."],
+  [[], [], noLine, ["Wrong", "You chose Tactic"], "bad", "failed"],
+]) {
+  const session = { chessAppSession: "1" };
+  const page = await open("scan", playing(moves, solution), { session });
+  await press(page, "pz-scan-yes");
+  for (const uci of tried) await move(page, uci.slice(0, 2), uci.slice(2));
+  if (solution) await press(page, "pz-solution");
+  await page.pass(playedOut);
+  assert.deepEqual([outcome(page).verdict, kind(page), keptOutcome(page, session)], [verdict, look, kept]);
+  if (opens) assert.equal(text(page.$("pz-quiz-result").firstElementChild), opens);
 }
 
 // Safety: the squares are red only before the move, and the reason of the server opens the rest.
@@ -259,9 +288,9 @@ for (const [result, line, answer] of [
   }
   assert.equal(text(page.$("pz-theme")), "hanging piece");
 }
-// The wrong piece is right after a miss, and a safe move that was called unsafe is wrong.
+// Unsafe was right and only the piece was wrong, so the piece is named. On a safe move the answer itself was wrong.
 for (const [result, verdict, answer] of [
-  [safety({ outcome: "wrong_piece", answer: "d4" }), ["Right", "after a miss"], "Unsafe: Nxe5"],
+  [safety({ outcome: "wrong_piece", answer: "d4" }), ["Wrong", "You tapped d4"], "Unsafe: Nxe5"],
   [safety({ outcome: "false_alarm", expected: "safe", answer: "d4" }), ["Wrong", "You chose Unsafe"], "Safe: Nxe5"],
   [safety({ ok: true, outcome: "caught", answer: "e5" }), ["Right", "First try 2/4"], "Unsafe: Nxe5"],
 ]) {
@@ -292,11 +321,14 @@ for (const [result, verdict, answer] of [
 // The move that punishes, played by the reader. The line goes on from the position on the board, and a wrong try starts after the move.
 const prove = { phase: "prove", prompt: "Now punish it.", fen: after(hanging, "f3e5"), legal_moves: ["c6e5", "c6d4"] };
 const long = show(line(hanging, ["f3e5", "Nxe5"], ["c6e5", "Nxe5"], ["d2d4", "d4"], ["e5g6", "Ng6"]), [["Nxe5", 1], ["Knight takes", 2], ["Knight to g6", 4]]);
-for (const [found, reply, verdict, drawn] of [
-  [true, "c6e5", ["Right", "after a miss"], ["d2d4", "e5g6"]],
-  [false, "c6d4", ["Wrong", "You played Nd4"], ["c6e5", "d2d4", "e5g6"]],
+for (const [found, reply, verdict, drawn, kept] of [
+  [true, "c6e5", ["Right", "after a miss"], ["d2d4", "e5g6"], "solved_with_hints"],
+  [false, "c6d4", ["Wrong", "You played Nd4"], ["c6e5", "d2d4", "e5g6"], "failed"],
 ]) {
-  const page = await open("safety", { [done + "answer"]: prove, [done + "move"]: safety({ found, show: long, expected_uci: "c6e5", expected_san: "Nxe5" }) });
+  const session = { chessAppSession: "1" };
+  const page = await open("safety", {
+    [done + "answer"]: prove, [done + "move"]: safety({ found, show: long, expected_uci: "c6e5", expected_san: "Nxe5" }),
+  }, { session });
   await press(page, "pz-safety-safe", answerNow);
   await move(page, reply.slice(0, 2), reply.slice(2), answerNow);
   assert.deepEqual(outcome(page).verdict, verdict);
@@ -304,6 +336,7 @@ for (const [found, reply, verdict, drawn] of [
   await page.pass(playedOut);
   const from = found ? ["f3e5", "c6e5"] : ["f3e5"];
   assert.deepEqual(page.board.drawn.map(([, fen]) => fen), drawn.map((_, i) => after(hanging, ...from, ...drawn.slice(0, i + 1))));
+  assert.equal(keptOutcome(page, session), kept);
 }
 
 // Line vision: the verdict comes at once, the line plays behind it, and the moves of the question stay with the rest.
@@ -365,10 +398,25 @@ for (const [answer, line] of [["d2d4", "You played d4"], ["a1b1", "You chose a1 
   await move(page, "c7", "a8");
   assert.deepEqual([kind(page), outcome(page).verdict], ["part", ["Right", "after a miss"]]);
 }
+// A hint is told in the same colour, on the board too. A miss says more than a hint, and only a miss is one in the session.
+for (const [source, moves, missed, line, steps] of [
+  ["lichess", ["d5c7", "c7a8"], null, "with a hint", "[true]"], ["lichess", ["d5c7", "c7a8"], "d5b4", "after a miss", "[false]"],
+  ["your_games", ["f3g5"], null, "with a hint"],
+]) {
+  const session = { chessAppSession: "1" };
+  const page = await open(source, { [done + "hint"]: { from_square: moves[0].slice(0, 2) } }, { session });
+  await press(page, "pz-hint");
+  for (const uci of missed ? [missed, ...moves] : moves) await move(page, uci.slice(0, 2), uci.slice(2), uci === moves.at(-1) ? answerNow : 1000);
+  assert.deepEqual([outcome(page).verdict, kind(page), session.pzResults], [["Right", line], "part", steps]);
+  assert.deepEqual(page.document.querySelectorAll("#board-overlay .sq-blink").map(blink => blink.className), ["sq-blink part"]);
+  assert.equal(keptOutcome(page, session), "solved_with_hints");
+}
 {
-  const page = await open("lichess");
+  const session = { chessAppSession: "1" };
+  const page = await open("lichess", {}, { session });
   await press(page, "pz-solution", playedOut);
   assert.deepEqual([kind(page), outcome(page).verdict, outcome(page).open], ["bad", ["Wrong", "Solution shown"], ["Knight takes"]]);
+  assert.equal(session.pzResults, "[false]");
 }
 // The line alone, without the names of its positions, has the counter. It comes late to a card that is gone.
 {
@@ -428,6 +476,8 @@ for (const solution of [new Error("offline"), { solve_fen: fork, solution_uci: [
 for (const [card, line] of [
   [{ win_drop: 1, games: 1, move_number: 5 }, "From your game vs Ben Rapid · White · 2026.01.04 · move 5 · cost −1% win chance"],
   [{ win_drop: 0.4, games: 1 }, "From your game vs Ben Rapid · White · 2026.01.04"],
+  [{ game_id: null, win_drop: 0, games: 1 }, "From your game vs Ben Rapid · White · 2026.01.04"],
+  [{ badge: {}, reviewed_side: undefined, win_drop: 0, games: 1 }, "From your game"],
 ]) {
   const page = await open("your_games", { [done + "next"]: { ...cards.your_games, ...card } });
   assert.equal(page.$("pz-game-source").shown, false, "the question has its own line");
@@ -480,7 +530,13 @@ for (const [card, line] of [
     if (shownBetter) await press(page, "pz-endgame-show");
     await press(page, page.document.querySelector("[data-answer-play]"), playedOut);
     assert.deepEqual([page.board.fen, page.board.arrows], [after(rooks, "e2e7", ...line.ucis), [arrow("g8f7", "red")]]);
+    assert.equal(outcome(page).moves, "Move 4 of 4");
   }
+  // The way back ends a replay that still runs, and nothing moves the line of the card from the place where it rests.
+  await press(page, page.document.querySelector("[data-answer-play]"), 700);
+  assert.equal(outcome(page).moves, "Move 1 of 4");
+  await press(page, "pz-review-close", playedOut);
+  assert.deepEqual([page.board.fen, page.board.arrows, outcome(page).open], [rooks, [arrow("e2e8", "green")], ["Before"]]);
 }
 {
   const page = await open("endgame");
@@ -672,17 +728,36 @@ for (const [act, fen] of [
   assert.deepEqual(page.board.drawn.map(([, fen]) => fen), [quiet], "the old line never moves the new card");
   assert.deepEqual([place(page), page.$("pz-result").shown], ["question", false]);
 }
-// Another try plays on the same board. No tab is marked then, and a tab leads back to the line of the card.
-{
-  const page = await open("scan", { [done + "answer"]: scan() });
+// Another try plays on the same board. The counter stands in the place of the tabs then, and its last button leads back to the
+// line of the card, where that rests, without playing it again.
+const above = page => [place(page), page.$("pz-review-close").shown];
+for (const still of [false, true]) {
+  const page = await open("scan", { [done + "answer"]: scan() }, { still });
   await press(page, "pz-scan-no", playedOut);
+  assert.deepEqual(above(page), ["tabs", false]);
   await press(page, page.document.querySelector("[data-scan-more]"));
-  await press(page, page.document.querySelector('[data-scan-play="1"]'), playedOut);
-  assert.deepEqual([page.board.fen, page.board.arrows, outcome(page).open], [after(quiet, "f3e5", "c6e5"), [arrow("c6e5", "red")], []]);
-  await press(page, tab(page, "If you take on d5"));
-  assert.deepEqual([page.board.fen, outcome(page).open], [after(quiet, "c3d5"), ["If you take on d5"]]);
+  await press(page, page.document.querySelector('[data-scan-play="1"]'));
+  assert.deepEqual([above(page), outcome(page).moves], [["moves", true], still ? "Move 2 of 2" : "Before"]);
+  await page.pass(playedOut);
+  assert.deepEqual([page.board.fen, page.board.arrows, outcome(page).moves], [after(quiet, "f3e5", "c6e5"), [arrow("c6e5", "red")], "Move 2 of 2"]);
+  await press(page, "pz-review-prev");
+  assert.deepEqual([page.board.fen, outcome(page).moves], [after(quiet, "f3e5"), "Move 1 of 2"]);
+  page.board.drawn = [];
+  await press(page, "pz-review-close", playedOut);
+  assert.deepEqual([above(page), outcome(page).open, page.board.drawn.map(([, fen]) => fen)],
+    [["tabs", false], ["Knight lost"], [after(quiet, ...taken.ucis)]]);
+  await press(page, page.document.querySelector('[data-scan-play="0"]'));
+  assert.deepEqual(above(page), ["moves", true]);
   await press(page, page.document.querySelector("[data-scan-chip]"));
-  assert.deepEqual([page.board.fen, page.board.arrows], [quiet, [{ orig: "d1", dest: "d5", brush: "yellow" }]]);
+  assert.deepEqual([above(page), page.board.fen, page.board.arrows], [["tabs", false], quiet, [{ orig: "d1", dest: "d5", brush: "yellow" }]]);
+}
+// Without tabs there is one counter for every line, and nothing to lead back to.
+{
+  const page = await open("scan", { [done + "answer"]: scan({ show: { ...quietShow, scenes: null } }) });
+  await press(page, "pz-scan-no", playedOut);
+  assert.deepEqual(above(page), ["moves", false]);
+  await press(page, page.document.querySelector('[data-scan-play="0"]'), playedOut);
+  assert.deepEqual(above(page), ["moves", false]);
 }
 // The line of the card plays again from its start.
 for (const [source, changes, button, fen] of [
@@ -699,7 +774,7 @@ for (const [source, changes, button, fen] of [
 
 // --- coming back to an answered card ---
 for (const [source, changes, act] of [
-  ["scan", { [done + "answer"]: tactic({ ok: false }) }, page => press(page, "pz-scan-yes", 700)],
+  ["scan", { [done + "answer"]: tactic({ ok: false, outcome: "miss" }) }, page => press(page, "pz-scan-no", 700)],
   ["safety", { [done + "answer"]: safety() }, page => press(page, "pz-safety-safe", playedOut)],
   ["lichess", {}, async page => { await move(page, "d5", "c7"); await move(page, "c7", "a8"); }],
   ["your_games", {}, page => move(page, "f3", "g5")],
@@ -772,6 +847,91 @@ for (const [source, changes, act] of [
   page.window.fire("pagehide");
   const again = await start({}, { session: kept, entry: { ...page.history.state, source: "safety" } });
   assert.deepEqual([again.$("pz-result").shown, again.asked("/api/puzzle/next?source=safety").length], [false, 1]);
+}
+
+// ‹ is there while a card is open and waits for its answer. On an answered card it would throw the result away.
+const bishopMove = async page => {
+  page.board.touch("f1");
+  page.board.touch("b5");
+  await page.pass(1000);
+};
+for (const [source, changes, act] of [
+  ["scan", { [done + "answer"]: scan() }, page => press(page, "pz-scan-no", 1000)],
+  ["lines", { [done + "answer"]: lines() }, bishopMove],
+  ["lichess", {}, async page => { await move(page, "d5", "c7"); await move(page, "c7", "a8"); }],
+  ["endgame", {}, page => move(page, "e2", "e7")],
+]) {
+  const page = await open(source, changes);
+  const seen = [];
+  const look = async acted => {
+    await acted;
+    seen.push(page.$("pz-prev").shown);
+  };
+  await look();
+  await look(act(page));
+  await look(press(page, "pz-next", 1000));
+  await look(act(page));
+  await look(page.window.fire("pagehide"));
+  page.history.back();
+  await page.pass(1000);
+  page.history.forward();
+  await look(page.pass(1000));
+  assert.deepEqual([page.$("pz-result").shown, seen], [true, [false, false, true, false, false, false]], source);
+}
+// A card that was skipped has no answer to go back to, and the one before it is gone.
+{
+  const page = await open("lichess");
+  await press(page, "pz-solution", playedOut);
+  await press(page, "pz-next", 1000);
+  assert.equal(page.$("pz-prev").shown, true);
+  await press(page, "pz-skip", 1000);
+  assert.equal(page.$("pz-prev").shown, false);
+}
+// The header names the opponent of the card that comes back, or none.
+for (const [first, second, name] of [[cards.your_games, cards.lichess, "vs Ben · Jan 4"], [cards.lichess, cards.your_games, ""]]) {
+  const kept = { chessAppSession: "1" };
+  let served = first;
+  const page = await open("lichess", { [done + "next"]: () => served }, { session: kept });
+  const header = ({ $ }) => $("pz-source-badge").shown ? text($("pz-source-badge")) : "";
+  if (first === cards.your_games) await move(page, "f3", "g5");
+  else await press(page, "pz-solution", playedOut);
+  served = second;
+  await press(page, "pz-next", 1000);
+  assert.notEqual(header(page), name);
+  await press(page, "pz-prev", 100);
+  assert.equal(header(page), name);
+  page.window.fire("pagehide");
+  assert.equal(header(await start({}, { session: kept, entry: page.history.state })), name);
+}
+// Without a card there is nothing to go back from: ‹ waits for the next card that comes.
+for (const failure of [new Error("offline"), { error: "Busy." }, { empty: "That is all for today." }]) {
+  let served = cards.scan;
+  const page = await open("scan", { [done + "answer"]: scan(), [done + "next"]: () => served });
+  await press(page, "pz-scan-no", playedOut);
+  served = failure;
+  await press(page, "pz-next", 1000);
+  page.window.fire("pagehide");
+  assert.deepEqual([page.$("pz-result").shown, page.$("pz-retry").shown, page.$("pz-prev").shown], [false, !failure.empty, false]);
+  if (failure.empty) continue;
+  await press(page, "pz-retry", 1000);
+  assert.equal(page.$("pz-prev").shown, false);
+  served = cards.scan;
+  await press(page, "pz-retry", 1000);
+  assert.deepEqual([page.$("pz-retry").shown, page.$("pz-prev").shown], [false, true]);
+  await press(page, "pz-prev", 100);
+  assert.deepEqual([outcome(page).verdict, page.board.fen], [["Right", "First try 3/4"], after(quiet, ...taken.ucis)]);
+}
+// Retry belongs to the card whose answer was not sent, not to the one before it.
+{
+  let reply = lines();
+  const page = await open("lines", { [done + "answer"]: () => reply });
+  await bishopMove(page);
+  await press(page, "pz-next", 1000);
+  reply = { error: "Try again." };
+  await bishopMove(page);
+  assert.deepEqual([page.$("pz-retry").shown, page.$("pz-prev").shown], [true, true]);
+  await press(page, "pz-prev", 100);
+  assert.deepEqual([page.$("pz-result").shown, page.$("pz-retry").shown], [true, false]);
 }
 
 // --- the last card of the day's share ---
@@ -969,8 +1129,11 @@ for (const [tactics, source, served] of [[4, "lichess", 2], [10, "lichess", 1]])
   assert.deepEqual([page.document.body.dataset.source, page.asked("/api/puzzle/next?").length], [source, served]);
   assert.equal(page.$("pz-result").shown, served === 1);
 }
-// It waits for whoever looks at the line.
-for (const act of [page => page.key("ArrowLeft"), page => press(page, tab(page, "Before"))]) {
+// It waits for whoever looks at the line or presses anything in the rest.
+for (const act of [
+  page => page.key("ArrowLeft"), page => press(page, tab(page, "Before")), page => press(page, page.document.querySelector("[data-answer-play]")),
+  page => press(page, "pz-quiz-result"),
+]) {
   const page = await open("lichess", { "/api/app-config": { puzzle_auto_advance: true } });
   await move(page, "d5", "c7");
   await move(page, "c7", "a8", answerNow);
@@ -1007,15 +1170,47 @@ for (const phone of [false, true]) {
   await page.pass(1000);
   assert.deepEqual([page.$("pz-result").shown, page.asked("/api/puzzle/next?source=safety").length], [false, 1]);
 }
+// After a press with the mouse on the line or on a row, Enter belongs to the big button again, and the page doesn't move. With the
+// keyboard the focus stays on what was pressed. The way back from another line disappears, so the tab that is marked then gets it.
+{
+  const page = await open("scan", { [done + "answer"]: scan() });
+  await press(page, "pz-scan-no", playedOut);
+  const [next, back, on, close] = ["pz-next", "pz-review-prev", "pz-review-next", "pz-review-close"].map(page.$);
+  const [condition, another] = ["[data-scan-chip]", '[data-scan-play="0"]'].map(row => page.document.querySelector(row));
+  const { focus } = next;
+  next.focus = function (options) {
+    assert.equal(options?.preventScroll, true);
+    focus.call(this, options);
+  };
+  for (const target of [tab(page, "Before"), condition, another, back, on, close]) {
+    for (const detail of [1, 0]) {
+      if (target.closest("#pz-review-nav")) await press(page, another, 700);
+      target.focus();
+      target.fire("click", { detail });
+      const stays = target === close ? tab(page, "Knight lost") : target;
+      assert.equal(page.document.activeElement === (detail ? next : stays), true, `${target.id || text(target)} ${detail}`);
+      await page.pass(playedOut);
+    }
+  }
+}
+{
+  const page = await open("safety", { [done + "answer"]: safety() });
+  await press(page, "pz-safety-safe", playedOut);
+  await press(page, page.document.querySelector("[data-answer-play]"));
+  assert.equal(page.document.activeElement.id, "pz-next");
+}
 // What the server sends is text and never markup.
 {
   const mean = "<img src=x>";
-  const page = await open("scan", { [done + "answer"]: tactic({
+  const page = await open("scan", playing([goesOn, { correct: true, is_complete: true, result: tactic({
     ok: false, motif: mean, headline: mean, show: { ...forkShow, scenes: [{ label: mean, plies: 1 }, { label: "Knight takes", plies: 3 }], story: [mean] },
-  }) });
-  await press(page, "pz-scan-yes", playedOut);
+  }) }]));
+  await press(page, "pz-scan-yes");
+  await move(page, "d5", "c7");
+  await move(page, "c7", "a8", playedOut);
   assert.equal(page.document.querySelectorAll("#workspace img").length + page.document.querySelectorAll("#task-header img").length, 0);
   assert.deepEqual([story(page), outcome(page).tabs[1], text(page.$("pz-answer"))], [[mean], mean, "Tactic · " + mean]);
+  assert.equal(text(page.$("pz-quiz-result").firstElementChild), mean);
 }
 // Explain why and the chat stay with the card.
 {

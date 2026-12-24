@@ -16,7 +16,7 @@ function $(id) {
     assert.ok(index.includes(`id="${id}"`), "missing #" + id);
     elements.set(id, {
       id, hidden: true, style: {}, classList: { toggle: noop, remove: noop }, parentElement: { addEventListener: noop },
-      addEventListener(event, fn) { this[event] = fn; },
+      addEventListener(event, fn) { this[event] = (e = {}) => fn(e); },
       replaceChildren(...children) { this.children = children; },
       setAttribute: noop, removeAttribute: noop, scrollIntoView: noop, querySelector: () => ({ classList: { toggle: noop } }), children: [],
     });

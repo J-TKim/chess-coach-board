@@ -188,6 +188,12 @@ for (const [change, below, repeats] of [
   assert.equal(page.shows("pz-source-badge"), below);
   assert.equal(page.shows("pz-game-source"), repeats);
 }
+// The list of games can arrive after the card, and the line about the same mistake stays.
+{
+  const page = await opened("your_games", { "/api/puzzle/next": { ...cards.your_games, games: 2 } }, { late: "/api/history" });
+  await page.arrive();
+  assert.equal(page.shows("pz-game-source"), "Same mistake in 2 games");
+}
 
 // The menu under the title of Tactics holds the level and the weak themes.
 {
@@ -367,6 +373,20 @@ for (const [failed, branch, card] of [
   assert.equal(page.shows("pz-status"), failed ? "Resumed — keep trying, or press Show solution." : "Resumed your puzzle.");
   assert.equal(page.shows("pz-quiz-day"), card);
 }
+// When the server does not say which card is open, Retry can be pressed. The board has no position yet and stays out of sight.
+{
+  const entry = { version: 1, id: "back", parent: null, root: "home", kind: "solve", source: "lichess" };
+  let current = new Error("offline");
+  const page = await start({ "/api/puzzle/current": () => current }, { entry });
+  assert.deepEqual([page.shows("pz-status"), page.shows("pz-retry")], ["Could not check your puzzle. Retry to resume.", "Retry"]);
+  assert.ok(!page.$("pz-retry").closest("[inert]"));
+  assert.equal(page.$("board").style.visibility, "hidden");
+  current = { ...cards.lichess, active: true, fen: blundered };
+  await page.press("pz-retry");
+  await page.pass(1000);
+  assert.deepEqual([page.shows("pz-status"), page.shows("pz-retry")], ["Resumed your puzzle.", null]);
+  assert.deepEqual([page.$("board").style.visibility, page.ground.state.fen], ["", blundered]);
+}
 
 // Unsafe asks for the piece and can be taken back. Only the piece that was confirmed is sent.
 for (const [options, change, before] of [
@@ -464,6 +484,17 @@ for (const [options, change, before] of [
   assert.deepEqual(helps(page), ["Show line"]);
   await page.play("b1c3");
   assert.equal(page.shows("pz-status"), "Not the tactic either.");
+}
+// Their reply inside the line is the last move, in the header too.
+{
+  const page = await opened("scan", {
+    "/api/puzzle/answer": { phase: "line" }, "/api/puzzle/move": { correct: true, verdict: "keeps", opponent_reply_uci: "e8e7" },
+  });
+  await page.press("pz-scan-yes");
+  assert.equal(page.shows("pz-last-line"), "Last move 3…Nf6");
+  await page.play("c4f7");
+  assert.deepEqual(["pz-status", "pz-side", "pz-last-line"].map(page.shows), ["That works too. Keep going.", "White to move", "Last move 4…Ke7"]);
+  assert.deepEqual(plain(page.ground.state.lastMove), ["e8", "e7"]);
 }
 {
   const page = await opened("scan", { "/api/puzzle/answer": { phase: "line", odds: "" } }, touch);

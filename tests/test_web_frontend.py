@@ -746,6 +746,10 @@ def test_header_after_the_answer_has_the_positions_and_the_way_to_more_cards():
     assert line.index('id="pz-position"') < line.index('id="pz-scenes"') < line.index('id="pz-review-nav"') < line.index('id="pz-storm-info"')
     for key in ("pz-scenes", "pz-review-nav"):
         assert 'role="group" aria-label="Compare positions"' in _tag(index, key)
+    # The way back from another line is the last button beside its counter.
+    counter = line.split('id="pz-review-nav"', 1)[1].split("</div>", 1)[0]
+    assert re.findall(r'<button type="button" id="([\w-]+)"', counter) == ["pz-review-prev", "pz-review-next", "pz-review-close"]
+    assert 'aria-label="Back to the answer" title="Back to the answer" hidden' in _tag(index, "pz-review-close")
     # Three long names do not fit into one line of a phone: they break between words, and the row keeps its height.
     names = css.split("\n#pz-scenes button {", 1)[1].split("}", 1)[0]
     assert "\n#pz-scenes { display: flex; flex: 1; }" in css and "nowrap" not in names
@@ -1718,9 +1722,9 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     retry = moves.split("if (res.can_retry) {", 1)[1].split("\n  }", 1)[0]
     assert 'pzStatus(scanMissText(res) + " One more try.");' in retry
     assert "await playLine(res.solution_uci || [], myGen);" in moves
-    assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation });" in moves
+    assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation, tried });" in moves
     shown = _body(training_js, "async function puzzleShowSolution(")
-    assert "await playLine(line, myGen);" in shown and "finishScan(res.result, { headline: res.headline });" in shown
+    assert "await playLine(line, myGen);" in shown and 'finishScan(res.result, { headline: res.headline, tried: "Solution shown" });' in shown
 
 
 def test_the_scan_result_and_stats_show_only_server_text():
@@ -1849,7 +1853,7 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     training_js = _served_js("training.js")
     finish = _body(training_js, "function finishAnswer(")
     assert "start: answerShapes(result.marks)" in finish and "renderAnswerResult(result," in finish
-    assert 'result.ok ? "ok" : result.outcome === "wrong_piece" ? "part" : "bad"' in finish
+    assert 'result.found ? "part" : result.ok ? "ok" : "bad"' in finish
     assert '"pz-safety"' in _body(training_js, "function showOutcome(")
     render = _body(training_js, "function renderAnswerResult(")
     for text in ("result.title", "result.explain", "result.steps_lead", "result.note", "result.times.text"):
