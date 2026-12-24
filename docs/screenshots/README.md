@@ -6,9 +6,9 @@ These pictures are used in the main [README](../../README.md) and on the project
 
 | File | Size | What it shows |
 | --- | --- | --- |
-| `review.jpg` | Desktop | A reviewed game with a coach note open: the board with the move played (red) and the better move (green) as arrows, the buttons for the steps, the coach's sentence, the comment on the mistake, and the box for your own note |
-| `today.jpg` | Phone | The **Today** page with the daily goals and the training streak |
+| `review.jpg` | Desktop | A reviewed game with a coach note open: the board with an arrow for the move the coach talks about, the win chance above the board, the buttons for the steps, the graph of the win chance, the coach's sentence, and the box for your own note |
+| `today.jpg` | Phone | The **Today** page: the training streak and the number of finished exercises, the next exercise with **Continue**, and the other exercises |
 | `drill.jpg` | Phone | A **Tactic or not?** card before the answer |
 | `drill-result.jpg` | Phone | The same card after the right answer **No tactic**, with the explanation |
-| `insights.jpg` | Desktop | **Insights** on the **Games** page: results and recurring themes, and **What costs you most** |
+| `insights.jpg` | Desktop | The **Insights** page: the results, the average accuracy, and **Share of the win chance you lost** |
 | `openings.jpg` | Desktop | The **Openings** page: the repertoire tree with the results of each line |

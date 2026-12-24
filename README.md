@@ -11,7 +11,7 @@ API key or an AI model of your own, the app also explains moves in words and ans
 on your computer or on your phone.
 
 <p align="center">
-  <img src="docs/screenshots/review.jpg" width="900" alt="A reviewed game with a coach note open: the chessboard with a red arrow for the move played and a green arrow for the better move, the buttons for the steps of the note, the coach's sentence, the comment on the mistake, and a box for your own note">
+  <img src="docs/screenshots/review.jpg" width="900" alt="A reviewed game with a coach note open: the chessboard with an arrow for the move the coach talks about, the win chance above the board, the buttons for the steps of the note, the graph of the win chance over the whole game, the coach's sentence, and a box for your own note">
 </p>
 
 **What you need:** a computer with macOS, Windows or Linux, a browser, and internet for the first start. You do not need a chess
@@ -56,9 +56,8 @@ Python), Python with the needed packages, and Stockfish if you don't have it. On
 in a test. Then the app asks for your username. Without a chess account, press `Esc` and go to **Games → Paste PGN**. PGN is the
 text format in which chess sites export games.
 
-**Every later start:** double-click the same file. If you last trained or looked at your openings, you come back to that page.
-Otherwise the app reviews the new ones among your latest Chess.com games, or opens your latest game. **To stop,** close the
-browser tab. The app ends a few seconds later.
+**Every later start:** double-click the same file. The app reviews the new ones among your latest Chess.com games, or opens
+your latest game. **To stop,** close the browser tab. The app ends a few seconds later.
 
 ### 🤖 I want it inside Claude Code
 
@@ -78,8 +77,8 @@ name goes into **Settings → Account**. At the end the installer checks the ins
 
 Then open Claude Code in this folder. The file `.mcp.json` already registers the server `chess`. Paste a game as PGN and write
 *"analyze this game, I was White"*. Claude reviews it, opens the board at `http://127.0.0.1:8765` and can answer *"why was move
-12 bad?"* with lines from Stockfish. If the page does not show the game, reload it and press **Return to review** on **Today**.
-Close the double-clicked app before you start Claude Code, so that the two do not compete for the same address.
+12 bad?"* with lines from Stockfish. To see the game, press **Return to review** on **Today**. If the page was open already,
+reload it first. Close the double-clicked app before you start Claude Code, so that the two do not compete for the same address.
 
 | Tool | What it does |
 | --- | --- |
@@ -110,16 +109,14 @@ Python and `"args"` to `["-m", "server.mcp_server"]`.
 
 | Menu | What is there |
 | --- | --- |
-| **Today** | The daily goals of your exercises, your training streak, how your last session went, your recent rapid games, and **7-day progress** |
-| **Train** | All exercises, **⚡ Storm** and **Stats** |
-| **Games** | Open a game to review it. Further down: **Insights**, your results and most expensive mistakes |
+| **Today** | Your next exercise, the other exercises, **Storm** and your last game. At the top are your training streak and how many exercises you have finished today. Press them to open **Progress**, your last 7 training days |
+| **Games** | Open a game to review it. The button **Insights** shows your results and where you lose the most win chance |
 | **Openings** | Your results by opening position, and opening mistakes you repeat |
-| **Phone** | Use the app on a phone or tablet |
-| **Settings** | Accounts, coaching, puzzles, engine, AI, version and data folder |
+| **Settings** | Accounts, coaching, puzzles, **Phone** (the app on a phone or tablet), engine, AI, version and data folder |
 
-A game you open gets its own page, with the opponent's name at the top. **Return to review** on the **Today** page brings you
-back to it. On a phone or in a narrow window the menu is at the bottom, a gear at the top opens **Settings**, and **Phone** is
-hidden. Inside a game the menu is hidden there too, and **‹ Back** brings you out.
+A game you open gets its own page, with the opponent's name at the top. An exercise gets its own page too. The back arrow at the
+top brings you out again. **Return to review** on **Today** leads to the game you looked at last. On a phone or in a narrow
+window the menu is at the bottom, and it is hidden inside a game or an exercise.
 
 ## Review a game
 
@@ -134,28 +131,33 @@ Go to **Games** and choose a source:
 | **Cloud (Supabase)** | Games from your own database, see [Cloud games](#cloud-games-supabase) |
 
 You can step through the moves at once while the engine works. When the review is ready, the board goes to your first mistake,
-unless you have moved through the game already.
+unless you have moved through the game already. The header shows your win chance in the position on the board.
 
-- **Arrows.** At a mistake, red is the move you played and green is the better move. Two more are under **Review tools**:
-  **Show best moves** draws up to three good moves in green, the best one thickest. **Show threats** draws in yellow what the
-  side that just moved wants to play next.
-- **Mistakes** lists your inaccuracies, mistakes and blunders with the win chance each one cost. **Next mistake** takes you from
-  one to the next. The comment names the better move, the line behind it, and the line that can follow your move.
-- **Move list** shows all moves, **Win chance graph** the whole game as a curve. A click on a dot opens that mistake, a click
-  elsewhere jumps to that move. The bar beside the board shows the same value for the current position.
+- **Two moves.** At a mistake you see the move you played and the better move, each with your win chance after it and a sentence
+  that explains it. The arrows on the board show the same two moves: the outlined red one is yours, the green one is better.
+  Click one of the two moves to see only its arrow, and click it again to see both.
+- **Next mistake** takes you to the next one. If you have stepped to another move, **Return** brings you back to the mistake.
 - **Try a move.** Move a piece on the board. The text says how good your idea is, and a red arrow shows the opponent's best
-  reply. **↩ Return** takes you back to the game.
-- **Line facts** gives the reason in short, both lines and the material after them. Click a move to see its position.
-- **Timing** shows the time per move, if the game has clock data. A mistake played in 10 seconds or less with more than half of
-  the clock left is marked as rushed.
+  reply. **Back to the game** takes you back.
+- **Your win chance** shows the whole game as a curve, from your side. A circle marks an inaccuracy, a diamond a mistake and a
+  square a blunder. A click on a mark opens that mistake, a click elsewhere jumps to that move.
 - **Coach notes.** Ask Claude in the terminal to explain a move and to save it as a coach note. The note opens by itself with
-  the game or its mistake, and the board plays it: **Next** goes from step to step, each with a sentence and a few arrows.
-  **Close** takes you back to the game. When you step through the moves yourself, **Show** opens the note of a move.
+  the game or its mistake, and the board plays it: **Next** goes from step to step, each with a sentence and a few arrows. The
+  cross closes the note. To open it again, press **Show** under the opponent's name, or **Coach's lesson** on a computer.
 - **My note** asks *"Why did you play this?"* on any of your own moves. **Check my reasoning** lets the AI compare your reason
   with the engine's lines.
+- **Line facts** gives the reason in short, both lines and the material after them. Click a move to see its position.
+- **Mistakes** lists your inaccuracies, mistakes and blunders, each with your win chance before and after it. **Move list**
+  shows all moves.
+- **Time used** shows the time per move, if the game has clock data. A mistake played in 10 seconds or less with more than half
+  of the clock left is marked as rushed.
 - **Full summary** and **Chat** hold the AI's summary of the game and your questions, see [The AI coach](#the-ai-coach).
-- **Review tools** also has **Flip board** and **↺ Review …'s side** (with your opponent's name), which reviews the same game
-  from the opponent's side.
+- **Review tools.** **Show best moves** draws up to three good moves in green, the best one thickest. **Show threats** draws in
+  red what the side that just moved wants to play next. **Flip board** turns the board. **Review …'s side** (with your
+  opponent's name) reviews the same game from the opponent's side.
+
+On a phone, all of this is below the board. On a computer it is beside the board, and the last four points are behind the
+buttons **Mistakes**, **All moves**, **Coach** and **Tools**.
 
 **Keys:** `←` `→` previous and next move, `Space` next move, `↑` `↓` start and end of the game, `n` `p` next and previous
 mistake, `f` flip the board, `l` best moves, `t` threats.
@@ -173,10 +175,13 @@ insights and the exercises.
 ## Train every day
 
 <p align="center">
-  <img src="docs/screenshots/today.jpg" width="250" alt="The Today page on a phone: 2 of 6 daily goals done, the training streak, and the daily goal of each exercise">
-  <img src="docs/screenshots/drill.jpg" width="250" alt="A Tactic or not? card on a phone before the answer: the position and the buttons Tactic, No tactic and Confirm">
-  <img src="docs/screenshots/drill-result.jpg" width="250" alt="The same card after the answer: No tactic was right, and the explanation shows why the tempting move fails">
+  <img src="docs/screenshots/today.jpg" width="250" alt="The Today page on a phone: the training streak and the number of finished exercises at the top, the next exercise with a small chessboard and the button Continue, and the other exercises below it">
+  <img src="docs/screenshots/drill.jpg" width="250" alt="A Tactic or not? card on a phone before the answer: the position, the question and the buttons Tactic and No tactic">
+  <img src="docs/screenshots/drill-result.jpg" width="250" alt="The same card after the answer: No tactic was right, and the text and the board show why the tempting move fails">
 </p>
+
+**Today** picks your next exercise. Press **Start**, or **Continue** if you have begun it. You can also press any other exercise
+there. After the last card of the day, the button for the next card leads to the next exercise.
 
 A tactic is a short forced sequence of moves that wins material or gives mate. Its first move can be a check, a capture or a
 quiet move that makes a threat. A half-move is one move by one side.
@@ -189,7 +194,7 @@ quiet move that makes a threat. A half-move is one move by one side.
 | **From your games** | Find a better move than you played | Mistakes and blunders from all your reviewed games | Any move that loses less win chance than an inaccuracy |
 | **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | The result still stands after five moves, at the first try |
 | **Line vision** | Read the next 3 to 7 half-moves of a game without seeing them on the board, then show the first move of the tactic that follows | Lichess puzzle database and the games its puzzles come from | The right start and target square |
-| **⚡ Storm** | Solve as many puzzles as you can in three minutes | Lichess puzzle database | See below |
+| **Storm** | Solve as many puzzles as you can in three minutes | Lichess puzzle database | See below |
 
 **From your games** and **Endgames** need Stockfish. **Tactic or not?** needs it only for a move that is not in the stored
 solution. The exercises from your own games need reviewed games first.
@@ -200,46 +205,61 @@ solution. The exercises from your own games need reviewed games first.
 
 - **Daily goal.** The goal is 10 cards per exercise, or fewer if there are not enough cards. In **From your games** it is the
   cards that are due plus up to 10 new ones, at most 30. In **Endgames** it is the number of cards that are ready that day, at
-  most 10; an ending from a game that was reviewed today counts from the next day. **✓ Done** marks a finished exercise. A
-  training day starts at 3 AM.
+  most 10; an ending from a game that was reviewed today counts from the next day. A check mark on **Today** marks a finished
+  exercise. If there are cards left after the goal, **More cards** lets you go on. A training day starts at 3 AM.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
 - **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
   after two right first tries in a row, at least three days apart. In **Tactics** each puzzle comes only once as long as there
   are new ones.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
-- **Confirm.** On a touch screen you confirm **Tactic**, a move, a tapped square, a hint or **Show solution** with the
-  **Confirm** button, so a slip of the finger does not count. **No tactic** and **Safe** need no confirmation.
-- **✨ Explain why** asks the AI for the idea behind the solution. You find it in **Tactics** and **From your games**, on
+- **Confirm.** On a touch screen, an answer or a move counts only after you press **Confirm**, so a slip of the finger does no
+  harm. Only **Unsafe** does not need it, because you tap the piece next. **Hint**, **Show solution** and **Skip** ask once more
+  too. With a mouse, one click is enough.
+- **After your answer** you read why it was right or wrong, and the board plays the line. The buttons above the board switch
+  between the positions. **Next card** goes on.
+- **Keys:** `1` and `2` press the left and the right answer button, `Enter` goes to the next card, `←` and `→` step through the
+  line after your answer.
+- **Explain why** asks the AI for the idea behind the solution. You find it in **Tactics** and **From your games**, on
   **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
 
 **Your puzzle rating** changes only with **Tactics**. It uses Glicko-2, a rating system that also tracks how certain the rating
-is, and starts at 1500. The puzzles are about 200 points easier than your rating. **Difficulty** makes the next ones easier or
-harder. By default, about 4 of 10 puzzles start with a quiet move (no check, no capture), 3 with a capture and 3 with a check.
-4 of 10 are from the opening, 4 from the middlegame and 2 from the endgame. Without this mix most of them would start with a
-check. **Train my weaknesses** prefers the motifs you miss. About one in five puzzles is a position from your own games, as long
-as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles is included. The full set loads in the
-background after your first puzzle.
+is, and starts at 1500. The puzzles are about 200 points easier than your rating. The menu **Difficulty** makes the next ones
+easier or harder. **Train my weaknesses** in the same menu prefers the motifs you miss. By default, about 4 of 10 puzzles start
+with a quiet move (no check, no capture), 3 with a capture and 3 with a check. 4 of 10 are from the opening, 4 from the
+middlegame and 2 from the endgame. Without this mix most of them would start with a check. About one in five puzzles is a
+position from your own games, as long as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles
+is included. The full set loads in the background after your first puzzle.
 
 **Line vision** starts with 4 half-moves. After ten cards with 8 or more right, the lines get longer or the tactics harder, in
 turn. With 5 or fewer right it goes the other way. **Storm** adds 5 seconds for every five solved in a row and takes 8 seconds
 for a wrong move. It is unrated and keeps your best score. The training streak counts the days on which you finished a card or
 started a Storm.
 
+**Progress** shows how many exercises you finished on each of your last 7 training days, how often you were right on the first
+try, and your puzzle rating. Press a day to see its cards. **All numbers** has the rest, for example your best streaks and the
+motifs to work on.
+
 ## Insights and openings
 
 <p align="center">
-  <img src="docs/screenshots/insights.jpg" width="800" alt="The Insights section: results, average accuracy and recurring themes on the left, and What costs you most, ranked by lost win chance, on the right">
+  <img src="docs/screenshots/insights.jpg" width="800" alt="The Insights page: the games won and lost and the average accuracy of the last 30 days, and the causes of your mistakes as bars, ranked by the share of the win chance you lost">
 </p>
 
-**Insights** is on the **Games** page. Choose a time class and a period.
+Press **Insights** on the **Games** page. On a computer, **Today** has a short version that opens the same page. The button at
+the top of the page shows the period, at first **Last 30 days**. Press it to choose another period or a time class.
 
-- **Progress** shows up to 12 weeks, whatever period you choose: your rating by week, errors per 100 moves, hung pieces and
-  allowed mates, and how often you were right in **Tactic or not?**, **Safety**, **Endgames** and **Line vision**. Only rated
-  games count. For Chess.com these are the games that came in by **⟳ Sync new games** or the automatic sync.
-- Below it are your results, average accuracy, recurring themes and weakest phase in the period you chose.
-- **What costs you most** ranks what you lose the most win chance with. The menu above the list switches between
-  **Mistake type**, time spent, phase, opening, colour, the opponent's rating and more. An entry needs at least 5 games and 30
+- At the top are the games you won and lost and your average accuracy.
+- **Share of the win chance you lost** ranks the causes of your mistakes, for example **Missed tactics** or **Hanging pieces**.
+  Press a cause to see positions from your games, and press a position to open its game at that move. The buttons
+  **Practise Tactics**, **Practise Safety** and so on start the exercise for a cause. **Few games so far** marks a cause with
+  fewer than 5 games or 30 moves. Its share is only a hint.
+- **By phase** and **Time on the move** split the same loss by the phase of the game and by the time you took for the move.
+- **Has it got better?** shows how much win chance you lost per game in each of the last four weeks, whatever period you choose.
+- **Last session** has your last day with rated games and up to 12 weeks: your rating by week, errors per 100 moves, hung
+  pieces and allowed mates, and how often you were right in **Tactic or not?**, **Safety**, **Endgames** and **Line vision**.
+  Only rated games count. For Chess.com these are the games that came in by **⟳ Sync new games** or the automatic sync.
+- **More ways to look at it** ranks openings, colours, the opponent's rating and more. An entry needs at least 5 games and 30
   moves. The range behind a number is a 95% confidence interval: the true value is probably inside it, and a wide range means
   that you have too few games to be sure.
 
@@ -254,7 +274,7 @@ started a Storm.
 ## The AI coach
 
 The AI writes the game summary, answers in the chat, checks your notes (**Check my reasoning**), explains puzzles
-(**✨ Explain why**) and sums up a Storm run (**Summarize my run**). It gets the engine's lines as facts, so it does not have to
+(**Explain why**) and sums up a Storm run (**Summarize my run**). It gets the engine's lines as facts, so it does not have to
 calculate itself. Everything else works without AI.
 
 | Way | What you need | Where to set it up |
@@ -285,16 +305,17 @@ Put a file `principles.json` into your data folder. The feedback then shows the 
 ```
 
 `status` is `auto` with a `detector` from `server/insights/principles.py`, or `manual` with `"detector": null`. Rules with the
-detector `safe_move`, `clock_checkpoints`, `forcing_with_mate` or `free_piece_no_recapture` also appear in **Progress** as habits
-you kept. If the file has mistakes, the note box says so.
+detector `safe_move`, `clock_checkpoints`, `forcing_with_mate` or `free_piece_no_recapture` also appear in **Insights** under
+**Habits kept**. If the file has mistakes, the note box says so.
 </details>
 
 ## Phone or tablet
 
-Press **Phone** on your computer, then **Turn on**. Restart the app, press **Phone** again and scan the QR code with the phone.
-Both devices must be in the same Wi-Fi, and the computer must stay awake with the app open. The code holds a private key that
-pairs the phone with your computer. The address alone does not work. **New pairing key** disconnects all paired devices. The
-connection is not encrypted, so use only a network you trust. **Problems connecting?** there lists the usual causes.
+On your computer, open **Settings → Phone** and press **Turn on**. Restart the app, open **Settings → Phone** again and scan the
+QR code with the phone. Both devices must be in the same Wi-Fi, and the computer must stay awake with the app open. The code
+holds a private key that pairs the phone with your computer. The address alone does not work. **New pairing key** disconnects
+all paired devices. The connection is not encrypted, so use only a network you trust. **Problems connecting?** there lists the
+usual causes.
 
 ## Updating
 
@@ -309,10 +330,11 @@ Your games, settings and progress are outside this folder, so you keep them and 
 
 ## Settings and data
 
-**Settings** has the tabs **Account**, **Coaching**, **Puzzles**, **Engine & AI** and **About**. The app and Claude Code share
-these settings. Your data is in one folder, shown under **About**: `~/Library/Application Support/Chess Coach Board/data` on
-macOS, `%APPDATA%\Chess Coach Board\data` on Windows, `~/.local/share/chess-coach-board/data` on Linux. A data folder from
-before this project was renamed is moved there at the first start.
+**Settings** has the tabs **Account**, **Coaching**, **Puzzles**, **Phone**, **Engine & AI** and **About**. The app and Claude
+Code share these settings. Your data is in one folder, shown under **About**:
+`~/Library/Application Support/Chess Coach Board/data` on macOS, `%APPDATA%\Chess Coach Board\data` on Windows,
+`~/.local/share/chess-coach-board/data` on Linux. A data folder from before this project was renamed is moved there at the first
+start.
 
 **What goes over the internet:** requests for games to Lichess, Chess.com and your Supabase project, the download of puzzles,
 positions with few pieces to the Lichess endgame tablebase (a database of solved endings), the update check, a short check with
@@ -409,8 +431,8 @@ CHESS_ENGINE_THREADS=1 uv run python -m server.insights prepare --mode scan --da
 
 ### Tests
 
-`uv run --extra dev pytest` runs more than 2,700 tests in about a minute on a laptop. They need no Stockfish, no network and no
-`claude` command. Seven of them run JavaScript with Node.js and are skipped if it is missing. GitHub runs the tests on Linux,
+`uv run --extra dev pytest` runs more than 3,400 tests in about a minute on a laptop. They need no Stockfish, no network and no
+`claude` command. A few of them run JavaScript with Node.js and are skipped if it is missing. GitHub runs the tests on Linux,
 Windows and macOS, and checks the types with `pyright`.
 
 ### Project layout

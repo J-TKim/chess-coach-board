@@ -2,14 +2,19 @@
    Theme mirrors the app (frontend/styles.css) so the site and the tool feel like one product. */
 
 :root {
-  --bg: #F6F7F0;
+  --bg: #FBFBF6;
   --panel: #FFFFFF;
-  --panel2: #DDF3DD;
-  --border: #D6DED5;
-  --text: #102D29;
-  --muted: #526963;
-  --accent: #006551;
-  --error: #A32D22;
+  --panel2: #E6F0E9;
+  --border: #D9E2DA;
+  --text: #132D26;
+  --muted: #50635B;
+  --accent: #075844;
+  --accent-deep: #064638;
+  --on-accent: rgb(255 255 255 / 18%);
+  --mint: #CDEBDD;
+  --butter: #FFE39B;
+  --played: #C93912;
+  --best: #005338;
   --max: 880px;
   color-scheme: light;
 }
@@ -40,14 +45,15 @@ a:hover { text-decoration: underline; }
 .hero {
   text-align: center;
   padding: 72px 0 40px;
-  border-bottom: 1px solid var(--border);
+  background: linear-gradient(var(--accent), var(--accent-deep));
+  color: var(--panel);
 }
 
 .hero .brand {
   font-size: 15px;
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: var(--accent);
+  color: var(--butter);
   margin-bottom: 18px;
 }
 
@@ -56,8 +62,8 @@ a:hover { text-decoration: underline; }
   font-size: 13px;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--muted);
-  border: 1px solid var(--border);
+  color: var(--mint);
+  border: 1px solid var(--on-accent);
   border-radius: 999px;
   padding: 4px 14px;
   margin-bottom: 22px;
@@ -70,11 +76,11 @@ a:hover { text-decoration: underline; }
   font-weight: 700;
 }
 
-.hero h1 .accent { color: var(--accent); }
+.hero h1 .accent { color: var(--butter); }
 
 .hero .tagline {
   font-size: clamp(17px, 2.4vw, 21px);
-  color: var(--muted);
+  color: var(--mint);
   max-width: 620px;
   margin: 0 auto 30px;
 }
@@ -97,24 +103,23 @@ a:hover { text-decoration: underline; }
   transition: background 0.15s, border-color 0.15s;
 }
 .btn:hover { text-decoration: none; }
-.btn.primary { background: var(--accent); color: #fff; }
-.btn.primary:hover { background: var(--text); }
-.btn.secondary { background: transparent; color: var(--text); border-color: var(--border); }
-.btn.secondary:hover { background: var(--panel); }
+.btn.primary { background: var(--butter); color: var(--text); }
+.btn.primary:hover { background: var(--panel); }
+.btn.secondary { background: transparent; color: var(--panel); border-color: var(--on-accent); }
+.btn.secondary:hover { background: var(--on-accent); }
 
 .local-note {
   display: inline-block;
   font-size: 14px;
   line-height: 1.5;
-  color: var(--muted);
-  background: var(--panel);
-  border: 1px solid var(--border);
+  color: var(--mint);
+  border: 1px solid var(--on-accent);
   border-radius: 22px;
   padding: 10px 22px;
   margin: 0 auto 40px;
   max-width: 540px;
 }
-.local-note strong { color: var(--accent); font-weight: 600; }
+.local-note strong { color: var(--panel); font-weight: 600; }
 
 /* ---- Screenshots ---- */
 figure { margin: 0; }
@@ -131,8 +136,9 @@ figure { margin: 0; }
 .hero .shot {
   max-width: 760px;
   margin: 0 auto;
-  box-shadow: 0 18px 50px rgba(16, 45, 41, 0.18);
+  border: 0;
 }
+.hero figcaption { color: var(--mint); }
 
 .phones {
   display: flex;
@@ -209,6 +215,16 @@ section .lead {
   padding: 22px;
 }
 .feature .icon { font-size: 24px; line-height: 1.2; margin-bottom: 10px; display: block; color: var(--accent); }
+.feature svg.icon {
+  width: 24px;
+  height: 24px;
+  margin-bottom: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
 .feature h3 { margin: 0 0 6px; font-size: 16px; }
 .feature p { margin: 0; color: var(--muted); font-size: 14px; }
 
@@ -222,9 +238,9 @@ section .lead {
 }
 .chip { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; color: var(--muted); }
 .dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
-.dot.played { background: var(--error); }
-.dot.best { background: var(--accent); }
-.dot.threat { background: #E68F00; }
+.dot.played { background: var(--panel); border: 3px solid var(--played); }
+.dot.best { background: var(--best); }
+.dot.threat { background: var(--played); }
 
 /* How it works */
 .arch {

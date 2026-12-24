@@ -2,20 +2,20 @@
      aria-label="How the parts fit together: Claude Code in the terminal and the page in your browser both talk to one Python process on your computer. It holds the MCP server, a shared core and the web server. The core uses Stockfish, which runs as its own process, and your data folder. The web server asks Claude or your own model for the explanations.">
   <style>
     text { font-family: -apple-system, system-ui, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; text-anchor: middle; }
-    .t { font-size: 15px; font-weight: 650; fill: #102D29; }
-    .s { font-size: 12.5px; fill: #526963; }
-    .g { fill: #006551; }
-    .box { fill: #FFFFFF; stroke: #B9C6BB; stroke-width: 1.2; }
-    .core { fill: #DDF3DD; stroke: #006551; stroke-width: 1.4; }
-    .wire { fill: none; stroke: #526963; stroke-width: 1.5; marker-start: url(#arrow); marker-end: url(#arrow); }
+    .t { font-size: 15px; font-weight: 650; fill: #132D26; }
+    .s { font-size: 12.5px; fill: #50635B; }
+    .g { fill: #075844; }
+    .box { fill: #FFFFFF; stroke: #75827A; stroke-width: 1.2; }
+    .core { fill: #CDEBDD; stroke: #075844; stroke-width: 1.4; }
+    .wire { fill: none; stroke: #50635B; stroke-width: 1.5; marker-start: url(#arrow); marker-end: url(#arrow); }
   </style>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-      <path d="M2 1 L8 5 L2 9" fill="none" stroke="#526963" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M2 1 L8 5 L2 9" fill="none" stroke="#50635B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
     </marker>
   </defs>
 
-  <rect width="760" height="452" rx="16" fill="#F6F7F0"/>
+  <rect width="760" height="452" rx="16" fill="#FBFBF6"/>
 
   <rect class="box" x="32" y="28" width="216" height="62" rx="12"/>
   <text class="t" x="140" y="55">Claude Code</text>
@@ -25,7 +25,7 @@
   <text class="t" x="620" y="55">Your browser</text>
   <text class="s" x="620" y="75">on this computer or a phone</text>
 
-  <rect x="16" y="130" width="728" height="176" rx="18" fill="#EDF3E8" stroke="#B9C6BB" stroke-dasharray="5 4"/>
+  <rect x="16" y="130" width="728" height="176" rx="18" fill="#E6F0E9" stroke="#75827A" stroke-dasharray="5 4"/>
   <text class="t" x="380" y="160">One Python process on your computer</text>
 
   <rect class="box" x="32" y="184" width="216" height="96" rx="12"/>
@@ -34,7 +34,7 @@
 
   <rect class="core" x="272" y="184" width="216" height="96" rx="12"/>
   <text class="t g" x="380" y="227">Shared core</text>
-  <text class="s g" x="380" y="248">review, history, drills</text>
+  <text class="s g" x="380" y="248">review, history, exercises</text>
 
   <rect class="box" x="512" y="184" width="216" height="96" rx="12"/>
   <text class="t" x="620" y="227">Web server</text>
