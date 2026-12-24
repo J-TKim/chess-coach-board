@@ -805,7 +805,8 @@ function isScan(p = puzzleData) {
 }
 
 function refutationShapes(ucis) {
-  return (ucis || []).slice(0, 3).map((uci) => arrowShape(uci, "red"));
+  const theirs = (ucis || []).slice(0, 3).filter((_, i) => i % 2 === 0);
+  return theirs.map((uci) => arrowShape(uci, "red"));
 }
 
 async function playLine(ucis, myGen) {

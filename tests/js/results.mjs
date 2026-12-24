@@ -500,6 +500,19 @@ for (const [result, verdict, answer, told] of [
   assert.deepEqual([outcome(page).verdict, outcome(page).answer, story(page)], [verdict, answer, told]);
 }
 
+// After a wrong first try only their moves of the punishing line are drawn. The one between them is the user's own, and it can be the
+// right move.
+for (const [source, tried, ucis] of [
+  ["scan", "f3e5", ["c6e5", "d4e5", "f6d7"]], ["your_games", "b1c3", ["f6e4", "c3e4", "d7d5", "c4d3", "d5e4"]],
+]) {
+  const page = await open(source, {
+    [done + "answer"]: { phase: "line" }, [done + "move"]: { correct: false, can_retry: true, source, headline: "Not the tactic.", refutation_uci: ucis },
+  });
+  if (source === "scan") await press(page, "pz-scan-yes");
+  await move(page, tried.slice(0, 2), tried.slice(2));
+  assert.deepEqual(page.board.arrows, [arrow(ucis[0], "red"), arrow(ucis[2], "red")], source);
+}
+
 // Nothing of the question is left after the answer.
 for (const [source, changes, answer] of [
   ["scan", { [done + "answer"]: scan() }, page => press(page, "pz-scan-no", 1000)],
