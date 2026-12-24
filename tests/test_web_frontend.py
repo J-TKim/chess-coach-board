@@ -221,8 +221,10 @@ def test_a_long_title_ends_in_dots_and_a_short_one_keeps_every_letter():
     assert "margin-inline: -6px;" in back and "padding: 0 6px 0 0;" in back
     assert "white-space: nowrap;" in _declared("#insights-scope"), "the period stays on one line beside the title"
     assert "max-width: 100%;" in re.search(r"\n#game-meta \{ (.*?) \}", css)[1]
-    # A long count of the day beside a title on the phone never touches it.
-    assert "column-gap: 8px;" in _declared(".task-header > .top-line", PHONE)
+    # A long count of the day beside a title on the phone never touches it: its column is as wide as its words.
+    line = _declared(".task-header > .top-line", PHONE)
+    assert "column-gap: 8px;" in line
+    assert "grid-template-columns: minmax(76px, 1fr) minmax(0, auto) minmax(max-content, 1fr);" in line
 
 
 def test_the_line_about_the_game_shows_only_in_the_review_and_never_moves():
@@ -662,6 +664,15 @@ def test_a_low_phone_draws_the_question_smaller_but_never_the_buttons_under_the_
     assert "#pz-ask :is(.pz-call button, #pz-confirm) { min-height: var(--tap); padding-block: 8px; }" in low
 
 
+def test_a_low_phone_keeps_the_question_when_the_user_answers_for_the_opponent():
+    # Where Hint is offered a message takes the place of the question. "You are the opponent now: punish it." has to stay.
+    low = _media(_served_js("styles.css"), "(width < 960px) and (max-height: 625px)")
+    helped = "  .pz-ghosts:not([hidden]):has(#pz-hint:not([hidden])) ~ .question"
+    assert f"{helped}:has(#pz-status:not(:empty)) #pz-prompt-line {{ display: none; }}\n" in low
+    assert f"{helped} #pz-status {{ grid-area: 1 / 1; }}\n" in low
+    assert low.count("#pz-prompt-line { display: none; }") == low.count("grid-area: 1 / 1;") == 1
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_one_tap_answers_and_coarse_pointer_confirmation():
     subprocess.run(["node", Path(__file__).parent / "js/confirm.mjs"], check=True, timeout=30)
@@ -719,8 +730,36 @@ def test_the_verdict_and_next_stand_right_below_the_board():
     assert "min-height: 68px;" in phone.split("\n  .outcome {", 1)[1].split("}", 1)[0]
     assert ".pz-story { min-height: calc(var(--reserve) - 68px); padding-block: 6px; }" in phone
     # On a laptop they stand in the pine above the rail: 90px up, with 34px of pine left below them.
-    assert ".outcome { min-height: 56px; margin: -90px 0 34px; }" in laptop
+    assert ".outcome { position: relative; min-height: 56px; margin: -90px 0 34px; }" in laptop
     assert "\n.puzzle-mode .puzzle-rail:has(#pz-result:not([hidden])) { padding-top: 0; }" in css
+
+
+def test_on_a_laptop_the_mouse_reaches_next_over_the_header():
+    # The header reaches down behind the verdict. A positioned part of it lies above everything that is not positioned.
+    assert "position: relative;" in _declared(".task-header > .top-line", LAPTOP)
+    assert "position: relative;" in _declared(".outcome", LAPTOP)
+    assert not re.search(r"z-index", _declared(".task-header > .top-line", LAPTOP) + _declared("#pz-more", LAPTOP))
+
+
+def test_difficulty_beside_the_title_leaves_the_cells_of_the_day_where_every_exercise_has_them():
+    # In a line of its own it pushed them into the verdict, which stands at the same height in every exercise.
+    laptop = _media(_served_js("styles.css"), "(min-width: 960px)")
+    assert "  .task-name { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }\n" in laptop
+    assert "  .task-name > :not(h1, .difficulty) { grid-column: 1 / -1; }\n" in laptop
+    assert "  .difficulty .group { right: -10px; left: auto; transform: none; }\n" in laptop
+
+
+def test_an_own_game_inside_tactics_has_one_name_in_the_header_of_a_phone():
+    # The corner says "From your games". Opponent and date have no room beside it and stand below the answer.
+    css = _served_js("styles.css")
+    hidden = '[data-source="lichess"] #pz-source-badge { display: none; }'
+    assert hidden in _media(css, "(width < 960px)") and css.count(hidden) == 1
+
+
+def test_start_storm_stands_before_its_text_on_a_phone():
+    css = _served_js("styles.css")
+    first = ".pz-storm-line, #pz-storm-start { order: -1; }"
+    assert first in _media(css, "(width < 960px)") and css.count(first) == 1
 
 
 def test_verdict_shows_one_mark_and_next_never_breaks():
