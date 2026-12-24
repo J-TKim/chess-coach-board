@@ -25,7 +25,14 @@ export class El {
   get childElementCount() { return this.children.length; }
   get firstElementChild() { return this.children[0] ?? null; }
   get lastElementChild() { return this.children.at(-1) ?? null; }
-  get inside() { return this.children.flatMap(child => [child, ...child.inside]); }
+  get inside() { return this.collect([]); }
+  collect(found) {
+    for (const child of this.children) {
+      found.push(child);
+      child.collect(found);
+    }
+    return found;
+  }
   get root() { return this.parentElement ? this.parentElement.root : this; }
   get isConnected() { return this.root.tagName === "#DOCUMENT"; }
   put(node, next) {
@@ -175,8 +182,18 @@ export function parse(markup, root) {
   }
 }
 
+// The page asks with the same selectors again and again, so each is taken apart once.
+function remembered(takeApart) {
+  const known = new Map();
+  return text => known.get(text) ?? known.set(text, takeApart(text)).get(text);
+}
+const alternatives = remembered(selector => selector.split(/,(?![^(]*\))/).map(parts => parts.trim().split(/\s+/)));
+const conditions = remembered(simple => [
+  ...simple.matchAll(/^[\w-]+|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]|:([\w-]+)(?:\((.*)\))?/g),
+]);
+
 function matches(el, selector) {
-  return selector.split(/,(?![^(]*\))/).some(parts => fits(el, parts.trim().split(/\s+/)));
+  return alternatives(selector).some(parts => fits(el, parts));
 }
 
 function fits(el, parts) {
@@ -189,8 +206,7 @@ function fits(el, parts) {
 }
 
 function is(el, simple) {
-  const tests = /^[\w-]+|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]|:([\w-]+)(?:\((.*)\))?/g;
-  return [...simple.matchAll(tests)].every(([tag, id, name, attribute, value, pseudo, inner]) =>
+  return conditions(simple).every(([tag, id, name, attribute, value, pseudo, inner]) =>
     id ? el.id === id : name ? el.classList.contains(name) :
     attribute ? el.hasAttribute(attribute) && (value === undefined || el.attributes[attribute] === value) :
     pseudo === "not" ? !matches(el, inner) : pseudo === "is" ? matches(el, inner) :
