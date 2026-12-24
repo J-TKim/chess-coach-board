@@ -1,7 +1,7 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
-import { loadTodayCauses, reportState, restoreInsights, sessionRating, thumbnail } from "/insights.js";
+import { causeName, loadTodayCauses, reportState, restoreInsights, sessionRating, thumbnail } from "/insights.js";
 import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
   coachNoteHere,
@@ -1416,7 +1416,7 @@ function descriptor(kind, opts = {}) {
     version: 1, id: Date.now().toString(36) + Math.random().toString(36).slice(2),
     parent: opts.replace ? null : route?.id || null,
     root: task ? opts.root || route.root : kind,
-    kind, source: opts.source, game: opts.game, side: opts.side, node: opts.node,
+    kind, source: opts.source, cause: opts.cause, game: opts.game, side: opts.side, node: opts.node,
     practice: !!opts.practice, branch: opts.branch, returnKey: focusKey,
   };
 }
@@ -1546,6 +1546,7 @@ function showRoute() {
   const { kind, root, source } = route;
   const task = kind !== root;
   const page = subPage(route);
+  const cause = page === pages.insights && causeName(route.cause);
   document.body.dataset.view = kind;
   document.body.dataset.source = source ?? "";
   const selected = task ? (kind === "review" ? "games" : "home") : root;
@@ -1559,18 +1560,19 @@ function showRoute() {
   const back = $("root-back");
   back.hidden = !page;
   if (page) {
-    const place = titles[entries.get(route.parent)?.tab || root];
+    const place = cause ? page.title : titles[entries.get(route.parent)?.tab || root];
     back.querySelector("span").textContent = place;
     back.setAttribute("aria-label", "Back to " + place);
   }
   $("today-date").hidden = $("week-link").hidden = kind !== "home" || !!page;
+  $("insights-scope").hidden = page !== pages.insights;
   $("task-header").hidden = !task;
   $("workspace").hidden = !task;
   $("puzzle-rail").hidden = kind === "review" || !task;
   document.querySelector(".question").hidden = $("puzzle-rail").hidden || kind === "storm";
   document.querySelector(".side-col").hidden = kind !== "review";
   $("game-meta").hidden = kind !== "review";
-  const title = page?.title || titles[kind] || trainingChoice(source).title;
+  const title = cause || page?.title || titles[kind] || trainingChoice(source).title;
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
   labelBack();
@@ -1592,18 +1594,18 @@ export function updateTrainingRoute(source) {
 function goBack() {
   if (closeStormReview()) return;
   if (entries.has(route.parent)) history.back();
-  else navigate(route.root, { replace: true });
+  else navigate(route.root, { replace: true, source: route.cause && route.source });
 }
 
 export function navigate(kind, opts = {}) {
   const page = subPage(opts.entry || { kind, source: opts.source });
   const left = subPage(route);
   if (!opts.entry && !opts.replace && kind === route.kind && Object.hasOwn(roots, kind)) {
-    if (page === left) {
+    if (page === left && opts.cause === route.cause) {
       if (kind === "home") refreshDrillProgress();
       return;
     }
-    if (entries.get(route.parent)?.tab === kind) return goBack();
+    if (!page && entries.get(route.parent)?.tab === kind) return goBack();
   }
   const gen = ++navGen;
   if (!opts.prepared) remember();
@@ -1682,7 +1684,7 @@ export function navigate(kind, opts = {}) {
   const activity = kind === "openings" ? "openings" : ["solve", "drill", "storm"].includes(kind) ? "puzzles" : "analyze";
   const ready = opts.prepared ? Promise.resolve() : setActivity(activity, {
     kind, source: route.source, resume: opts.resume || opts.pop, traverse: opts.pop, snapshot: state.snapshot,
-    report: state.report, branch: route.branch,
+    report: state.report, cause: route.cause, branch: route.branch,
   });
   if (kind === "home") renderTrain();
   if (kind !== route.root) {
@@ -1972,7 +1974,7 @@ function timeControl(pgn) {
   return formatTimeControl(pgn?.match(/^\[TimeControl "([^"]+)"\]/m)?.[1]);
 }
 
-function shortGameDate(value) {
+export function shortGameDate(value) {
   const date = new Date(String(value).replaceAll(".", "-") + "T12:00:00");
   return Number.isNaN(+date) ? "" : date.toLocaleDateString("en-US", { month: "short", day: "numeric" });
 }
@@ -2138,7 +2140,7 @@ export async function setActivity(name, opts = {}) {
   const report = setOpeningsMode(name === "openings", opts.report);
   const puzzle = setPuzzleMode(name === "puzzles", opts);
   if (subPage(opts) === pages.insights) {
-    const loaded = restoreInsights(opts.report);
+    const loaded = restoreInsights(opts.report, opts.cause);
     if (opts.traverse) await loaded;
   }
   if (opts.kind === "settings") await loadSettings();

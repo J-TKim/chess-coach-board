@@ -7,11 +7,14 @@ const html = read("index.html");
 const insights = read("insights.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const curve = read("training.js").match(/function ratingCurveSvg\([\s\S]*?\n\}/)[0];
 const escape = read("main.js").match(/const escapeHtml = [\s\S]*?;\r?\n\r?\n/)[0];
+const shortDate = read("main.js").match(/function shortGameDate\([\s\S]*?\n\}/)[0];
 const nodes = new Map();
 const element = () => ({
-  options: [], textContent: "", innerHTML: "", hidden: true,
+  options: [{ value: "30", textContent: "Last 30 days" }], textContent: "", innerHTML: "", hidden: true,
   addEventListener(event, fn) { this["on" + event] = fn; },
+  querySelector: element,
   querySelectorAll: () => [],
+  insertAdjacentHTML(_, markup) { this.innerHTML += markup; },
   setAttribute(key, value) { this[key] = value; },
   removeAttribute(key) { delete this[key]; },
   replaceChildren() { this.innerHTML = ""; },
@@ -23,21 +26,18 @@ const $ = id => {
 };
 let navigation;
 const pending = [];
-const ui = runInNewContext([escape, curve, insights, "initInsights();", "({loadInsights, renderProgress, ratingCurveSvg})"].join("\n"), {
+const ui = runInNewContext([escape, shortDate, curve, insights, "initInsights();", "({loadInsights, renderProgress, ratingCurveSvg})"].join("\n"), {
   $, window: element(), document: { createElement: element }, lsGet: () => null, lsSet: () => {},
   navigate: (kind, opts) => { navigation = [kind, opts.source]; },
   fetch: url => {
     if (url.startsWith("/api/insights?")) return Promise.resolve({ json: () => ({ games: 1 }) });
+    if (url.startsWith("/api/insights/importance?")) return Promise.resolve({ json: () => ({ games: 0 }) });
     assert.ok(url.startsWith("/api/insights/progress?"), url);
     return new Promise(resolve => pending.push({ url, reply: data => resolve({ json: () => data }) }));
   },
 });
 const body = $("insights-progress-body");
-const section = $("insights-progress");
-function toggle(open) {
-  section.open = open;
-  section.ontoggle({ target: section });
-}
+const settle = () => new Promise(setImmediate);
 assert.match(ui.ratingCurveSvg([1200, 1201]), /M0\.0,44\.0 L260\.0,4\.0/);
 assert.doesNotMatch(ui.ratingCurveSvg([1200, 1201]), /<circle/);
 assert.match(ui.ratingCurveSvg([1200, 1201]), /d="M0,48 L0\.0,44\.0 L260\.0,4\.0 L260,48 Z"/);
@@ -62,22 +62,20 @@ const latest = {
   adherence: { n: 520, count: 510, rate: 98.1, ci: [96, 99.9] },
   drills: { right: 7, answered: 9 },
 };
-toggle(true);
-assert.equal(pending.length, 0, "The initial open attribute must not fetch Progress on Today");
-toggle(false);
+assert.equal(pending.length, 0, "Today must not fetch Progress");
 const rating = "799\u00a0→\u00a0775\u00a0(−24)";
 $("today-insights").onclick();
 assert.deepEqual(navigation, ["games", "insights"]);
 
 const habits = [{ label: "Moves without a hung piece", kept: 495, n: 500, rate: 99 }];
 $("insights").hidden = false;
-await ui.loadInsights();
-toggle(true);
-assert.equal(pending.length, 1, "Opening the section during navigation must not fetch twice");
+ui.loadInsights();
+await settle();
+assert.equal(pending.length, 1);
 assert.match($("insights-record").innerHTML, /1 game/);
 assert.equal(text(), "Loading progress…");
 pending.shift().reply({ day: { ...day, habits }, weeks: [week, latest] });
-await new Promise(setImmediate);
+await settle();
 assert.ok(body.innerHTML.includes(rating));
 for (const phrase of [
   "17 rapid games", "7W–0D–10L", "799 → 775 (−24)", "Inside normal swing (±66)", "σ = 8.0 points per game", "100 rating changes",
@@ -88,24 +86,17 @@ assert.equal(body.innerHTML.match(/<circle /g).length, 2);
 assert.ok(body.innerHTML.indexOf('scope="row">2026-W50') < body.innerHTML.indexOf('scope="row">2026-W49'));
 checkWording();
 
-toggle(false);
-await ui.loadInsights();
-assert.equal(pending.length, 0, "A closed section must not fetch Progress");
-toggle(true);
-assert.equal(pending.length, 1, "Reopening must refresh Progress");
+ui.loadInsights();
+assert.equal(pending.length, 1, "Each visit must refresh Progress");
+assert.ok(text().includes("17 rapid games"), "The numbers stay until the new ones are there");
 $("insights-class").onchange({ target: { value: "blitz" } });
 assert.equal(pending.length, 2);
 assert.match(pending[1].url, /time_class=blitz/);
 pending[1].reply({ day: { ...day, time_class: "blitz", sigma: 7.726, band: 64 }, weeks: [latest] });
-await new Promise(setImmediate);
+await settle();
 pending[0].reply({ day: null, weeks: [] });
-await new Promise(setImmediate);
+await settle();
 assert.match(text(), /17 blitz games.*σ = 7\.7 points per game/);
-await ui.loadInsights();
-toggle(false);
-pending[2].reply({ day: null, weeks: [] });
-await new Promise(setImmediate);
-assert.match(text(), /17 blitz games/);
 checkWording();
 
 ui.renderProgress({ day: {
@@ -126,6 +117,6 @@ checkWording();
 
 ui.renderProgress({ day: null, weeks: [] });
 assert.equal(text(), "No rated games yet");
-assert.match($("insights-record").innerHTML, /1 game/);
+assert.match($("insights-record").innerHTML, /1 blitz game/);
 checkWording();
 console.log("Progress fixtures passed");

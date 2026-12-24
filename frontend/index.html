@@ -42,6 +42,7 @@
             <span id="today-streak" hidden><svg class="icon flame" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M11.5 2c1 5-4.7 6.6-3.1 11.1-1.6-.6-2.7-2.1-2.9-3.9C1.2 15.6 5.6 22 12 22c5.1 0 8.4-3.6 8.4-8.1 0-3-1.5-5.6-3.2-7.1.1 1.6-.2 2.9-1.1 3.9C16.8 7.1 14.4 3.8 11.5 2Z"/></svg><strong></strong></span>
             <span id="today-done-count" hidden><span id="today-summary"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
           </button>
+          <button type="button" id="insights-scope" aria-expanded="false" aria-controls="insights-filters" hidden><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
         </div>
       </header>
       <div id="route-message" role="status"></div>
@@ -231,7 +232,7 @@
       </aside>
 
       <section id="insights" class="insights" aria-labelledby="root-title" hidden>
-        <div class="insights-filters" role="group" aria-label="Insights filters">
+        <div id="insights-filters" class="pine" role="group" aria-label="Insights filters" hidden>
           <select id="insights-class" title="Time class" aria-label="Insights time class">
             <option value="all" selected>All classes</option>
             <option value="rapid">Rapid</option>
@@ -247,22 +248,48 @@
             <option value="0">All time</option>
           </select>
         </div>
-        <details id="insights-progress" class="insights-more group" open>
-          <summary id="insights-progress-title">Progress</summary>
-          <div id="insights-progress-body" aria-live="polite"></div>
-        </details>
-        <div id="insights-body" class="group">
-          <div id="insights-record" role="status"></div>
-          <div id="insights-themes"></div>
+        <div id="insights-body">
+          <div id="insights-record" class="pine" role="status"></div>
+          <section id="insights-causes" aria-labelledby="insights-causes-title">
+            <h2 id="insights-causes-title">Share of the win chance you lost</h2>
+            <div id="insights-causes-body"></div>
+          </section>
+          <div id="insights-themes" hidden></div>
+          <section id="insights-phases" class="pine" aria-labelledby="insights-phases-title" hidden>
+            <div class="report-head">
+              <h2 id="insights-phases-title" tabindex="-1">By phase</h2>
+              <button type="button" id="insights-causes-link" class="report-jump mobile"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-6.5 6.5L12 4l6.5 6.5"/></svg>Causes</button>
+            </div>
+            <p>Share of the win chance you lost</p>
+            <div id="insights-phases-body"></div>
+          </section>
+          <section id="insights-weeks" aria-labelledby="insights-weeks-title">
+            <h2 id="insights-weeks-title">Has it got better?</h2>
+            <p class="meta">Win chance lost per game, adding up each drop in percentage points. Lower is better.</p>
+            <div id="insights-weeks-body"></div>
+          </section>
+          <section id="insights-times" aria-labelledby="insights-times-title" hidden>
+            <div class="report-head">
+              <h2 id="insights-times-title">Time on the move</h2>
+              <span class="meta">Share lost</span>
+            </div>
+            <div id="insights-times-body"></div>
+          </section>
+          <details id="insights-progress" class="insights-more">
+            <summary id="insights-progress-title">Today's progress</summary>
+            <div id="insights-progress-body" aria-live="polite"></div>
+          </details>
+          <details id="insights-costs" class="insights-more" hidden>
+            <summary id="insights-costs-title">More ways to look at it</summary>
+            <p id="insights-mistakes" class="meta"></p>
+            <select id="insights-factor" title="Factor" aria-label="Importance table factor"></select>
+            <div id="insights-costs-body" aria-live="polite"></div>
+          </details>
         </div>
-        <details id="insights-costs" class="insights-more group">
-          <summary id="insights-costs-title">What costs you most</summary>
-          <select id="insights-factor" title="Factor" aria-label="Importance table factor" hidden></select>
-          <div id="insights-costs-body" aria-live="polite"></div>
-        </details>
-        <p id="insights-openings" class="ins-pointer">
-          <button type="button" id="insights-openings-link" class="secondary">Explore openings →</button>
-        </p>
+        <div id="insights-cause" hidden>
+          <div id="insights-cause-body"></div>
+          <div id="insights-status" role="status"></div>
+        </div>
       </section>
 
       <section id="openings-view" class="openings-view" aria-labelledby="root-title" hidden>
