@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|let boardSizeRoute = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|drawArrows|boardExtras|applyBoardSize|initBoardResizer|observeBoardLayout)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|drawArrows)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -39,49 +39,39 @@ const frames = [];
 const paint = () => frames.splice(0).forEach(fn => fn());
 const surface = $("board");
 surface.offsetWidth = 375;
-let svh = 844, top = 124, controls = 222, layout;
-const size = () => surface.parentElement.style["--board-user"];
-surface.getBoundingClientRect = () => ({ left: 12, top: top - ctx.window.scrollY, bottom: top - ctx.window.scrollY + surface.offsetWidth });
-const belowBoard = distance => ({ bottom: surface.getBoundingClientRect().bottom + distance });
-const files = { offsetHeight: 14, getBoundingClientRect: () => belowBoard(14) };
+surface.getBoundingClientRect = () => ({ left: 9, top: 92 });
+// The stylesheet alone gives the board its size and place: the only thing the code may set here is whether the board can be seen.
+const fixed = (styles = {}) => new Proxy(styles, {
+  get(_, name) {
+    assert.ok(name in styles, "style." + String(name));
+    return styles[name];
+  },
+  set(_, name, value) {
+    assert.ok(name in styles, "style." + String(name));
+    styles[name] = value;
+    return true;
+  },
+});
+surface.style = fixed({ visibility: "" });
 const wrap = surface.parentElement = {
   contains: el => el === wrap || el === surface,
   addEventListener(type, handler) { this["on" + type] = handler; },
-  get clientWidth() { return ctx.window.innerWidth - 12; },
-  style: {
-    setProperty(name, value) { this[name] = value; },
-    removeProperty(name) { delete this[name]; },
-  },
+  style: fixed(),
 };
-$("workspace").hidden = false;
-$("workspace").style.setProperty = (name, value) => { $("workspace").style[name] = value; };
+for (const id of ["workspace", "task-header", "puzzle-rail"]) $(id).style = fixed();
 const clicks = [], posts = [], days = [];
 let card, response, now = 0;
 const ctx = {
   $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
   window: {
-    innerWidth: 390, scrollY: 0, scrollTo: noop,
+    scrollTo: noop,
     matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; },
     addEventListener(type, handler) { this["on" + type] = handler; },
   },
-  getComputedStyle(el) {
-    assert.equal(el, surface.parentElement);
-    assert.equal($("workspace").style["--board-extras"], top + "px");
-    const room = svh - parseFloat($("workspace").style["--board-extras"]);
-    return { maxWidth: size() || room + "px" };
-  },
-  ResizeObserver: class {
-    constructor(callback) { this.callback = callback; }
-    observe(el) { if (el === $("puzzle-rail")) layout = this.callback; }
-  },
-  positionResizer: noop, resetBoardSize: noop, reviewReady: false, openingsMode: false,
+  reviewReady: false, openingsMode: false,
   document: {
     body: { classList: { toggle: noop, remove: noop } }, createElement: () => ({}),
-    querySelector: () => ({}),
-    querySelectorAll(selector) {
-      if (!selector.includes("#pz-confirm")) return [];
-      return selector.split(", ").map(s => s === "#board coords.files" ? files : $(s.slice(1)));
-    },
+    querySelector: () => ({}), querySelectorAll: () => [],
     addEventListener(type, fn, capture) { if (type === "click") clicks.push({ fn, capture }); },
   },
   ground: {
@@ -101,8 +91,8 @@ const ctx = {
     redrawAll() {
       assert.ok(surface.offsetWidth);
       assert.equal(surface.style.visibility, "hidden");
-      assert.ok(size());
       assert.equal(board.fen, card.setup_move && !card.active ? card.solve_fen : card.fen);
+      board.redraws++;
     },
   },
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
@@ -122,8 +112,6 @@ const ctx = {
 };
 runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "") + `
   initTraining();
-  initBoardResizer();
-  observeBoardLayout();
   for (const source of ["lichess", "your_games", "scan", "safety", "lines", "endgame"]) sources.set(source, {});
   setPuzzleConfig({ enabled: true, has_engine: true });
 `, ctx);
@@ -135,10 +123,6 @@ ctx.renderDailyStreak(0);
 assert.equal($("today-streak").hidden, true);
 
 const confirm = $("pz-confirm");
-Object.defineProperty(confirm, "offsetHeight", { get: () => confirm.hidden || $("pz-ghosts").hidden ? 0 : 44 });
-confirm.getBoundingClientRect = () => belowBoard(controls);
-Object.defineProperty($("pz-next"), "offsetHeight", { get: () => $("pz-result").hidden ? 0 : 52 });
-$("pz-next").getBoundingClientRect = () => belowBoard(114);
 const move = "/api/puzzle/move", answer = "/api/puzzle/answer";
 const reply = { correct: true, is_complete: false, opponent_reply_uci: "e7e5" };
 const solved = { correct: true, is_complete: true };
@@ -150,7 +134,9 @@ async function enter(source, fields = {}) {
   assert.equal(surface.style.visibility, "hidden");
   await loading;
   assert.equal(surface.style.visibility, "hidden");
+  board.redraws = 0;
   paint();
+  assert.equal(board.redraws, surface.offsetWidth ? 1 : 0);
   assert.equal(surface.style.visibility, "");
   assert.equal($("pz-ghosts").hidden, false);
   assert.equal($("pz-endgame-help").hidden, source !== "endgame" || !fields.tip);
@@ -196,7 +182,6 @@ async function pressShowIt() {
 // A card finishes loading while the workspace has no width.
 surface.offsetWidth = 0;
 await enter("scan");
-assert.equal($("workspace").style["--board-extras"], undefined);
 assert.deepEqual(board.bounds, { width: 0, height: 0 });
 
 // The first played-move arrow needs fresh bounds before the resize observer runs.
@@ -204,78 +189,25 @@ surface.offsetWidth = 375;
 await enter("your_games", { played_uci: "e2e4" });
 assert.deepEqual(board.shapes, [{ orig: "e2", dest: "e4", brush: "grey" }]);
 
-// The card fits the width, then a rotation makes height the limit. Toolbar movement alone does nothing.
+// Choosing, confirming, the result, the next card and the one before it: none of them touches the board's size or place.
 coarse.change(true);
 await enter("scan");
-assert.equal(size(), "378px");
-svh = 667;
-ctx.window.onresize();
-assert.equal(size(), "378px");
-ctx.window.scrollY = 60;
-ctx.window.innerWidth = 375;
-ctx.window.onresize();
-assert.equal(size(), "313px");
-ctx.window.scrollY = 0;
-
-// Status text, confirmation and the result change the rail height on the same card.
-controls += 20;
 ctx.pzStatus("Try again.");
-layout();
-assert.equal(size(), "313px");
 click("pz-scan-yes");
-layout();
-assert.equal(size(), "313px");
 await submit({ ok: true, tries: [], chips: [] }, [answer, "POST", { id: "scan", call: "tactic" }]);
-controls = 0;
-layout();
-ctx.window.onresize();
-assert.equal(size(), "313px");
-svh = 600;
-ctx.window.innerWidth = 393;
-ctx.window.onresize();
-assert.equal(size(), "354px");
-
-// Rotation on a drill result sets the size for Next and Previous too.
-controls = 222;
 card = { ...card, id: "next" };
 click("pz-next");
 await tick();
 paint();
-assert.equal(size(), "354px");
 click("pz-prev");
-assert.equal(size(), "354px");
-
-// A taller header on the next Tactics card cannot resize the board, even while hidden.
-svh = 710;
 await enter("lichess");
-assert.equal(size(), "356px");
 card = { ...card, id: "next" };
 click("pz-skip");
 await tick();
-top = 204;
-layout();
-assert.equal(size(), "356px");
 paint();
-assert.equal(size(), "356px");
+assert.equal(surface.style.visibility, "");
 
-// The first header of an activity changes between layout and paint.
-ctx.route = ctx.trainingChoice("lichess");
-card = { ...card, id: "first" };
-top = 154;
-await ctx.setPuzzleMode(true, ctx.route);
-layout();
-assert.equal(size(), "326px");
-top = 204;
-paint();
-assert.equal(size(), "315px");
-svh = 770;
-ctx.window.onresize();
-assert.equal(size(), "315px");
-ctx.window.innerWidth = 375;
-ctx.window.onresize();
-assert.equal(size(), "336px");
-
-// A repeated mistake can push the board down while open, but its size stays fixed.
+// The label of a repeated mistake can be opened and closed.
 const badge = $("pz-source-badge");
 const classes = new Set();
 badge.classList.remove = name => classes.delete(name);
@@ -294,14 +226,10 @@ assert.equal(badge.textContent, "vs X · 2026-12-10 · cost −23% win chance ·
   "same mistake in 4 games: 2026-11-20, 2026-11-27, 2026-12-03, 2026-12-10");
 assert.equal(classes.has("expanded"), false);
 assert.equal(badge["aria-expanded"], "false");
-const before = [size(), $("workspace").style["--board-extras"]];
 for (const expanded of [true, false, true]) {
   click(badge.id);
-  top = expanded ? 244 : 204;
-  layout();
   assert.equal(classes.has("expanded"), expanded);
   assert.equal(badge["aria-expanded"], String(expanded));
-  assert.deepEqual([size(), $("workspace").style["--board-extras"]], before);
 }
 card = { ...card, id: "next", games: 1 };
 click("pz-skip");
@@ -315,20 +243,6 @@ assert.equal(badge.textContent, "vs X · 2026-12-10 · cost −23% win chance");
 assert.equal(classes.has("expanded"), false);
 assert.equal(badge["aria-expanded"], "false");
 
-// A new visit uses the 80% floor until the board alone needs the entire remaining height.
-svh = 600;
-top = 124;
-await enter("scan");
-assert.equal(size(), "300px");
-await ctx.setPuzzleMode(false);
-svh = 350;
-await enter("scan");
-assert.equal(size(), "226px");
-svh = 770;
-top = 183;
-ctx.window.innerWidth = 393;
-await enter("scan");
-assert.equal(size(), "357px");
 coarse.change(false);
 
 // In Tactics the label tells an own card from the others. In From your games every card is one.
@@ -1470,6 +1384,17 @@ for (const source of ["scan", "storm"]) {
   await tick();
   assert.equal(day.hidden, source === "storm");
   assert.equal(day.textContent, text);
+}
+
+// A puzzle of a finished Storm opens in the place of the run. Back leads to the run from there, and then out of Storm again.
+{
+  const labels = [];
+  Object.assign(ctx, { motifThemes: () => [], labelBack: (...today) => labels.push(today) });
+  await ctx.setPuzzleMode(true, { kind: "storm" });
+  ctx.openStormReview({ id: "one", fen: chess.fen(), solved: true }, { focus: noop, scrollIntoView: noop });
+  assert.deepEqual([$("pz-storm").hidden, $("pz-solve").hidden, labels], [true, false, [[false]]]);
+  assert.equal(ctx.closeStormReview(), true);
+  assert.deepEqual([$("pz-storm").hidden, $("pz-solve").hidden, labels], [false, true, [[false], []]]);
 }
 
 // A failed refresh leaves the last count and the new puzzle playable.

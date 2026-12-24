@@ -1,5 +1,5 @@
-// The coach's notes on the board. main.js and notes.js run whole on the real index.html, in a small DOM, with a board that
-// records what is drawn, a server with made-up games, and a clock that only moves when a test says so.
+// The coach's notes on the board, and the lines above it. main.js and notes.js run whole on the real index.html, in a small
+// DOM, with a board that records what is drawn, a server with made-up games, and a clock that only moves when a test says so.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
@@ -7,7 +7,7 @@ import { runInNewContext } from "node:vm";
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
 const script = name => read(name).split('from "/training.js";')[1].replace(/^export /gm, "");
-const review = script("notes.js") + script("main.js") + "\n({ openGameAt })";
+const review = script("notes.js") + script("main.js") + "\n({ openGameAt, navigate, entries })";
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -256,7 +256,7 @@ function serve(...games) {
       return { status: "ready" };
     },
     "/api/session": () => open.session,
-    "/api/timeline": () => ({ player: open.side, result: "1-0", nodes: open.nodes }),
+    "/api/timeline": () => ({ player: open.side, result: open.session.result, nodes: open.nodes }),
     "/api/notes": () => open.coach ? { notes: open.notes, coach: open.coach } : new Error("offline"),
     "/api/position": () => ({ prompt: "The prompt of the mistake." }),
     "/api/best-move": ({ fen }) => ({ side_to_move: fen.includes(" w ") ? "white" : "black", win_percent: 71, eval: "+1.00" }),
@@ -314,17 +314,18 @@ function load(server, { phone = false, still = false, entry = null } = {}) {
   };
   const stop = timer => { timers = timers.filter(one => one !== timer); };
 
-  const board = { drawn: [], shapes: [] };
+  const board = { drawn: [], shapes: [], placed: 0, measured: 0 };
+  const watched = [];
   const Chessground = (_, { events }) => {
     board.play = events.move;
     return {
-      state: { dom: { bounds: { clear: noop } }, drawable: { brushes: {} } },
+      state: { dom: { bounds: { clear() { board.measured++; } } }, drawable: { brushes: {} } },
       set(config) {
         if (config.fen && config.fen !== board.fen) board.drawn.push([now, config.fen]);
         Object.assign(board, config);
       },
       setAutoShapes(shapes) { board.shapes = shapes; },
-      setShapes: noop, cancelMove: noop, stop: noop, redrawAll: noop,
+      setShapes: noop, cancelMove: noop, stop: noop, redrawAll() { board.placed++; },
     };
   };
 
@@ -341,12 +342,15 @@ function load(server, { phone = false, still = false, entry = null } = {}) {
   });
 
   const storage = kept => ({ getItem: key => kept[key] ?? null, setItem(key, value) { kept[key] = value; }, removeItem(key) { delete kept[key]; } });
-  const { openGameAt } = runInNewContext(review, {
+  const { openGameAt, navigate, entries } = runInNewContext(review, {
     document, window, history, Chess, Chessground, fetch, URL, URLSearchParams, location: new URL("http://localhost/"),
     localStorage: storage({}), sessionStorage: storage({ chessAppSession: "1" }), CSS: { escape: String },
     setTimeout: later, clearTimeout: stop, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: stop,
     requestAnimationFrame: fn => later(fn, 16), performance: { now: () => now },
-    getComputedStyle: () => ({ columnGap: "40px", maxWidth: "320px" }),
+    ResizeObserver: class {
+      constructor(changed) { this.changed = changed; }
+      observe(el) { watched.push([el, this.changed]); }
+    },
     // The other pages: the review only asks whether one of them is open.
     puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [],
     initTraining: noop, initInsights: noop, loadInsights: noop, restoreInsights: noop, reportState: noop, renderTodayProgress: noop,
@@ -356,7 +360,7 @@ function load(server, { phone = false, still = false, entry = null } = {}) {
   });
 
   const page = {
-    $, board, document, window, history, openGameAt,
+    $, board, document, window, history, openGameAt, navigate, entries, watched,
     async pass(ms) {
       const end = now + ms;
       for (await settle(); ; await settle()) {
@@ -1100,4 +1104,234 @@ for (const [phone, coach, y] of [[true, true, 0], [true, false, 500], [false, tr
   await page.pass(100);
   assert.equal(page.board.fen, at(white, 9));
   assert.equal(page.window.scrollY, y);
+}
+
+// --- the lines above the board ---
+const above = ({ $ }) => ["task-title", "game-meta", "review-meta", "flag-index", "win-chance"].map(id => $(id).shown ? text($(id)) : null);
+const chance = page => above(page).at(-1);
+const back = ({ $ }) => [text($("task-back")), $("task-back").getAttribute("aria-label")];
+
+// Who, how it ended, which move, which mistake, and the win chance of the player: it follows the player, not the board.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.open();
+  assert.deepEqual(above(page), ["Ben", "White · 10+0 rapid · Won · 80% accuracy", "Move 5", "Mistake 1 of 2", "Win chance 48%"]);
+  await page.press("fwd");
+  assert.deepEqual(above(page).slice(2), ["Move 5", "2 mistakes", "Win chance 49%"]);
+  await page.key("f");
+  assert.equal(page.board.orientation, "black");
+  assert.equal(chance(page), "Win chance 49%");
+  await page.press("reset");
+  await page.press("next-mistake");
+  assert.deepEqual(above(page).slice(2), ["Move 8", "Mistake 2 of 2", "Win chance 54%"]);
+  await page.key("ArrowUp");
+  assert.deepEqual(above(page).slice(2), ["Start", "2 mistakes", "Win chance 40%"]);
+  // What the lines above the board leave out stands in Review tools.
+  assert.equal(text(page.$("scoreboard").querySelector(".muted")), "Ann vs Ben · 1-0");
+}
+
+// A game played as Black. The numbers of the server are White's.
+{
+  const black = game("black", BLACK, [10]);
+  black.session.review_elo = 804.4;
+  black.session.game_url = "https://www.chess.com/game/live/1";
+  black.nodes[9].win_white = 48;
+  black.nodes[10].mate_white = -3;
+  black.nodes[11].mate_white = 1;
+  const page = await start(serve(black));
+  await page.open();
+  assert.deepEqual(above(page), ["Ann", "Black · 10+0 rapid · Lost · 70% accuracy ↗", "Move 5", "Mistake 1 of 1", "Win chance 52%"]);
+  assert.equal(page.$("game-meta").querySelector("a").href, "https://www.chess.com/game/live/1");
+  assert.equal(text(page.$("scoreboard").querySelector(".muted")), "Ann vs Ben · 1-0 · sensitivity ~804 Elo");
+  await page.press("fwd");
+  assert.deepEqual(above(page).slice(3), ["1 mistake", "Mate in 3"]);
+  assert.equal(text(page.$("evaluation")), "Black mates in 3");
+  await page.press("fwd");
+  assert.equal(chance(page), "Mated in 1");
+  assert.equal(text(page.$("evaluation")), "White mates in 1");
+  await page.key("f");
+  assert.equal(chance(page), "Mated in 1");
+
+  // A tried move has its own number, for the player too. It says 52% for whoever made the move.
+  await page.press("reset");
+  await page.move("c8a6");
+  assert.equal(chance(page), "Win chance 52%");
+  await page.key("f");
+  assert.equal(chance(page), "Win chance 52%");
+}
+
+// The same mate is lost for White.
+{
+  const white = game("white", WHITE, [9]);
+  white.nodes[8].mate_white = -3;
+  white.nodes[9].mate_white = 3;
+  const page = await start(serve(white));
+  await page.open();
+  assert.equal(chance(page), "Mated in 3");
+  await page.press("fwd");
+  assert.equal(chance(page), "Mate in 3");
+  // The move of the game, played on the board, leads to the same place.
+  await page.press("reset");
+  await page.move(white.nodes[8].move_uci);
+  assert.equal(chance(page), "Mate in 3");
+}
+
+// The steps of a note have their own numbers. Back at the position itself its mate stands there again.
+{
+  const white = lesson();
+  white.nodes[8].mate_white = 3;
+  const page = await start(serve(white));
+  await page.open();
+  assert.equal(chance(page), "Mate in 3");
+  await page.press("coach-next");
+  await page.pass(3000);
+  assert.match(chance(page), /^Win chance \d+%$/);
+  await page.press("coach-back");
+  assert.equal(chance(page), "Mate in 3");
+}
+
+// A game without a time control leaves it to the PGN. Without both, only the speed is there, and without a speed nothing.
+for (const [header, speed, time] of [
+  ['[TimeControl "900+10"]\n', "rapid", "15+10 rapid · "], ["", "blitz", "Blitz · "], ["", "unknown", ""],
+]) {
+  const white = game("white", WHITE, []);
+  white.pgn = header + white.pgn;
+  Object.assign(white.session, { pgn: white.pgn, time_control: null, speed, result: "1/2-1/2" });
+  const page = await start(serve(white));
+  await page.open();
+  assert.equal(above(page)[1], `White · ${time}Draw · 80% accuracy`);
+}
+
+// No answer for a position: the number on the page belongs to the one before it and goes away. A late one changes nothing.
+for (const answer of [new Error("offline"), { error: "Invalid FEN" }]) {
+  const server = serve(lesson());
+  const page = await start((url, body) => url === "/api/best-move" ? answer : server(url, body));
+  await page.open();
+  assert.equal(chance(page), "Win chance 48%");
+  await page.press("coach-next");
+  await page.pass(3000);
+  assert.deepEqual([chance(page), text(page.$("evaluation"))], ["", ""]);
+  await page.press("coach-back");
+  assert.equal(chance(page), "Win chance 48%");
+  const late = page.hold("/api/best-move");
+  await page.press("coach-next");
+  await page.pass(3000);
+  await page.press("coach-back");
+  await late();
+  assert.equal(chance(page), "Win chance 48%");
+}
+
+// The moves of the Line facts have no number until the engine has looked at them. Then it is the player's, in whole percent.
+{
+  const black = game("black", BLACK, [10]);
+  const server = serve(black);
+  const page = await start((url, body) => url === "/api/best-move" ? { ...server(url, body), win_percent: 71.4 } : server(url, body));
+  await page.open();
+  const numbers = () => page.$("note-facts").querySelectorAll(".step-win").map(el => text(el));
+  assert.deepEqual(numbers(), ["", ""]);
+  await page.press(page.$("note-facts").querySelector(".step"));
+  assert.deepEqual([numbers()[0], chance(page)], ["29%", "Win chance 29%"]);
+  await page.press("reset");
+  for (const button of ["fwd", "fwd"]) await page.press(button);
+  assert.deepEqual(numbers(), []);
+  for (const button of ["back", "back"]) await page.press(button);
+  assert.deepEqual([numbers()[0], chance(page)], ["29%", "Win chance 51%"]);
+}
+
+// Nothing above the board tells how good the answer is while a mistake is played as a puzzle, or in an exercise after a review.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.openGameAt("game-0", "white", 8, { practice: true });
+  await settle();
+  assert.deepEqual(above(page).slice(2), ["Move 5", "Mistake 1 of 2", null]);
+  await page.press("show-answer");
+  assert.equal(chance(page), "Win chance 48%");
+  page.navigate("solve", { source: "lichess" });
+  assert.deepEqual(above(page), ["Tactics", null, "", "", ""]);
+  assert.equal(page.document.body.dataset.source, "lichess");
+  page.navigate("home");
+  assert.equal(page.document.body.dataset.source, "");
+}
+
+// Before the analysis is there the lines name the game and the move. The engine has no number yet.
+{
+  const white = game("white", WHITE, []);
+  const page = await start(serve(white));
+  const analysed = page.hold("/api/analyze");
+  await page.open();
+  await page.press("fwd");
+  const waiting = "Ann vs Ben — analyzing… you can step through the moves now (← / →)";
+  assert.deepEqual(above(page), ["Game review", waiting, "Move 1", "", ""]);
+  await analysed();
+  assert.deepEqual(above(page), ["Ben", "White · 10+0 rapid · Won · 80% accuracy", "Move 1", "No mistakes", "Win chance 41%"]);
+}
+
+// Back names Today when it leads there.
+{
+  const page = await start(serve(game("white", WHITE, [9])));
+  await page.open();
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  const reloaded = await start(serve(game("white", WHITE, [9])), { entry: page.history.state });
+  assert.deepEqual(back(reloaded), ["Today", "Back to Today"]);
+  await page.press("task-back");
+  page.navigate("solve", { source: "lichess" });
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  await page.openGameAt("game-0", "white", 8);
+  await settle();
+  assert.deepEqual(back(page), ["Back", "Back"]);
+  await page.press("task-back");
+  assert.equal(text(page.$("task-title")), "Tactics");
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  page.navigate("games");
+  await page.openGameAt("game-0", "white", 8);
+  assert.deepEqual(back(page), ["Back", "Back"]);
+  const alone = await start(serve(game("white", WHITE, [9])), { entry: page.history.state });
+  assert.deepEqual(back(alone), ["Back", "Back"]);
+}
+
+// An entry can name places that the page does not have: a box without an id, or one that is gone. The others are restored, and
+// the page goes on as before.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.open();
+  const { $, history, entries } = page, { id } = history.state;
+  await page.press("task-back");
+  entries.get(id).offsets = [["", 0, 0], ["gone", 0, 0], ["mistakes", 0, 70], ["note-text", 0, 12]];
+  history.forward();
+  await page.pass(100);
+  assert.equal(history.state.id, id);
+  assert.deepEqual([$("mistakes").scrollTop, $("note-text").scrollTop], [70, 12]);
+  await page.press("fwd");
+  assert.equal(page.board.fen, white.nodes[9].fen);
+  $("mistakes").scrollTop = 30;
+  await page.press("task-back");
+  $("mistakes").scrollTop = 0;
+  history.forward();
+  await page.pass(100);
+  assert.equal($("mistakes").scrollTop, 30);
+}
+
+// The page only watches the board's own size. Each change puts the pieces on their squares again, once for each picture.
+{
+  const page = await start(serve(lesson()));
+  assert.deepEqual(page.watched.map(([el]) => el.id), ["board"]);
+  const [[, changed]] = page.watched;
+  await page.open();
+  await page.pass(100);
+  Object.assign(page.board, { placed: 0, measured: 0 });
+  changed();
+  changed();
+  assert.equal(page.board.placed, 0);
+  await page.pass(20);
+  assert.deepEqual([page.board.placed, page.board.measured > 0], [1, true]);
+  changed();
+  await page.pass(20);
+  assert.equal(page.board.placed, 2);
+  await page.press("task-back");
+  changed();
+  await page.pass(20);
+  assert.equal(page.board.placed, 2);
 }

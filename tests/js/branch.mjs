@@ -7,7 +7,7 @@ const html = read("index.html");
 const page = name => read(name).split('from "/main.js";')[1].replace(/^export /gm, "");
 const training = page("training.js"), insights = page("insights.js");
 const main = read("main.js")
-  .match(/const ACTIVIT.+|const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:descriptor|validRoute|setRoute|remember|showRoute|updateTrainingRoute|goBack|navigate|configureTraining|renderTrain|boot|savedActivity|setActivity|initNavigation)\([^]*?\n\}/g)
+  .match(/const ACTIVIT.+|const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:descriptor|validRoute|setRoute|remember|showRoute|labelBack|updateTrainingRoute|goBack|navigate|configureTraining|renderTrain|boot|savedActivity|setActivity|initNavigation)\([^]*?\n\}/g)
   .join("\n").replace(/^export /gm, "");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const start = new Chess().fen();
@@ -127,7 +127,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     lsGet: key => saved[key] ?? null, lsSet: (key, value) => { saved[key] = value; },
     setTimeout: fn => { fn(); }, clearTimeout: noop, requestAnimationFrame: noop, sleep: async () => {},
     sessionStorage: { getItem: () => null, setItem: noop }, reducedMotion: { matches: true },
-    escapeHtml: String, renderMarkdown: String, applyBoardSize: noop, closeHistoryDrawer: noop, drawArrows: noop,
+    escapeHtml: String, renderMarkdown: String, closeHistoryDrawer: noop, drawArrows: noop,
     fetch: async (url, options) => {
       const body = options?.body && JSON.parse(options.body);
       if (url.startsWith("/api/puzzle/next?") || url === "/api/puzzle/day" || body) requests.push(body ? [url, body] : url);
@@ -136,7 +136,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   };
   const app = {};
   Object.assign(app, runInNewContext(insights + "\n({ setOpeningsMode, reportState })", {
-    ...shared, Chessground: () => drawn, openGameAt: noop, positionResizer: noop,
+    ...shared, Chessground: () => drawn, openGameAt: noop,
     navigate: (...args) => {
       app.clicked = structuredClone(args);
       return app.navigate(...args);

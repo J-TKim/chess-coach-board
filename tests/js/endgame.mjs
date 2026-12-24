@@ -465,28 +465,33 @@ await $("pz-next").onclick();
 $("pz-prev").onclick();
 assert.deepEqual(view(), left);
 
-// A phone scrolls until "Try again" is in sight and leaves the board below the header while it can, wherever the page was.
-// The places are those of the real page at 375x560 and 393x696. A wide page stays where it was while "Try again" is in sight.
+// A phone goes back to its top, so the board stays in its place, when "Try again" is in sight there. When it is not, the page
+// scrolls until it is and keeps the board in sight while it can. A wide page stays where it was while the verdict is 8px and
+// "Try again" 12px away from its edges.
+// The places are those of the real page at 375x560, 393x696 and 1280x800: "Try again" after the slip and after "Show the move".
 const { document: page, window: frame } = ctx;
-let scroll, size, paint;
+let scroll, places, paint;
 Object.assign(ctx, {
   isPhone: () => true, getComputedStyle: () => ({ scrollPaddingBottom: "56px" }), requestAnimationFrame: fn => { paint = fn; },
-  document: { ...page, querySelector: selector => selector === "[data-endgame-show]" && $("pz-quiz-result").innerHTML === button ? {} : null },
-  window: { scrollTo: (_, top) => { scroll = top; }, scrollBy: (_, by) => { scroll = Math.max(0, scroll + by); } },
+  document: { ...page, querySelector: () => null },
+  window: {
+    get scrollY() { return scroll; },
+    scrollTo: (_, top) => { scroll = top; }, scrollBy: (_, by) => { scroll = Math.max(0, scroll + by); },
+  },
 });
-$("task-header").getBoundingClientRect = () => ({ bottom: 113 });
-$("board").getBoundingClientRect = () => ({ top: 159 - scroll });
-$("pz-verdict").getBoundingClientRect = () => ({ top: size + (nav.hidden ? 173 : 221) - scroll });
-retry.getBoundingClientRect = () => ({ bottom: size + (nav.hidden ? 385 : 311) - scroll });
+$("board").getBoundingClientRect = () => ({ top: 92 - scroll });
+$("pz-verdict").getBoundingClientRect = () => ({ top: places[nav.hidden ? 1 : 0] - 90 - scroll });
+retry.getBoundingClientRect = () => ({ bottom: places[nav.hidden ? 1 : 0] - scroll });
 retry.focus = noop;
-for (const [height, width, first, second, phone = true, places = [0, 40, 250]] of [
-  [560, 303, 58, 184], [696, 381, 46, 126], [800, 381, 40, 0, false, [40]],
+for (const [height, slipped, shown, first, second, phone = true, starts = [0, 40, 250]] of [
+  [560, 552, 622, 0, 92], [560, 562, 702, 58, 146], [696, 673, 719, 0, 79], [696, 692, 693, 0, 53],
+  [800, 610, 634, 40, 0, false, [40]], [800, 610, 634, 512, 0, false, [516, 560]], [618, 610, 634, 4, 28, false, [0]],
 ]) {
   ctx.isPhone = () => phone;
-  for (const scrolled of places) {
+  for (const scrolled of starts) {
     await $("pz-next").onclick();
     ctx.window.innerHeight = height;
-    size = width;
+    places = [slipped, shown];
     scroll = scrolled;
     await slip(["g7g5"], { line });
     paint();

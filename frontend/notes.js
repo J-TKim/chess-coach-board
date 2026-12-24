@@ -244,7 +244,7 @@ function syncAnswer() {
   $("comment").hidden = hidden;
   $("note-facts").hidden = hidden;
   $("review-more").hidden = hidden;
-  $("evalbar").style.visibility = hidden ? "hidden" : "";
+  $("win-chance").hidden = hidden;
   if (hidden) {
     $("coach-excerpt").hidden = true;
     $("note").hidden = true;
@@ -362,10 +362,8 @@ function stepFens(line, steps) {
   return fens;
 }
 
-function winText(fen, color) {
-  if (!stepEvals.has(fen)) return "";
-  const white = stepEvals.get(fen);
-  return ` ${Math.round(color === "white" ? white : 100 - white)}%`;
+export function winText(white, color) {
+  return white == null ? "" : `${Math.round(color === "white" ? white : 100 - white)}%`;
 }
 
 function stepsHtml(title, key, steps, line) {
@@ -380,7 +378,7 @@ function stepsHtml(title, key, steps, line) {
           `<button type="button" class="step" data-line="${key}" data-i="${i}" data-fen="${fens[i]}" ` +
           `data-color="${line.color}" title="Show the position after ${escapeHtml(step.san)}">` +
           `${escapeHtml(step.san)}<span class="step-mat">${signed(step.material)}</span>` +
-          `<span class="step-win">${winText(fens[i], line.color)}</span></button>`
+          ` <span class="step-win">${winText(stepEvals.get(fens[i]), line.color)}</span></button>`
       )
       .join("") +
     `</div>`
@@ -415,7 +413,7 @@ function factsHtml(facts, line, withTexts) {
 function setStepEval(fen, info) {
   stepEvals.set(fen, info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent);
   document.querySelectorAll(".step[data-fen]").forEach((chip) => {
-    if (chip.dataset.fen === fen) chip.querySelector(".step-win").textContent = winText(fen, chip.dataset.color);
+    if (chip.dataset.fen === fen) chip.querySelector(".step-win").textContent = winText(stepEvals.get(fen), chip.dataset.color);
   });
 }
 

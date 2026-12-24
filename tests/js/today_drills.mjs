@@ -263,7 +263,7 @@ assert.deepEqual(streaks, [], "Response after leaving Home cannot change the str
 assert.deepEqual(labels(), {});
 assert.equal(summary(), "Loading…", "A response after leaving Home cannot replace the pending summary");
 
-const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|showRoute|goBack|finishEntry|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
+const main = source.match(/const roots = [^]*?;\r?\n\r?\n|(?:async )?function (?:descriptor|validRoute|showRoute|labelBack|goBack|finishEntry|navigate|configureTraining|boot|initNavigation)\([^]*?\n\}/g).join("\n");
 function makeApp(entry) {
   const window = Object.assign(element(), { scrollTo: noop });
   const document = Object.assign(element(), {
@@ -272,6 +272,7 @@ function makeApp(entry) {
   });
   const $ = controls(document);
   $("tab-today").dataset.root = "home";
+  $("task-back").querySelector = element;
   const table = $("week-table");
   const header = element("tr");
   table.tHead = { rows: [header] };
@@ -315,7 +316,6 @@ function makeApp(entry) {
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
     chatGen: 0, coachAiToken: 0, searchGen: 0, remember: noop, closePhonePop: noop, closeModal: noop,
     invalidateNotes: noop, setActivity: async name => { activities.push(name); },
-    applyBoardSize: noop,
     ground: { cancelMove: () => activities.push("cancel"), stop: noop, setShapes: noop, setAutoShapes: noop },
     fetch(url, opts) {
       if (url === "/api/puzzle/config") return Promise.resolve({ ok: !!replies.config, json: () => replies.config });

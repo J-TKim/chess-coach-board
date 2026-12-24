@@ -9,7 +9,6 @@ import {
   lsGet,
   lsSet,
   openGameAt,
-  positionResizer,
   reducedMotion,
   renderMarkdown,
   navigate,
@@ -343,7 +342,6 @@ export function setOpeningsMode(on, state) {
       ground.redrawAll();
       drawArrows();
     }
-    positionResizer();
   });
 }
 

@@ -19,6 +19,7 @@ import {
   renderVerdict,
   revealAnswer,
   updateStatus,
+  winText,
 } from "/notes.js";
 import {
   initTraining,
@@ -366,47 +367,14 @@ async function fetchThreats(fen, myGen) {
   }
 }
 
-// The eval bar matches board orientation: the side at the BOTTOM of the board fills from
-// the bottom. White-at-bottom (reviewing white) → white fills up; black-at-bottom → black.
-function applyEvalBarTheme() {
-  const light = "var(--surface)";
-  const dark = "var(--ink)";
-  const fill = $("evalbar-fill");
-  const bar = $("evalbar");
-  if (orient === "white") {
-    fill.style.background = light;
-    bar.style.background = dark;
-  } else {
-    fill.style.background = dark;
-    bar.style.background = light;
-  }
-}
-function setEvalBar(winWhite, mateWhite = null) {
-  const w = winWhite == null ? 50 : winWhite; // phase-1 (no eval yet) -> neutral
-  const bottomShare = orient === "white" ? w : 100 - w;
-  $("evalbar-fill").style.height = `${clamp(bottomShare, 0, 100)}%`;
-  setEvalBarMate(mateWhite);
+function setWinChance(winWhite, mateWhite = null) {
+  const mate = player === "white" ? mateWhite : -mateWhite;
+  $("win-chance").innerHTML = mate
+    ? `<strong>${mate > 0 ? "Mate" : "Mated"} in ${Math.abs(mate)}</strong>`
+    : Number.isFinite(winWhite) ? `Win chance <strong>${winText(winWhite, player)}</strong>` : "";
   $("evaluation").textContent = mateWhite
     ? `${mateWhite > 0 ? "White" : "Black"} mates in ${Math.abs(mateWhite)}`
-    : winWhite == null ? "" : `Win chance · White ${Math.round(w)}% · Black ${Math.round(100 - w)}%`;
-}
-
-// Show a Lichess-style "M5" at the winning side's end of the eval bar (or clear it).
-// `mateWhite`: signed mate distance from White's view (+ = White mates, - = White gets mated).
-function setEvalBarMate(mateWhite) {
-  const el = $("evalbar-mate");
-  if (!el) return;
-  if (mateWhite == null || mateWhite === 0) {
-    el.className = "";
-    el.textContent = "";
-    return;
-  }
-  const winnerIsWhite = mateWhite > 0;
-  const winnerIsBottom = winnerIsWhite === (orient === "white"); // bottom = the oriented player
-  // Contrast with the winner's fill colour: White's fill is light (dark text), Black's is dark.
-  el.style.color = winnerIsWhite ? "var(--ink)" : "var(--surface)";
-  el.textContent = `M${Math.abs(mateWhite)}`;
-  el.className = `show ${winnerIsBottom ? "bottom" : "top"}`;
+    : Number.isFinite(winWhite) ? `Win chance · White ${winText(winWhite, "white")} · Black ${winText(winWhite, "black")}` : "";
 }
 
 // Parse a mate distance out of an eval string like "#5" / "#-3" (from /best-move, side-to-move
@@ -440,7 +408,7 @@ export function gotoNode(n) {
   }
   chess.load(timeline[cur].fen);
   renderBoard();
-  setEvalBar(timeline[cur].win_white, timeline[cur].mate_white);
+  setWinChance(timeline[cur].win_white, timeline[cur].mate_white);
   renderVerdict(null);
   updateStatus();
   updateNav();
@@ -453,16 +421,10 @@ export function returnToReview() {
   gotoNode(anchorNode);
 }
 
-// Flip the board (hotkey `f`). The eval bar + win graph follow `orient`, so flip them too.
 function flipBoard() {
   orient = orient === "white" ? "black" : "white";
-  applyEvalBarTheme();
   renderBoard();
   renderMoveBadge();
-  setEvalBar(
-    timeline[cur] ? timeline[cur].win_white : 50,
-    timeline[cur] ? timeline[cur].mate_white : null,
-  );
   renderGraph();
 }
 
@@ -511,8 +473,8 @@ function undoOne() {
   updateStatus();
   updateNav();
   renderGraph();
-  syncExplore(); // refresh the eval bar for the new explored position
-  refreshBestMoves(); // and the best-move arrows
+  syncExplore();
+  refreshBestMoves();
 }
 
 async function syncExplore() {
@@ -524,12 +486,13 @@ async function syncExplore() {
       body: JSON.stringify({ fen: chess.fen() }),
     }).then((r) => r.json());
     if (gen !== positionGen) return;
-    setEvalBar(
+    setWinChance(
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
     );
     return info;
   } catch (_) {
+    if (gen === positionGen) setWinChance(null);
     return null;
   }
 }
@@ -559,7 +522,7 @@ export function exploreLine(node, ucis) {
   if (practicing) return;
   showLine(node, ucis);
   if (ucis.length) return syncExplore();
-  setEvalBar(timeline[node].win_white, timeline[node].mate_white);
+  setWinChance(timeline[node].win_white, timeline[node].mate_white);
 }
 
 let coachGen = -1;
@@ -661,7 +624,7 @@ async function onUserMove(orig, dest) {
     chatMove = (fm && fm.san) || null;
     cur += 1;
     renderBoard();
-    setEvalBar(timeline[cur].win_white, timeline[cur].mate_white);
+    setWinChance(timeline[cur].win_white, timeline[cur].mate_white);
     renderVerdict(null);
     updateStatus();
     updateNav();
@@ -719,7 +682,7 @@ async function onUserMove(orig, dest) {
   renderVerdict(res, line);
   if (line.node === hiddenAnswerNode) revealAnswer();
   stampCursor();
-  setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
+  setWinChance(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
   evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
   drawArrows();
 }
@@ -739,7 +702,7 @@ function renderGraph() {
   svg.setAttribute("viewBox", `0 0 ${GW} ${GH}`);
   const x = (i) => (i / (n - 1)) * GW;
   const y = (w) => GH - (w / 100) * GH;
-  // Plot from the reviewed player's perspective, matching the eval bar: the filled area
+  // Plot from the reviewed player's perspective: the filled area
   // grows from the bottom as YOUR side does better, so for black it reads black-on-bottom.
   // During phase-1 (analysing) nodes have no win_white yet -> treat as 50 (flat baseline).
   const hasEval = timeline.some((nd) => nd.win_white != null);
@@ -748,7 +711,7 @@ function renderGraph() {
     return orient === "white" ? w : 100 - w;
   };
 
-  // Two-tone fill split at the eval curve, mirroring the eval bar: each side keeps its own
+  // Two-tone fill split at the eval curve: each side keeps its own
   // colour (light = White, dark = Black) and the reviewed player's side sits on the bottom.
   const pts = timeline.map((nd, i) => `${x(i).toFixed(1)},${y(val(nd)).toFixed(1)}`).join(" L");
   const belowArea = `M0,${GH} L${pts} L${GW},${GH} Z`; // bottom = the player's side
@@ -969,6 +932,8 @@ function renderScoreboard(session) {
   });
   board.innerHTML =
     `<div class="sb-opening" title="Opening">${escapeHtml(session.opening || "—")}</div>` +
+    `<div class="muted">${escapeHtml(`${session.white || "White"} vs ${session.black || "Black"} · ${session.result}`)}` +
+    `${session.review_elo ? ` · sensitivity ~${Math.round(session.review_elo)} Elo` : ""}</div>` +
     `<div class="sb-acc">` +
     `<span class="sb-acc-main"><b>${myAcc}</b><span class="sb-acc-lbl">accuracy (${sideLabel})</span></span>` +
     `<span class="sb-acc-opp">opponent ${oppAcc}</span>` +
@@ -1072,8 +1037,11 @@ function updateNav() {
   $("coach-steps").hidden = $("coach-next").hidden = !inNote;
   $("reset").hidden = inNote || !away;
   $("next-mistake").hidden = away;
-  $("flag-index").textContent = analyzing ? "" : !mistakes.length ? "No flags" :
-    currentMistake < 0 ? `${mistakes.length} flagged` : `${currentMistake + 1} of ${mistakes.length}`;
+  const move = timeline[reviewedMoveNode()];
+  $("review-meta").textContent = move ? "Move " + move.move_number : "Start";
+  $("flag-index").textContent = analyzing ? "" :
+    atMistakeAnchor() ? `Mistake ${currentMistake + 1} of ${mistakes.length}` :
+    `${mistakes.length || "No"} mistake${mistakes.length === 1 ? "" : "s"}`;
   $("best-toggle").checked = bestArrowOn ?? ((!exploring || inNote) && atMistakeAnchor());
   syncCoachExcerpt();
   $("back").disabled = !exploring && (practicing || cur <= 0);
@@ -1223,25 +1191,17 @@ async function sendChat(ev) {
 
 // --- init ----------------------------------------------------------------
 function applySession(session) {
-  const sens = session.review_elo
-    ? ` · sensitivity ~${Math.round(session.review_elo)} Elo`
-    : "";
   const opponent = session.player === "white" ? session.black : session.white;
   const capitalize = value => value && value[0].toUpperCase() + value.slice(1);
   const speed = session.speed !== "unknown" && session.speed;
   $("task-title").textContent = opponent && opponent !== "?" ? opponent : "Game review";
-  $("review-meta").textContent = [
-    capitalize(speed), formatTimeControl(session.time_control) || timeControl(session.pgn),
-    capitalize(session.player), capitalize(remoteResult(session.result, session.player)),
-  ].filter(Boolean).join(" · ");
   currentGameUrl = session.game_url || null;
-  setGameMeta(
-    session.white,
-    session.black,
-    currentGameUrl,
-    ` — ${session.result} · reviewing ${session.player} ` +
-      `(acc W ${session.accuracy_white} / B ${session.accuracy_black}) · ${session.num_mistakes} mistakes${sens}`
-  );
+  const time = [formatTimeControl(session.time_control) || timeControl(session.pgn), speed].filter(Boolean).join(" ");
+  const accuracy = session.player === "white" ? session.accuracy_white : session.accuracy_black;
+  setGameMeta([
+    capitalize(session.player), capitalize(time),
+    { win: "Won", loss: "Lost", draw: "Draw" }[remoteResult(session.result, session.player)], `${accuracy}% accuracy`,
+  ].filter(Boolean).join(" · "));
   mistakes = session.mistakes.map((m, i) => ({ ...m, explain: (session.explain || [])[i] }));
   // Remember the game (PGN + names) so "Review other side" can re-open it for the opponent.
   if (session.pgn) currentPgn = session.pgn;
@@ -1405,7 +1365,6 @@ function applyTimeline(tl) {
   timeline = tl.nodes || [];
   player = tl.player || "white";
   orient = player; // orientation follows the reviewed side until the user flips (f)
-  applyEvalBarTheme();
   renderMoveList();
   // Re-check "Review other side" now that the timeline exists: applySession() runs first and checks
   // it too early (with an empty timeline), which used to leave the button hidden for every game.
@@ -1487,7 +1446,7 @@ function captureOffsets() {
   const state = entries.get(route.id);
   state.y = window.scrollY;
   const host = $(roots[route.kind] || "workspace");
-  state.offsets = [...host.querySelectorAll(".board-col, .chat-messages, #movelist, #mistakes, #paste-pgn, #note-text")]
+  state.offsets = [...host.querySelectorAll(".chat-messages, #movelist, #mistakes, #paste-pgn, #note-text")]
     .map(el => [el.id, el.scrollLeft, el.scrollTop]);
 }
 
@@ -1549,10 +1508,7 @@ function finishEntry(gen, state, actions = userActions, anchor) {
       restoring = false;
       return;
     }
-    for (const [id, left, top] of state.offsets || []) {
-      const el = id ? $(id) : document.querySelector(".board-col");
-      el?.scrollTo(left, top);
-    }
+    for (const [id, left, top] of state.offsets || []) $(id)?.scrollTo(left, top);
     window.scrollTo(0, state.y || 0);
     const target = anchor ? $(anchor) :
       [...document.querySelectorAll("[data-key]")].find(el => el.dataset.key === state.focus && el.getClientRects().length) ||
@@ -1563,7 +1519,6 @@ function finishEntry(gen, state, actions = userActions, anchor) {
       (target && target.getClientRects().length && !target.disabled ? target : heading).focus({ preventScroll: true });
     }
     restoring = false;
-    applyBoardSize();
     if ($("board").offsetWidth) {
       ground.state.dom.bounds.clear();
       if (puzzleMode || reviewReady) drawArrows();
@@ -1576,6 +1531,7 @@ function showRoute() {
   const task = kind !== root;
   const week = kind === "home" && source === "progress";
   document.body.dataset.view = kind;
+  document.body.dataset.source = source ?? "";
   const selected = task ? (kind === "review" ? "games" : "train") : root;
   for (const tab of document.querySelectorAll(".tabs button")) {
     if (tab.dataset.root === selected) tab.setAttribute("aria-current", "page");
@@ -1594,6 +1550,12 @@ function showRoute() {
   const title = week ? "Progress" : titles[kind] || trainingChoice(source).title;
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
+  labelBack();
+}
+
+export function labelBack(today = (entries.get(route.parent)?.kind ?? route.root) === "home") {
+  $("task-back").querySelector("span").textContent = today ? "Today" : "Back";
+  $("task-back").setAttribute("aria-label", today ? "Back to Today" : "Back");
 }
 
 export function updateTrainingRoute(source) {
@@ -1634,6 +1596,7 @@ export function navigate(kind, opts = {}) {
     $("analysis-progress").hidden = true;
     $("flag-index").textContent = "";
     $("review-meta").textContent = "";
+    $("win-chance").textContent = "";
     ground.cancelMove();
     ground.stop();
     ground.setShapes([]);
@@ -1644,6 +1607,7 @@ export function navigate(kind, opts = {}) {
   if (!opts.pop) history[opts.replace ? "replaceState" : "pushState"](route, "", "/");
   const state = entries.get(route.id) || (kind === route.root && !opts.reset ? { ...lastRoot.get(kind) } : {});
   const actions = userActions;
+  state.kind = kind;
   entries.set(route.id, state);
   if (opts.pop && outgoing?.parent === route.id && outgoing.returnKey) state.focus = outgoing.returnKey;
   focusKey = "";
@@ -1689,10 +1653,8 @@ export function navigate(kind, opts = {}) {
     report: state.report, branch: route.branch,
   });
   if (kind === "home" || kind === "train") renderTrain(state.statsOpen);
-  applyBoardSize();
   if (kind !== route.root) {
     window.scrollTo(0, 0);
-    document.querySelector(".board-col").scrollTop = 0;
     $("task-title").focus({ preventScroll: true });
   } else if (!opts.pop) {
     if (opts.anchor) $(opts.anchor).scrollIntoView({ block: "start" });
@@ -2762,12 +2724,11 @@ function beginProvisional(pgn, side, metaText) {
     timeline = prov;
     player = side === "white" || side === "black" ? side : "white";
     orient = player;
-    applyEvalBarTheme();
     renderMoveList(); // provisional notation: navigable immediately, glyphs fill in later
     gotoNode(0);
     provisionalMoved = false;
     const tail = metaText || "analyzing… you can step through the moves now (← / →)";
-    setGameMeta(hdr.white, hdr.black, currentGameUrl, ` — ${tail}`);
+    setGameMeta(`${hdr.white || "White"} vs ${hdr.black || "Black"} — ${tail}`);
   } else {
     timeline = [];
     renderMoveList();
@@ -2963,7 +2924,6 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
   chatSession = null;
   if (cursor) {
     orient = cursor.orient;
-    applyEvalBarTheme();
     currentMistake = mistakes[cursor.currentMistake]?.node_index === cursor.anchorNode ? cursor.currentMistake : -1;
     anchorNode = clamp(cursor.anchorNode, 0, timeline.length - 1);
     pendingGotoPly = cursor.hidden >= 0 ? cursor.hidden : cursor.cur;
@@ -3384,16 +3344,14 @@ function gameLink(url, className) {
 
 // Render the board-header line: "White vs Black" + an optional ↗ source-site link + a details tail.
 // Built via DOM (not innerHTML) so the URL/names can't break out of an attribute or inject markup.
-function setGameMeta(white, black, url, tail) {
+function setGameMeta(text) {
   const gm = $("game-meta");
-  if (!gm) return;
   gm.textContent = "";
-  const names = document.createElement("span");
-  names.textContent = `${white || "White"} vs ${black || "Black"}`;
-  gm.appendChild(names);
-  const link = gameLink(url, "meta-open");
+  const line = document.createElement("span");
+  line.textContent = text + " ";
+  gm.appendChild(line);
+  const link = gameLink(currentGameUrl, "meta-open");
   if (link) gm.appendChild(link);
-  if (tail) gm.appendChild(document.createTextNode(tail));
 }
 
 // The original game's URL from PGN Site/Link headers (mirrors history.game_url_from_headers).
@@ -3970,38 +3928,10 @@ export function closeHistoryDrawer() {
   closePhonePop();
 }
 
-// --- board resizing (the iPad-style drag handle, #col-resizer) ------------------------------
-// Everything board-sized derives from the CSS var --board-size, which falls back to the
-// responsive --board-default unless we set an explicit --board-user (a px override). We keep the
-// user's chosen px in localStorage and re-clamp it on every apply, so it never overflows the row.
-const BOARD_SIZE_KEY = "chessBoardSize";
-export let boardSizeUser = null; // px override, or null = use the responsive default
-let boardSizeRoute = null;
-
-function boardSizeBounds() {
-  const workspace = $("workspace");
-  const width = workspace.clientWidth - parseFloat(getComputedStyle(workspace).columnGap) - 330;
-  const height = Math.max(400, window.innerHeight - 200);
-  const max = Math.min(width, height, 600) - boardExtras();
-  return { min: Math.min(240, max), max };
-}
-
-function boardExtras(board) {
-  if (board) {
-    let bottom = board.bottom;
-    for (const el of document.querySelectorAll("#board coords.files, .pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm, #pz-next")) {
-      if (el.offsetHeight) bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
-    }
-    return bottom - board.bottom;
-  }
-  const col = document.querySelector(".board-col");
-  return puzzleMode ? 0 : 28 + col.offsetWidth - col.clientWidth;
-}
-
 let boardRedrawPending = false;
 function scheduleBoardRedraw() {
   // Chessground caches its bounds, so it needs a redraw to re-place pieces after the board's
-  // rendered size changes (a resize, an override, or the panel scrollbar appearing/disappearing).
+  // rendered size changes.
   // Debounced to one redraw per frame — a ResizeObserver can fire many times in a burst.
   if (!ground || boardRedrawPending) return;
   boardRedrawPending = true;
@@ -4015,160 +3945,8 @@ function scheduleBoardRedraw() {
   });
 }
 
-// Anchor the fixed drag handle to the board panel's *measured* right edge (+ a small gap) instead
-// of a CSS var that can't see the panel's scrollbar gutter. This keeps the separator and the board
-// reading the same width, so the handle clears the scrollbar in every browser (Chrome overlay,
-// Firefox reserved-gutter) and in puzzle mode (no eval bar) alike. See issue #5.
-const RESIZER_GAP = 6;
-export function positionResizer() {
-  const rez = $("col-resizer");
-  const col = document.querySelector(".board-col");
-  if (!rez || !col || !$("board").offsetWidth) return;
-  // Hidden on narrow/stacked layouts (CSS display:none) — nothing to place.
-  if (getComputedStyle(rez).display === "none") return;
-  const rect = col.getBoundingClientRect();
-  rez.style.top = rect.top + "px";
-  rez.style.height = rect.height + "px";
-  const right = rect.right; // viewport coords == fixed-position origin
-  rez.style.left = Math.round(right + RESIZER_GAP) + "px";
-}
-
-export function applyBoardSize({ showingCard = false } = {}) {
-  const root = document.documentElement;
-  const workspace = $("workspace");
-  if (workspace.hidden) return;
-  if (isPhone()) {
-    if (boardSizeRoute === route) return;
-    if ((route.kind === "drill" || route.kind === "solve") && (!$("pz-prompt").hidden || !$("pz-result").hidden)) {
-      const board = $("board").getBoundingClientRect();
-      const wrap = $("board").parentElement;
-      const controls = boardExtras(board);
-      workspace.style.setProperty("--board-extras", Math.ceil(window.scrollY + board.top) + "px");
-      wrap.style.removeProperty("--board-user");
-      const room = parseFloat(getComputedStyle(wrap).maxWidth);
-      const floor = Math.min(Math.ceil(window.innerWidth * 0.8), room);
-      const size = Math.min(wrap.clientWidth, Math.max(floor, room - controls - 8));
-      wrap.style.setProperty("--board-user", Math.max(1, Math.floor(size)) + "px");
-      if (showingCard || $("board").style.visibility !== "hidden") boardSizeRoute = route;
-    }
-    return;
-  }
-  if (boardSizeUser == null) {
-    root.style.removeProperty("--board-user");
-  } else {
-    const { min, max } = boardSizeBounds();
-    boardSizeUser = Math.round(Math.max(min, Math.min(max, boardSizeUser)));
-    root.style.setProperty("--board-user", (boardSizeUser + boardExtras()) + "px");
-  }
-  scheduleBoardRedraw();
-  positionResizer();
-}
-
-// Watch the board's rendered size (changes on window resize even with no user override, on an
-// override drag, and when the panel scrollbar toggles) and keep chessground's bounds + the
-// separator in sync. Without this, a responsive resize with no --board-user left the pieces
-// mis-centered against stale bounds (the old window-resize handler only redrew when an override
-// was set). See issue #5.
 function observeBoardLayout() {
-  const board = $("board");
-  const col = document.querySelector(".board-col");
-  if (typeof ResizeObserver === "undefined") return;
-  if (board) {
-    new ResizeObserver(() => {
-      scheduleBoardRedraw();
-      positionResizer();
-    }).observe(board);
-  }
-  // The panel's own width changes independently of the board when its scrollbar gutter appears or
-  // the eval bar is hidden (puzzle mode) — reposition the handle for those too.
-  const layout = new ResizeObserver(() => {
-    if (!$("board").offsetWidth) return;
-    if (isPhone() && $("board").style.visibility === "hidden") applyBoardSize();
-    ground.state.dom.bounds.clear();
-    positionResizer();
-  });
-  for (const el of [
-    col, $("task-header"), ...document.querySelectorAll(".setup-banner"),
-    document.querySelector(".question"), $("pz-position"), $("puzzle-rail"),
-  ]) layout.observe(el);
-}
-
-function restoreBoardSize() {
-  try {
-    const v = parseInt(localStorage.getItem(BOARD_SIZE_KEY) || "", 10);
-    if (Number.isFinite(v) && v > 0) boardSizeUser = v;
-  } catch (_) {}
-  applyBoardSize();
-}
-
-function resetBoardSize() {
-  boardSizeUser = null;
-  try {
-    localStorage.removeItem(BOARD_SIZE_KEY);
-  } catch (_) {}
-  applyBoardSize();
-}
-
-function persistBoardSize() {
-  if (boardSizeUser == null) return;
-  try {
-    localStorage.setItem(BOARD_SIZE_KEY, String(boardSizeUser));
-  } catch (_) {}
-}
-
-function initBoardResizer() {
-  const rez = $("col-resizer");
-  if (!rez) return;
-  let startX = 0;
-  let startSize = 0;
-  let dragging = false;
-  const onMove = (e) => {
-    if (!dragging) return;
-    // Board is on the left, so dragging right (positive delta) grows it.
-    boardSizeUser = startSize + (e.clientX - startX);
-    applyBoardSize();
-  };
-  const onUp = () => {
-    if (!dragging) return;
-    dragging = false;
-    rez.classList.remove("dragging");
-    document.body.style.userSelect = "";
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    persistBoardSize();
-  };
-  rez.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    dragging = true;
-    startX = e.clientX;
-    // Start from whatever the board is actually rendered at (works whether or not an override is set).
-    startSize = Math.round($("board").getBoundingClientRect().width);
-    rez.classList.add("dragging");
-    document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  });
-  // Double-click resets to the responsive default.
-  rez.addEventListener("dblclick", resetBoardSize);
-  // Keyboard nudge for accessibility (handle is focusable).
-  rez.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const base = boardSizeUser == null ? Math.round($("board").getBoundingClientRect().width) : boardSizeUser;
-    boardSizeUser = base + (e.key === "ArrowRight" ? 24 : -24);
-    applyBoardSize();
-    persistBoardSize();
-  });
-  // Re-clamp a fixed board size when the window changes (so it can't overflow a now-smaller window).
-  // With no override the responsive board still changes size, so always re-place the handle (and the
-  // ResizeObserver redraws the pieces); with an override, re-clamp too.
-  let width = window.innerWidth;
-  window.addEventListener("resize", () => {
-    if (isPhone() && width === window.innerWidth) return;
-    width = window.innerWidth;
-    boardSizeRoute = null;
-    applyBoardSize();
-  });
+  new ResizeObserver(scheduleBoardRedraw).observe($("board"));
 }
 
 // --- 📱 Phone popover ------------------------------------------------------
@@ -4360,14 +4138,12 @@ function moveSettings() {
   const button = $("settings-toggle");
   const focused = button === document.activeElement;
   $(isPhone() ? "mobile-settings" : "desktop-settings").append(button);
-  if (isPhone()) document.querySelector(".board-col").prepend($("game-meta"));
-  else $("review-meta").after($("game-meta"));
   if (focused) (button.offsetWidth ? button : $("task-back")).focus({ preventScroll: true });
 }
 
 function initNavigation() {
   route = descriptor("home");
-  entries.set(route.id, {});
+  entries.set(route.id, { kind: route.kind });
   moveSettings();
   scheduleDayHint();
   document.addEventListener("visibilitychange", refreshDayIfStale);
@@ -4379,10 +4155,6 @@ function initNavigation() {
     if (!modal() && !e.target.closest("nav, #phone-pop")) focusKey = controlKey(e.target);
   }, true);
   document.addEventListener("scroll", captureOffsets, true);
-  window.addEventListener("scroll", () => {
-    positionResizer();
-    ground.state.dom.bounds.clear();
-  }, { passive: true });
   document.addEventListener("toggle", () => {
     if (!$("phone-pop").hidden) positionPhonePop();
     if (!$("workspace").hidden) scheduleBoardRedraw();
@@ -4526,11 +4298,7 @@ function init() {
     $("board").addEventListener(press, () => ground.state.dom.bounds.clear(), { capture: true, passive: true });
   }
 
-  // Board-resize handle: apply any saved board size now that Chessground exists, then wire drag.
-  restoreBoardSize();
-  initBoardResizer();
   observeBoardLayout();
-  positionResizer();
 
   initTransport();
   $("back").addEventListener("click", stepBack);
@@ -4718,7 +4486,7 @@ function init() {
     }
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
     if (e.defaultPrevented || modal() || !$("phone-pop").hidden || e.ctrlKey || e.altKey || e.metaKey ||
-        e.target.closest?.("select, [contenteditable], #col-resizer") || !window.getSelection().isCollapsed ||
+        e.target.closest?.("select, [contenteditable]") || !window.getSelection().isCollapsed ||
         (e.key === " " && e.target.closest?.("button, a, summary, [role=button]"))) return;
     if (solutionPlay) {
       // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).

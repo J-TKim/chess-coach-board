@@ -2,7 +2,6 @@ import { Chess, validateFen } from "/vendor/chess.min.js";
 import {
   $,
   addChatMsg,
-  applyBoardSize,
   chess,
   clearBoardShapes,
   closeHistoryDrawer,
@@ -15,6 +14,7 @@ import {
   isCoarsePointer,
   isPhone,
   isPromotion,
+  labelBack,
   lsGet,
   lsSet,
   motifThemes,
@@ -389,10 +389,7 @@ function showCardBoard() {
   requestAnimationFrame(() => {
     if (gen !== puzzleGen) return;
     const board = $("board");
-    if (board.offsetWidth) {
-      if (isPhone()) applyBoardSize({ showingCard: true });
-      ground.redrawAll();
-    }
+    if (board.offsetWidth) ground.redrawAll();
     board.style.visibility = "";
   });
 }
@@ -2070,6 +2067,7 @@ function openStormReview(entry, row) {
   $("pz-solve").hidden = false;
   renderPositionInfo(puzzleData);
   $("pz-side").textContent = puzzleSolveColor === "white" ? "You played White" : "You played Black";
+  labelBack(false);
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
   $("pz-progress").hidden = true;
@@ -2244,6 +2242,7 @@ export function closeStormReview() {
   $("pz-position").hidden = true;
   $("pz-storm").hidden = false;
   $("pz-storm-info").hidden = false;
+  labelBack();
   pzStatus("");
   stormResetBoard();
   window.scrollTo(0, scroll);
@@ -2521,13 +2520,14 @@ function presentResult() {
     if (puzzleAdvanceTimer === null) next.focus({ preventScroll: true });
     const top = $("pz-verdict").getBoundingClientRect().top;
     const bottom = next.getBoundingClientRect().bottom;
-    const start = Math.max(0, $("task-header").getBoundingClientRect().bottom) + 8;
     const end = window.innerHeight - (isPhone() && !stormShown
       ? parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) : 12);
-    if (isPhone() && document.querySelector("[data-endgame-show]")) {
-      const room = $("board").getBoundingClientRect().top - start + 8;
-      window.scrollBy(0, Math.max(bottom - window.innerHeight + 4, Math.min(bottom - end, room)));
-    } else if (top < start) window.scrollBy(0, top - start);
+    if (isPhone()) {
+      const hidden = bottom + 4 - window.innerHeight;
+      const room = $("board").getBoundingClientRect().top;
+      const fits = window.scrollY + hidden <= 0;
+      window.scrollBy(0, fits ? -window.scrollY : Math.max(hidden, Math.min(bottom - end, room)));
+    } else if (top < 8) window.scrollBy(0, top - 8);
     else if (bottom > end) window.scrollBy(0, bottom - end);
   });
 }

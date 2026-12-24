@@ -19,6 +19,8 @@
   --best: #005338;
   --board-light: #F0EFDB;
   --board-dark: #90AD91;
+  --last-move: rgb(255 204 83 / 55%);
+  --check: #F35235;
   --gutter: 20px;
   --radius: 14px;
   --display: 720 2rem/2.25rem system-ui, sans-serif;
@@ -42,9 +44,6 @@
   --mistake: color-mix(in srgb, var(--error) 60%, var(--ink));
   --blunder: var(--error);
   --puzzle-partial: var(--ink);
-  --header-h: 0px;
-  --col-width: 100%;
-  --board-size: 100cqw;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
   --space: 4px;
   --tap: 44px;
@@ -53,6 +52,16 @@
 * { box-sizing: border-box; }
 
 body {
+  --top-line: 48px;
+  --sub-line: 44px;
+  --letters: 18px;
+  --reserve: clamp(150px, 32svh - 29px, 193px);
+  --measure: min(100vw, 540px);
+  --board-size: clamp(
+    min(80vw, 393px),
+    100svh - env(safe-area-inset-top) - var(--top-line) - var(--sub-line) - var(--letters) - var(--reserve),
+    var(--measure)
+  );
   margin: 0;
   background: var(--paper);
   color: var(--ink);
@@ -99,7 +108,6 @@ code, kbd { font-family: var(--mono); }
 
 [hidden] { display: none !important; }
 .muted { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
-#game-meta > span { font-weight: 600; color: var(--ink); }
 .help-tip { display: grid; gap: 4px; font: var(--label); color: var(--muted); }
 .help-tip b { color: var(--ink); margin-bottom: var(--space); }
 .help-tip kbd {
@@ -164,149 +172,35 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .setup-banner .sb-x:hover { background: var(--wash); color: var(--ink); }
 
-/* The board column is pinned to the top of the viewport so the board stays in view while you
-   scroll the (taller) analysis column beside it. If the column is ever taller than the viewport
-   (a short window) it scrolls internally rather than pushing the board off-screen. */
-.board-col {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  flex: 0 0 auto;
-  position: sticky;
-  top: var(--header-h);
-  align-self: flex-start;
-  max-height: calc(100vh - var(--header-h) - 12px);
-  overflow-y: auto;
-  overflow-x: hidden;
-  min-width: 0;
-  container-type: inline-size;
-  /* The internal scrollbar (this column overflows on tall boards / short windows) used to make the
-     panel's effective width diverge per browser: Chrome overlays it (floats over the right edge, so
-     the fixed separator lands on top of it) while Firefox reserves a gutter (narrowing the panel).
-     Reserve the gutter *always* so (a) the board is never clipped and there's no appear/disappear
-     layout shift, and (b) a thin, in-box scrollbar is used in both engines instead of a floating
-     overlay. The separator is then measured off the panel's real right edge (positionResizer in
-     main.js), so it clears the reserved gutter in every browser. See issue #5. */
-  scrollbar-gutter: stable;
-  scrollbar-width: thin;
-  scrollbar-color: var(--rule) transparent;
+.board-col { display: flex; flex-direction: column; min-width: 0; }
+.board-wrap {
+  width: var(--board-size);
+  margin-inline: auto;
+  padding-bottom: var(--letters);
+  background: var(--action-deep);
+  isolation: isolate;
 }
-.board-col::-webkit-scrollbar { width: 8px; }
-.board-col::-webkit-scrollbar-track { background: transparent; }
-.board-col::-webkit-scrollbar-thumb {
-  background: var(--rule);
-  border-radius: 4px;
-}
-/* On a short window the column's content can exceed max-height. Don't let flex shrink the
-   children to fit — the board/controls are floored by their content, but the win graph holds
-   only an <svg> (min-content ~0), so without this ALL the overflow shrinkage lands on the graph
-   and collapses it to a sliver. Keep their sizes and let the column scroll instead (the intended
-   last-resort fallback). */
-.board-col > * { flex-shrink: 0; }
-
-.board-wrap { display: flex; gap: 8px; --board-size: calc(100cqw - 28px); }
-.puzzle-mode .board-wrap { --board-size: 100cqw; }
+#board { width: var(--board-size); height: var(--board-size); }
 #board cg-container { width: 100% !important; height: 100% !important; }
 
-.cg-wrap {
-  width: var(--board-size);
-  height: var(--board-size);
-  background: #f0d9b5;
-}
-.cg-wrap coords { font: 600 10px/12px system-ui, sans-serif; }
-
-#board { box-shadow: 0 0 0 1px var(--rule); }
-
-/* iPad-split-view-style drag handle that sits in the gap between the board column and the
-   analysis column. position:fixed (so it stays beside the pinned board while you scroll) with a
-   left offset computed from --col-width, so it tracks the board's right edge as you resize. The
-   drag itself lives in main.js (initBoardResizer): it rewrites --board-user. */
-.col-resizer {
-  position: fixed;
-  top: var(--header-h);
-  left: calc(20px + var(--col-width) + 6px);
-  height: calc(100vh - var(--header-h) - 12px);
-  width: 14px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: col-resize;
-  touch-action: none; /* we drive the drag with pointer events */
-  user-select: none;
-  z-index: 40; /* below the header (90) and the slide-in drawer (95) */
-}
-.col-resizer .grip {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space);
-  width: 8px;
-  height: 48px;
-  border-radius: 4px;
-  background: var(--wash);
-  border: 1px solid var(--rule);
-  transition: background 0.15s ease;
-}
-.col-resizer .grip span {
-  width: 2px;
-  height: 2px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.col-resizer:hover .grip,
-.col-resizer:focus-visible .grip,
-.col-resizer.dragging .grip {
-  background: var(--action);
-}
-.col-resizer:hover .grip span,
-.col-resizer:focus-visible .grip span,
-.col-resizer.dragging .grip span {
-  background: var(--surface);
-}
-
-#evalbar {
-  width: 20px;
-  outline: 1px solid #869790;
-  outline-offset: -1px;
-  height: var(--board-size);
-  background: var(--ink);
-  border-radius: 4px;
-  position: relative;
-  overflow: hidden;
-}
-/* fill grows from the bottom = White's share of the win% */
-#evalbar-fill {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  height: 50%;
-  background: var(--surface);
-  transition: height 0.25s ease;
-}
-/* Lichess-style "M5" mate label, pinned to the winning side's end of the bar */
-#evalbar-mate {
-  position: absolute;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: -0.3px;
-  padding: 2px 0;
-  pointer-events: none;
-  display: none;
-}
-#evalbar-mate.show { display: block; }
-#evalbar-mate.bottom { bottom: 0; }
-#evalbar-mate.top { top: 0; }
+cg-board { background: repeating-conic-gradient(at 50.1% 50.1%, var(--board-dark) 0 25%, var(--board-light) 0 50%) 0 0 / 25% 25%; }
+cg-board square.last-move:where(:not(.selected)) { background-color: var(--last-move); }
+cg-board square.selected { background-color: var(--butter); box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 4px var(--surface); }
+cg-board square.check { background: radial-gradient(circle, var(--check) 20%, transparent 75%); }
+.cg-wrap piece { padding: .5%; background-origin: content-box; background-repeat: no-repeat; }
+.cg-wrap coords { opacity: 1; font: 600 .625rem/.75rem system-ui, sans-serif; }
+.cg-wrap coords coord { flex: 1 1 0; }
+.cg-wrap coords:is(.ranks, .files) coord:nth-child(n) { color: var(--ink); }
+.cg-wrap coords.ranks { top: 1px; left: 1.5px; width: auto; }
+.cg-wrap coords.ranks coord { transform: none; }
+.cg-wrap coords.files { bottom: 1px; left: -2px; height: auto; text-align: right; text-transform: none; }
+#board coords { z-index: 3; font: 600 .8125rem/.875rem system-ui, sans-serif; }
+#board coords.files { top: 100%; bottom: auto; left: 0; line-height: var(--letters); text-align: center; }
+#board coords.files coord:nth-child(n) { color: var(--mint); }
 
 /* --- win graph --- */
 #graph-wrap {
   position: relative;
-  width: var(--col-width);
   height: 90px;
   background: var(--surface);
   border-radius: var(--radius);
@@ -358,7 +252,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   gap: 8px;
   align-items: center;
   flex-wrap: wrap;
-  max-width: var(--col-width);
 }
 .controls button, .toggle {
   min-height: var(--tap);
@@ -387,7 +280,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 .status {
   font-size: var(--label-size);
   line-height: 1.25rem;
-  max-width: var(--col-width);
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
 }
@@ -496,7 +388,6 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
   background: var(--surface);
   border-radius: var(--radius);
   padding: 12px;
-  max-width: var(--col-width);
   display: flex;
   align-items: center;
   gap: 12px;
@@ -615,7 +506,7 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 }
 .movelist:empty { display: none; }
 .movelist.compact { max-height: 9.5rem; }
-.movelist.expanded { max-height: 44vh; }
+.movelist.expanded { max-height: 44svh; }
 .move-row {
   display: grid;
   grid-template-columns: 2.5em 1fr 1fr;
@@ -848,11 +739,11 @@ button[type="submit"], .hist-status .set-as-me, .pp-btn,
 body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 .firstrun-overlay {
   position: fixed; inset: 0; z-index: 100;
-  height: 100dvh;
+  height: 100svh;
   padding: calc(16px + env(safe-area-inset-top)) calc(var(--gutter) + env(safe-area-inset-right))
            calc(16px + env(safe-area-inset-bottom)) calc(var(--gutter) + env(safe-area-inset-left));
   display: flex; align-items: center; justify-content: center;
-  background: rgb(16 45 41 / 42%);
+  background: rgb(0 0 0 / 42%);
 }
 .firstrun-card {
   padding: 24px; width: 420px; max-width: 100%; max-height: 100%;
@@ -986,13 +877,11 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   border: none;
 }
 .history .load-more:is(:hover, :active) { background: var(--wash); }
-/* "Open this game on Lichess/Chess.com" ↗ link in the board header, right after the player names. */
-.meta-open {
-  display: inline-flex; align-items: center; justify-content: center; vertical-align: middle;
-  width: var(--tap); height: var(--tap); border-radius: var(--radius);
-  color: var(--action); font-size: var(--body-size); font-weight: 700; text-underline-offset: 2px;
-}
-.meta-open:hover { color: var(--ink); background: var(--wash); }
+#game-meta { display: flex; gap: 4px; max-width: 100%; color: var(--mint); font: var(--caption); font-variant-numeric: tabular-nums; }
+#game-meta > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.meta-open { position: relative; flex: none; color: inherit; text-decoration: none; }
+.meta-open::after { content: ""; position: absolute; inset: 50% auto auto 50%; width: var(--tap); height: var(--tap); transform: translate(-50%, -50%); }
+.meta-open:is(:hover, :active) { color: var(--surface); background-color: transparent; }
 .mistakes li.ph { background: none; color: var(--muted); font-style: italic; cursor: default; padding: 6px 0; }
 .mistakes li.ph:hover { background: none; }
 
@@ -1167,8 +1056,6 @@ button.op-line { padding: 0; text-align: left; font: inherit; border: 0; backgro
 .op-body .ins-rank li::marker { color: var(--action); font-weight: 650; }
 .op-body .ins-rank + p { margin-top: 12px; }
 
-/* Very narrow: stack the board over the analysis column and stop pinning the board (a pinned
-   board would eat most of the height on a tiny window). */
 @media (max-width: 640px), (640px < width < 960px) {
   .op-node > .op-tree { padding-left: 4px; }
   .op-row { gap: 4px; padding: 6px 8px 6px 4px; }
@@ -1191,22 +1078,10 @@ button.op-line { padding: 0; text-align: left; font: inherit; border: 0; backgro
   .op-board-tree > figure.op-unpinned { position: static; }
   .op-unpinned .op-board { min-width: 100%; }
   .op-tree :is(.op-row, .op-line, button, .op-leaks) { scroll-margin-top: calc(var(--op-offset, 0px) + env(safe-area-inset-top)); }
-  .board-col {
-    position: static;
-    max-height: none;
-    overflow: visible;
-    width: 100%;
-  }
-  .side-col { width: 100%; flex-basis: auto; }
-  /* Columns stack, so there's no left/right boundary to drag. */
-  .col-resizer { display: none; }
 }
 
 /* ===================== Puzzle mode ===================================================== */
 
-/* The board feedback overlay lives over the board (eval bar is hidden in puzzle mode, so the board
-   sits at the wrap's left edge and the overlay aligns at left:0). pointer-events:none so it never
-   eats clicks meant for the board. */
 .board-wrap { position: relative; touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
 .board-overlay {
   position: absolute;
@@ -1283,19 +1158,12 @@ body.puzzle-mode #board.shake { animation: pz-shake 0.36s ease-in-out 1; }
 }
 
 /* In puzzle mode, collapse the dense analysis layout to board + slim rail. */
-body.puzzle-mode #evalbar,
 body.puzzle-mode .transport,
 body.puzzle-mode #analysis-progress,
 body.puzzle-mode .side-col,
-body.puzzle-mode #flag-index,
-body.puzzle-mode #review-meta { display: none !important; }
+body.puzzle-mode .review-place,
+body.puzzle-mode #win-chance { display: none !important; }
 body.puzzle-mode .puzzle-rail { display: flex; }
-/* In puzzle mode the board column holds ONLY the board (the graph/controls/comments that make the
-   analysis column tall are hidden). The analysis-mode internal scroll (overflow-y:auto + capped
-   max-height) then has nothing to scroll to, but sub-pixel rounding of the board height against the
-   cap still sprouts an ugly vertical scrollbar down the board's edge at certain window sizes. Drop
-   the scroll box here — let the page scroll if a huge board ever exceeds the viewport. */
-body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .puzzle-rail {
   min-width: 0;
   flex-direction: column;
@@ -1506,8 +1374,8 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   justify-content: end;
   gap: 3px;
 }
-.pz-storm-results .pz-pip { width: 8px; height: 8px; }
-.pz-storm-results .bad { border-radius: 1px; }
+.pz-storm-results .pz-pip { width: 8px; height: 8px; background: var(--mint); }
+.pz-storm-results .bad { border-radius: 1px; background: var(--butter); }
 .pz-storm-results:empty, .pz-storm-bests:empty, #pz-storm-msg:empty { display: none; }
 .pz-storm-bests { margin: 0; }
 .pz-storm-bests > div {
@@ -1569,13 +1437,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 .pz-review-label { flex: 0 1 10rem; align-self: stretch; display: grid; align-items: center; text-align: center; font-size: var(--label-size); color: var(--muted); font-variant-numeric: tabular-nums; }
 
 /* Difficulty + weakness controls (low-emphasis, so solve mode stays calm). */
-.difficulty {
-  position: relative;
-  z-index: 5;
-  justify-self: end;
-  min-width: 0;
-  color: var(--action);
-}
+.difficulty { position: relative; z-index: 5; }
 .difficulty summary, .stats summary {
   display: flex;
   align-items: center;
@@ -1585,24 +1447,22 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   font-variant-numeric: tabular-nums;
 }
 .difficulty summary::-webkit-details-marker, .stats summary::-webkit-details-marker { display: none; }
-.difficulty summary {
-  justify-content: center;
-  gap: 6px;
-  padding: 6px 14px;
-  background: var(--wash);
-  border-radius: 10px;
-}
+.difficulty summary { justify-content: center; gap: 4px; min-height: 0; color: var(--mint); font: var(--caption); }
+.difficulty summary::after { content: ""; position: absolute; inset: -26px -20px -1px; }
+.difficulty summary:is(:hover, :active) { color: var(--surface); background-color: transparent; }
 .difficulty .group {
   position: absolute;
-  top: calc(100% + 5px);
-  right: 0;
+  top: calc(100% + 8px);
+  left: 50%;
   display: flex;
   flex-wrap: wrap;
   width: max-content;
-  max-width: calc(100vw - 28px - env(safe-area-inset-left) - env(safe-area-inset-right));
-  max-height: 50dvh;
+  max-width: calc(100vw - 2 * var(--gutter));
+  max-height: 50svh;
   overflow-y: auto;
   padding: 4px;
+  transform: translateX(-50%);
+  box-shadow: 0 0 0 1px rgb(0 0 0 / 8%), 0 8px 30px rgb(0 0 0 / 18%);
 }
 .difficulty button {
   flex: 1 1 auto;
@@ -1614,6 +1474,7 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
   color: var(--action);
   font: 600 var(--body);
 }
+.difficulty .group :focus-visible { outline-color: var(--action); }
 .difficulty [aria-pressed="true"],
 .pz-scan-call .pz-scan-btn[aria-pressed="true"]:not(#pz-safety-unsafe) {
   background: var(--wash);
@@ -1639,14 +1500,12 @@ body.puzzle-mode .board-col { top: 0; overflow: visible; max-height: none; }
 #pz-full-deck { margin-top: 12px; }
 
 #pz-quiz-day {
-  justify-self: end;
-  padding: 6px 10px;
-  border-radius: 10px;
-  color: var(--action);
-  background: var(--wash);
-  font: 650 var(--label);
+  color: var(--mint);
+  font: var(--caption);
   font-variant-numeric: tabular-nums;
-  text-align: center;
+  letter-spacing: -.015em;
+  line-height: 1rem;
+  text-align: right;
 }
 .pz-scan { display: flex; flex-direction: column; gap: 8px; }
 .pz-scan-call {
@@ -1905,14 +1764,6 @@ body.puzzle-unrated #pz-progress { display: none; }
   .set-sub input, .set-sub select { flex: none; }
   .set-actions { padding-top: 12px; }
 
-  #workspace {
-    display: flex;
-    flex-direction: column;
-  }
-  .question, .puzzle-mode .board-col { display: contents; }
-  .puzzle-mode .board-wrap { order: 1; }
-  .puzzle-rail { order: 3; }
-
   #board.safety-pick { outline: 3px solid var(--action); outline-offset: -3px; }
   main:has(#board.safety-pick) .pz-prompt-line { display: none; }
   main:has(#board.safety-pick) .pz-safety-instruction {
@@ -1924,21 +1775,6 @@ body.puzzle-unrated #pz-progress { display: none; }
     white-space: normal;
   }
   .pz-ghosts .pz-ghost { padding-inline: 8px; }
-
-  /* --- board --- */
-  #evalbar { display: none; }
-  #workspace .board-wrap {
-    container-type: inline-size;
-    --board-size: 100cqw;
-  }
-  #board { flex: none; }
-  /* Chessground's default coordinate offsets are fixed pixels tuned for a big board; on a phone they
-     drift off their squares. Pin each label to its own square instead. */
-  .cg-wrap coords { font-size: 10px; opacity: 0.9; }
-  .cg-wrap coords.ranks { left: 2px; top: 1px; width: auto; }
-  .cg-wrap coords.ranks coord { flex: 1 1 0; transform: none; line-height: 1; }
-  .cg-wrap coords.files { left: 0; bottom: 1px; height: auto; }
-  .cg-wrap coords.files coord { flex: 1 1 0; text-align: right; padding-right: 2px; line-height: 1; }
 
   /* Classification badge on the square a move landed on (placed by renderMoveBadge in main.js). */
   .move-badge-layer {
@@ -2022,7 +1858,7 @@ body.puzzle-unrated #pz-progress { display: none; }
   .sb-counts { flex-wrap: wrap; }
 
   .mistakes { margin: 0; }
-  .chat-messages { max-height: 55vh; }
+  .chat-messages { max-height: 55svh; }
 
 }
 
@@ -2056,18 +1892,24 @@ main {
   margin: auto;
   padding: 24px var(--gutter) calc(84px + env(safe-area-inset-bottom));
 }
-body:has(#workspace:not([hidden])) main { padding: 0 0 var(--board-bottom, calc(24px + env(safe-area-inset-bottom))); }
+main:has(> #task-header:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  max-width: none;
+  padding: 0 0 var(--board-bottom, calc(24px + env(safe-area-inset-bottom)));
+}
+#workspace { display: contents; }
 nav[aria-label="Main"] {
   position: fixed;
   inset: auto 0 0;
   z-index: 90;
   padding: 0 env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
   background: var(--surface);
-  box-shadow: 0 -3px 14px rgb(16 45 41 / 6%);
+  box-shadow: 0 -3px 14px rgb(0 0 0 / 6%);
 }
 .brand, .utilities, .desktop, .game + .game { display: none; }
 .tabs { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.tabs button, .brand, .hist-toggle, #task-back, #week-back {
+.tabs button, .brand, .hist-toggle, #week-back {
   border: 0;
   background: transparent;
   color: var(--muted);
@@ -2084,7 +1926,7 @@ nav[aria-label="Main"] {
   background: var(--action);
 }
 .today { display: flex; justify-content: space-between; align-items: center; margin-bottom: 26px; }
-.today h1, .task-header h1 { margin: 0; font: var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
+.today h1 { margin: 0; font: var(--display); letter-spacing: -.045em; overflow-wrap: anywhere; }
 .today time { display: block; margin-top: 4px; color: var(--muted); }
 #today-date { min-height: 1lh; }
 .meta { font: var(--label); color: var(--muted); }
@@ -2164,7 +2006,7 @@ nav[aria-label="Main"] {
   background: var(--wash);
   z-index: -1;
 }
-:is(.secondary, button.game, #task-back, #week-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
+:is(.secondary, button.game, #week-back, .tabs button, .hist-toggle, .brand):is(:hover, :active) { background-color: var(--wash); }
 #train-start, .train-more { display: grid; gap: 24px; align-items: start; }
 #train-start > * { min-width: 0; }
 .practice h2, .recent h2 { margin: 0 0 10px 1px; font: var(--section); letter-spacing: -.025em; }
@@ -2265,7 +2107,7 @@ nav[aria-label="Main"] {
   border-radius: var(--radius);
   background: var(--action);
   padding: 6px 13px;
-  color: white;
+  color: var(--surface);
   position: relative;
   overflow: hidden;
   isolation: isolate;
@@ -2297,8 +2139,8 @@ nav[aria-label="Main"] {
   inset: 0 0 0 auto;
   width: 42%;
   z-index: -1;
-  background: repeating-conic-gradient(#DDF3DD40 0 25%, transparent 0 50%) right top / 32px 32px;
-  mask-image: linear-gradient(90deg, transparent, black);
+  background: repeating-conic-gradient(var(--on-action) 0 25%, transparent 0 50%) right top / 32px 32px;
+  mask-image: linear-gradient(90deg, transparent, var(--ink));
 }
 #today-streak strong { font: 500 var(--label); }
 #week-back { order: -1; }
@@ -2349,44 +2191,49 @@ nav[aria-label="Main"] {
 }
 .game strong { font-weight: 650; letter-spacing: -.012em; }
 .disk { flex: none; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); }
-.disk.white { background: white; border: 1px solid #869790; }
+.disk.white { background: var(--surface); border: 1px solid var(--edge); }
 .opponent { display: grid; gap: 2px; min-width: 0; }
 .game .result { margin-left: auto; padding: 3px 10px; border-radius: 8px; font: 650 var(--label); color: var(--muted); background: var(--paper); }
 .game .loss { background: var(--danger); color: var(--error); }
 .game .win { background: var(--wash); color: var(--action); }
 .chevron { color: var(--muted); font-size: 1.625rem; }
-#task-header {
-  display: grid;
-  grid-template-columns: 1fr auto 1fr;
-  gap: 4px;
+.task-header > .sub-line {
+  display: flex;
   align-items: center;
-  min-height: 64px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--rule);
-  padding: 8px 14px;
-  position: sticky;
-  top: env(safe-area-inset-top);
-  z-index: 88;
+  justify-content: space-between;
+  gap: 12px;
+  height: var(--sub-line);
+  font: var(--control);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }
-body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
-.task-header h1 { font: var(--section); letter-spacing: -.03em; text-align: center; }
-#task-back, #week-back { justify-self: start; color: var(--action); border-radius: 8px; font: 600 var(--body); }
-#task-back span, #week-back span { font-size: 1.25rem; }
-[data-view="review"] .board-col { gap: 0; }
-#review-meta:empty { display: none; }
-#flag-index {
-  justify-self: end;
-  color: var(--action);
-  background: var(--wash);
-  font: 650 var(--label);
-  border-radius: 10px;
-  padding: 6px 10px;
-  text-align: center;
+#task-back {
+  justify-self: start;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: -6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: var(--control);
 }
+#task-back:is(:hover, :active) { color: var(--mint); background-color: transparent; }
+.task-name, .review-place { min-width: 0; }
+.task-name { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }
+.task-header h1 { margin: 0 -6px; padding-inline: 6px; max-width: calc(100% + 12px); font: var(--heading); letter-spacing: -.018em; }
+.task-header h1, .review-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-header h1:focus-visible { outline-offset: 0; }
+.task-header :is(summary, .meta-open):focus-visible { outline-offset: 2px; }
+#flag-index:not(:empty)::before { content: " · "; }
+#win-chance { color: var(--mint); }
+#win-chance strong { margin-left: 2px; color: var(--surface); }
+#week-back { justify-self: start; color: var(--action); border-radius: 8px; font: 600 var(--body); }
+#week-back span { font-size: 1.25rem; }
 .transport {
   display: flex;
   flex-wrap: wrap;
-  margin: 8px 14px;
   gap: 10px;
   touch-action: pan-y pinch-zoom;
   user-select: none;
@@ -2426,7 +2273,7 @@ body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
   letter-spacing: normal;
   margin-bottom: 4px;
 }
-#coach-heading { color: var(--ink); font-weight: 600; padding-left: 10px; border-left: 1px solid #96BCA8; }
+#coach-heading { color: var(--ink); font-weight: 600; padding-left: 10px; border-left: 1px solid var(--edge); }
 #coach-heading:empty { display: none; }
 .coach:has(#coach-show:not([hidden])) #coach-heading { flex: 1 1 0; }
 #coach-show { flex: none; }
@@ -2463,7 +2310,7 @@ body[data-view="review"] #task-header { min-height: 56px; padding-block: 6px; }
 #review-lines summary { font: 600 var(--label); color: var(--action); padding-bottom: 0; min-height: 44px; }
 #review-tools > div { margin-bottom: 12px; }
 #evaluation { font: var(--label); }
-#workspace .board-col, #workspace .side-col, .puzzle-rail, .question { min-width: 0; }
+.question { min-width: 0; }
 #workspace:has(#pz-solve[hidden]) .question, #workspace .question:not(:has(> :not([hidden]))) { display: none; }
 body[data-view="storm"] #pz-solve :is(.pz-stats, #pz-source, #pz-quiz-stats) { display: none; }
 body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) { display: none; }
@@ -2516,29 +2363,13 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 #pz-prompt.endgame .pz-prompt-sub { margin: 0; font: var(--label); font-variant-numeric: tabular-nums; }
 #pz-quiz-result:has(.endgame-times) { order: -2; font-variant-numeric: tabular-nums; }
 #pz-solve:has([data-endgame-show]) #pz-review-nav { order: -1; }
-.position-info {
-  background: var(--wash);
-  padding: 16px var(--inset);
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.position-info h2 {
-  margin: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font: 700 var(--body);
-  letter-spacing: -.015em;
-}
-.position-info .last { font: var(--label); font-variant-numeric: tabular-nums; }
-.position-info .last b { margin-left: 3px; }
-.position-info.pz-storm-info { row-gap: 12px; }
-[data-view="solve"] .position-info { padding-block: 24px; }
-[data-view="solve"] .position-info h2 { font: var(--section); letter-spacing: -.025em; }
-.puzzle-mode .puzzle-rail { margin: 20px var(--inset) 0; }
+.position-info { display: flex; flex: 1; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; }
+.position-info h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: inherit; }
+.position-info .disk { width: 13px; height: 13px; border: 1.5px solid var(--surface); }
+.position-info .last { min-width: 0; overflow: hidden; color: var(--mint); font: var(--small); text-overflow: ellipsis; }
+.position-info .last b { margin-left: 2px; color: var(--surface); font: var(--control); }
+main:has(#pz-home:not([hidden])) .board-col { display: none; }
+.puzzle-mode .puzzle-rail { padding: 20px var(--inset) 0; }
 .puzzle-mode .puzzle-rail:has(#pz-result[hidden]) :is(#pz-status, #pz-home) { order: -1; }
 [data-view="drill"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }
 [data-view="solve"] #pz-solve { gap: 20px; }
@@ -2574,7 +2405,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 .source strong { color: var(--ink); }
 @media (width < 960px) {
   [data-view="home"] main {
-    --room: clamp(0px, (100dvh - 667px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 17, 12px);
+    --room: clamp(0px, (100svh - 667px - env(safe-area-inset-top) - env(safe-area-inset-bottom)) / 17, 12px);
     padding-block: calc(5px + var(--room)) calc(64px + env(safe-area-inset-bottom));
   }
   [data-view="home"] .today { gap: 4px; margin-bottom: calc(5px + var(--room)); }
@@ -2645,50 +2476,50 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     overflow: hidden;
   }
   .pz-source-badge:not(.expanded) { -webkit-line-clamp: 1; }
-  html:has(#workspace:not([hidden])) { scroll-padding-block: calc(72px + env(safe-area-inset-top)) calc(24px + env(safe-area-inset-bottom)); }
-  html:has(:is([data-view="drill"], [data-view="solve"]) #workspace:not([hidden])) {
-    scroll-padding-top: calc(108px + env(safe-area-inset-top));
+  body[data-view="solve"]:not([data-source="endgame"]) { --top-line: 54px; --sub-line: 38px; }
+  body[data-view="review"] { --top-line: 54px; --sub-line: 38px; --reserve: 193px; }
+  body:has(#task-header:not([hidden])) { padding: 0; }
+  #task-header { order: -2; padding-top: env(safe-area-inset-top); }
+  .task-header > * { width: calc(var(--measure) - 2 * var(--gutter)); margin-inline: auto; }
+  .task-header > .top-line {
+    display: grid;
+    grid-template-columns: minmax(76px, 1fr) minmax(0, auto) minmax(76px, 1fr);
+    column-gap: 8px;
+    align-items: center;
+    height: var(--top-line);
   }
+  .task-header > .sub-line { box-shadow: inset 0 1px var(--on-action); }
+  .task-name { justify-items: center; }
+  [data-view="review"] .task-header > .top-line { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 0; }
+  [data-view="review"] .task-name { justify-items: start; }
+  [data-view="review"] #task-back span { display: none; }
+  [data-view="review"] .task-header > .sub-line { font: var(--small); }
+  #win-chance strong { font: var(--control); }
+  .board-col {
+    order: -1;
+    margin-bottom: 8px;
+    background: linear-gradient(var(--action-deep), var(--action-deep)) 0 0 / 100% calc(var(--board-size) + var(--letters)) no-repeat;
+  }
+  .transport { width: calc(var(--measure) - 28px); margin: 8px auto 0; }
+  #analysis-progress, .question, .puzzle-rail, .reading { width: var(--measure); margin-inline: auto; }
+  main:has(> #task-header:not([hidden])) > #route-message:not(:empty) { width: calc(var(--measure) - 2 * var(--gutter)); margin: 12px auto; }
+  main:has(> #workspace[inert]) > :is(#route-message, #analysis-progress) { order: -1; }
+  html:has(#workspace:not([hidden])) { scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
   html:has(:is([data-view="drill"], [data-view="solve"]) #workspace) {
     --board-bottom: calc(56px + env(safe-area-inset-bottom));
     scroll-padding-bottom: var(--board-bottom);
   }
-  [data-view="review"] .board-col:has(#coach-next:not([hidden])) #game-meta { display: none; }
-  [data-view="review"] .board-col:has(#coach-next:not([hidden])) .board-wrap {
-    align-self: center;
-    width: 100%;
-    max-width: max(240px, 100svh - env(safe-area-inset-top) - 57px - 64px - var(--tap) - 4 * 1.3125rem - 10px
-      - env(safe-area-inset-bottom));
-  }
   .coach:has(#coach-show:not([hidden])) { padding-top: 0; }
   .coach:has(#coach-show:not([hidden])) h2 { margin-bottom: 0; }
   .coach:has(#coach-opening:empty) { padding-bottom: 0; }
-  :is([data-view="drill"], [data-view="solve"]) .board-wrap {
-    --board-user: calc(100svh - var(--board-extras, 0px) - env(safe-area-inset-bottom));
-    align-self: center;
-    width: calc(100% - 12px);
-    max-width: var(--board-user);
-    margin: 0 0 14px 12px;
-  }
-  :is([data-view="drill"], [data-view="solve"]) #board coords.ranks {
-    top: 0;
-    left: -12px;
-    width: 12px;
-  }
-  :is([data-view="drill"], [data-view="solve"]) #board coords.files { bottom: -14px; height: 14px; }
-  :is([data-view="drill"], [data-view="solve"]) #board coords coord {
-    display: grid;
-    place-items: center;
-    padding: 0;
-    color: var(--ink);
-  }
-  :is([data-view="drill"], [data-view="solve"]) :is(.question, .position-info) { padding-block: var(--space); }
+  :is([data-view="drill"], [data-view="solve"]) .question { padding-block: 0 var(--space); }
   :is([data-view="drill"], [data-view="solve"]) .pz-prompt-sub { margin-top: 2px; }
   #pz-prompt.endgame { margin-top: var(--space); }
   .endgame .pz-prompt-line { padding-block: 2px; }
-  :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { margin-top: 0; gap: 0; }
+  :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { padding-top: 0; gap: 0; }
   [data-view="solve"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }
   #pz-home { margin-block: 8px 14px; }
+  .puzzle-rail:has(#pz-home:not([hidden])) { padding-top: 20px; }
   [data-view="drill"] #pz-solve.answers, .pz-scan, #pz-ghosts { row-gap: var(--space); }
   :is(#pz-solve, #pz-result):has([data-endgame-show]) { row-gap: var(--space); }
   #pz-result:has([data-endgame-show]) .pz-verdict { padding-block: var(--space); }
@@ -2704,35 +2535,49 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     display: grid;
     grid-template-columns: 1fr 1fr;
     gap: var(--space) 12px;
-    margin-block: var(--space);
+    margin-block: 0 var(--space);
     padding-block: var(--space);
   }
   #pz-lines li + li { margin-top: 0; }
-  #pz-lines .pz-scan-words:has(:nth-child(7)) { row-gap: 0; line-height: 1.25rem; }
+  #pz-lines .pz-scan-words:has(:nth-child(5)) { row-gap: 0; line-height: 1.25rem; }
   [data-view="drill"] main:has(#pz-lines:not([hidden]) :nth-child(5)) #pz-status { min-height: var(--space); }
+  #workspace:has(#pz-result:not([hidden])) .question:has(#pz-lines:not([hidden])) { display: none; }
   body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }
-  .task-header h1 { max-width: min(434px, 100vw - 166px); }
-  :is([data-view="drill"], [data-view="solve"]) #task-header { grid-template-rows: auto minmax(32px, auto); }
   [data-view="solve"] :is(#pz-retry, #pz-import) { order: 1; }
-  :is([data-view="drill"], [data-view="solve"]) #pz-quiz-day { grid-row: 2; grid-column: 1 / -1; justify-self: center; }
   [data-view="drill"] main:has(#board.safety-pick) .question { padding: 0; }
   main:has(#board.safety-pick) .pz-prompt-sub { display: none; }
-  body:has(#workspace:not([hidden])) #route-message:not(:empty) { padding-inline: var(--gutter); }
+}
+@media (width < 960px) and (max-height: 625px) {
+  body[data-view="review"] { --top-line: 44px; --sub-line: 28px; --reserve: 170px; }
+  .board-col { margin-bottom: var(--space); }
+  :is([data-view="drill"], [data-view="solve"]) .puzzle-rail:has(#pz-result[hidden]) #pz-status { min-height: var(--space); }
+  #workspace:has([data-endgame-show]) .question { display: none; }
+  #pz-result { row-gap: var(--space); }
+  #pz-result .pz-verdict { padding-block: var(--space); }
+  [data-view="review"] .task-header h1 { font: var(--title); }
 }
 @media (max-width: 359px) {
   :root { --gutter: 12px; }
   #workspace:has(#pz-scan:not([hidden])) .pz-prompt-line { min-height: 2lh; }
-  #task-header { padding-inline: 8px; }
-  .difficulty summary { padding-inline: 8px; }
   [data-view="solve"] .outline { padding-inline: 10px; }
-  #pz-quiz-day { padding-inline: 6px; }
-  #flag-index { padding-inline: 6px; }
   .move-steps { flex-basis: 108px; }
   .move-steps button span { display: none; }
   .tabs button { padding-inline: 1px; }
 }
 @media (min-width: 960px) {
   :root { --gutter: clamp(20px, 2.8vw, 44px); scroll-padding-block: 12px; }
+  body {
+    --mast: 70px;
+    --upper: 296px;
+    --aisle: 60px;
+    --panel: 420px;
+    --sub-line: 56px;
+    --letters: 20px;
+    --reserve: 78px;
+    --available: max(420px, 100svh - var(--mast) - var(--sub-line) - var(--letters) - var(--reserve));
+    --measure: min(100vw - 64px, max(1056px, var(--available) + var(--aisle) + var(--panel)));
+    --board-size: min(var(--available), var(--measure) - var(--aisle) - var(--panel));
+  }
   body { padding-left: 184px; }
   .mobile, #mobile-settings { display: none; }
   .desktop { display: inline; }
@@ -2753,7 +2598,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   }
   .brand span {
     flex: none; display: grid; place-items: center; background: var(--action);
-    border-radius: 12px; height: 40px; width: 40px; font-size: 1.875rem; color: white;
+    border-radius: 12px; height: 40px; width: 40px; font-size: 1.875rem; color: var(--surface);
   }
   .tabs, .utilities { display: grid; grid-template-columns: 1fr; gap: 5px; }
   .tabs button, .hist-toggle {
@@ -2763,25 +2608,14 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .tabs [aria-current] { background: var(--wash); font-weight: 700; }
   .tabs [aria-current]::before, .hist-toggle .ico { display: none; }
   .utilities { margin-top: auto; border-top: 1px solid var(--rule); padding-top: 16px; }
-  main, body:has(#workspace:not([hidden])) main { max-width: 1180px; padding: 0 var(--gutter) 24px; }
-  .today, #task-header {
+  main { max-width: 1180px; padding: 0 var(--gutter) 24px; }
+  .today {
     padding: 18px 0; min-height: 112px; display: flex; background: var(--paper);
     gap: 22px; align-items: center; border: 0; position: static;
   }
-  body[data-view="review"] #task-header { min-height: 112px; }
-  [data-view="review"] :is(#review-meta, #flag-index) { flex: none; white-space: nowrap; }
-  [data-view="review"] #task-title { flex: 0 1 auto; }
-  #task-header #game-meta { flex: 1 1 2rem; }
-  [data-view="review"] #task-title, #task-header #game-meta {
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
   .today { margin-bottom: 32px; border-bottom: 1px solid var(--rule); }
   .today > div:first-child { display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
-  .task-header h1 { font: var(--display); letter-spacing: -.045em; }
-  #week-back, #task-back { flex: none; border-right: 1px solid #BFCCC2; border-radius: 0; padding-right: 20px; }
+  #week-back { flex: none; border-right: 1px solid var(--rule); border-radius: 0; padding-right: 20px; }
   .library, .insights { align-items: start; column-gap: var(--gutter); }
   #insights-progress-body { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .game-sources { grid-area: 1 / 2; }
@@ -2790,16 +2624,36 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .library h2 { margin-bottom: 14px; }
   .paste-form { padding: 20px; gap: 16px; }
   .paste-form textarea { min-height: 12rem; }
-  #train-start, #today-view, #workspace { display: grid; align-items: start; column-gap: var(--gutter); }
+  #train-start, #today-view { display: grid; align-items: start; column-gap: var(--gutter); }
   .library, .insights, #train-start, #today-view { grid-template-columns: minmax(0, min(58%, 600px)) minmax(0, 1fr); }
-  #workspace, .op-board-tree { --default-track: min(60%, 600px, max(400px, 100vh - 200px)); }
-  #workspace {
-    grid-template-columns: minmax(0, var(--board-user, var(--default-track))) minmax(0, 1fr);
+  .op-board-tree { --default-track: min(60%, 600px, max(400px, 100svh - 200px)); }
+  body:has(#task-header:not([hidden])) {
+    background: linear-gradient(var(--action), var(--action-deep)) 0 0 / 100% calc(var(--mast) + var(--upper)) no-repeat var(--paper);
   }
-  .board-col { grid-area: 1 / 1; }
-  .side-col { grid-area: 1 / 2; }
-  #flag-index { margin-left: auto; font: 650 var(--body); padding: 10px 18px; border-radius: var(--radius); }
-  .transport { margin: 14px 0 0; gap: 14px; }
+  main:has(> #task-header:not([hidden])) {
+    display: grid;
+    grid-template: var(--sub-line) calc(var(--upper) - var(--sub-line)) repeat(6, auto) 1fr / var(--board-size) minmax(0, 1fr);
+    column-gap: var(--aisle);
+    padding: 0 max(32px, (100% - var(--measure)) / 2) 14px;
+    background: linear-gradient(var(--action) calc(-1 * var(--mast)), var(--action-deep) var(--upper), var(--paper) 0);
+  }
+  #task-header { display: contents; }
+  .task-header > .sub-line { grid-area: 1 / 1; font: 600 1rem/1.375rem system-ui, sans-serif; }
+  .task-header > .top-line { grid-area: 1 / 2 / 3 / 3; }
+  #task-back { margin-block: 8px 10px; }
+  .task-header h1 { font: 720 2.375rem/2.875rem system-ui, sans-serif; letter-spacing: -.026em; }
+  [data-view="review"] .task-header h1 { font: var(--display); letter-spacing: -.025em; }
+  .position-info .last, #win-chance { font: var(--control); }
+  .position-info .last b, #win-chance strong { font: var(--title); }
+  .board-col { grid-area: 2 / 1 / -1 / 2; position: sticky; top: 12px; align-self: start; }
+  .board-wrap { border-radius: 10px; box-shadow: 0 0 0 1px rgb(0 0 0 / 6%), 0 6px 16px rgb(0 0 0 / 10%); }
+  #board cg-board { border-radius: 10px 10px 0 0; }
+  #board cg-board:not(:has(.dragging)) { overflow: hidden; }
+  .cg-wrap coords.ranks { top: 3px; left: 3px; }
+  main:has(> #task-header:not([hidden])) > #route-message, #analysis-progress, .question, .puzzle-rail, .reading { grid-column: 2; }
+  main:has(> #task-header:not([hidden])) > #route-message:not(:empty), #analysis-progress, .reading { margin-top: 24px; }
+  #analysis-progress { border-radius: var(--radius); box-shadow: inset 0 0 0 1px var(--rule); }
+  .transport { margin: 12px 0 14px; gap: 14px; }
   .move-steps button { gap: 10px; padding-inline: 6px; }
   .move-steps button span, #coach-count, .transport .primary { font-size: 1rem; }
   .transport .primary { min-height: 52px; }
@@ -2814,41 +2668,21 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .note textarea { padding: 10px 12px; min-height: 94px; }
   .more { margin-inline: 22px; }
   .more summary { padding-block: 10px; min-height: 46px; }
-  .question { grid-area: 1 / 2; display: grid; gap: 12px; padding-bottom: 12px; }
-  #pz-quiz-day { margin-left: auto; padding: 10px 18px; border-radius: var(--radius); font-size: 1rem; line-height: 1.5rem; }
-  .difficulty { margin-left: auto; }
-  #pz-quiz-day:not([hidden]) + .difficulty { margin-left: 0; }
-  .difficulty summary { padding: 10px 18px; border-radius: var(--radius); }
-  .difficulty .desktop { font-weight: 500; }
+  .difficulty, #game-meta, #pz-quiz-day { margin-top: 10px; }
+  .difficulty summary { font: var(--control); }
+  .difficulty summary::after { inset: -12px -8px; }
+  .difficulty .group { left: 0; transform: none; }
+  #game-meta, #pz-quiz-day { font: var(--prose); text-align: left; }
   .stats summary { min-height: 64px; }
-  .puzzle-mode #workspace.exercise {
-    --inset: 24px;
-    grid-template-areas: "board info" "board question" "board answers" "board .";
-    grid-template-rows: auto auto auto 1fr;
-    isolation: isolate;
-  }
-  .puzzle-mode .exercise::before {
-    content: "";
-    grid-column: 2;
-    grid-row: 1 / 4;
-    align-self: stretch;
-    background: var(--surface);
-    box-shadow: inset 0 0 0 1px var(--rule);
-    border-radius: var(--radius);
-    z-index: -1;
-  }
-  .puzzle-mode .board-col { grid-area: board; }
-  .position-info, [data-view="solve"] .position-info { grid-area: info; padding-block: 22px; border-radius: var(--radius) var(--radius) 0 0; }
-  :is([data-view="drill"], [data-view="solve"]) .question { grid-area: question; padding-bottom: 0; }
+  .puzzle-mode #workspace.exercise { --inset: 0px; }
+  :is([data-view="drill"], [data-view="solve"]) .question { padding-block: 32px 0; }
   [data-view="drill"] .pz-prompt-sub { margin-top: 8px; }
-  .puzzle-mode .puzzle-rail { grid-area: answers; margin-block: 24px; }
+  .puzzle-mode .puzzle-rail { padding-block: 24px; }
   [data-view="solve"] #pz-solve { gap: 24px; }
   [data-view="solve"] .pz-deck { text-align: left; }
-  [data-view="solve"]:not(.puzzle-unrated) .puzzle-rail:has(#pz-status:empty):has(#pz-source:not([hidden])) { margin-bottom: 0; }
   .pz-scan-result, .pz-scan-note { font-size: 1rem; line-height: 1.5rem; }
   [data-view="drill"] .source { margin-top: 14px; padding-top: 20px; gap: 4px; text-align: left; }
   .source > span:first-child { font: var(--body); }
-  #board, #board cg-board { border-radius: 6px; }
   [data-view="home"] .today { min-height: 86px; margin-bottom: 18px; }
   #today-view .streak { margin-bottom: 18px; min-height: 76px; padding: 12px 22px; font: var(--section); gap: 22px; }
   #today-view .streak::after { background-size: 40px 40px; }
@@ -2882,18 +2716,18 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .choice { min-height: 76px; }
   .game, .game + .game { display: flex; min-height: calc(482px / 6); }
 }
+@media (min-width: 960px) and (max-width: 1120px), (min-width: 960px) and (max-height: 740px) {
+  body { --aisle: 36px; }
+}
 @media (min-width: 960px) and (max-width: 1199px) {
   .library, .insights, #train-start, #today-view { grid-template-columns: minmax(0, 1fr) 330px; }
-  #workspace, .op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }
-  .puzzle-mode #workspace.exercise { --inset: 16px; }
-  #review-meta { display: none; }
+  .op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }
   .coach, .analysis { padding-inline: 16px; }
   .more { margin-inline: 16px; }
-  :is([data-view="solve"], [data-view="storm"]) .position-info { padding-block: 16px; }
   [data-view="solve"] .pz-ghosts { gap: 6px; }
   [data-view="solve"] .outline { padding-inline: 10px; }
 }
 @media (prefers-reduced-motion: no-preference) {
   @keyframes enter-page { from { transform: translateY(16px); opacity: 0; } }
-  .today, #today-view, #train-view, #history-col, #task-header, .op-filters { animation: enter-page 150ms ease-out; }
+  .today, #today-view, #train-view, #history-col, .op-filters { animation: enter-page 150ms ease-out; }
 }

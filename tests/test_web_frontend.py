@@ -8,6 +8,9 @@ tests guard both halves: the resolver locates a real directory, and `/` actually
 """
 from __future__ import annotations
 
+import colorsys
+import functools
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +20,7 @@ from fastapi.testclient import TestClient
 
 from server import doctor
 from server.web import app as app_module
+from server.web import pairing
 
 
 def test_frontend_dir_resolves_to_a_real_directory():
@@ -147,15 +151,12 @@ def _body(module: str, signature: str) -> str:
 
 
 def test_startup_selectors_exist_in_served_index_at_both_widths():
-    import re
-
     index = _served_js("index.html")
     main = _served_main_js()
     startup = [
         _body(main, f"function {name}(")
         for name in (
-            "init", "initNavigation", "moveSettings", "initTransport", "initPgnDrop",
-            "initBoardResizer", "observeBoardLayout", "positionResizer",
+            "init", "initNavigation", "moveSettings", "initTransport", "initPgnDrop", "observeBoardLayout",
             "setTodayDate", "nextDayHint", "refreshDayIfStale", "scheduleDayHint",
             "configureTraining", "loadAll", "loadHistory", "renderRecent", "checkSetup",
         )
@@ -187,32 +188,319 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
     assert not selectors - available, f"Missing startup selectors: {sorted(selectors - available)}"
 
 
-def test_game_meta_is_visible_only_in_review_at_both_widths():
+def test_the_task_header_has_a_top_line_and_a_sub_line():
+    index = _served_js("index.html")
+    header = index.split('id="task-header"', 1)[1].split("</header>", 1)[0]
+    assert header.index('class="top-line"') < header.index('id="task-back"') < header.index('id="task-title"') < header.index('id="pz-quiz-day"')
+    assert header.index('class="sub-line"') < header.index('id="pz-side"') < header.index('id="pz-last"') < header.index('id="win-chance"')
+    assert header.index('id="pz-quiz-day"') < header.index('class="sub-line"')
+    assert 'class="task-header pine" hidden' in index
+    name = header.split('class="task-name"', 1)[1].split('class="task-side"', 1)[0]
+    assert name.index('id="task-title"') < name.index('id="solve-difficulty"') < name.index('id="game-meta"')
+    below = header.split('class="sub-line"', 1)[1]
+    assert below.index('id="review-meta"') < below.index('id="flag-index"') < below.index('id="win-chance"')
+    # "Move 9 · Mistake 1 of 7": the dot is only there when both are.
+    assert 'content: " · ";' in _declared("#flag-index:not(:empty)::before")
+    # Back and the title stay outside the part that is switched off while a game loads.
+    assert index.index("</header>", index.index('id="task-header"')) < index.index('id="workspace"')
+    assert _tag(index, "task-back").count('aria-label="Back"') == 1
+
+
+def test_a_long_title_ends_in_dots_and_a_short_one_keeps_every_letter():
+    css = _served_js("styles.css")
+    assert ".task-name { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: start; }" in css
+    assert ".task-header h1, .review-place { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }" in css
+    # The room of the focus ring stands outside the words on both sides, so it may not count as a part of their width.
+    title = re.search(r"\n\.task-header h1 \{ (margin: .*?) \}", css)[1]
+    assert title.startswith("margin: 0 -6px; padding-inline: 6px; max-width: calc(100% + 12px);")
+    assert "max-width: 100%;" in re.search(r"\n#game-meta \{ (.*?) \}", css)[1]
+    # A long count of the day beside a title on the phone never touches it.
+    assert "column-gap: 8px;" in _declared(".task-header > .top-line", PHONE)
+
+
+def test_the_line_about_the_game_shows_only_in_the_review_and_never_moves():
     main = _served_main_js()
     route = _body(main, "function showRoute(")
     assert "document.body.dataset.view = kind;" in route
     assert '$("game-meta").hidden = kind !== "review";' in route
     assert "[hidden] { display: none !important; }" in _served_js("styles.css")
-    move = _body(main, "function moveSettings(")
-    assert 'if (isPhone()) document.querySelector(".board-col").prepend($("game-meta"));' in move
-    assert 'else $("review-meta").after($("game-meta"));' in move
-    header = _served_js("index.html").split('id="task-header"', 1)[1].split("</header>", 1)[0]
-    assert header.index('id="task-title"') < header.index('id="review-meta"') < header.index('id="flag-index"')
+    assert "game-meta" not in _body(main, "function moveSettings(")
 
 
-def test_desktop_review_header_can_ellipsize_long_titles_and_game_meta():
+def _rules(css: str) -> list[tuple[str, str, str]]:
+    """Every rule of a stylesheet as (what stands around it, selector, declarations)."""
+    rules, around, text = [], [], ""
+    for part in re.split(r"([{}])", re.sub(r"/\*.*?\*/", "", css, flags=re.S)):
+        if part == "{":
+            around.append(" ".join(text.split()))
+        elif part == "}":
+            selector = around.pop()
+            rules.append((" ".join(around), selector, text))
+        text = "" if part in ("{", "}") else part
+    assert not around
+    return rules
+
+
+def _style_sheets() -> dict[str, str]:
+    loading = _served_js("loading.html").split("<style>", 1)[1].split("</style>", 1)[0]
+    return {"styles.css": _served_js("styles.css"), "loading.html": loading}
+
+
+COLOUR = re.compile(r"#(?:[0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3,4})\b|(?:rgb|hsl)a?\([^)]*\)")
+NAMED_COLOURS = re.compile(
+    r"(?<![\w-])(?:white|black|red|green|blue|yellow|orange|gold|brown|tan|pink|gr[ae]y|silver|navy|teal|cyan|aqua|lime|olive"
+    r"|maroon|crimson|salmon|tomato|coral|khaki|ivory|beige|linen|snow|whitesmoke|purple|violet|magenta|fuchsia|indigo|orchid"
+    r"|plum|lavender|(?:light|dark|medium|pale|deep)[a-z]+)(?![\w-])"
+)
+
+
+def test_colours_live_only_in_the_token_block():
+    for name, css in _style_sheets().items():
+        tokens = [declarations for _, selector, declarations in _rules(css) if selector == ":root"]
+        assert COLOUR.search(tokens[0]), name
+        for around, selector, declarations in _rules(css):
+            if selector == ":root":
+                continue
+            for declaration in declarations.split(";"):
+                value = re.sub(r"rgb\(0 0 0 / \d+%\)|var\(--[\w-]+|\"[^\"]*\"", "", declaration.partition(":")[2])
+                assert not COLOUR.search(value) and not NAMED_COLOURS.search(value), f"{name}: {around} {selector} {{{declaration} }}"
+
+
+def _rgb(colour: str) -> tuple[float, float, float]:
+    if colour.startswith("#"):
+        digits = colour[1:] if len(colour) > 5 else "".join(2 * digit for digit in colour[1:])
+        return tuple(int(digits[i : i + 2], 16) for i in (0, 2, 4))
+    first, second, third = (float(number) for number in re.findall(r"[\d.]+", colour)[:3])
+    if colour.startswith("rgb"):
+        return first, second, third
+    return tuple(255 * part for part in colorsys.hls_to_rgb(first / 360, third / 100, second / 100))
+
+
+def test_nothing_is_purple():
+    assert [_rgb(colour) for colour in ("#806", "#80006680", "rgb(136 0 102 / 5%)")] == [(136, 0, 102), (128, 0, 102), (136, 0, 102)]
+    assert [round(part) for part in _rgb("hsl(300 100% 20%)")] == [102, 0, 102]
+    frontend = app_module._resolve_frontend_dir()
+    files = [file for kind in ("css", "html", "js") for file in frontend.glob("*." + kind)] + [Path(pairing.__file__)]
+    assert {"styles.css", "index.html", "loading.html", "main.js", "pairing.py"} <= {file.name for file in files}
+    for file in files:
+        text = file.read_text(encoding="utf-8")
+        assert not re.search(r"\b(?:purple|violet|magenta|fuchsia|indigo|orchid|plum|lavender)\b", text, re.I), file.name
+        for colour in COLOUR.findall(text):
+            red, green, blue = _rgb(colour)
+            assert not (red > green + 4 and blue > green + 4), f"{file.name}: {colour}"
+
+
+PHONE, LAPTOP = "@media (width < 960px)", "@media (min-width: 960px)"
+
+
+def _declared(selector: str, media: str = "") -> str:
+    """What styles.css declares for exactly this selector, in every window or inside this media query."""
+    return "".join(text for around, name, text in _rules(_served_js("styles.css")) if around == media and name == selector)
+
+
+def test_the_board_wears_the_palette_and_a8_is_a_light_square():
+    tokens = dict(re.findall(r"--([\w-]+): ([^;]+);", _declared(":root")))
+    # The gradient turns clockwise from the top of each block of two by two squares, so its first quarter is b8.
+    squares = _declared("cg-board")
+    assert "var(--board-dark) 0 25%, var(--board-light) 0 50%" in squares and squares.count("25% 25%") == 1
+    yellow, share = _rgb(tokens["last-move"]), float(re.search(r"/ (\d+)%", tokens["last-move"])[1]) / 100
+    for square, drawn in (("board-light", "#FFE7A0"), ("board-dark", "#DDB35F")):
+        seen = [share * over + (1 - share) * under for over, under in zip(yellow, _rgb(tokens[square]))]
+        assert max(abs(one - other) for one, other in zip(seen, _rgb(drawn))) < 17, square
+    assert "background-color: var(--last-move);" in _declared("cg-board square.last-move:where(:not(.selected))")
+    assert "var(--check)" in _declared("cg-board square.check") and tokens["check"] == "#F35235"
+    chosen = _declared("cg-board square.selected")
+    assert "background-color: var(--butter);" in chosen and "var(--ink)" in chosen
+
+
+def test_the_numbers_stand_in_the_first_file_and_the_letters_in_a_strip_under_the_board():
+    assert "z-index: 3; font: 600 .8125rem/" in _declared("#board coords")
+    # The small board of Openings keeps its small ones, and its pieces stand on top of them.
+    assert "font: 600 .625rem/" in _declared(".cg-wrap coords") and "z-index" not in _declared(".cg-wrap coords")
+    assert re.search(r"\btop: 1px; left: 1\.5px;", _declared(".cg-wrap coords.ranks"))
+    # Each stands in a box of its own square. The offsets of chessground would push them out of it.
+    assert "flex: 1 1 0;" in _declared(".cg-wrap coords coord") and "transform: none;" in _declared(".cg-wrap coords.ranks coord")
+    assert "var(--ink)" in _declared(".cg-wrap coords:is(.ranks, .files) coord:nth-child(n)")
+    letters = _declared("#board coords.files")
+    assert "top: 100%; bottom: auto; left: 0;" in letters and "line-height: var(--letters);" in letters and "text-align: center;" in letters
+    assert "var(--mint)" in _declared("#board coords.files coord:nth-child(n)")
+    strip = _declared(".board-wrap")
+    assert "width: var(--board-size);" in strip and "padding-bottom: var(--letters);" in strip and "background: var(--action-deep);" in strip
+    # Numbers and marks lie over the pieces, but not over the list of the difficulty.
+    assert "isolation: isolate;" in strip
+    assert "width: var(--board-size); height: var(--board-size);" in _declared("#board")
+
+
+def test_the_focus_ring_is_butter_on_the_pine_and_pine_on_the_white_difficulty_list():
     css = _served_js("styles.css")
-    desktop = _body(css, "@media (min-width: 960px) {")
-    assert "#task-back { flex: none;" in desktop
-    assert '[data-view="review"] :is(#review-meta, #flag-index) { flex: none; white-space: nowrap; }' in desktop
-    assert '[data-view="review"] #task-title { flex: 0 1 auto; }' in desktop
-    assert "#task-header #game-meta { flex: 1 1 2rem; }" in desktop
-    shared = '[data-view="review"] #task-title, #task-header #game-meta {'
-    rules = desktop.split(shared, 1)[1].split("}", 1)[0]
-    for rule in ("min-width: 0", "white-space: nowrap", "overflow: hidden", "text-overflow: ellipsis"):
-        assert rule in rules
-    compact = _body(css, "@media (min-width: 960px) and (max-width: 1199px)")
-    assert "#review-meta { display: none; }" in compact
+    assert "\n.pine :focus-visible { outline-color: var(--butter); }\n" in css
+    assert "\n.difficulty .group :focus-visible { outline-color: var(--action); }\n" in css
+
+
+def test_the_first_colour_of_the_browser_is_the_pine_of_the_header():
+    pine = re.search(r"--action: (#\w+);", _served_js("styles.css"))[1]
+    for name in ("index.html", "loading.html"):
+        assert f'<meta name="theme-color" content="{pine}" />' in _served_js(name), name
+
+
+def test_the_board_size_comes_from_css_alone():
+    texts = [_served_js(name) for name in ("index.html", "styles.css", "main.js", "training.js", "insights.js", "notes.js")]
+    for gone in ("--board-user", "--board-extras", "chessBoardSize", "col-resizer", "applyBoardSize", "evalbar"):
+        assert all(gone not in text for text in texts), gone
+
+
+def test_heights_never_jump_with_the_address_bar():
+    assert not re.search(r"\d[dl]?vh\b", "".join(_style_sheets().values()))
+
+
+@functools.cache
+def _page_sizes() -> list[tuple[str, list[tuple[str, str, str]], list[tuple[str, str]]]]:
+    """The custom properties that styles.css sets on the page itself, as (media, [(not, attribute, value)], [(name, value)])."""
+    sizes = []
+    for media, selectors, declarations in _rules(_served_js("styles.css")):
+        values = re.findall(r"(--[\w-]+): ([^;]+);", declarations)
+        for selector in re.split(r", (?![^(]*\))", selectors) if values else []:
+            conditions = re.findall(r'(:not\()?\[data-(\w+)="(\w+)"\]\)?', selector)
+            if selector == ":root" or re.fullmatch(r'body(?:(?::not\()?\[data-\w+="\w+"\]\)?)*', selector):
+                sizes.append((media, conditions, values))
+    return sizes
+
+
+def _frame(width: int, height: int, view: str, source: str = "", notch: int = 0) -> dict[str, float]:
+    """The sizes that styles.css gives the frame of a task in a window of this size."""
+    window, page = {"width": width, "height": height}, {"view": view, "source": source}
+
+    def fits(media: str) -> bool:
+        choices = [re.findall(r"\((?:(min|max)-)?(width|height)(?:: | < )(\d+)px\)", one) for one in media.split(",")]
+        return any(all(window[of] >= int(px) if kind == "min" else window[of] <= int(px) - (not kind) for kind, of, px in one)
+                   for one in choices if one)
+
+    found = {}
+    for place, (media, conditions, values) in enumerate(_page_sizes()):
+        if (not media or fits(media)) and all((page[key] == value) != bool(negated) for negated, key, value in conditions):
+            for name, value in values:
+                found[name] = max(found.get(name, (-1, 0, "")), (len(conditions), place, value))
+
+    units = {"px": 1, "vw": width / 100, "svh": height / 100}
+
+    def value(name: str) -> float:
+        text = re.sub(r"env\([^)]*\)", str(notch), found[name][2])
+        text = re.sub(r"var\((--[\w-]+)\)", lambda match: str(value(match[1])), text)
+        text = re.sub(r"([\d.]+)(px|vw|svh)", lambda match: str(float(match[1]) * units[match[2]]), text)
+        return eval(text, {"min": min, "max": max, "clamp": lambda low, middle, high: max(low, min(middle, high))})
+
+    sizes = ("top-line", "sub-line", "letters", "reserve", "measure", "board-size", "mast", "upper")
+    return {name: value("--" + name) for name in sizes if "--" + name in found}
+
+
+TASKS = [("drill", "scan"), ("solve", "lichess"), ("solve", "your_games"), ("solve", "endgame"), ("storm", ""), ("review", "")]
+
+
+@pytest.mark.parametrize("view, source", TASKS)
+def test_the_board_stands_at_the_same_place_in_every_task(view, source):
+    phone = _frame(393, 696, view, source)
+    assert (phone["top-line"] + phone["sub-line"], phone["board-size"]) == (92, 393)
+    tall = view == "review" or source in ("lichess", "your_games")
+    assert (phone["top-line"], phone["sub-line"]) == ((54, 38) if tall else (48, 44))
+    assert phone["letters"] == 18 and phone["reserve"] == 193
+
+    low = _frame(375, 560, view, source)
+    assert (low["top-line"], low["sub-line"], low["reserve"]) == (
+        (44, 28, 170) if view == "review" else (54, 38, pytest.approx(150.2)) if tall else (48, 44, pytest.approx(150.2)))
+    assert low["board-size"] == pytest.approx(300)
+
+    laptop = _frame(1280, 800, view, source)
+    assert (laptop["sub-line"], laptop["letters"], laptop["reserve"], laptop["measure"], laptop["board-size"]) == (56, 20, 78, 1056, 576)
+    assert (laptop["mast"], laptop["mast"] + laptop["upper"]) == (70, 366)
+
+    # The notch is pine above the first line. The board gives its height back, never the answers.
+    assert _frame(375, 667, view, source, notch=20)["board-size"] == pytest.approx(_frame(375, 667, view, source)["board-size"] - 20)
+
+
+def test_the_answers_have_their_room_under_the_board_on_every_phone():
+    rooms = [_frame(320, height, "drill", "scan") for height in (480, 540, 600, 696, 900)]
+    assert [room["reserve"] for room in rooms] == pytest.approx([150, 150, 163, 193, 193])
+    # The board takes what is left, but never less than four fifths of the width and never more than all of it.
+    assert [room["board-size"] for room in rooms] == pytest.approx([256, 280, 320, 320, 320])
+
+
+def test_the_review_has_shorter_lines_on_a_low_phone_only():
+    frames = [_frame(375, height, "review") for height in (560, 625, 626, 696)]
+    assert [(frame["top-line"], frame["sub-line"], frame["reserve"]) for frame in frames] == [(44, 28, 170)] * 2 + [(54, 38, 193)] * 2
+
+
+def test_the_phone_stacks_the_lines_the_board_and_the_rest():
+    assert "display: flex;" in _declared("main:has(> #task-header:not([hidden]))") and "display: contents;" in _declared("#workspace")
+    header = _declared("#task-header", PHONE)
+    assert "order: -2;" in header and "padding-top: env(safe-area-inset-top);" in header
+    assert "padding: 0;" in _declared("body:has(#task-header:not([hidden]))", PHONE)
+    # The lines are exactly this high whatever stands in them, so the board never moves.
+    assert re.search(r"(?<!-)height: var\(--top-line\);", _declared(".task-header > .top-line", PHONE))
+    assert re.search(r"(?<!-)height: var\(--sub-line\);", _declared(".task-header > .sub-line"))
+    board = _declared(".board-col", PHONE)
+    assert "order: -1;" in board and "margin-bottom: 8px;" in board
+    assert "width: calc(var(--measure) - 28px);" in _declared(".transport", PHONE)
+    assert "width: var(--measure);" in _declared("#analysis-progress, .question, .puzzle-rail, .reading", PHONE)
+    # While a game loads there is no board yet, and the message about it stands right under the lines.
+    assert "order: -1;" in _declared("main:has(> #workspace[inert]) > :is(#route-message, #analysis-progress)", PHONE)
+    assert "display: none;" in _declared('[data-view="review"] #task-back span', PHONE)
+    # A task has no tabs at the bottom, so what the page scrolls to may stand closer to the lower edge.
+    assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
+
+
+def test_the_laptop_spreads_the_lines_over_the_columns_and_the_board_stays_in_sight():
+    grid = _declared("main:has(> #task-header:not([hidden]))", LAPTOP)
+    assert ("grid-template: var(--sub-line) calc(var(--upper) - var(--sub-line)) repeat(6, auto) 1fr"
+            " / var(--board-size) minmax(0, 1fr);") in grid
+    assert "column-gap: var(--aisle);" in grid and "padding: 0 max(32px, (100% - var(--measure)) / 2) 14px;" in grid
+    assert "display: contents;" in _declared("#task-header", LAPTOP)
+    for part, area in ((".task-header > .sub-line", "1 / 1"), (".task-header > .top-line", "1 / 2 / 3 / 3"), (".board-col", "2 / 1 / -1 / 2")):
+        assert f"grid-area: {area};" in _declared(part, LAPTOP), part
+    assert "position: sticky; top: 12px; align-self: start;" in _declared(".board-col", LAPTOP)
+    beside = "main:has(> #task-header:not([hidden])) > #route-message, #analysis-progress, .question, .puzzle-rail, .reading"
+    assert "grid-column: 2;" in _declared(beside, LAPTOP)
+
+
+def test_an_exercise_shows_nothing_of_the_review_above_the_board():
+    hidden = "body.puzzle-mode .transport, body.puzzle-mode #analysis-progress, body.puzzle-mode .side-col, "
+    assert "display: none !important;" in _declared(hidden + "body.puzzle-mode .review-place, body.puzzle-mode #win-chance")
+
+
+def test_the_small_words_of_the_header_are_big_enough_for_a_finger():
+    assert "width: var(--tap); height: var(--tap);" in _declared(".meta-open::after")
+    # The line of the difficulty is 17px high: 26 above it, on the title, and 1 below make 44.
+    assert "inset: -26px -20px -1px;" in _declared(".difficulty summary::after")
+
+
+@pytest.mark.parametrize("view, source", TASKS)
+def test_the_board_and_what_belongs_to_it_fit_in_every_window(view, source):
+    for width in range(320, 1700, 20):
+        for height in range(480, 1240, 40):
+            frame = _frame(width, height, view, source)
+            board, above = frame["board-size"], frame["sub-line"] + frame["letters"] + frame["reserve"]
+            if width < 960:
+                floor = min(0.8 * width, 393)
+                assert floor <= board <= min(width, 540) + 0.01
+                assert board == floor or board + above + frame["top-line"] <= height + 0.01
+            else:
+                gap = 36 if width <= 1120 or height <= 740 else 60
+                assert 420 <= board <= frame["measure"] - gap - 420 + 0.01
+                assert frame["measure"] == pytest.approx(min(width - 64, max(1056, board + gap + 420)))
+                assert board == 420 or 70 + board + above <= height + 0.01
+
+
+def test_the_pine_of_a_laptop_task_runs_on_from_the_menu_into_the_page():
+    laptop = _body(_served_js("styles.css"), "@media (min-width: 960px)")
+    # Both end at the same height, and the page paints its paper in the same picture: a colour under it would show as a line.
+    assert ("background: linear-gradient(var(--action), var(--action-deep)) 0 0 / 100% "
+            "calc(var(--mast) + var(--upper)) no-repeat var(--paper);") in laptop
+    assert ("background: linear-gradient(var(--action) calc(-1 * var(--mast)), var(--action-deep) var(--upper), "
+            "var(--paper) 0);") in laptop
+
+
+def test_the_low_and_narrow_laptop_brings_the_two_columns_closer():
+    css = _served_js("styles.css")
+    assert "@media (min-width: 960px) and (max-width: 1120px), (min-width: 960px) and (max-height: 740px)" in css
 
 
 def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
@@ -226,14 +514,11 @@ def test_time_block_precedes_mistakes_in_the_side_column_and_phone_layout():
     positions = [reading.index(item) for item in sequence]
     assert positions == sorted(positions)
     css = _served_js("styles.css")
-    phone, desktop = css.split("@media (min-width: 960px)", 1)
-    assert "flex-direction: column" in _body(phone, "#workspace {")
-    assert ".side-col { grid-area: 1 / 2;" in desktop
     for rule in css.split("}"):
         selector, _, declarations = rule.rpartition("{")
         if any(name in selector for name in (".reading", ".more", ".coach", "#time-usage", "#mistakes")):
             assert "order:" not in declarations.split()
-    transport = index.split('class="transport"', 1)[1].split('id="col-resizer"', 1)[0]
+    transport = index.split('class="transport"', 1)[1].split("</section>", 1)[0]
     assert transport.index('id="back"') < transport.index('id="fwd"') < transport.index('id="next-mistake"')
     js = _served_main_js()
     assert "selectMistake(currentMistake + 1)" in _body(js, "function init(")
@@ -247,7 +532,7 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     index = _served_js("index.html")
     task = index.split('id="task-header"', 1)[1].split('id="pz-storm"', 1)[0]
     slots = [
-        "pz-quiz-day", "pz-prompt", "pz-position", "board", "pz-solve",
+        "pz-quiz-day", "pz-position", "board", "pz-prompt", "pz-solve",
         "pz-scan-call", "pz-scan-note", "pz-safety-instruction", "pz-safety-safe",
         "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm",
         "pz-endgame-help", "pz-prev", "pz-result", "pz-review-nav", "pz-game-source",
@@ -270,35 +555,10 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     assert ".pz-ghosts:not(:has(> :not([hidden])))" in css
     assert "#pz-endgame-help, #pz-confirm { flex-basis: 100%; }" in css
     phone = _body(css[css.rindex("@media (max-width: 640px)") :], "@media (max-width: 640px)")
-    assert "flex-direction: column" in phone.split("#workspace {", 1)[1].split("}", 1)[0]
     assert '[data-view="drill"] .question { display: block;' in css
     assert "pz-prompt-short" not in css and "main:has(#board.safety-pick) .pz-safety-instruction" in phone
     assert "flex-direction: column" in css.split("#pz-solve {", 1)[1].split("}", 1)[0]
     assert "nav.hidden = true" in _body(js, "function updateSolutionNav(").split("if (!p) {", 1)[1]
-    assert 'grid-template-areas: "board info" "board question" "board answers"' in css
-
-
-def test_phone_drill_board_leaves_room_for_answers_and_the_safari_bar():
-    css = _served_js("styles.css")
-    phone = _body(css, "@media (width < 960px)")
-    assert "--board-bottom: calc(56px + env(safe-area-inset-bottom));" in phone
-    assert "scroll-padding-bottom: var(--board-bottom);" in phone
-    wrap = phone.split(':is([data-view="drill"], [data-view="solve"]) .board-wrap {', 1)[1].split("}", 1)[0]
-    assert "--board-user: calc(100svh - var(--board-extras, 0px) - env(safe-area-inset-bottom));" in wrap
-    assert "max-width: var(--board-user);" in wrap and "var(--board-bottom)" not in wrap
-    assert '[data-view="drill"] .pz-prompt-line { font: 650 var(--label); }' in phone
-    main = _served_main_js()
-    extras = _body(main, "function boardExtras(")
-    assert "#board coords.files, .pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm, #pz-next" in extras
-    assert "pz-endgame-help" not in extras
-    assert "return bottom - board.bottom;" in extras
-    size = _body(main, "function applyBoardSize(")
-    assert "window.scrollY + board.top" in size
-    assert "room - controls - 8" in size
-    layout = _body(main, "function observeBoardLayout(")
-    assert ".question" in layout and '$("pz-position")' in layout and '$("puzzle-rail")' in layout
-    assert "applyBoardSize()" in layout and "scheduleBoardRedraw()" in layout
-    assert "scrollPaddingBottom" in _body(_served_js("training.js"), "function presentResult(")
 
 
 def test_phone_drill_source_badge_expands_without_resizing_the_board():
@@ -312,49 +572,14 @@ def test_phone_drill_source_badge_expands_without_resizing_the_board():
     assert 'const badge = $("pz-source-badge");' in wiring
     handler = wiring.split('badge.addEventListener("click", () => {', 1)[1].split("});", 1)[0]
     assert 'badge.classList.toggle("expanded")' in handler
-    assert "applyBoardSize" not in handler
 
 
-def test_desktop_board_size_keeps_the_shared_height_cap():
-    css = _served_js("styles.css")
-    desktop = _body(css, "@media (min-width: 960px) {")
-    assert "grid-template-columns: minmax(0, var(--board-user, var(--default-track))) minmax(0, 1fr);" in desktop
-    assert "--default-track: min(60%, 600px, max(400px, 100vh - 200px));" in desktop
-    assert "--default-track: min(60%, 600px);" not in css
-    bounds = _body(_served_main_js(), "function boardSizeBounds(")
-    assert "const height = Math.max(400, window.innerHeight - 200);" in bounds
-    assert "const max = Math.min(width, height, 600) - boardExtras();" in bounds
-
-
-def test_phone_drill_coordinates_have_room_outside_the_squares():
-    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
-    views = ':is([data-view="drill"], [data-view="solve"])'
-    wrap = phone.split(views + " .board-wrap {", 1)[1].split("}", 1)[0]
-    assert "width: calc(100% - 12px);" in wrap and "margin: 0 0 14px 12px;" in wrap
-    assert "left: -12px;" in phone.split(views + " #board coords.ranks {", 1)[1].split("}", 1)[0]
-    assert views + " #board coords.files { bottom: -14px; height: 14px; }" in phone
-    assert "color: var(--ink);" in phone.split(views + " #board coords coord {", 1)[1].split("}", 1)[0]
-
-
-def test_phone_drill_board_fits_the_small_viewport_without_tracking_the_toolbar():
-    css = _served_js("styles.css")
-    for rule in css.split("}"):
-        selector, _, declarations = rule.rpartition("{")
-        if any(name in selector for name in (".board-wrap", ".board-col", "#board", "#workspace", ".cg-wrap")):
-            assert "dvh" not in declarations
-            assert "#pz-status" not in selector
-    main = _served_main_js()
-    extras = _body(main, "function boardExtras(")
-    size = _body(main, "function applyBoardSize(").split("if (boardSizeUser == null)", 1)[0]
-    assert "if (isPhone())" in size and 'setProperty("--board-user"' in size
-    for sizing in (extras, size, _body(main, "function observeBoardLayout("), _body(main, "function initBoardResizer(")):
-        for dynamic in ("innerHeight", "visualViewport", '"scroll"', "pz-status"):
-            assert dynamic not in sizing
+def test_the_board_is_drawn_again_when_its_size_changes_and_only_then():
+    layout = _body(_served_main_js(), "function observeBoardLayout(")
+    assert layout.count("observe(") == 1 and '.observe($("board"))' in layout and "scheduleBoardRedraw" in layout
 
 
 def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
-    layout = _body(_served_main_js(), "function observeBoardLayout(")
-    assert 'if (isPhone() && $("board").style.visibility === "hidden") applyBoardSize();' in layout
     css = _served_js("styles.css")
     phone = _body(css, "@media (width < 960px)")
     assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
@@ -369,9 +594,27 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     assert "display: grid;" in line and "grid-template-columns: 1fr 1fr;" in line and "gap: var(--space) 12px;" in line
     assert "#pz-lines li + li { margin-top: 0; }" in phone
     assert "grid" not in wide and "#pz-lines li + li { margin-top: var(--space); }" in css.split("@media (width < 960px)", 1)[0]
-    # Seven half-moves stand in four rows. They and the empty status row give way, so Confirm stays on the screen.
-    assert "#pz-lines .pz-scan-words:has(:nth-child(7)) { row-gap: 0; line-height: 1.25rem; }" in phone
+    # Five half-moves stand in three rows. They and the empty status row give way, so Confirm stays on the screen.
+    assert "#pz-lines .pz-scan-words:has(:nth-child(5)) { row-gap: 0; line-height: 1.25rem; }" in phone
     assert '[data-view="drill"] main:has(#pz-lines:not([hidden]) :nth-child(5)) #pz-status { min-height: var(--space); }' in phone
+    # The result plays the line on the board, so the words make room for "Next card" there.
+    assert "#workspace:has(#pz-result:not([hidden])) .question:has(#pz-lines:not([hidden])) { display: none; }" in phone
+
+
+def test_an_exercise_without_a_card_shows_the_message_and_no_empty_board():
+    css = _served_js("styles.css")
+    assert "\nmain:has(#pz-home:not([hidden])) .board-col { display: none; }\n" in css
+    assert ".puzzle-rail:has(#pz-home:not([hidden])) { padding-top: 20px; }" in _body(css, "@media (width < 960px)")
+
+
+def test_a_low_phone_gives_the_empty_rows_under_the_board_to_the_answers():
+    low = _body(_served_js("styles.css"), "@media (width < 960px) and (max-height: 625px)")
+    rail = ':is([data-view="drill"], [data-view="solve"]) .puzzle-rail:has(#pz-result[hidden]) #pz-status'
+    assert ".board-col { margin-bottom: var(--space); }" in low
+    assert rail + " { min-height: var(--space); }" in low
+    assert "#workspace:has([data-endgame-show]) .question { display: none; }" in low
+    # A verdict of two lines leaves "Next card" on the screen, so the page need not scroll and the board stays where it was.
+    assert "#pz-result { row-gap: var(--space); }" in low and "#pz-result .pz-verdict { padding-block: var(--space); }" in low
 
 
 def test_endgame_step_bar_stands_right_below_the_board_only_while_the_move_is_not_shown():
@@ -682,7 +925,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert "pz-mode-solve" not in index and index.count('id="board"') == 1
     assert index.count('id="settings-toggle"') == 1
     workspace = index.split('id="workspace"', 1)[1].split("</main>", 1)[0]
-    slots = ["pz-prompt", "board", "pz-result", "pz-review-nav", "pz-source", "pz-statcard"]
+    slots = ["board", "pz-prompt", "pz-result", "pz-review-nav", "pz-source", "pz-statcard"]
     positions = [workspace.index(f'id="{key}"') for key in slots]
     assert positions == sorted(positions)
     main_js, training_js = _served_main_js(), _served_js("training.js")
@@ -785,7 +1028,7 @@ def test_a_practice_landing_hides_the_answer_until_a_move_or_show_answer():
     assert 'id="comment"' in analysis and 'id="note"' in analysis
     for gate in (
         '$("review-more").hidden = hidden', '$("coach-excerpt").hidden = true', '$("note").hidden = true',
-        '$("review-lines").hidden = true', '$("evalbar").style.visibility = hidden ? "hidden" : ""',
+        '$("review-lines").hidden = true', '$("win-chance").hidden = hidden',
     ):
         assert gate in sync
     more = index.split('id="review-more"', 1)[1].split("</aside>", 1)[0]
@@ -930,8 +1173,8 @@ def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
     layout = _body(css, ".op-board-tree {")
     assert "display: grid;" in layout and "align-items: start;" in layout and "gap: var(--gutter);" in layout
     assert "grid-template-columns: minmax(0, var(--default-track)) minmax(0, 1fr);" in layout
-    assert "#workspace, .op-board-tree { --default-track: min(60%, 600px, max(400px, 100vh - 200px)); }" in css
-    assert "#workspace, .op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }" in css
+    assert ".op-board-tree { --default-track: min(60%, 600px, max(400px, 100svh - 200px)); }" in css
+    assert ".op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }" in css
     figure = _body(css, ".op-board-tree > figure {")
     assert "position: sticky;" in figure and "top: calc(16px + env(safe-area-inset-top));" in figure
     assert ".op-board-tree > figure:has(" not in css
@@ -1226,8 +1469,6 @@ def test_the_phone_popover_can_make_a_new_pairing_key():
 
 
 def _source_groups(index: str) -> dict[str, list[tuple[str, str, str]]]:
-    import re
-
     train = index.split('id="train-view"', 1)[1].split('id="history-col"', 1)[0]
     assert index.count(" data-picker") == 1 and index.count(" data-source=") == 6
     picker, extra = train.split('id="train-start"', 1)[1].split(" data-picker>", 1)[1].split('class="train-more"', 1)
@@ -1436,26 +1677,14 @@ def test_the_sources_sit_in_two_rows_and_safety_ends_the_second():
     assert "button.dataset.source === puzzleSource" in sync and 'classList.toggle("active", active)' in sync
 
 
-def test_line_vision_and_endgames_share_the_day_pill_under_the_title():
+def test_line_vision_and_endgames_share_the_day_count_beside_the_title():
     header = _served_js("index.html").split('id="task-header"', 1)[1].split("</header>", 1)[0]
-    assert header.index('id="task-title"') < header.index('id="pz-quiz-day"')
-    assert "hidden" in _tag(header, "pz-quiz-day")
-    css = _served_js("styles.css")
-    phone = _body(css, "@media (width < 960px)")
-    # The second row is there before the first answer of the day fills it, so nothing below it moves down later.
-    cards = ':is([data-view="drill"], [data-view="solve"])'
-    assert f"\n  {cards} #task-header {{ grid-template-rows: auto minmax(32px, auto); }}" in phone
-    assert f"\n  {cards} #pz-quiz-day {{ grid-row: 2; grid-column: 1 / -1; justify-self: center; }}" in phone
-    padding = phone.split(f"html:has({cards} #workspace:not([hidden])) {{", 1)[1].split("}", 1)[0]
-    assert "scroll-padding-top: calc(108px + env(safe-area-inset-top));" in padding
-    assert "#pz-quiz-day.long" not in css
-    desktop = _body(css, "@media (min-width: 960px)")
-    assert "#pz-quiz-day:not([hidden]) + .difficulty { margin-left: 0; }" in desktop
+    assert "hidden" in _tag(header.split('class="task-side"', 1)[1], "pz-quiz-day")
     training = _served_js("training.js")
     titles = training.split("const QUIZ_TITLES =", 1)[1].split(";", 1)[0]
     assert 'lines: "Line vision stats"' in titles and "endgame" not in titles
-    pill = _body(training, "function renderQuizDay(")
-    assert "const show = !stormShown && !!day?.text;" in pill and "classList" not in pill
+    count = _body(training, "function renderQuizDay(")
+    assert "const show = !stormShown && !!day?.text;" in count and "classList" not in count
     for finish in ("finishAnswer", "finishEndgame"):
         assert "renderQuizDay(result.day);" in _body(training, f"function {finish}(")
 
@@ -1544,14 +1773,6 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     styles = _served_js("styles.css")
     for element in ("#pz-rating", "#pz-streak", "#pz-progress"):
         assert f"body.puzzle-unrated {element}" in styles, element
-    phone, desktop = styles.split("@media (min-width: 960px)", 1)
-    header = _body(phone, "#task-header {")
-    assert "position: sticky" in header and "top: env(safe-area-inset-top)" in header
-    assert "position: static" in desktop.split("#task-header {", 1)[1].split("}", 1)[0]
-    stacked = phone.split("@media (max-width: 640px)", 1)[1]
-    assert "position: static" in stacked.split(".board-col {", 1)[1].split("}", 1)[0]
-    assert "position: sticky" in _body(phone, ".board-col {")
-    assert "top: 0" in phone.split("body.puzzle-mode .board-col {", 1)[1].split("}", 1)[0]
     training_js = _served_js("training.js")
     assert "return !stormShown && !!QUIZ_TITLES[puzzleSource];" in _body(training_js, "function isQuizSource(")
     assert 'return isQuizSource() || (!stormShown && puzzleSource === "your_games");' in _body(training_js, "function isUnratedSource(")
@@ -1563,8 +1784,6 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
 def test_the_question_is_hidden_in_tactics_and_visible_on_an_own_card():
     # "Find the best move" is for screen readers only. A card from the player's own games that is mixed into Tactics
     # asks for something else.
-    import re
-
     styles = _served_js("styles.css")
     assert '\n[data-view="solve"] .question { display: block; padding: 18px var(--inset); }' in styles
     rules = re.findall(r"([^{}]+){([^{}]*)}", styles)
@@ -1599,8 +1818,6 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
 
 
 def test_today_mounts_the_train_picker_with_unique_ids_and_local_labels():
-    import re
-
     index, training = _served_js("index.html"), _served_js("training.js")
     home = index.split('id="today-view"', 1)[1].split('id="train-view"', 1)[0]
     assert home.index('id="today-streak"') < home.index('id="today-train"') < home.index('id="recent-games"')
