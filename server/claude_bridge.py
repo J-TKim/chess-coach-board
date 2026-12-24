@@ -54,18 +54,21 @@ _ALT_WIN_GAP = 5.0
 _ONLY_MOVE_GAP = 15.0
 
 # Heuristic markers that Claude's Agent SDK credit / usage allowance is exhausted.
-_LIMIT_MARKERS = ("usage limit", "rate limit", "credit", "quota", "billing", "limit reached")
+_LIMIT_MARKERS = ("usage limit", "rate limit", "credit", "quota", "billing", "limit reached", "you've hit your")
 
-# Heuristic markers that the `claude` CLI couldn't authenticate (not logged in, or a bad/stale
-# ANTHROPIC_API_KEY). Distinct from the limit case: here the fix is to log in, not wait.
+# Heuristic markers that the `claude` CLI couldn't authenticate. Distinct from the limit case: here
+# the fix is to log in, not wait.
 _AUTH_MARKERS = (
-    "401",
+    "api error: 401",
     "invalid authentication",
     "failed to authenticate",
     "authentication_error",
     "unauthorized",
     "invalid x-api-key",
     "invalid api key",
+    "not logged in",
+    "login expired",
+    "login reached its time limit",
 )
 
 
@@ -78,12 +81,8 @@ class ChatError(Exception):
 # NO `is_error`, `subtype == "success"`, zero tokens and zero cost. That sails past the normal
 # error checks, so without this the user sees the raw `/login` JSON instead of a real message.
 _LOGIN_HINT = (
-    "The `claude` CLI on this machine isn't signed in, so the AI features can't run yet "
-    "(it answered with `/login` and never called the model — 0 tokens, $0). To fix it, open a "
-    "terminal and run `claude` once: choose “Claude account with subscription”, approve in the "
-    "browser, and paste the full code back in a SINGLE clean attempt — don't refresh the auth "
-    "tab or run `claude` twice, or the code's state won't match and you'll get “Invalid code”. "
-    "Then run `claude -p \"hi\"` to confirm it answers, and restart this app."
+    "Claude isn't signed in on this computer, or the sign-in has ended. Open a terminal, run "
+    "`claude auth login`, approve it in the browser, then try again."
 )
 
 
@@ -695,13 +694,7 @@ def _compose_prompt(
 def _friendly_error(text: str) -> str:
     low = (text or "").lower()
     if any(marker in low for marker in _AUTH_MARKERS):
-        return (
-            "Claude couldn't authenticate (HTTP 401). The in-browser AI chat signs in with YOUR "
-            "Claude CLI login, which isn't valid on this machine yet. To fix it, open a terminal "
-            "and run `claude login`, then sign in with your Claude subscription. (If you've set an "
-            "ANTHROPIC_API_KEY environment variable, make sure it's a valid key or unset it so the "
-            "subscription login is used instead.)"
-        )
+        return _LOGIN_HINT
     if any(marker in low for marker in _LIMIT_MARKERS):
         return (
             "Claude's Agent SDK credit / usage limit looks exhausted. Ask your 'why?' in the "

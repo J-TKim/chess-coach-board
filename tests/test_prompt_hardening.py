@@ -226,3 +226,55 @@ def test_a_slow_ai_summary_says_so_in_its_own_words(monkeypatch, summary_facts):
     monkeypatch.setattr(cb.subprocess, "run", slow)
     with pytest.raises(cb.ChatError, match="took too long to write the summary"):
         cb.coach_summary_ai(object())
+
+
+# --- the sign-in hint: one text, whether Claude was never signed in or the login ended ------------
+# It names no restart, because every question starts a new `claude`, and no ANTHROPIC_API_KEY, because
+# `_child_env` keeps that variable away from `claude`.
+
+SIGN_IN_HINT = (
+    "Claude isn't signed in on this computer, or the sign-in has ended. Open a terminal, run "
+    "`claude auth login`, approve it in the browser, then try again."
+)
+
+
+@pytest.fixture(params=[lambda: cb.ask("why?"), lambda: cb._run_coach("hello", 5)], ids=["chat", "coach"])
+def failing_call(request, monkeypatch, no_byo):
+    """The error the page shows when `claude -p` fails with a given reply, from both places that start it."""
+    for name in ("_engine_facts", "_profile_facts", "_speed_context"):
+        monkeypatch.setattr(cb, name, lambda *a, **k: None)
+
+    def call(returncode, result):
+        # the reply carries numbers of its own, and a "401" among them says nothing about the sign-in
+        reply = {"result": result, "is_error": returncode != 0, "duration_ms": 1401, "session_id": "00000000-4010-4000-8000-000000000401"}
+        out = json.dumps(reply, ensure_ascii=False)
+        monkeypatch.setattr(cb.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, returncode, out, ""))
+        with pytest.raises(cb.ChatError) as caught:
+            request.param()
+        return str(caught.value)
+
+    return call
+
+
+@pytest.mark.parametrize("returncode, result", [
+    (0, "/login"),
+    (1, "Not logged in · Please run /login"),
+    (1, "Login expired · Please run /login"),
+    (1, "Login reached its time limit · Please run /login"),
+    (1, "Failed to authenticate: this login reached its time limit and cannot be renewed."),
+    (1, "API Error: 401 Invalid authentication credentials"),
+    (1, "API Error: 401 status code (no body)"),
+])
+def test_a_missing_or_an_ended_login_gives_the_same_hint(failing_call, returncode, result):
+    assert failing_call(returncode, result) == SIGN_IN_HINT
+
+
+@pytest.mark.parametrize("result", ["Claude AI usage limit reached", "You've hit your session limit \u00b7 resets 3pm"])
+def test_a_usage_limit_is_not_taken_for_an_ended_login(failing_call, result):
+    error = failing_call(1, result)
+    assert "usage limit looks exhausted" in error and "claude auth login" not in error
+
+
+def test_the_api_key_of_the_environment_never_reaches_claude(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "made-up")
+    assert "ANTHROPIC_API_KEY" not in cb._child_env()

@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
+from server import doctor
 from server.web import app as app_module
 
 
@@ -46,6 +47,20 @@ def test_doctor_endpoint_reports_dependency_status():
     for name in ("python", "stockfish", "claude"):
         assert isinstance(checks[name]["ok"], bool)
     assert checks["claude"].get("optional") is True
+
+
+def test_the_setup_texts_name_the_command_that_signs_in(monkeypatch, capsys):
+    # `claude login` is gone from the command line; `claude auth login` took its place.
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
+    monkeypatch.setattr(doctor, "_byo_ai", lambda: "")
+    doctor._check_claude()
+    texts = {
+        "python -m server.doctor": capsys.readouterr().out,
+        "/api/doctor": doctor.status()["claude"]["hint"],
+        "setup banner": _body(_served_main_js(), "async function checkSetup("),
+    }
+    for place, text in texts.items():
+        assert "claude auth login" in text and "claude login" not in text, place
 
 
 def test_packaged_frontend_location_matches_pyproject_force_include():
