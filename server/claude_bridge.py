@@ -505,6 +505,9 @@ _APP_HELP = (
     "takes a note, Line facts shows the best line, the line after the move, material, and why, and "
     "\"Check my reasoning\" has Coach check the note against those facts; notes and feedback are "
     "saved.\n"
+    "- Coach notes: a note the coach wrote about a move opens by itself with the game or its mistake. Next and ‹ go "
+    "through its steps while the board plays the moves, Close goes back to the game, Show opens the note of the move. "
+    "The tool save_coach_note writes them, not this chat.\n"
     "- Under Review tools, the button ↺ Review …'s side (with the opponent's name) re-analyses the same "
     "game from the opponent's perspective.\n"
     "- ⚙ Settings: Account (Lichess and Chess.com usernames, other accounts, Lichess token, auto-sync of "
@@ -1777,7 +1780,7 @@ def ask(
     ]
     # Pre-approve the chess MCP tools so Claude can fetch deeper/alternative lines the embedded
     # facts don't cover.
-    cmd += ["--mcp-config", str(_MCP_CONFIG), "--allowedTools", _ALLOWED_TOOLS]
+    cmd += ["--mcp-config", str(_MCP_CONFIG), "--allowedTools", _ALLOWED_TOOLS, "--permission-mode", "dontAsk"]
     if session_id:
         cmd += ["--resume", session_id]
     answer, session_id = _run_claude(

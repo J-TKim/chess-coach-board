@@ -123,9 +123,10 @@ def coach(body: CoachBody | None = None) -> JSONResponse:
 def _note_refusal(sess, ply: int) -> JSONResponse | None:
     if sess is None:
         return JSONResponse({"error": "No game analysed yet."}, status_code=400)
-    node = sess.timeline[ply - 1] if 1 <= ply < len(sess.timeline) else {}
-    if not node.get("move_uci") or node.get("color") != sess.player:
-        return JSONResponse({"error": "Notes are for the reviewed player's own moves."}, status_code=400)
+    try:
+        note_store.own_move_node(sess, ply)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
     return None
 
 
@@ -141,7 +142,9 @@ def _catalog() -> tuple[list[dict], str | None]:
 @router.get("/notes")
 def get_notes() -> JSONResponse:
     sess = session_mod.get_session()
-    return JSONResponse({"notes": note_store.get(sess) if sess is not None else []})
+    if sess is None:
+        return JSONResponse({"notes": [], "coach": []})
+    return JSONResponse({"notes": note_store.get(sess), "coach": note_store.get(sess, note_store.COACH_NOTES_FILE)})
 
 
 @router.post("/note")

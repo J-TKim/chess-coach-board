@@ -366,12 +366,17 @@
         </div>
 
         <div class="transport" role="group" aria-label="Review moves">
-          <div class="group move-steps">
+          <div class="group move-steps" id="move-steps">
             <button id="back" aria-label="Previous move" title="Previous move (←)">‹ <span>Previous</span></button>
             <button id="fwd" aria-label="Next move" title="Next move (→ or Space)"><span>Next</span> ›</button>
           </div>
           <button class="primary" id="next-mistake" title="Next mistake (n)">Next mistake <span aria-hidden="true">›</span></button>
           <button class="primary" id="reset" hidden>↩ Return</button>
+          <div class="group move-steps" id="coach-steps" hidden>
+            <button id="coach-back" aria-label="Previous step" title="Previous step (←)">‹</button>
+            <span id="coach-count"></span>
+          </div>
+          <button class="primary" id="coach-next" hidden>Next <span aria-hidden="true">›</span></button>
         </div>
       </section>
 
@@ -509,7 +514,10 @@
 
       <aside class="side-col reading" aria-label="Game review">
         <section class="coach" id="coach-excerpt" hidden>
-          <h2>Coach<span id="coach-heading"></span></h2>
+          <h2>
+            Coach<span id="coach-heading"></span>
+            <button type="button" id="coach-show" class="linklike" hidden>Show</button>
+          </h2>
           <div id="coach-opening"></div>
         </section>
         <div class="analysis">

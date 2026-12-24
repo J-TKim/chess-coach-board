@@ -4,12 +4,16 @@ import { Chess } from "/vendor/chess.min.js";
 import { renderTodayProgress, reportState, restoreInsights } from "/insights.js";
 import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
+  coachNoteHere,
+  coachNotes,
   hiddenAnswerNode,
   hideAnswerAt,
   initNotes,
   invalidateNotes,
+  laterCoachNote,
   loadNotes,
   recordTriedLine,
+  renderCoachNote,
   renderComment,
   renderMoveBadge,
   renderVerdict,
@@ -202,7 +206,7 @@ function pieceGlyph(san) {
 // --- board rendering -----------------------------------------------------
 export function renderBoard() {
   const color = turnColor();
-  const last = exploring ? exploreUcis.at(-1) : timeline[cur - 1]?.move_uci;
+  const last = exploreUcis.at(-1) ?? timeline[cur - 1]?.move_uci;
   ground.set({
     lastMove: last ? [last.slice(0, 2), last.slice(2, 4)] : undefined,
     fen: chess.fen(),
@@ -243,6 +247,10 @@ export function drawArrows() {
   }
   if (hiddenAnswerNode >= 0) {
     ground.setAutoShapes([]);
+    return;
+  }
+  if (coachNoteOpen()) {
+    ground.setAutoShapes(coachShapes());
     return;
   }
   const shapes = [];
@@ -302,7 +310,7 @@ function refreshBestMoves() {
   bestArrows = [];
   threatArrows = [];
   drawArrows();
-  if (hiddenAnswerNode >= 0) return;
+  if (hiddenAnswerNode >= 0 || coachNoteOpen()) return;
   const myGen = searchGen;
   const fen = chess.fen();
   if (bestArrowOn) deepenBestMoves(fen, myGen);
@@ -477,12 +485,14 @@ function toggleThreatArrows() {
 }
 
 function stepBack() {
-  if (exploring) undoOne();
+  if (coachNoteOpen()) previousCoachStep();
+  else if (exploring) undoOne();
   else if (practicing) return;
   else if (cur > 0) gotoNode(cur - 1);
 }
 function stepForward() {
-  if (!practicing && !exploring && cur < timeline.length - 1) gotoNode(cur + 1);
+  if (coachNoteOpen()) nextCoachStep();
+  else if (!practicing && !exploring && cur < timeline.length - 1) gotoNode(cur + 1);
 }
 
 function undoOne() {
@@ -524,8 +534,7 @@ async function syncExplore() {
   }
 }
 
-export function exploreLine(node, ucis) {
-  if (practicing) return;
+function showLine(node, ucis) {
   positionGen++;
   exploring = true;
   exploreBaseNode = node;
@@ -544,7 +553,92 @@ export function exploreLine(node, ucis) {
   renderGraph();
   highlightCurrentMove();
   refreshBestMoves();
-  return syncExplore();
+}
+
+export function exploreLine(node, ucis) {
+  if (practicing) return;
+  showLine(node, ucis);
+  if (ucis.length) return syncExplore();
+  setEvalBar(timeline[node].win_white, timeline[node].mate_white);
+}
+
+let coachGen = -1;
+
+export function coachNoteOpen() {
+  return coachGen === positionGen;
+}
+
+function coachShapes() {
+  const note = coachNoteHere();
+  const { moves, marks } = note.steps[note.step];
+  if (exploreUcis.length < moves.length) return [];
+  return marks.map(({ from, to = "", color }) => arrowShape(from + to, color));
+}
+
+function drawCoachStep(note, played = Infinity) {
+  const ucis = note.steps[note.step].moves.map((move) => move.uci);
+  const show = played < ucis.length ? showLine : exploreLine;
+  coachGen = positionGen + 1;
+  show(note.ply - 1, ucis.slice(0, played));
+}
+
+async function playCoachStep(note, from) {
+  const end = note.steps[note.step].moves.length;
+  for (let played = reducedMotion.matches ? end : from; played < end; played++) {
+    drawCoachStep(note, played);
+    const gen = positionGen;
+    await sleep(500);
+    if (gen !== positionGen) return;
+  }
+  drawCoachStep(note);
+}
+
+function openCoachNote(step = 0) {
+  const note = coachNoteHere();
+  if (!note) return;
+  note.step = step;
+  renderVerdict(null);
+  drawCoachStep(note);
+  if (isPhone()) window.scrollTo(0, 0);
+}
+
+function visitCoachNote(note) {
+  const node = note.ply - 1;
+  if (timeline[node].mistake_index != null) return selectMistake(timeline[node].mistake_index);
+  gotoNode(node);
+  openCoachNote();
+}
+
+function toggleCoachNote() {
+  const note = coachNoteHere();
+  if (coachNoteOpen()) gotoNode(note.ply - 1);
+  else openCoachNote(note.step);
+}
+
+function nextCoachStep() {
+  const note = coachNoteHere();
+  const { moves } = note.steps[note.step];
+  if (exploreUcis.length < moves.length) {
+    drawCoachStep(note);
+  } else if (note.step < note.steps.length - 1) {
+    note.step++;
+    const next = note.steps[note.step].moves;
+    let shared = 0;
+    while (shared < next.length && next[shared].uci === moves[shared]?.uci) shared++;
+    playCoachStep(note, shared === moves.length ? shared + 1 : shared);
+  } else {
+    note.step = 0;
+    const later = laterCoachNote(note);
+    if (later) visitCoachNote(later);
+    else gotoNode(note.ply - 1);
+  }
+}
+
+function previousCoachStep() {
+  const note = coachNoteHere();
+  if (!note.step) return;
+  note.step--;
+  drawCoachStep(note);
 }
 
 // --- user moves ----------------------------------------------------------
@@ -849,6 +943,7 @@ async function selectMistake(i) {
   );
   gotoNode(anchorNode);
   renderComment(mistakes[i]);
+  openCoachNote();
   const gen = positionGen;
   const pos = await fetch(`/api/position/${i}`).then((r) => r.json()).catch(() => ({ error: true }));
   if (gen !== positionGen || !pos || pos.error) return;
@@ -972,11 +1067,14 @@ function toggleMoveList() {
 function updateNav() {
   stampCursor();
   const away = exploring || cur !== anchorNode;
-  $("reset").hidden = !away;
+  const inNote = coachNoteOpen();
+  $("move-steps").hidden = inNote;
+  $("coach-steps").hidden = $("coach-next").hidden = !inNote;
+  $("reset").hidden = inNote || !away;
   $("next-mistake").hidden = away;
   $("flag-index").textContent = analyzing ? "" : !mistakes.length ? "No flags" :
     currentMistake < 0 ? `${mistakes.length} flagged` : `${currentMistake + 1} of ${mistakes.length}`;
-  $("best-toggle").checked = bestArrowOn ?? (!exploring && atMistakeAnchor());
+  $("best-toggle").checked = bestArrowOn ?? ((!exploring || inNote) && atMistakeAnchor());
   syncCoachExcerpt();
   $("back").disabled = !exploring && (practicing || cur <= 0);
   $("fwd").disabled = practicing || exploring || cur >= timeline.length - 1;
@@ -1154,7 +1252,6 @@ function applySession(session) {
   renderScoreboard(session);
   renderTimeUsage(session.time_view);
   renderCoach(session);
-  loadNotes();
   // NB: prepareCoachAI() is intentionally NOT called here — it's run by the caller AFTER
   // applyTimeline(), so it sees the new game's timeline (applySession runs before applyTimeline).
 }
@@ -1164,6 +1261,7 @@ function applySession(session) {
 let quickSummaryHasText = false;
 let quickSummaryUserExpanded = false;
 let coachAiReady = false;
+let coachAiText = "";
 
 function renderCoach(session) {
   const el = $("coach");
@@ -1206,8 +1304,12 @@ function showCoachButton(show) {
 }
 
 function syncCoachExcerpt() {
-  $("coach-excerpt").hidden = hiddenAnswerNode >= 0 || !coachAiReady || currentMistake !== 0 ||
-    !atMistakeAnchor() || exploring || !$("coach-opening").textContent;
+  const note = coachNoteHere();
+  if (note) renderCoachNote(note);
+  else renderCoachExcerpt(coachAiText);
+  $("coach-show").hidden = !note;
+  $("coach-excerpt").hidden = hiddenAnswerNode >= 0 || (!note && (!coachAiReady || currentMistake !== 0 ||
+    !atMistakeAnchor() || exploring || !$("coach-opening").textContent));
 }
 
 function renderCoachExcerpt(text) {
@@ -1250,7 +1352,7 @@ function setCoachAI(state, text) {
   // Only a finished AI summary supersedes the templated quick one; while it's pending/errored the
   // quick summary stays visible so there's never a gap with no overview.
   coachAiReady = state === "ready";
-  renderCoachExcerpt(coachAiReady ? text : "");
+  coachAiText = coachAiReady ? text : "";
   syncCoachExcerpt();
   syncQuickSummary();
 }
@@ -1920,6 +2022,8 @@ async function loadAll(gen, restore) {
     navigate("games", { replace: true, message: "This review is no longer active. Reopen the game below." });
     return;
   }
+  await loadNotes();
+  if (gen !== navGen) return;
   const prevCur = !restore && timeline.length ? cur : 0;
   cur = clamp(prevCur, 0, tl.nodes.length - 1);
   analyzing = false;
@@ -2891,9 +2995,14 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
       }
     }
   }
-  // Keep the user where they were navigating; if they hadn't moved, jump to the first mistake.
-  else if ((restore || !provisionalMoved) && mistakes.length) {
-    await selectMistake(restore && mistakes[session.current_index] ? session.current_index : 0);
+  // Keep the user where they were navigating; if they hadn't moved, jump to the first coach note, else the first mistake.
+  else if ((restore || !provisionalMoved) && (coachNotes.length || mistakes.length)) {
+    const at = restore && mistakes[session.current_index] ? session.current_index : 0;
+    if (at || !coachNotes.length) await selectMistake(at);
+    else {
+      anchorNode = coachNotes[0].ply - 1;
+      await visitCoachNote(coachNotes[0]);
+    }
   } else gotoNode(clamp(prevCur, 0, timeline.length - 1));
   if (gen !== navGen) return;
   $("workspace").inert = false;
@@ -2904,7 +3013,9 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
   restoreChat(); // repopulate this game's in-memory Q&A (if we've chatted about it this session)
   prepareCoachAI(session); // timeline is set now → show saved summary, auto-generate, or offer button
   if (restore) {
-    finishEntry(gen, entries.get(route.id));
+    const state = entries.get(route.id);
+    if (isPhone() && coachNoteOpen()) state.y = 0;
+    finishEntry(gen, state);
     return;
   }
   if (batchInfo) {
@@ -4424,6 +4535,9 @@ function init() {
   initTransport();
   $("back").addEventListener("click", stepBack);
   $("fwd").addEventListener("click", stepForward);
+  $("coach-back").addEventListener("click", stepBack);
+  $("coach-next").addEventListener("click", stepForward);
+  $("coach-show").addEventListener("click", toggleCoachNote);
   $("prev-mistake").addEventListener("click", () => currentMistake > 0 && selectMistake(currentMistake - 1));
   $("next-mistake").addEventListener(
     "click",

@@ -403,6 +403,11 @@ def test_one_tap_answers_and_coarse_pointer_confirmation():
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_coach_note_leads_through_its_steps_on_the_board():
+    subprocess.run(["node", Path(__file__).parent / "js/coach_note.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_branch_run_from_the_openings_tree_to_its_last_card():
     subprocess.run(["node", Path(__file__).parent / "js/branch.mjs"], check=True, timeout=30)
 
@@ -544,7 +549,7 @@ def test_the_note_box_sits_under_the_comment_and_talks_only_to_the_note_routes()
     for route in ('"/api/notes"', '"/api/note"', '"/api/note/check"'):
         assert route in notes_js, route
     assert "/api/note" not in main_js, "the note box is written only by notes.js"
-    assert "loadNotes()" in _body(main_js, "function applySession(")
+    assert "loadNotes()" in _body(main_js, "async function loadAll(")
     # The box follows the cursor: every status refresh re-targets it.
     assert "renderNote()" in _body(notes_js, "export function updateStatus(")
     assert "drafts.clear()" not in _body(notes_js, "export async function loadNotes(")

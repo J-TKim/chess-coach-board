@@ -1,12 +1,16 @@
 """Move notes (#21): why the player played a move, kept per move in <DATA_DIR>/notes.jsonl (append-only,
 the latest version per key wins), "Check my reasoning" (Coach checks the note against the line facts
 with no tools; the feedback is saved only when every move, square and tag in it is grounded), and the
-read-only MCP `get_move_notes`. No Stockfish (the engine is a fake), no network, no real `claude`."""
+read-only MCP `get_move_notes`. The coach's own notes on a move lie next to them in coach-notes.jsonl:
+steps with a line, marks and a text, checked before they are saved, written only by a script or the MCP
+`save_coach_note`. No Stockfish (the engine is a fake), no network, no real `claude`."""
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import subprocess
+import time
 
 import chess
 import pytest
@@ -15,11 +19,13 @@ from fastapi.testclient import TestClient
 from server import claude_bridge as cb
 from server import config
 from server import mcp_server
+from server.core import analysis_cache
 from server.core import engine
 from server.core import history
 from server.core import lines
 from server.core import note_store
 from server.core import session as session_mod
+from server.core import supabase
 from server.core.puzzle_mistakes import practice_key
 from server.core.session import MoveReview, ReviewSession
 from server.web import app as app_module
@@ -136,8 +142,8 @@ def _client() -> TestClient:
     return TestClient(app_module.create_app())
 
 
-def _lines_on_disk() -> list[dict]:
-    with open(os.path.join(config.DATA_DIR, "notes.jsonl"), encoding="utf-8") as fh:
+def _lines_on_disk(name: str = "notes.jsonl") -> list[dict]:
+    with open(os.path.join(config.DATA_DIR, name), encoding="utf-8") as fh:
         return [json.loads(line) for line in fh]
 
 
@@ -197,7 +203,7 @@ def test_a_very_long_note_is_refused():
 def test_no_game_means_no_notes():
     session_mod.clear_session()
     client = _client()
-    assert client.get("/api/notes").json() == {"notes": []}
+    assert client.get("/api/notes").json() == {"notes": [], "coach": []}
     assert client.post("/api/note", json={"ply": 1, "note": NOTE}).status_code == 400
 
 
@@ -451,3 +457,281 @@ def test_get_move_notes_returns_the_note_and_its_tags(claude, catalog, engine_ca
     assert recent["count"] == 1 and recent["notes"][0]["move"] == "Kf1"
     old = everything["notes"][1]
     assert (old["feedback"], old["covered"], old["checked_at"]) == (None, [], None)
+
+
+# --- the coach's notes ---------------------------------------------------------------------------
+
+COACH_FILE = "coach-notes.jsonl"
+GAME_ID = analysis_cache._game_id(PLIES)
+HANGUL = "\ud55c"  # one Korean letter, three bytes on disk: a note may be in the user's own language
+WORDS = {"text": "The king is safe."}
+NOT_OWN = "Notes are for the reviewed player's own moves."
+MARK_FORM = "a mark is green, red or yellow and one or two squares, like 'green e6d8' or 'yellow e6', not "
+
+
+@pytest.fixture
+def analysed():
+    """The open game lies in the analysis cache, where a coach note looks its game up."""
+    analysis_cache.store(session_mod.get_session())
+
+
+def _opening_game(player: str) -> ReviewSession:
+    """A made-up game from the first move on: 1.e4 a6 2.e5 d5."""
+    board, timeline = chess.Board(), []
+    for ply, uci in enumerate(("e2e4", "a7a6", "e4e5", "d7d5"), start=1):
+        move = chess.Move.from_uci(uci)
+        timeline.append({
+            "node": ply - 1, "ply": ply, "fen": board.fen(), "color": "white" if board.turn == chess.WHITE else "black",
+            "move_san": board.san(move), "move_uci": uci,
+        })
+        board.push(move)
+    timeline.append({"node": len(timeline), "fen": board.fen(), "color": "white"})
+    return ReviewSession(pgn="", player=player, timeline=timeline)
+
+
+def _save(**change) -> dict:
+    note = {"game_id": GAME_ID, "side": "white", "ply": 1, "title": "Castle first", "steps": [WORDS]}
+    return note_store.save_coach_note(**{**note, **change})
+
+
+def _shown() -> list[dict]:
+    """The coach's notes as the page gets them."""
+    return _client().get("/api/notes").json()["coach"]
+
+
+def _refused(change: dict, sentence: str) -> None:
+    path = os.path.join(config.DATA_DIR, COACH_FILE)
+    with pytest.raises(ValueError) as refusal:
+        _save(**change)
+    assert str(refusal.value) == sentence
+    assert not os.path.exists(path)
+    _save()
+    with open(path, "rb") as fh:
+        before = fh.read()
+    with pytest.raises(ValueError):
+        _save(**change)
+    with open(path, "rb") as fh:
+        assert fh.read() == before
+
+
+def test_a_coach_note_keeps_the_moves_the_marks_and_the_position_of_every_step(analysed, monkeypatch):
+    monkeypatch.setattr(history, "_now_iso", lambda: "2026-01-01T09:00:00Z")
+    session_mod.clear_session()  # the coach's script has no game open
+    saved = _save(title="  Castle first ", steps=[
+        {"text": " White to move.\n"},
+        {"line": "O-O Qb6", "marks": ["red b6f2", "yellow f2"], "text": "Black aims at f2."},
+        {"line": " Nc3  Qb6 ", "marks": ["green b1c3"], "text": "Another way."},
+    ])
+    assert saved == {
+        "key": practice_key(GAME_ID, "white", 1), "game_id": GAME_ID, "side": "white", "ply": 1,
+        "move_san": "Kf1", "fen_before": GAME2, "title": "Castle first", "saved_at": "2026-01-01T09:00:00Z",
+        "steps": [
+            {"text": "White to move.", "moves": [], "marks": [], "fen": GAME2},
+            {
+                "text": "Black aims at f2.",
+                "moves": [{"uci": "e1g1", "san": "O-O"}, {"uci": "a5b6", "san": "Qb6"}],
+                "marks": [{"from": "b6", "to": "f2", "color": "red"}, {"from": "f2", "color": "yellow"}],
+                "fen": _after(GAME2, "e1g1", "a5b6"),
+            },
+            {
+                "text": "Another way.",
+                "moves": [{"uci": "b1c3", "san": "Nc3"}, {"uci": "a5b6", "san": "Qb6"}],
+                "marks": [{"from": "b1", "to": "c3", "color": "green"}],
+                "fen": _after(GAME2, "b1c3", "a5b6"),
+            },
+        ],
+    }
+    # The page gets the same note with its one request, from an app that starts later.
+    session_mod.set_session(_session())
+    assert _client().get("/api/notes").json() == {"notes": [], "coach": [saved]}
+
+
+@pytest.mark.parametrize("step", [WORDS, {**WORDS, "line": "", "marks": []}, {**WORDS, "line": None, "marks": None}])
+def test_a_step_without_a_line_or_marks_shows_the_position_before_the_move(analysed, step):
+    (stored,) = _save(steps=[step])["steps"]
+    assert (stored["moves"], stored["marks"], stored["fen"]) == ([], [], GAME2)
+
+
+def test_en_passant_promotion_and_castling_come_out_as_the_page_plays_them():
+    sess = _opening_game("white")
+    analysis_cache.store(sess)
+    en_passant = ["e4e5", "d7d5", "e5d6"]
+    promotion = [*en_passant, "a8a7", "d6c7", "a6a5", "c7d8n"]
+    castling = [*promotion, "g8f6", "g1f3", "g7g6", "f1e2", "f8g7", "e1g1", "e8g8"]
+    lines = ["e5 d5 exd6"]
+    lines.append(lines[-1] + " Ra7 dxc7 a5 cxd8=N")
+    lines.append(lines[-1] + " Nf6 Nf3 g6 Be2 Bg7 O-O O-O")
+    steps = _save(game_id=history._game_id(sess), ply=3, steps=[{**WORDS, "line": line} for line in lines])["steps"]
+    assert [[move["uci"] for move in step["moves"]] for step in steps] == [en_passant, promotion, castling]
+    assert [" ".join(move["san"] for move in step["moves"]) for step in steps] == lines
+    before = sess.timeline[2]["fen"]
+    assert [step["fen"] for step in steps] == [_after(before, *ucis) for ucis in (en_passant, promotion, castling)]
+
+
+def test_the_page_shows_a_move_with_its_check_or_mate_sign_also_when_it_was_typed_without(analysed):
+    (step,) = _save(steps=[{**WORDS, "line": "Kf1 Qb6 Nc3 Qxf2"}])["steps"]
+    assert [move["san"] for move in step["moves"]] == ["Kf1", "Qb6", "Nc3", "Qxf2#"]
+
+
+def test_title_and_text_come_back_as_typed(analysed):
+    title, text = f'<b>O-O</b> & "safe" {HANGUL}', f"<i>it's</i> 1 < 2 & \"2 > 1\" \\ \u2026 {HANGUL * 3}"
+    _save(title=title, steps=[{"text": text}])
+    (note,) = _shown()
+    assert (note["title"], note["steps"][0]["text"]) == (title, text)
+    with open(os.path.join(config.DATA_DIR, COACH_FILE), encoding="utf-8") as fh:
+        assert HANGUL * 3 in fh.read()  # readable on disk too, not as escapes
+
+
+def test_a_note_takes_six_steps_a_title_of_40_and_texts_of_130_characters(analysed):
+    # Characters, not bytes, and without the blanks around them.
+    saved = _save(title=f" {HANGUL * 40} ", steps=[{"text": f" {HANGUL * 130} "}] * 6)
+    assert saved["title"] == HANGUL * 40
+    assert [step["text"] for step in saved["steps"]] == [HANGUL * 130] * 6
+
+
+@pytest.mark.parametrize("change, sentence", [
+    ({"game_id": "0" * 16}, "Game 0000000000000000 has no saved analysis for white."),
+    ({"game_id": 7}, "Game 7 has no saved analysis for white."),
+    ({"side": "black"}, f"Game {GAME_ID} has no saved analysis for black."),
+    *(({"ply": ply}, NOT_OWN) for ply in (-1, 0, 2, 4, 99)),
+    ({"ply": "1"}, "The ply must be a whole number, not '1'."),
+    ({"ply": 1.0}, "The ply must be a whole number, not 1.0."),
+    ({"ply": True}, "The ply must be a whole number, not True."),
+    ({"title": " \n"}, "The title must be a non-empty string."),
+    ({"title": None}, "The title must be a non-empty string."),
+    ({"title": "x" * 41}, "The title has 41 characters, at most 40 are allowed."),
+    ({"title": "Castle \ud83d"}, "The title has a broken character (a lone surrogate)."),
+    *(({"steps": steps}, "The steps must be a list.") for steps in (None, "", "O-O", {}, (WORDS,))),
+    ({"steps": [WORDS] * 7}, "A note has at most 6 steps, not 7."),
+])
+def test_a_refused_coach_note_says_why_and_writes_nothing(analysed, change, sentence):
+    _refused(change, sentence)
+
+
+def test_the_last_position_of_a_game_has_no_move_to_write_about():
+    sess = _opening_game("white")
+    analysis_cache.store(sess)
+    session_mod.set_session(sess)
+    assert sess.timeline[4]["color"] == "white"  # White to move, but the game ended here
+    with pytest.raises(ValueError, match=NOT_OWN):
+        _save(game_id=history._game_id(sess), ply=5)
+    refused = _client().post("/api/note", json={"ply": 5, "note": NOTE})
+    assert (refused.status_code, refused.json()) == (400, {"error": NOT_OWN})
+
+
+@pytest.mark.parametrize("step, sentence", [
+    *((step, "a step must be an object with 'text' and, if needed, 'line' and 'marks'.") for step in (None, "O-O", [WORDS])),
+    # A stored step sent back as it came would lose its moves without a word.
+    ({**WORDS, "moves": [{"uci": "e1g1", "san": "O-O"}]}, "'moves' does not belong in a step, only 'line', 'marks' and 'text' do."),
+    ({"line": "O-O"}, "the text must be a non-empty string."),
+    ({"text": "  "}, "the text must be a non-empty string."),
+    ({"text": 5}, "the text must be a non-empty string."),
+    ({"text": "x" * 131}, "the text has 131 characters, at most 130 are allowed."),
+    ({"text": "Half an emoji: \ud83d"}, "the text has a broken character (a lone surrogate)."),
+    *(({**WORDS, "line": line}, "the line must be a string like 'Bxe6 fxe6 Nxe6'.") for line in (5, ["O-O"])),
+    ({**WORDS, "line": "Nxe6"}, "Nxe6 is not a legal move in the position before Kf1."),
+    ({**WORDS, "line": "castle"}, "castle is not a legal move in the position before Kf1."),
+    ({**WORDS, "line": "O-O Qb6 Qxb6"}, "Qxb6 is not a legal move after O-O Qb6."),
+    ({**WORDS, "line": "Kf1 Qb6 Nc3 Qxf2 a3"}, "a3 is not a legal move after Kf1 Qb6 Nc3 Qxf2."),
+    # python-chess reads these as "no move" instead of refusing them.
+    *(({**WORDS, "line": f"O-O {null}"}, f"{null} is not a legal move after O-O.") for null in ("--", "0000")),
+    ({**WORDS, "line": "O-O Nd7 Nc3 Nc5"}, "Nc5 is ambiguous after O-O Nd7 Nc3."),
+    *(({**WORDS, "marks": marks}, "the marks must be a list like ['green e6d8', 'yellow e6'].") for marks in ("green e6d8", {"e6": "green"})),
+    *(({**WORDS, "marks": ["green e6d8", mark]}, f"{MARK_FORM}{mark!r}.") for mark in (
+        5, None, ["green e6"], "", "green", "e6", "blue e6", "Green e6", "green e9", "green e6i8", "green e6d", "green e6d8c7", "green e6d8\n",
+    )),
+    ({**WORDS, "marks": ["green e6e6"]}, "the mark 'green e6e6' names the same square twice."),
+])
+def test_a_refused_step_is_named_and_nothing_is_written(analysed, step, sentence):
+    _refused({"steps": [WORDS, step, WORDS]}, f"Step 2: {sentence}")
+
+
+@pytest.mark.parametrize("title", [None, "", "x" * 41])
+def test_a_coach_note_is_replaced_removed_and_written_again(analysed, title):
+    _save(title="First")
+    _save(title="Second")
+    assert [note["title"] for note in _shown()] == ["Second"]
+    # No steps remove the note, whatever the title says.
+    removed = _save(title=title, steps=[])
+    assert (removed["key"], removed["title"], removed["steps"]) == (practice_key(GAME_ID, "white", 1), "", [])
+    assert _shown() == []
+    _save(title="Third")
+    assert [note["title"] for note in _shown()] == ["Third"]
+    assert [note["steps"] == [] for note in _lines_on_disk(COACH_FILE)] == [False, False, True, False]
+
+
+def test_coach_notes_belong_to_one_game_and_side_and_come_in_the_order_of_the_game():
+    first, second = _session(), _opening_game("white")
+    games = [(first, [3, 1]), (first.model_copy(update={"player": "black"}), [2]), (second, [1]), (_opening_game("black"), [4, 2])]
+    for sess, plies in games:
+        analysis_cache.store(sess)
+        for ply in plies:
+            _save(game_id=history._game_id(sess), side=sess.player, ply=ply)
+    for sess, plies in games:
+        session_mod.set_session(sess)
+        shown = _shown()
+        assert [note["ply"] for note in shown] == sorted(plies)
+        assert {(note["game_id"], note["side"]) for note in shown} == {(history._game_id(sess), sess.player)}
+
+
+def test_a_coach_note_is_found_on_the_same_game_opened_from_its_cloud_copy(analysed, monkeypatch):
+    # The cloud keeps a game under the site's number and with its own headers. Both kinds of notes go by
+    # the moves and the side, so they come back there too.
+    mine, coach = note_store.record(session_mod.get_session(), 1, NOTE), _save()
+    number, link = "100000000001", "https://www.chess.com/game/live/100000000001"
+    copy = _session().model_copy(update={"pgn": "1. Kf1 *", "headers": {"White": "alice", "Link": link}})
+    row = {"game_id": number, "session": {**json.loads(copy.model_dump_json()), "game_id": number}}
+    monkeypatch.setattr(config, "SUPABASE_URL", "https://fake-project.supabase.co")
+    monkeypatch.setattr(config, "SUPABASE_PUBLISHABLE_KEY", "sb_publishable_fake_key_for_tests")
+    monkeypatch.setattr(supabase, "get_game", {number: row}.get)
+    session_mod.clear_session()
+    client = _client()
+    assert client.post("/api/supabase/open", json={"game_id": number}).json()["analysed"] is True
+    assert session_mod.get_session().headers["Link"] == link
+    assert client.get("/api/notes").json() == {"notes": [mine], "coach": [coach]}
+
+
+def test_a_broken_line_costs_no_other_note_in_either_file(analysed):
+    # The computer went off in the middle of a write: half a Korean letter and no line end.
+    broken = json.dumps({"key": "x", "title": HANGUL}, ensure_ascii=False).encode()[:-3]
+    sess = session_mod.get_session()
+    for name, write in (("notes.jsonl", lambda ply: note_store.record(sess, ply, NOTE)), (COACH_FILE, lambda ply: _save(ply=ply))):
+        write(1)
+        with open(os.path.join(config.DATA_DIR, name), "ab") as fh:
+            fh.write(broken)
+        write(3)
+    notes = _client().get("/api/notes").json()
+    assert [[note["ply"] for note in notes[who]] for who in ("notes", "coach")] == [[1, 3], [1, 3]]
+
+
+def test_the_players_notes_and_the_coachs_notes_leave_each_other_alone(analysed):
+    client, sess = _client(), session_mod.get_session()
+    mine = note_store.record(sess, 1, NOTE)
+    coach = _save()
+    assert mine["key"] == coach["key"]
+    assert client.get("/api/notes").json() == {"notes": [mine], "coach": [coach]}
+    assert [note["note"] for note in mcp_server.get_move_notes()["notes"]] == [NOTE]
+    _save(steps=[])
+    assert client.get("/api/notes").json() == {"notes": [mine], "coach": []}
+    coach = _save()
+    note_store.record(sess, 1, "")
+    assert client.get("/api/notes").json() == {"notes": [], "coach": [coach]}
+
+
+def test_a_client_saves_replaces_and_removes_a_coach_note_with_the_tool(analysed, monkeypatch):
+    monkeypatch.setattr(mcp_server.lifecycle, "_last_activity", time.monotonic() - 3600)
+
+    def call(**change):
+        note = {"game_id": GAME_ID, "side": "white", "ply": 1, "title": "Castle first", "steps": [{**WORDS, "line": "O-O"}]}
+        (answer,) = asyncio.run(mcp_server.mcp.call_tool("save_coach_note", {**note, **change}))
+        return json.loads(answer.text)
+
+    saved = call()
+    assert mcp_server.lifecycle._idle_seconds() < 60  # the server doesn't stop while the coach is writing
+    assert saved["note"]["steps"][0]["fen"] == _after(GAME2, "e1g1")
+    assert _shown() == [saved["note"]]
+    assert call(steps=[{**WORDS, "line": "Nxe6"}]) == {"error": "Step 1: Nxe6 is not a legal move in the position before Kf1."}
+    assert _shown() == [saved["note"]]
+    replaced = call(title="Second thought")
+    assert _shown() == [replaced["note"]]
+    assert call(title="", steps=[])["note"]["steps"] == [] and _shown() == []

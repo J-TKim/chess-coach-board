@@ -65,6 +65,7 @@ def analyze_game(
     sensitivity used. When the PGN has clocks, each mistake also has `seconds_spent`,
     `clock_after` and `rushed` (played fast with plenty of clock left); `time_usage`
     summarises the player's clock use and is null without clocks or a TimeControl.
+    `game_id` and a mistake's `ply` are what `save_coach_note` asks for.
     The full result is stored in the shared session the web board reads.
     """
     lifecycle.touch()
@@ -72,6 +73,7 @@ def analyze_game(
     session_mod.set_session(sess)
 
     summary = session_mod.summarize_session(sess, coach_summary=rec.get("coach_summary") if rec else None)
+    summary["game_id"] = history._game_id(sess)
     board_url = config.board_url()
     summary["board_url"] = board_url
     lan_url = config.lan_board_url()
@@ -257,6 +259,44 @@ def get_move_notes(since_days: Optional[int] = None) -> dict:
         for note in note_store.load(since_days)
     ]
     return {"count": len(notes), "notes": notes}
+
+
+@mcp.tool()
+def save_coach_note(game_id: str, side: str, ply: int, title: str, steps: list[dict]) -> dict:
+    """Save the coach's note on one of the player's own moves: a short lesson that the player reads on
+    the board's Game review page, one step at a time, while the board plays the moves.
+
+    A step is a position with a few words and marks: the board plays the step's `line`, draws its `marks`
+    and shows its `text`. For example:
+    {"line": "Bxe6 fxe6 Nxe6", "marks": ["green e6d8", "yellow e6"], "text": "The knight hits the queen."}
+
+    Saving again for the same move replaces its note. An empty list of steps removes it.
+
+    Args:
+        game_id: The id under which the board keeps the game: the `game_id` of `analyze_game`,
+            `get_move_notes` and the saved history, not the Lichess or Chess.com id. The game must have been
+            analysed for that side.
+        side: The reviewed player's side, "white" or "black".
+        ply: The move, counted in half-moves from 1, as in `analyze_game` (White's 9th move is 17, Black's
+            is 18). It must be one of the reviewed player's own moves.
+        title: Up to 40 characters.
+        steps: 1 to 6 steps, or none to remove the note (the title does not matter then).
+            `line`: moves in SAN with spaces between them, always the whole line from the position before
+            the move, also when a step goes on from the step before it. Leave it out to show that position.
+            `marks`: "green e6d8" draws an arrow, "yellow e6" a circle on the square. The colours are
+            green, red and yellow. Leave it out for no marks.
+            `text`: one or two short sentences in plain text, up to 130 characters.
+
+    Returns the stored `note`, or an `error` that says what is wrong and in which step; then nothing was
+    saved. Each step of the note has a `fen`, the position the player will see. Check every claim of its
+    text with `get_engine_line` on that FEN before the player reads it, and save the note again if one is
+    wrong.
+    """
+    lifecycle.touch()
+    try:
+        return {"note": note_store.save_coach_note(game_id, side, ply, title, steps)}
+    except ValueError as exc:
+        return {"error": str(exc)}
 
 
 @mcp.tool()

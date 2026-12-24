@@ -182,7 +182,8 @@ def test_mcp_analyze_game_never_counts_the_game_it_just_recorded(monkeypatch, ot
     assert summary["player_id"] == "alice"
     assert _history_lines() == len(others) + 1
     sess = session_mod.get_session()
-    assert analysis_cache.read(history._game_id(sess), "white") is not None
+    # save_coach_note takes this id and needs the analysis stored under it
+    assert analysis_cache.read(summary["game_id"], "white") is not None
     assert "The thread to watch: allowing forced mate" in summary["coach_summary"]
     assert ("recurring" in summary["coach_summary"]) is recurring
     record = next(r for r in history.load_records() if r["game_id"] == history._game_id(sess))
