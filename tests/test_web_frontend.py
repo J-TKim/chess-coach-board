@@ -467,6 +467,8 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     assert "display: none;" in _declared('[data-view="review"] #task-back span', PHONE)
     # A task has no tabs at the bottom, so what the page scrolls to may stand closer to the lower edge.
     assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
+    # When a row below plays on the board, the line above it comes into sight with it: there stand the arrows and the way back.
+    assert "scroll-margin-top: var(--sub-line);" in _declared("#board", PHONE)
     # In Settings the bar with Save stands above the tabs, and does not cover the field that has the focus.
     above, high = (int(re.search(rf"{name}: (?:calc\()?(\d+)px", _declared(".set-actions"))[1]) for name in ("bottom", "min-height"))
     room = re.search(r"scroll-padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\);", _declared('html:has([data-view="settings"])'))

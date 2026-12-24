@@ -2644,6 +2644,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     margin-bottom: 8px;
     background: linear-gradient(var(--action-deep), var(--action-deep)) 0 0 / 100% calc(var(--board-size) + var(--letters)) no-repeat;
   }
+  #board { scroll-margin-top: var(--sub-line); }
   .puzzle-rail { width: var(--measure); margin-inline: auto; }
   main:has(> #task-header:not([hidden])) > #route-message:not(:empty) { width: calc(var(--measure) - 2 * var(--gutter)); margin: 12px auto; }
   main:has(> #workspace[inert]) > #route-message { order: -1; }
