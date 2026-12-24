@@ -298,6 +298,7 @@ def test_claude_starts_in_the_app_folder_with_a_time_limit_and_without_the_api_k
     assert answer_of_claude() == "ok"
     assert started["cwd"] == str(cb._REPO_ROOT) and started["timeout"] == 5
     assert "ANTHROPIC_API_KEY" not in started["env"]
+    assert started["stdin"] is subprocess.DEVNULL
 
 
 @pytest.mark.parametrize("returncode, out, err, error", [
