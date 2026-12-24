@@ -373,6 +373,22 @@ def test_the_squares_a_note_names_get_their_facts_in_either_case(note):
     ]
 
 
+def test_only_the_first_eight_squares_of_a_note_get_facts():
+    facts = cb._square_facts(chess.Board(), "a1 b1 c1 d1 e1 f1 g1 h1 a2 b2")
+    assert [fact[2:4] for fact in facts] == ["a1", "b1", "c1", "d1", "e1", "f1", "g1", "h1"]
+
+
+def test_a_square_the_facts_hold_already_takes_no_engine_line(engine_calls):
+    board = chess.Board(GAME2)
+    after = chess.Board(_after(GAME2, "e1f1"))
+    note = "a4 was the other plan."
+    named = cb._named_move_facts(board, after, note, (set(), set()), 5.0, "Kf1")
+    assert named and engine_calls
+    engine_calls.clear()
+    assert cb._named_move_facts(board, after, note, (set(), {"a4"}), 5.0, "Kf1") == []
+    assert engine_calls == []
+
+
 def test_a_note_in_capital_letters_gets_the_same_facts_and_engine_lines(engine_calls):
     sess = session_mod.get_session()
     small = cb._note_facts(sess, 1, "The b3 bishop looks at d5; a4 was the other plan.", [])
