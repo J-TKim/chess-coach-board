@@ -1553,14 +1553,6 @@ export function labelBack(today = (entries.get(route.parent) ?? { tab: route.roo
   $("task-back").setAttribute("aria-label", today ? "Back to Today" : "Back");
 }
 
-export function updateTrainingRoute(source) {
-  const choice = trainingChoice(source);
-  if (!puzzleMode || route.kind === "storm") return;
-  setRoute({ source, kind: choice.kind });
-  showRoute();
-  entries.get(route.id).snapshot = null;
-}
-
 function goBack() {
   if (closeStormReview()) return;
   if (entries.has(route.parent)) history.back();

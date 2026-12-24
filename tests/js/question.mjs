@@ -422,6 +422,23 @@ for (const [failed, branch, card] of [
   await page.pass(1000);
   assert.deepEqual(["pz-status", "pz-source-badge", "pz-game-source"].map(page.shows), ["Resumed your puzzle.", "vs Ben · Jan 4", "Same mistake in 2 games"]);
 }
+// The one that was mixed into Tactics comes back inside Tactics, after a reload and with Back and Forward, and Tactics goes on after it.
+for (const reload of [true, false]) {
+  const mixed = { "/api/puzzle/next": cards.your_games, "/api/puzzle/current": { ...cards.your_games, active: true, fen: blundered } };
+  let page = await opened("lichess", mixed);
+  if (reload) page = await start(mixed, { entry: page.history.state });
+  else {
+    page.history.back();
+    await page.pass(1000);
+    page.history.forward();
+  }
+  await page.pass(1000);
+  assert.deepEqual(["pz-status", "task-title", "pz-quiz-day", "pz-source-badge"].map(page.shows), ["Resumed your puzzle.", "Tactics", "From your games", "vs Ben · Jan 4"]);
+  assert.equal(page.document.body.dataset.source, "lichess");
+  await page.press("pz-skip");
+  await page.pass(1000);
+  assert.equal(page.asked("/api/puzzle/next?").length, 1);
+}
 
 // Unsafe asks for the piece and can be taken back. Only the piece that was confirmed is sent.
 for (const [options, change, before] of [

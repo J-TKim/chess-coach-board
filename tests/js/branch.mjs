@@ -7,7 +7,7 @@ const html = read("index.html");
 const page = name => read(name).split('from "/main.js";')[1].replace(/^export /gm, "");
 const training = page("training.js"), insights = page("insights.js");
 const main = read("main.js")
-  .match(/const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|setRoute|remember|showRoute|labelBack|updateTrainingRoute|goBack|navigate|configureTraining|unreachable|showNext|renderTrain|boot|setActivity|initNavigation)\([^]*?\n\}/g)
+  .match(/const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|setRoute|remember|showRoute|labelBack|goBack|navigate|configureTraining|unreachable|showNext|renderTrain|boot|setActivity|initNavigation)\([^]*?\n\}/g)
   .join("\n").replace(/^export /gm, "");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const start = new Chess().fen();
@@ -151,7 +151,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     ...shared, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
     COARSE_MQ: element(), isCoarsePointer: () => false, isPhone: () => false, isPromotion: () => false,
     computeDests: () => new Map(), squareXY: () => [0, 0], shortGameDate: () => "", turnColor: () => chess.turn() === "w" ? "white" : "black",
-    updateTrainingRoute: source => app.updateTrainingRoute(source), navigate: (...args) => app.navigate(...args),
+    navigate: (...args) => app.navigate(...args),
     setRoute(changes) {
       app.pillWhenSaved = $("pz-quiz-day").textContent;
       app.setRoute(changes);
@@ -159,7 +159,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   }));
   Object.assign(app, runInNewContext(main + `
     initNavigation();
-    ({ boot, navigate, descriptor, setRoute, updateTrainingRoute, route: () => structuredClone(route) })
+    ({ boot, navigate, descriptor, setRoute, route: () => structuredClone(route) })
   `, {
     ...shared, ...app, structuredClone, chatGen: 0, coachAiToken: 0, searchGen: 0, CSS: { escape: String },
     get puzzleMode() { return app.puzzleMode(); },
@@ -491,12 +491,12 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
 }
 
 // From your games without its engine is not an unknown activity: an open card goes on, and without one the message is
-// about the card. One of these cards that was open in Tactics goes on in From your games.
+// about the card. One of these cards that was mixed into Tactics goes on in Tactics.
 engine = false;
 for (const [at, card, expected, sent] of [
   ["your_games", open("your_games"), goesOn("your_games"), [day]],
   ["your_games", { active: false }, view("home", lost), []],
-  ["lichess", open("your_games"), goesOn("your_games"), [day]],
+  ["lichess", open("your_games"), goesOn("lichess"), []],
 ]) {
   current = card;
   const reopened = load(entryOf("solve", at));

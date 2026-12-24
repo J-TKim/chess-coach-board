@@ -19,7 +19,6 @@ import {
   motifThemes,
   navigate,
   openGameAt,
-  updateTrainingRoute,
   orient,
   personalizeHistory,
   reducedMotion,
@@ -580,13 +579,6 @@ async function resumeCurrentPuzzle(expectedId) {
     played_uci: cur.played_uci,
     played_san: cur.played_san,
   };
-  const requested = puzzleSource;
-  puzzleSource = puzzleData.source;
-  if (requested !== puzzleSource) {
-    lsSet(PZ_SOURCE_KEY, puzzleSource);
-    updateTrainingRoute(puzzleSource);
-    syncSourceUI();
-  }
   puzzleDone = false;
   puzzleFailed = !!cur.failed;
   puzzleHinted = !!cur.hinted;
