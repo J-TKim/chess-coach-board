@@ -11,7 +11,7 @@ API key or an AI model of your own, the app also explains moves in words and ans
 on your computer or on your phone.
 
 <p align="center">
-  <img src="docs/screenshots/review.jpg" width="900" alt="A reviewed game with a coach note open: the chessboard with an arrow for the move the coach talks about, the win chance above the board, the buttons for the steps of the note, the graph of the win chance over the whole game, the coach's sentence, and a box for your own note">
+  <img src="docs/screenshots/review.jpg" width="900" alt="A reviewed game with a coach note open: the chessboard with a red arrow for the move played and a green one for the better move, the win chance above the board, the buttons for the steps of the note, the graph of the win chance over the whole game, the coach's sentence, and a box for your own note">
 </p>
 
 **What you need:** a computer with macOS, Windows or Linux, a browser, and internet for the first start. You do not need a chess
