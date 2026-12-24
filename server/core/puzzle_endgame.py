@@ -51,6 +51,7 @@ def _game_card(game: dataset.Game) -> dict | None:
             **tactic_cards.game_fields(game),
             "id": f"end-{tactic_cards.game_ref(game)}-{review.ply}",
             "date": game.played.date().isoformat(),
+            "analyzed": puzzle_mistakes._day(game.analyzed_at or game.played.isoformat()),
             "ply": review.ply,
             "move_number": review.move_number,
             "fen": review.fen_before,
@@ -70,8 +71,9 @@ def pool(*, refresh: bool = False) -> dict:
     return puzzle_scan.cached_pool(SOURCE, _POOL, _POOL_LOCK, history._history_path(), _build_pool, refresh)
 
 
-def daily_goal() -> int:
-    return min(puzzle_mistakes._NEW_PER_DAY, len(pool()["cards"]))
+def daily_goal(state: dict, today: datetime.date) -> int:
+    docs = puzzle_scan.quiz_docs(state, SOURCE, "goal")
+    return puzzle_mistakes.drill_goal(docs, pool()["cards"], today.isoformat())
 
 
 def _band_and_tip(card: dict) -> tuple[int, str | None]:
@@ -112,7 +114,8 @@ def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
 
 
 def day_status(state: dict, today: datetime.date | None = None) -> dict:
-    return puzzle_safety.goal_status(state, SOURCE, daily_goal(), today or config.training_day(puzzle_scan._now()))
+    today = today or config.training_day(puzzle_scan._now())
+    return puzzle_safety.goal_status(state, SOURCE, daily_goal(state, today), today)
 
 
 def served(puzzle: dict, state: dict) -> dict:
@@ -259,4 +262,4 @@ def stats(state: dict) -> dict:
 
 
 def attempt_docs(state: dict) -> dict:
-    return puzzle_scan.quiz_attempts(state, SOURCE, pool, daily_goal, kind="goal", expected="goal")
+    return puzzle_scan.quiz_attempts(state, SOURCE, pool, kind="goal", expected="goal")

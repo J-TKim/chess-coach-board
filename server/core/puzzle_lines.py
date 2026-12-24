@@ -318,5 +318,5 @@ def stats(state: dict) -> dict:
 
 
 def attempt_docs(state: dict) -> dict:
-    found = puzzle_scan.quiz_attempts(state, SOURCE, lambda: {"cards": []}, daily_goal)
+    found = puzzle_scan.quiz_attempts(state, SOURCE, lambda: {"cards": []})
     return {**found, "queue": dict.fromkeys(found["queue"], daily_goal())}

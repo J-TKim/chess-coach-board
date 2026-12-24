@@ -135,7 +135,7 @@ def test_day_counts_the_full_history_and_drops_each_played_goal(monkeypatch):
     state = puzzle_rating.load_state()
     at = _utc("2026-12-08T12:00")
     for drill in (puzzle_endgame, puzzle_lines):
-        monkeypatch.setattr(drill, "daily_goal", lambda: 10)
+        monkeypatch.setattr(drill, "daily_goal", lambda *args: 10)
         puzzle_scan._file(state, drill.SOURCE, "a", {"at": at, "ok": True})
     state["history"] = [{"id": "other", "date": at, "result": 1, "theme": "pin"}]
     puzzle_rating.save_state(state)
@@ -187,18 +187,13 @@ def test_day_deck_mixed_offsets_at_the_training_boundary(monkeypatch):
         assert (status["done"], status["clean"]) == (done, clean)
 
 
-@pytest.mark.parametrize("size, goal", [(0, 0), (3, 3), (12, 10)])
-def test_drill_goal_caps_at_pool_size(monkeypatch, size, goal):
-    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{}] * size})
-    assert puzzle_endgame.daily_goal() == goal
-
-
 def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     monkeypatch.setattr(config, "DAY_START_HOUR", 4)
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [])
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 10)
-    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": [{}, {}]})
+    cards = [{"id": key, "analyzed": "2026-11-30"} for key in "ab"]
+    monkeypatch.setattr(puzzle_endgame, "pool", lambda: {"cards": cards})
     client = TestClient(create_app())
     url = "/api/puzzle/day?day=2026-12-01"
     original = client.get(url)
@@ -210,7 +205,7 @@ def test_day_adds_only_drills_answered_on_the_training_day(monkeypatch, tmp_path
         "your_games": {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"},
     }
     state = puzzle_rating.load_state()
-    yesterday = {"at": "2026-12-01T03:59:59", "ok": True}
+    yesterday = {"at": "2026-12-01T03:59:59", "ok": False}
     for mode in ("endgame", "lines"):
         puzzle_scan._file(state, mode, "a", yesterday)
     puzzle_rating.save_state(state)
@@ -282,7 +277,7 @@ def test_explicit_day_counts_across_midnight(monkeypatch):
     monkeypatch.setattr(puzzle_scan, "today_cards", lambda state, today: [{"id": at} for at in cards])
     monkeypatch.setattr(puzzle_safety, "daily_goal", lambda: 5)
     monkeypatch.setattr(puzzle_lines, "daily_goal", lambda: 5)
-    monkeypatch.setattr(puzzle_endgame, "daily_goal", lambda: 5)
+    monkeypatch.setattr(puzzle_endgame, "daily_goal", lambda state, today: 5)
     client = TestClient(create_app())
     for day, done, clean in [("2025-04-09", 1, 0), ("2025-04-10", 3, 3), ("2025-04-11", 1, 1)]:
         response = client.get("/api/puzzle/day", params={"day": day})
@@ -308,7 +303,7 @@ def test_default_day_matches_current_training_day(monkeypatch, streak_clock, las
     state = puzzle_rating.load_state()
     state["history"] = [{"id": "a", "date": _utc("2025-04-10T12:00"), "result": 1}]
     for drill in (puzzle_endgame, puzzle_lines):
-        monkeypatch.setattr(drill, "daily_goal", lambda: 10)
+        monkeypatch.setattr(drill, "daily_goal", lambda *args: 10)
         puzzle_scan._file(state, drill.SOURCE, "a", {"at": "2025-04-10T12:00:00", "ok": True})
     state.update(last_active_date=last, daily_streak=4, best_daily_streak=9)
     puzzle_rating.save_state(state)

@@ -618,7 +618,14 @@ def _planned_queue(deck: dict, today: str, *, day_of: Callable[[str], str] = _da
     return {"due": len(plan["due"]), "new": len(plan["fresh"])}
 
 
-def drill_queue(state: dict, docs: dict, pool: Callable[[], dict], daily_goal: Callable[[], int]) -> dict[str, int]:
+def drill_goal(docs: dict, cards: list[dict], day: str, day_of: Callable[[str], str] = _day) -> int:
+    answered = {card_id for card_id, doc in docs.items() if day_of(doc["first"]["at"]) <= day}
+    records = {card["id"]: card for card in cards if card["analyzed"] < day or card["id"] in answered}
+    plan = _planned_queue({"docs": docs, "records": records}, day, day_of=day_of)
+    return min(_NEW_PER_DAY, plan["due"] + plan["new"])
+
+
+def drill_queue(state: dict, docs: dict, pool: Callable[[], dict]) -> dict[str, int]:
     day_of = cache(_day)
     histories = chain(_deck_histories(state, {}).values(), (doc["history"] for doc in docs.values()))
     day = min((day_of(attempt["at"]) for history in histories for attempt in history), default=None)
@@ -626,12 +633,10 @@ def drill_queue(state: dict, docs: dict, pool: Callable[[], dict], daily_goal: C
     if day is None or day > today:
         return {}
 
-    deck = {"docs": docs, "records": {card["id"]: card for card in pool()["cards"]}}
-    goal = daily_goal()
+    cards = pool()["cards"]
     queue = {}
     while day <= today:
-        plan = _planned_queue(deck, day, day_of=day_of)
-        queue[day] = goal if plan["due"] or plan["new"] else 0
+        queue[day] = drill_goal(docs, cards, day, day_of)
         day = _add_days(day, 1)
     return queue
 
