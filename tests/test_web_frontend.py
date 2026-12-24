@@ -465,6 +465,10 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     assert "display: none;" in _declared('[data-view="review"] #task-back span', PHONE)
     # A task has no tabs at the bottom, so what the page scrolls to may stand closer to the lower edge.
     assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
+    # In Settings the bar with Save stands above the tabs, and does not cover the field that has the focus.
+    above, high = (int(re.search(rf"{name}: (?:calc\()?(\d+)px", _declared(".set-actions"))[1]) for name in ("bottom", "min-height"))
+    room = re.search(r"scroll-padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\);", _declared('html:has([data-view="settings"])'))
+    assert int(room[1]) >= above + high + 12
 
 
 def test_the_laptop_spreads_the_lines_over_the_columns_and_the_board_stays_in_sight():
@@ -970,7 +974,7 @@ def test_the_weekly_table_scrolls_inside_insights():
     html, css = _served_js("index.html"), _served_js("styles.css")
     main, insights = _served_main_js(), _served_js("insights.js")
     assert _tag(html, "insights-progress").startswith("<details") and "open" not in _tag(html, "insights-progress")
-    assert '<summary id="insights-progress-title">Today\'s progress</summary>' in html
+    assert '<summary id="insights-progress-title">Last session</summary>' in html
     assert 'aria-live="polite"' in _tag(html, "insights-progress-body")
     assert "if (subPage(route) === pages.insights) loadInsights()" in _body(main, "async function loadHistory(")
     assert _body(insights, "function initInsights(").count('navigate("games", { source: "insights" })') == 2
@@ -1103,7 +1107,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert mode.index('opts.kind === "storm"') < mode.index("setStormMode(true)") < mode.index("setPuzzleSource(")
     assert "loadNextPuzzle" not in _body(training_js, "function setStormMode(")
     source = _body(training_js, "function setPuzzleSource(")
-    assert source.index("resumeCurrentPuzzle(") < source.index("if (opts.traverse || !puzzleMode) return false;") < source.index("loadNextPuzzle()")
+    assert source.index("resumeCurrentPuzzle(") < source.index("|| !puzzleMode) return false;") < source.index("loadNextPuzzle()")
     for leftover in ('$("mode-analyze")', '$("mode-puzzles")', "pzLastMode", "wasInPuzzleMode"):
         assert leftover not in training_js, leftover
     css = _served_js("styles.css")
@@ -1643,7 +1647,7 @@ def test_clicking_a_choice_selects_its_source():
     assert 'const PZ_SOURCE_KEY = "pzSource"' in training
     assert start.index("puzzleSource = src;") < start.index("lsSet(PZ_SOURCE_KEY, src)") < start.index("syncSourceUI();")
     assert "src === puzzleSource" not in start and start.count("loadNextPuzzle()") == 1
-    assert start.index("if (opts.resume && !snapshot?.result)") < start.index("!isQuizSource() && (await resumeCurrentPuzzle(")
+    assert start.index("if (opts.resume && !snapshot?.result)") < start.index("!servedAgain && (await resumeCurrentPuzzle(")
     assert start.index("if (!choice.available) return false;") < start.index("loadNextPuzzle()")
     assert "loadNextPuzzle" not in _body(training, "function refreshCatalogue(")
     assert 'id="train-stats"' in index

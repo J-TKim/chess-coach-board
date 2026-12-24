@@ -1999,6 +1999,7 @@ button:enabled:active, a:active, summary:active,
 }
 
 html { scroll-padding-block: 12px calc(84px + env(safe-area-inset-bottom)); }
+html:has([data-view="settings"]) { scroll-padding-bottom: calc(148px + env(safe-area-inset-bottom)); }
 body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
   background: linear-gradient(var(--action), var(--action)) top / 100% env(safe-area-inset-top) no-repeat var(--paper);
@@ -2223,7 +2224,7 @@ nav[aria-label="Main"] {
 .tile[data-source="your_games"], .shelf:has(> :nth-child(6)) > :nth-child(2) { flex: 133 1 34.6%; }
 .shelf:has(> :nth-child(5):last-child) > :nth-child(-n + 2), .shelf:has(> :nth-child(4):last-child) > .tile { flex: 100 1 40%; }
 .tile:empty { min-height: 5.25rem; border-radius: var(--radius); background: var(--wash); }
-.tile .cover { flex: 1 1 42px; min-height: 0; max-height: 88px; margin-bottom: 5px; border-radius: var(--radius); }
+.tile .cover { flex: 1 1 42px; min-height: 0; max-height: 30vw; margin-bottom: 5px; border-radius: var(--radius); }
 .tile .name { max-width: 100%; font: 640 .9375rem/1.25rem system-ui, sans-serif; letter-spacing: -.015em; }
 .tile .count { display: flex; align-items: center; gap: 5px; min-height: 1.0625rem; color: var(--muted); font: var(--caption); }
 .tile .count .done { width: 14px; height: 14px; }

@@ -488,7 +488,7 @@ _APP_HELP = (
     "username), \"Paste PGN\" (paste text or Upload a .pgn file; also works for Chess.com exports, which "
     "are split and analysed as a batch) and \"Cloud (Supabase)\". The button \"Insights\" opens "
     "results and what cost the most win chance, each cause with its moves and an exercise, then "
-    "\"Today's progress\" and \"More ways to look at it\".\n"
+    "\"Last session\" and \"More ways to look at it\".\n"
     "- Openings: results by opening position, and opening mistakes that repeat.\n"
     "- Game review: the board is oriented to the reviewed player. Above it stand the move, the number of the "
     "mistake and the win chance; below it the move the user played with its judgement, the better move, and the "

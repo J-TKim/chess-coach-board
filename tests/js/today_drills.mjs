@@ -343,6 +343,10 @@ for (const answer of [{}, offline, { error: "broken" }, null]) {
     assert.equal(tile(page, source).getAttribute("aria-describedby"), "train-engine");
   }
   assert.ok(page.$("train-engine").shown);
+
+  page.changes["/api/puzzle/day"] = { ...morning, your_games: score(5, 32) };
+  await page.look();
+  assert.equal(next(page)[0], "Tactic or not?", "one that was started and is off now is not the next one");
 }
 
 // After an answer the exercise of a tile can be the next one. The focus goes along.
@@ -416,6 +420,9 @@ for (const [address, words] of [
     assert.equal(text($("today-training-status")), "");
     assert.deepEqual(date(page), tuesday);
     assert.ok(!$("week-link").disabled);
+    page.changes["/api/puzzle/day"] = answer;
+    await page.look();
+    assert.ok($("week-link").disabled && !$("today-done-count").shown, "the count from before does not stay");
   }
 }
 
@@ -551,9 +558,10 @@ for (const [rating, words] of [
   const { $ } = page;
   assert.deepEqual([text($("today-review")), text($("today-return")), $("today-return").shown], ["Review game", "Return to review", true]);
   await page.press("today-review");
-  assert.deepEqual(page.asked("/api/analyze").map(({ pgn }) => pgn), [last.pgn]);
+  assert.deepEqual(page.asked("/api/analyze"), [{ pgn: last.pgn, player: "black" }]);
   await page.press("task-back");
   assert.equal(focused(page), $("today-review"));
+  assert.equal($("today-return").shown, false, "the other review has made room for this one");
 }
 {
   const page = await start({ "/api/analyze": { status: "ready" } });
@@ -601,9 +609,11 @@ for (const missing of [{ has_pgn: false }, { pgn: "" }]) {
   const causes = [cause("missed_tactic", 34), cause("made_up", 20), cause("small_slips", 12, true), cause("hung_piece", 9), cause("other", 1)];
   const page = await start({ "/api/insights/importance": { games: 12, causes } });
   const rows = () => page.document.querySelectorAll("#today-causes > span").map(text);
+  const period = () => text(page.$("today-insights").querySelector(".period"));
   assert.deepEqual(rows(), ["Missed tactics34%", "Small slipsFew games so far12%", "Hanging pieces9%"]);
   assert.deepEqual(page.document.querySelectorAll("#today-causes .bar > span").map(bar => bar.getAttribute("style")), ["width: 34%", "width: 12%", "width: 9%"]);
   assert.equal(page.asked(url).length, 1);
+  assert.equal(period(), "Last 30 days");
   for (const [answer, words] of [[{ games: 12 }, "Could not load."], [offline, "Could not load."], [{ games: 0, causes: [] }, "No analyzed games in this period yet."]]) {
     page.changes["/api/insights/importance"] = answer;
     await page.look();
@@ -626,6 +636,7 @@ for (const missing of [{ has_pgn: false }, { pgn: "" }]) {
   await page.pass(100);
   await page.back();
   assert.equal(page.asked("/api/insights/importance?days=30&time_class=rapid").length, 1, "the games that were chosen in Insights");
+  assert.equal(period(), "Last 30 days · Rapid");
 
   const again = await start({ "/api/insights/importance": { games: 12, causes } }, { entry: plain(page.history.state) });
   assert.ok(again.$("today-view").shown);
@@ -687,7 +698,7 @@ async function progress(changes, options) {
   assert.equal(bars(page, "week-first-rows").at(-1), "50%");
   assert.equal(text($("week-range")), "Dec 9–15");
   assert.equal(text($("week-heading")), "Cards done · Dec 9–15");
-  assert.equal(text($("week-rating")), "Puzzle rating 1500");
+  assert.deepEqual([text($("week-rating")), $("week-rating").shown], ["Puzzle rating 1500", true]);
   assert.match(text($("train-stats-body")), /Puzzle rating: 1500.*Best solve streak: 6.*Best score: 19.*Best combo: 7.*Tactic or not\? ?Four cards\./);
   assert.equal($("train-stats").open, false);
 

@@ -77,15 +77,22 @@ function query(days, timeClass) {
   return `days=${days}&time_class=${encodeURIComponent(timeClass)}`;
 }
 
+const optionText = (id, value) => [...$(id).options].find((o) => o.value === String(value)).textContent;
+
 export async function loadInsights() {
-  const period = [...$("insights-period").options].find((o) => o.value === String(insightsDays));
-  $("insights-scope").querySelector("span").textContent = period.textContent;
+  $("insights-scope").querySelector("span").textContent = optionText("insights-period", insightsDays);
   await Promise.all([loadSummary(), loadImportance(), loadProgress()]);
 }
 
 const loadSummary = () => loadPart("summary", "", renderInsights, "Could not load insights.");
 const loadImportance = () => loadPart("importance", "/importance", renderImportance, "Could not load the importance table.");
 const loadProgress = () => loadPart("progress", "/progress", renderProgress, "Could not load progress.");
+
+function loadFailed() {
+  if (!queries.summary) loadSummary();
+  if (!queries.importance) loadImportance();
+  if (!queries.progress) loadProgress();
+}
 
 async function loadPart(part, path, render, error) {
   const q = query(insightsDays, insightsClass);
@@ -118,6 +125,8 @@ export async function loadTodayCauses() {
   if (isPhone()) return;
   const seq = ++loads.today;
   const box = $("today-causes");
+  $("today-insights").querySelector(".period span").textContent =
+    [optionText("insights-period", 30), insightsClass !== "all" && optionText("insights-class", insightsClass)].filter(Boolean).join(" · ");
   const data = await fetch(`/api/insights/importance?${query(30, insightsClass)}`).then(r => r.json()).catch(() => null);
   if (seq !== loads.today) return;
   if (!Array.isArray(data?.causes)) return void (box.textContent = "Could not load.");
@@ -148,7 +157,7 @@ function renderWeeks(progress) {
   const known = losses.filter((loss) => loss != null);
   $("insights-weeks").hidden = !!progress && !progress.error && !known.length;
   if (!progress) return sectionNote(box, "Loading progress…");
-  if (progress.error) return failure(box, "Could not load progress.", loadProgress);
+  if (progress.error) return failure(box, "Could not load progress.");
   const most = Math.max(...known);
   const least = Math.min(...known);
   const span = Math.max(most - least, most / 8) || 1;
@@ -167,7 +176,7 @@ function renderProgress(progress) {
   const box = $("insights-progress-body");
   renderWeeks(progress);
   if (!progress) return sectionNote(box, "Loading progress…");
-  if (progress.error) return failure(box, "Could not load progress.", loadProgress);
+  if (progress.error) return failure(box, "Could not load progress.");
   const { day, weeks } = progress;
   if (!day) return sectionNote(box, "No rated games yet");
   const { win, draw, loss } = day.results;
@@ -204,7 +213,7 @@ function renderInsights(d) {
   $("insights-mistakes").textContent = "";
   $("insights-themes").replaceChildren();
   if (!d) return sectionNote(record, "Loading insights…");
-  if (d.error) return failure(record, d.error, loadSummary);
+  if (d.error) return failure(record, d.error);
   if (!d.games) return sectionNote(record, "No analyzed games in this period yet.");
   const r = d.results || {};
   const mt = d.mistake_totals || {};
@@ -238,9 +247,9 @@ function sectionNote(box, text) {
   box.innerHTML = `<p class="muted">${escapeHtml(text)}</p>`;
 }
 
-function failure(box, text, load) {
+function failure(box, text) {
   sectionNote(box, text);
-  box.firstElementChild.append(retryButton(load));
+  box.firstElementChild.append(retryButton(loadFailed));
 }
 
 function retryButton(load) {
@@ -297,7 +306,7 @@ function rankingNote(box) {
   if (!importance) {
     sectionNote(box, "Ranking every game… the first load takes a few seconds.");
     box.insertAdjacentHTML("beforeend", '<div class="report-wait" aria-hidden="true"></div>');
-  } else failure(box, importance.error, loadImportance);
+  } else failure(box, importance.error);
 }
 
 function renderCauses() {

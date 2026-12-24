@@ -306,7 +306,6 @@ export function ratingCurveSvg(win, dots = false) {
   const line = seq.map((p, i) => `${i === 0 ? "M" : "L"}${p}`).join(" ");
   const area = `M${xAt(0)},${H} L${seq.join(" L")} L${xAt(win.length - 1)},${H} Z`;
   return `<svg class="pz-curve" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" aria-hidden="true">` +
-    `<rect x="0" y="0" width="${W}" height="${H}" fill="var(--surface)"/>` +
     `<path d="${area}" fill="var(--wash)"/>` +
     `<path d="${line}" fill="none" stroke="var(--action)" stroke-width="1.5" vector-effect="non-scaling-stroke"/>` +
     (dots ? win.map((r, i) => `<circle cx="${xAt(i)}" cy="${yAt(r)}" r="2.5" fill="var(--action)"/>`).join("") : "") +
@@ -534,7 +533,6 @@ export async function setPuzzleMode(on, opts = {}) {
 // Resume the puzzle the server still has in progress (after a browser reload). Returns false if
 // there's nothing to resume (e.g. the server restarted), so the caller loads a fresh puzzle.
 async function resumeCurrentPuzzle(expectedId) {
-  if (puzzleSource === "endgame") return false;
   const myGen = puzzleGen;
   lockCardInput(true);
   pzStatus("Checking your puzzle…");
@@ -2985,15 +2983,16 @@ async function setPuzzleSource(src, opts) {
   renderDailyStreak(puzzleConfigCache.daily_streak, puzzleConfigCache.best_daily_streak);
   const snapshot = opts.snapshot ?? (opts.resume && !opts.traverse ? takeSavedResult(src) : undefined);
   if (opts.resume && !snapshot?.result) {
-    if (opts.traverse && snapshot?.id == null) return false;
+    const servedAgain = isQuizSource() || src === "endgame";
+    if (opts.traverse && !servedAgain && snapshot?.id == null) return false;
     const gen = puzzleGen;
-    const resumed = !isQuizSource() && (await resumeCurrentPuzzle(snapshot?.id));
+    const resumed = !servedAgain && (await resumeCurrentPuzzle(snapshot?.id));
     if (gen !== puzzleGen) return;
     if (resumed) {
       loadPuzzleStatCard();
       return;
     }
-    if (opts.traverse || !puzzleMode) return false;
+    if ((opts.traverse && !servedAgain) || !puzzleMode) return false;
     if (!choice.available) return false;
   }
   loadPuzzleStatCard();
