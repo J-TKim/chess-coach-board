@@ -601,6 +601,9 @@ FORKS_AND_PINS = [
                  "Your rook goes to d3 and aims at the knight.", id="no-pin-to-a-rook-guarded-twice"),
     pytest.param("3rk3/8/4p3/3n4/8/7R/8/3B2K1 w - - 0 1", "h3d3",
                  "Your rook goes to d3 and aims at the knight.", id="no-pin-with-a-bishop-behind-the-rook"),
+    # The knight on c3 attacked d5 before the move as well, and it does not reach d8.
+    pytest.param("3rk3/8/4p3/3n4/8/2N4R/8/6K1 w - - 0 1", "h3d3",
+                 "Your rook goes to d3 and aims at the knight.", id="no-pin-next-to-a-knight-that-attacked-before"),
     pytest.param("6kr/4p3/5n2/8/8/2B5/8/3Q2K1 w - - 0 1", "d1d4",
                  "Your queen goes to d4 and pins the knight.", id="pin-with-a-bishop-behind-the-queen"),
     pytest.param("6kr/4p3/5n2/8/8/2P5/8/3Q2K1 w - - 0 1", "d1d4",

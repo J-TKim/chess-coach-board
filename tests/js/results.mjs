@@ -235,6 +235,12 @@ for (const [result, line, answer] of [
   await press(page, "pz-scan-yes", playedOut);
   assert.deepEqual([text(page.$("pz-verdict-line")), text(page.$("pz-answer"))], [line, answer]);
 }
+// Explain why stands there only when there is a tactic to explain.
+for (const [result, explained] of [[scan(), false], [tactic({ ok: false, outcome: "miss" }), true]]) {
+  const page = await open("scan", { [done + "answer"]: result });
+  await press(page, "pz-scan-no", answerNow);
+  assert.deepEqual([page.$("pz-result").shown, page.$("pz-explain").shown], [true, explained]);
+}
 // After Tactic the moves decide. Only a line that the user finished counts as right after a miss, and only then the long sentence of
 // the server opens the rest. Without a tactic the answer itself was wrong, whatever came after it.
 const playing = (moves, solution) => ({
@@ -373,6 +379,22 @@ for (const [answer, line] of [["d2d4", "You played d4"], ["a1b1", "You chose a1 
   assert.deepEqual([kind(page), outcome(page).verdict], ["bad", ["Wrong", line]]);
 }
 
+// The result leads to the game that the card is from, if it is from one.
+for (const [source, result, answer] of [
+  ["safety", safety(), page => press(page, "pz-safety-safe", answerNow)],
+  ["lines", lines(), async page => {
+    page.board.touch("f1");
+    page.board.touch("b5");
+    await page.pass(answerNow);
+  }],
+]) {
+  for (const game_id of ["game-1", undefined]) {
+    const page = await open(source, { [done + "next"]: { ...cards[source], game_id }, [done + "answer"]: result });
+    await answer(page);
+    assert.deepEqual([page.$("pz-result").shown, page.$("pz-replay").shown], [true, !!game_id], source);
+  }
+}
+
 // Tactics: the line was played out during the answer, so it does not play again.
 {
   const page = await open("lichess");
@@ -417,6 +439,32 @@ for (const [source, moves, missed, line, steps] of [
   await press(page, "pz-solution", playedOut);
   assert.deepEqual([kind(page), outcome(page).verdict, outcome(page).open], ["bad", ["Wrong", "Solution shown"], ["Knight takes"]]);
   assert.equal(session.pzResults, "[false]");
+}
+// The first miss costs the rating, and the end of the card shows the loss: after the whole line and after Show solution.
+const ending = rating => ({
+  [done + "move"]: (url, body) => ({ ...answers[done + "move"](url, body), ...(body.uci === "c7a8" && { rating }) }),
+});
+const solve = async page => {
+  await move(page, "d5", "c7");
+  await move(page, "c7", "a8");
+};
+for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
+  const page = await open("lichess", ending(null));
+  await move(page, "d5", "b4");
+  await finish(page);
+  assert.equal(text(page.$("pz-rating-change")), "1200 → 1190 (-10)");
+}
+// After a hint the card is unrated, and Explain why is told that it took one.
+for (const [help, rating, change, told] of [
+  [noop, { rated: true, rating_before: 1200, rating_after: 1208, delta: 8, streak: 2 }, "1200 → 1208 (+8)", "solved_first_try"],
+  [page => press(page, "pz-hint"), { rated: false, rating_before: 1200, rating_after: 1200, delta: 0, streak: 0 }, "(unrated)", "solved_with_hints"],
+]) {
+  const page = await open("lichess", { ...ending(rating), [done + "hint"]: { from_square: "d5", rated: false } });
+  await help(page);
+  await solve(page);
+  assert.equal(text(page.$("pz-rating-change")), change);
+  await press(page, "pz-explain", answerNow);
+  assert.deepEqual(page.asked(done + "explain"), [{ id: "tac-1", outcome: told, your_move: null }]);
 }
 // The line alone, without the names of its positions, has the counter. It comes late to a card that is gone.
 {
@@ -848,6 +896,26 @@ for (const [source, changes, act] of [
   const again = await start({}, { session: kept, entry: { ...page.history.state, source: "safety" } });
   assert.deepEqual([again.$("pz-result").shown, again.asked("/api/puzzle/next?source=safety").length], [false, 1]);
 }
+// An answer that is still on its way when the user goes back is for a card that is gone. The one on the page stays as it is.
+for (const [source, first, next, changes] of [
+  ["endgame", page => move(page, "e2", "e8"), ["e2", "e7"], {}],
+  ["lichess", solve, ["d5", "b4"], {
+    [done + "move"]: (url, body) => body.uci === "d5b4" ? new Error("offline") : answers[done + "move"](url, body),
+  }],
+]) {
+  const page = await open(source, changes);
+  await first(page);
+  await press(page, "pz-next", 1000);
+  const arrive = page.hold(done + "move");
+  await move(page, ...next);
+  await press(page, "pz-prev", playedOut);
+  const reviewed = () => [outcome(page), text(page.$("pz-status")), page.board.movable.color];
+  const before = reviewed();
+  assert.deepEqual([kind(page), before[0].verdict[0]], ["ok", "Right"]);
+  await arrive();
+  await page.pass(playedOut);
+  assert.deepEqual(reviewed(), before, source);
+}
 
 // ‹ is there while a card is open and waits for its answer. On an answered card it would throw the result away.
 const bishopMove = async page => {
@@ -1157,6 +1225,16 @@ for (const phone of [false, true]) {
   await page.pass(100);
   assert.deepEqual([page.document.activeElement.id, page.window.scrollY], ["pz-next", 40]);
 }
+// The next card starts at the top of the page, after an answer and after Skip.
+for (const [source, changes, finish, onward] of [
+  ["safety", { [done + "answer"]: safety() }, page => press(page, "pz-safety-safe", playedOut), "pz-next"], ["lichess", {}, noop, "pz-skip"],
+]) {
+  const page = await open(source, changes);
+  await finish(page);
+  page.window.scrollY = 300;
+  await press(page, onward, 1000);
+  assert.deepEqual([place(page), page.window.scrollY], ["question", 0], source);
+}
 {
   const page = await open("safety", { [done + "answer"]: safety() });
   await page.key("Enter");
@@ -1238,6 +1316,7 @@ for (const phone of [false, true]) {
   assert.deepEqual([page.board.arrows, page.$("pz-replay").shown], [[arrow("d5b4", "red")], false]);
   await page.pass(playedOut);
   assert.deepEqual([page.$("pz-scenes").shown, text(page.$("pz-review-label")), page.board.fen], [false, "Move 3 of 3", after(fork, ...forked.ucis)]);
+  assert.match(text(page.$("pz-quiz-result")), /Moves: Nc7\+ Kd8 Nxa8$/);
   await press(page, "pz-review-prev");
   assert.equal(page.board.fen, after(fork, "d5c7", "e8d8"));
   // The arrow keys move the line. Enter goes on only in the exercises, and no other exercise is offered.
@@ -1249,4 +1328,5 @@ for (const phone of [false, true]) {
   assert.deepEqual(["lichess", "scan"].flatMap(source => page.asked("/api/puzzle/preview?source=" + source)), []);
   await press(page, "pz-next", 100);
   assert.deepEqual([page.$("pz-storm").shown, page.$("pz-result").shown, page.$("pz-review-nav").shown], [true, false, false]);
+  assert.equal(page.$("pz-position").shown, false, "the results have no position of their own");
 }

@@ -132,6 +132,7 @@ for (const [source, title, card, below, place, asked, help, buttons] of [
   assert.equal(page.shows("pz-quiz-day"), card);
   assert.equal(page.shows("pz-source-badge"), below);
   assert.deepEqual(["pz-side", "pz-last-line"].map(page.shows).filter(Boolean), place);
+  assert.equal(page.document.querySelector("#pz-position .disk").classList.contains("white"), place[0] === "White to move");
   assert.deepEqual(question(page), asked);
   assert.deepEqual(helps(page), help);
   assert.deepEqual(page.document.querySelectorAll("#pz-ask .pz-call button").filter(button => button.shown).map(text), buttons);
@@ -219,6 +220,33 @@ for (const [source, id] of [["lichess", "solve-difficulty"], ["endgame", "pz-end
   assert.ok(!panel.open);
   assert.equal(page.document.activeElement, summary);
   assert.ok(!summary.fire("keydown", { key: "Escape" }).defaultPrevented);
+}
+// Easier and Harder fetch a card of that level and stay marked. Another press on the marked one switches it off.
+{
+  const page = await opened("lichess");
+  for (const [id, query, pressed] of [
+    ["pz-easier", "difficulty=easier", ["true", "false"]], ["pz-harder", "difficulty=harder", ["false", "true"]], ["pz-harder", "", ["false", "false"]],
+  ]) {
+    page.$("solve-difficulty").open = true;
+    await page.press(id);
+    await page.pass(1000);
+    assert.equal(page.asked("/api/puzzle/next?" + query).length, 1);
+    assert.deepEqual(["pz-easier", "pz-harder"].map(level => page.$(level).getAttribute("aria-pressed")), pressed);
+  }
+}
+// The weak themes ask for another card as well, and the menu is closed before that card comes.
+{
+  const page = await opened("lichess");
+  const through = page.hold("/api/puzzle/next?weakness=1");
+  page.$("solve-difficulty").open = true;
+  page.$("pz-weakness").checked = true;
+  page.$("pz-weakness").fire("change");
+  await page.pass(100);
+  assert.equal(page.shows("pz-status"), "Loading…");
+  assert.equal(page.$("solve-difficulty").open, false);
+  await through();
+  await page.pass(1000);
+  assert.match(page.shows("solve-difficulty"), /^Difficulty 1375/);
 }
 
 // With a mouse one click sends the answer.
@@ -387,6 +415,13 @@ for (const [failed, branch, card] of [
   assert.deepEqual([page.shows("pz-status"), page.shows("pz-retry")], ["Resumed your puzzle.", null]);
   assert.deepEqual([page.$("board").style.visibility, page.ground.state.fen], ["", blundered]);
 }
+// A card from the user's own games comes back with its opponent and its repeats.
+{
+  const entry = { version: 1, id: "back", parent: null, root: "home", kind: "solve", source: "your_games" };
+  const page = await start({ "/api/puzzle/current": { ...cards.your_games, active: true, fen: blundered, games: 2 } }, { entry });
+  await page.pass(1000);
+  assert.deepEqual(["pz-status", "pz-source-badge", "pz-game-source"].map(page.shows), ["Resumed your puzzle.", "vs Ben · Jan 4", "Same mistake in 2 games"]);
+}
 
 // Unsafe asks for the piece and can be taken back. Only the piece that was confirmed is sent.
 for (const [options, change, before] of [
@@ -459,6 +494,22 @@ for (const [options, change, before] of [
   await page.play("h5f7");
   assert.equal(page.shows("pz-verdict"), "Right after a miss");
   assert.deepEqual(above(), ["Black to move", "Last move 4.Qxf7#", null]);
+}
+// Without its question or its moves the reply cannot be played: the card stays, and the user can answer again.
+for (const missing of [{ prompt: "" }, { legal_moves: undefined }, { legal_moves: [] }]) {
+  const page = await opened("safety", { "/api/puzzle/answer": {
+    phase: "prove", fen: blundered, legal_moves: ["h5f7"], prompt: "Not safe. Punish it.", ...missing,
+  } });
+  await page.press("pz-safety-safe");
+  assert.equal(page.shows("pz-status"), "Couldn't send your answer. Try again.");
+  assert.deepEqual([page.shows("pz-prompt-line"), page.shows("pz-safety-safe")], ["Safe to play your knight to f6 (Nf6)?", "Safe"]);
+}
+// The proposed move is answered with the buttons. Played on the board it goes back and is not sent.
+{
+  const page = await opened("safety", { "/api/puzzle/move": { error: "Made up." } });
+  await page.play("g8f6");
+  assert.deepEqual(page.asked("/api/puzzle/move"), []);
+  assert.deepEqual([page.ground.state.fen, page.shows("pz-safety-safe")], [attacked, "Safe"]);
 }
 
 // After Tactic the user plays, and nothing tells whether there is one. A wrong try says why and gives one more.
@@ -548,6 +599,18 @@ for (const [options, change, before] of [
   assert.equal(page.shows("pz-undo"), "Undo move");
   await page.press("pz-undo");
   assert.equal(page.shows("pz-prompt-sub"), "Where does the best move go?");
+}
+// An answer that the server does not take leaves the question, and Retry asks for the next card.
+{
+  const page = await opened("lines", { "/api/puzzle/answer": { error: "Made up." } });
+  page.asked("/api/puzzle/next?source=lines");
+  await page.tap("b5");
+  await page.tap("c6");
+  assert.deepEqual(["pz-status", "pz-retry", "pz-prompt-sub"].map(page.shows), ["Made up.", "Retry", "Where does the best move go?"]);
+  await page.press("pz-retry");
+  await page.pass(1000);
+  assert.equal(page.asked("/api/puzzle/next?source=lines").length, 1);
+  assert.deepEqual(["pz-status", "pz-retry", "pz-prompt-sub"].map(page.shows), ["", null, "Where does the best move go?"]);
 }
 
 // Endgames count their five moves. The advice waits behind Tip until it is asked for.
