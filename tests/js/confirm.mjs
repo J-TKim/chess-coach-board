@@ -4,7 +4,7 @@ import { runInNewContext } from "node:vm";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|drawArrows)\([^]*?\n\}/g);
+const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|drawArrows|shortGameDate)\([^]*?\n\}/g);
 const training = read("training.js").split('from "/main.js";')[1];
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
@@ -19,7 +19,7 @@ function $(id) {
     elements.set(id, {
       id, hidden: tag[1].includes("hidden"), disabled: tag[1].includes("disabled"), textContent: tag[2],
       parentElement: {}, style: {}, classList: { add: noop, remove: noop, toggle: noop },
-      querySelector() { return this; }, querySelectorAll: () => [], cloneNode() { return this; },
+      querySelector() { return this; }, querySelectorAll: () => [], cloneNode() { return this; }, children: [], focus: noop,
       append: noop, replaceChildren: noop, scrollIntoView: noop,
       setAttribute(name, value) { this[name] = value; },
       removeAttribute(name) { delete this[name]; },
@@ -71,7 +71,7 @@ const ctx = {
   reviewReady: false, openingsMode: false,
   document: {
     body: { classList: { toggle: noop, remove: noop } }, createElement: () => ({}),
-    querySelector: () => ({}), querySelectorAll: () => [],
+    querySelector: () => ({ append: noop }), querySelectorAll: () => [],
     addEventListener(type, fn, capture) { if (type === "click") clicks.push({ fn, capture }); },
   },
   ground: {
@@ -125,7 +125,7 @@ const confirm = $("pz-confirm");
 const move = "/api/puzzle/move", answer = "/api/puzzle/answer";
 const reply = { correct: true, is_complete: false, opponent_reply_uci: "e7e5" };
 const solved = { correct: true, is_complete: true };
-const done = { phase: "done", ok: true, headline: "Right.", marks: { squares: [] }, line: { ucis: [] } };
+const done = { phase: "done", ok: true, headline: "Right.", explain: "", marks: { squares: [] }, line: { ucis: [], sans: [] } };
 async function enter(source, fields = {}) {
   card = { id: source, source, fen: start, side_to_move: "white", ...fields };
   ctx.route = ctx.trainingChoice(source);
@@ -155,25 +155,42 @@ async function pending(label) {
   assert.equal(surface.style.visibility, "");
   assert.deepEqual(posts, []);
   assert.equal($("pz-ghosts").hidden, false);
+  assert.equal($("pz-sure").hidden, true);
   assert.equal(confirm.hidden, false);
   assert.equal(confirm.disabled, !label);
   assert.equal(confirm.textContent, label ? "Confirm " + label : "Confirm");
 }
-async function submit(result, expected) {
+async function asked(question) {
+  await tick();
+  assert.deepEqual(posts, []);
+  assert.deepEqual(["pz-ghosts", "pz-sure"].map(id => $(id).hidden), [true, false]);
+  assert.equal($("pz-sure-text").textContent, question);
+  assert.equal(confirm.disabled, true);
+  assert.equal(surface.inert, true);
+}
+async function submit(result, expected, yes = "pz-confirm") {
   response = result;
-  click("pz-confirm");
-  click("pz-confirm");
+  click(yes);
+  click(yes);
   await tick();
   assert.deepEqual(posts.splice(0), [expected]);
   assert.equal(confirm.disabled, true);
   assert.equal($("board").inert, false);
   assert.equal(surface.style.visibility, "");
 }
+async function skip() {
+  click("pz-skip");
+  await asked("Skip this card?");
+  click("pz-sure-yes");
+  await tick();
+  paint();
+}
 async function pressShowIt() {
   click("pz-solution");
   if (coarse.matches) {
-    await pending("Show it");
-    click("pz-confirm");
+    await tick();
+    assert.match($("pz-sure-text").textContent, /^Show it\?/);
+    click("pz-sure-yes");
   }
   await tick();
 }
@@ -201,61 +218,33 @@ paint();
 click("pz-prev");
 await enter("lichess");
 card = { ...card, id: "next" };
-click("pz-skip");
-await tick();
-paint();
+await skip();
 assert.equal(surface.style.visibility, "");
 
-// The label of a repeated mistake can be opened and closed.
-const badge = $("pz-source-badge");
-const classes = new Set();
-badge.classList.remove = name => classes.delete(name);
-badge.classList.toggle = (name, on = !classes.has(name)) => {
-  if (on) classes.add(name);
-  else classes.delete(name);
-  return on;
-};
-badge.prepend = (title, space) => { badge.textContent = title.textContent + space + badge.textContent; };
-await enter("your_games", {
-  game_id: "game", reviewed_side: "white", badge: { black: "X", speed: "rapid", date: "2026-12-10" },
-  win_drop: 23, games: 4, dates: ["2026-11-20", "2026-11-27", "2026-12-03", "2026-12-10"],
-});
-assert.equal(badge.hidden, false);
-assert.equal(badge.textContent, "vs X · 2026-12-10 · cost −23% win chance · " +
-  "same mistake in 4 games: 2026-11-20, 2026-11-27, 2026-12-03, 2026-12-10");
-assert.equal(classes.has("expanded"), false);
-assert.equal(badge["aria-expanded"], "false");
-for (const expanded of [true, false, true]) {
-  click(badge.id);
-  assert.equal(classes.has("expanded"), expanded);
-  assert.equal(badge["aria-expanded"], String(expanded));
+// The header says who the game was against and when. How often the same mistake came back stands below the question.
+const badge = $("pz-source-badge"), source = $("pz-game-source");
+for (const [games, line] of [[4, "Same mistake in 4 games: 2026-11-20, 2026-12-10"], [1, ""]]) {
+  await enter("your_games", {
+    game_id: "game", reviewed_side: "white", badge: { black: "X", speed: "rapid", date: "2026-12-10" },
+    win_drop: 23, games, dates: ["2026-11-20", "2026-12-10"],
+  });
+  assert.deepEqual([badge.hidden, badge.textContent], [false, "vs X · Dec 10"]);
+  assert.deepEqual([source.hidden, source.textContent], [!line, line]);
 }
-card = { ...card, id: "next", games: 1 };
-click("pz-skip");
-assert.equal(badge.hidden, true);
-assert.equal(classes.has("expanded"), false);
-assert.equal(badge["aria-expanded"], "false");
-await tick();
-paint();
-assert.equal(badge.hidden, false);
-assert.equal(badge.textContent, "vs X · 2026-12-10 · cost −23% win chance");
-assert.equal(classes.has("expanded"), false);
-assert.equal(badge["aria-expanded"], "false");
 
 coarse.change(false);
 
-// In Tactics the label tells an own card from the others. In From your games every card is one.
+// A card from the player's games names the opponent, in Tactics too.
 const own = { source: "your_games", game_id: "game", reviewed_side: "black", badge: { white: "X", speed: "rapid" } };
 for (const [activity, fields, text] of [
   ["lichess", { badge: {} }, ""],
-  ["lichess", own, "From your game vs X"], ["your_games", own, "vs X"], ["your_games", { ...own, badge: {} }, ""],
+  ["lichess", own, "vs X"], ["your_games", own, "vs X"], ["your_games", { ...own, badge: {} }, ""],
 ]) {
   await enter(activity, fields);
   assert.deepEqual([badge.hidden, badge.textContent], [!text, text]);
 }
 
 // A drill says that its card is from a game, and nothing about a card without one.
-const source = $("pz-game-source");
 source.replaceChildren = () => { source.textContent = ""; };
 source.append = part => { source.textContent += part.textContent; };
 for (const [game_id, text] of [["game", "From your game"], [undefined, ""]]) {
@@ -280,12 +269,12 @@ await enter("lichess");
 const hint = ["/api/puzzle/hint", "POST", { id: "lichess" }];
 const giveup = ["/api/puzzle/giveup", "POST", { id: "lichess" }];
 response = { from_square: "d2" };
-for (const [activity, note] of [["your_games", "."], ["lichess", " (now unrated)."]]) {
+for (const [activity, note] of [["your_games", ""], ["lichess", " This card is now unrated."]]) {
   await enter(activity);
   click("pz-hint");
   await tick();
   assert.deepEqual(posts.splice(0), [[hint[0], "POST", { id: activity }]]);
-  assert.equal($("pz-status").textContent, "Hint: move the piece on d2" + note);
+  assert.equal($("pz-status").textContent, "Move the piece on d2." + note);
 }
 response = { solution_uci: ["e2e4"] };
 click("pz-solution");
@@ -329,7 +318,7 @@ await ctx.onPuzzleMove("e2", "e4");
 response = { correct: false, can_retry: true };
 await ctx.onPuzzleMove("g1", "h3");
 assert.equal(posts.splice(0).length, 2);
-assert.equal($("pz-last").textContent, "e5");
+assert.equal($("pz-last").textContent, "1…e5");
 assert.equal($("pz-status").textContent, "Not quite — try again.");
 
 // The line about what had just turned comes with the result, as plain text. A card without it shows nothing there.
@@ -341,7 +330,7 @@ for (const [fields, shown] of [
   await enter("your_games", { solve_fen: start });
   response = { ...solved, source: "your_games", ...fields };
   await ctx.onPuzzleMove("e2", "e4");
-  assert.equal($("pz-verdict").textContent, "✓ Better than your game move!");
+  assert.equal($("pz-verdict-word").textContent, "Right");
   assert.match($("pz-theme").innerHTML, shown);
   await enter("your_games", { solve_fen: start });
   response = { solution_uci: ["e2e4"], solution_san: ["e4"], ...fields };
@@ -392,35 +381,35 @@ await pending("Nf3");
 await submit(solved, [move, "POST", { id: "lichess", uci: "g1f3" }]);
 assert.equal($("pz-ghosts").hidden, true);
 
-// Dismissing either action leaves the puzzle playable and eligible for a clean solve.
-for (const [id, label] of [["pz-hint", "Hint"], ["pz-solution", "Show solution"]]) {
-  await enter("lichess");
-  ctx.pzStatus("Your move.");
-  click(id);
-  await pending(label);
-  assert.equal($(id)["aria-pressed"], "true");
-  assert.equal(surface.inert, true);
-  click(id);
-  await pending();
-  assert.equal($(id)["aria-pressed"], undefined);
-  assert.equal(surface.inert, false);
-  assert.equal(board.movable.color, "white");
-  assert.deepEqual(board.shapes, []);
-  assert.equal($("pz-status").textContent, "Your move.");
-  ctx.onPuzzleMove("e2", "e4");
-  await pending("e4");
-  await submit(solved, desktopMove);
-  assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_first_try");
+// Dismissing the question of either action leaves the puzzle playable and eligible for a clean solve.
+const askHint = "Show a hint? This card will be unrated.", askSolution = "Show solution? This card will count as a miss.";
+for (const [id, question] of [["pz-hint", askHint], ["pz-solution", askSolution]]) {
+  for (const drop of ["pz-keep", "board", "task-title"]) {
+    await enter("lichess");
+    ctx.pzStatus("Your move.");
+    click(id);
+    await asked(question);
+    click(drop);
+    await pending();
+    assert.equal(surface.inert, false);
+    assert.equal(board.movable.color, "white");
+    assert.deepEqual(board.shapes, []);
+    assert.equal($("pz-status").textContent, "Your move.");
+    ctx.onPuzzleMove("e2", "e4");
+    await pending("e4");
+    await submit(solved, desktopMove);
+    assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_first_try");
+  }
 }
 
-// Switching from Hint to Show solution sends only the confirmed giveup.
+// A yes to Show solution sends only the giveup.
 await enter("lichess");
 click("pz-hint");
-await pending("Hint");
+await asked(askHint);
+click("pz-keep");
 click("pz-solution");
-await pending("Show solution");
-assert.equal($("pz-hint")["aria-pressed"], undefined);
-await submit({ solution_uci: ["e2e4"] }, giveup);
+await asked(askSolution);
+await submit({ solution_uci: ["e2e4"] }, giveup, "pz-sure-yes");
 
 // A miss in Tactics or From your games leaves a fresh confirmation for the retry.
 for (const [source, fields] of [["lichess", {}], ["your_games", { solve_fen: start }]]) {
@@ -435,15 +424,22 @@ for (const [source, fields] of [["lichess", {}], ["your_games", { solve_fen: sta
   assert.equal($("pz-verdict").className, "pz-verdict part");
 }
 
-// A complete answer posts on the first tap. Neither a second tap while waiting nor review posts again.
-for (const [id, expected, fields] of [
-  ["pz-safety-safe", desktopButton, safety],
-  ["pz-scan-no", [answer, "POST", { id: "scan", call: "no_tactic" }], {}],
+// Safe and No tactic wait for Confirm like every other answer. Neither a second tap while waiting nor review posts again.
+for (const [id, label, expected, fields] of [
+  ["pz-safety-safe", "Safe", desktopButton, safety],
+  ["pz-scan-no", "No tactic", [answer, "POST", { id: "scan", call: "no_tactic" }], {}],
 ]) {
   await enter(expected[2].id, fields);
   let release;
   response = new Promise(resolve => { release = resolve; });
   click(id);
+  await pending(label);
+  assert.equal($(id)["aria-pressed"], "true");
+  click(id);
+  await pending();
+  click(id);
+  await pending(label);
+  click("pz-confirm");
   await tick();
   assert.deepEqual(posts, [expected]);
   assert.equal($(id)["aria-pressed"], undefined);
@@ -452,7 +448,7 @@ for (const [id, expected, fields] of [
   const day = { text: "Today 3/10 · right first try 2/3" };
   release({ ...done, tries: [], chips: [], day });
   await tick();
-  assert.equal($("pz-verdict").textContent, done.headline);
+  assert.equal($("pz-verdict-word").textContent, "Right");
   assert.equal($("pz-quiz-day").textContent, day.text);
   assert.equal($("pz-ghosts").hidden, true);
   click(id);
@@ -466,12 +462,12 @@ for (const [id, expected, fields] of [
   click("pz-prev");
   await tick();
   assert.equal(ctx.trainingSnapshot().result.data._outcome, "solved_first_try");
-  assert.equal($("pz-verdict").textContent, done.headline);
+  assert.equal($("pz-verdict-word").textContent, "Right");
   assert.equal($("pz-quiz-day").textContent, day.text);
   assert.deepEqual(posts.splice(0), [expected]);
 }
 
-// No tactic cancels a pending Tactic instead of also sending it. The detector found nothing in this position.
+// No tactic takes the place of a pending Tactic instead of also being sent. The detector found nothing in this position.
 await enter("scan");
 assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
 click("pz-scan-yes");
@@ -480,6 +476,7 @@ response = { ok: true, tries: [], odds: "", chips: [
   { name: "line", label: "On one line", detector: false, finds: [], text: "" },
 ] };
 click("pz-scan-no");
+await pending("No tactic");
 click("pz-confirm");
 await tick();
 assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic" }]]);
@@ -490,7 +487,7 @@ assert.doesNotMatch($("pz-quiz-result").innerHTML, /data-scan-chip|On one line/)
 
 // Tactic still waits for confirmation before line play.
 await enter("scan", { solve_fen: start });
-assert.equal($("pz-scan-yes")["aria-pressed"], "false");
+assert.equal($("pz-scan-yes")["aria-pressed"], undefined);
 click("pz-scan-yes");
 await pending("Tactic");
 assert.equal($("pz-scan-yes")["aria-pressed"], "true");
@@ -512,8 +509,8 @@ await enter("scan", { solve_fen: start });
 click("pz-scan-yes");
 await submit({ phase: "line", odds: "" }, [answer, "POST", { id: "scan", call: "tactic" }]);
 click("pz-solution");
-await pending("Show line");
-await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/giveup", "POST", { id: "scan" }]);
+await asked("Show line? This ends the card.");
+await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/giveup", "POST", { id: "scan" }], "pz-sure-yes");
 
 // A right No tactic goes on when the game move was bad: the player says what to play instead.
 {
@@ -550,6 +547,10 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       await fresh();
       response = response_;
       click("pz-scan-no");
+      if (coarse.matches) {
+        await pending("No tactic");
+        click("pz-confirm");
+      }
       await tick();
       assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic" }]]);
     }
@@ -562,12 +563,12 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       assert.deepEqual([...board.movable.dests].flatMap(([orig, dests]) => dests.map(dest => orig + dest)).sort(), [...legal].sort());
       assert.deepEqual(board.shapes, []);
       assert.equal($("pz-prompt").hidden, false);
-      assert.deepEqual(["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent), [question, ""]);
+      assert.deepEqual(["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent), ["Right, no tactic.", "So what do you play?"]);
       assert.equal($("pz-side").textContent, side === "white" ? "White to move" : "Black to move");
       assert.equal($("pz-last").textContent, last);
       assert.equal(status.textContent, text);
-      assert.deepEqual(["pz-scan-call", "pz-hint", "pz-solution", "pz-skip", "pz-prev"].filter(id => !$(id).hidden), ["pz-solution"]);
-      assert.equal($("pz-solution").textContent, "Show it");
+      assert.deepEqual(["pz-scan", "pz-hint", "pz-solution", "pz-skip", "pz-prev"].filter(id => !$(id).hidden), ["pz-solution"]);
+      assert.equal($("pz-solution-label").textContent, "Show it");
       assert.equal($("pz-result").hidden, true);
       assert.equal($("pz-quiz-day").textContent, day.text);
       assert.equal(confirm.disabled, true);
@@ -575,7 +576,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
     const open = async fresh => { await call(ask, fresh); asking(); };
     const shown = () => ({
       fen: board.fen, lastMove: board.lastMove && [...board.lastMove], movable: board.movable.color, shapes: board.shapes,
-      verdict: $("pz-verdict").textContent, colour: $("pz-verdict").className, day: $("pz-quiz-day").textContent, status: status.textContent,
+      verdict: $("pz-verdict-word").textContent, colour: $("pz-verdict").className, day: $("pz-quiz-day").textContent, status: status.textContent,
       hidden: ["pz-prompt", "pz-ghosts", "pz-scan", "pz-result"].map(id => $(id).hidden),
       outcome: ctx.trainingSnapshot().result.data._outcome,
     });
@@ -597,7 +598,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       // Without the step the card ends as it always did.
       await call(right);
       const plain = shown(), plainHtml = result.innerHTML;
-      assert.deepEqual([plain.verdict, plain.colour, plain.outcome], [right.headline, "pz-verdict ok", "solved_first_try"]);
+      assert.deepEqual([plain.verdict, plain.colour, plain.outcome], ["Right", "pz-verdict ok", "solved_first_try"]);
       assert.deepEqual([plain.movable, plain.day, plain.status], [undefined, right.day.text, ""]);
       assert.deepEqual(plain.hidden, [true, true, true, false]);
       // After the step the same result has the engine's move on the board.
@@ -690,7 +691,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
           await left;
           paint();
           assert.equal($("pz-prompt-line").textContent, "Do you have a tactic?");
-          assert.deepEqual(["pz-scan-call", "pz-solution", "pz-result"].map(id => $(id).hidden), [false, true, true]);
+          assert.deepEqual(["pz-scan", "pz-solution", "pz-result"].map(id => $(id).hidden), [false, true, true]);
           assert.equal(board.movable.color, undefined);
           assert.equal(status.textContent, "");
           await open(noop);
@@ -701,15 +702,17 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       await open();
       await enter("lichess", { fen: start, side_to_move: "white" });
       assert.deepEqual(["pz-scan", "pz-hint", "pz-solution"].map(id => $(id).hidden), [true, false, false]);
-      assert.equal($("pz-solution").textContent, "Show solution");
+      assert.equal($("pz-solution-label").textContent, "Show solution");
     }
 
     // On touch a tap elsewhere drops the waiting move or Show it and the step goes on. Show it takes the place of a waiting move.
     await open();
     for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
-      for (const [tap, label] of [[() => ctx.onPuzzleMove(from, to), san], [() => click("pz-solution"), "Show it"]]) {
+      for (const [tap, waiting] of [
+        [() => ctx.onPuzzleMove(from, to), () => pending(san)], [() => click("pz-solution"), () => asked("Show it? This ends the card.")],
+      ]) {
         tap();
-        await pending(label);
+        await waiting();
         elsewhere();
         await pending();
         asking();
@@ -777,13 +780,14 @@ await submit({ ...done, found: true }, [move, "POST", { id: "safety", uci: "b2a1
 for (const waiting of [false, true]) {
   await enter("safety", { ...safety, solve_fen: safety.fen });
   assert.deepEqual(["pz-safety-safe", "pz-safety-unsafe"].map(id => $(id).disabled), [false, false]);
-  response = { phase: "prove", fen: proof.fen(), prompt: "Punish it", legal_moves: ["b2a1q"] };
   click("pz-safety-safe");
-  await tick();
-  assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "safety", call: "safe", square: null }]]);
-  for (const [tap, label] of [[() => ctx.onPuzzleMove("b2", "a1"), "bxa1=Q"], [() => click("pz-solution"), "Show it"]]) {
+  await pending("Safe");
+  await submit({ phase: "prove", fen: proof.fen(), prompt: "Punish it", legal_moves: ["b2a1q"] }, desktopButton);
+  for (const [tap, waits] of [
+    [() => ctx.onPuzzleMove("b2", "a1"), () => pending("bxa1=Q")], [() => click("pz-solution"), () => asked("Show it? This ends the card.")],
+  ]) {
     tap();
-    await pending(label);
+    await waits();
     touch("e5");
     await pending();
     assert.equal(board.fen, proof.fen());
@@ -810,10 +814,9 @@ for (const ready of [
   () => enter("endgame", { fen: inCheck, goal: "win", move_index: 1, move_limit: 10 }),
   async () => {
     await enter("safety", safety);
-    response = { phase: "prove", fen: inCheck, prompt: "Punish it", legal_moves: ["f8g7", "g8g7", "f6e7"] };
     click("pz-safety-safe");
-    await tick();
-    posts.length = 0;
+    await pending("Safe");
+    await submit({ phase: "prove", fen: inCheck, prompt: "Punish it", legal_moves: ["f8g7", "g8g7", "f6e7"] }, desktopButton);
   },
 ]) {
   for (const [from, to, label, theirs] of [["f8", "g7", "Qxg7", true], ["g8", "g7", "Rxg7", true], ["f6", "e7", "Ke7", false]]) {
@@ -841,7 +844,7 @@ for (const ready of [
 
 // From your games: after the first wrong try the player answers for the opponent, then goes on with the card.
 {
-  const question = $("pz-prompt-sub"), status = $("pz-status"), flashed = [], game = new Chess();
+  const question = $("pz-prompt-line"), status = $("pz-status"), flashed = [], game = new Chess();
   const blinkSquare = ctx.blinkSquare;
   ctx.blinkSquare = (...flash) => flashed.push(flash);
   for (const san of ["f3", "e5"]) game.move(san);
@@ -864,7 +867,7 @@ for (const ready of [
     assert.equal(status.textContent, text);
     assert.equal($("pz-side").textContent, "White to move");
     assert.deepEqual(buttons(), ["pz-hint", "pz-solution", "pz-skip"]);
-    assert.equal($("pz-solution").textContent, "Show solution");
+    assert.equal($("pz-solution-label").textContent, "Show solution");
   }
   const unplayed = (text = "") => fresh(text, [{ orig: "b1", dest: "c3", brush: "grey" }]);
   const takenBack = text => fresh(text, [{ orig: "d8", dest: "h4", brush: "red" }]);
@@ -876,9 +879,9 @@ for (const ready of [
     assert.equal(question.textContent, ask.prompt);
     assert.equal(status.textContent, text);
     assert.equal($("pz-side").textContent, "Black to move");
-    assert.equal($("pz-last").textContent, "g4");
+    assert.equal($("pz-last").textContent, "2.g4");
     assert.deepEqual(buttons(), ["pz-solution"]);
-    assert.equal($("pz-solution").textContent, "Show it");
+    assert.equal($("pz-solution-label").textContent, "Show it");
   }
   async function play(from, to, label, result, more) {
     const expected = [move, "POST", { id: "own", uci: from + to, ...more }];
@@ -907,8 +910,12 @@ for (const ready of [
     await enter("safety", safety);
     response = { phase: "prove", fen: proof.fen(), prompt: "Punish it", legal_moves: ["b2a1q"] };
     click("pz-safety-safe");
+    if (touching) {
+      await pending("Safe");
+      click("pz-confirm");
+    }
     await tick();
-    assert.equal($("pz-solution").textContent, "Show it");
+    assert.equal($("pz-solution-label").textContent, "Show it");
     assert.equal(posts.splice(0).length, 1);
     await enter("your_games", own);
     unplayed();
@@ -955,8 +962,8 @@ for (const ready of [
     }
     click("pz-solution");
     if (touching) {
-      await pending("Show solution");
-      click("pz-confirm");
+      await asked("Show solution?");
+      click("pz-sure-yes");
     }
     await tick();
     assert.deepEqual(posts.splice(0), [["/api/puzzle/giveup", "POST", { id: "own" }]]);
@@ -1020,9 +1027,11 @@ for (const ready of [
   // On touch a tap elsewhere drops the waiting reply or Show it and the step goes on. Show it takes the place of a waiting reply.
   await wrongTry();
   for (const elsewhere of [() => touch("e5"), () => click("task-title")]) {
-    for (const [tap, label] of [[() => ctx.onPuzzleMove("d8", "h4"), "Qh4"], [() => click("pz-solution"), "Show it"]]) {
+    for (const [tap, waiting] of [
+      [() => ctx.onPuzzleMove("d8", "h4"), () => pending("Qh4")], [() => click("pz-solution"), () => asked("Show it?")],
+    ]) {
       tap();
-      await pending(label);
+      await waiting();
       assert.equal(status.textContent, ask.repeat);
       elsewhere();
       await pending();
@@ -1038,7 +1047,7 @@ for (const ready of [
 }
 
 // Line vision keeps the starting position visible even for an imagined reply.
-const vision = { kind: "reply", words: ["e4", "d5", "Nc3"], question: "Which square?" };
+const vision = { kind: "reply", words: ["You: e4", "They: d5", "You: Nc3"], question: "Which square?" };
 await enter("lines", vision);
 ctx.onPuzzleSquare("e4");
 await pending();
@@ -1050,8 +1059,8 @@ await pending();
 ctx.onPuzzleSquare("d5");
 await pending("e4 → d5");
 assert.equal(board.fen, start);
-await submit({ ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } },
-  [answer, "POST", { id: "lines", call: "reply", uci: "e4d5" }]);
+const answered = { ...done, line: { base: start, ucis: ["e2e4", "d7d5", "b1c3", "d5e4"], sans: ["e4", "d5", "Nc3", "dxe4"] } };
+await submit(answered, [answer, "POST", { id: "lines", call: "reply", uci: "e4d5" }]);
 
 // Cards of three drills one after the other: each one shows its own buttons only.
 for (const [source, fields, buttons] of [
@@ -1071,7 +1080,6 @@ function touch(square) {
   if (reachable) ctx.onPuzzleSquare(square);
 }
 const rings = () => board.shapes.filter(shape => !shape.dest);
-const answered = { ...done, line: { base: start, ucis: ["e2e4", "d7d5"] } };
 for (const [source, call, fields] of [["safety", "unsafe", safety], ["lines", "reply", vision]]) {
   const from = call === "reply" ? ["e4"] : [];
   const expected = [answer, "POST", { id: source, call, ...(from.length ? { uci: "e4c6" } : { square: "c6" }) }];
@@ -1147,8 +1155,7 @@ ctx.window.scrollY = 0;
 
 // A tap on the board cancels a waiting move or button and picks nothing.
 for (const [source, wait, label] of [
-  ["lichess", () => ctx.onPuzzleMove("e2", "e4"), "e4"], ["lichess", () => click("pz-hint"), "Hint"],
-  ["lichess", () => click("pz-solution"), "Show solution"], ["scan", () => click("pz-scan-yes"), "Tactic"],
+  ["lichess", () => ctx.onPuzzleMove("e2", "e4"), "e4"], ["scan", () => click("pz-scan-yes"), "Tactic"], ["scan", () => click("pz-scan-no"), "No tactic"],
 ]) {
   await enter(source);
   wait();
@@ -1177,14 +1184,12 @@ assert.equal(board.fen, start);
 await enter("lichess");
 ctx.onPuzzleMove("e2", "e4");
 click("pz-hint");
-await pending("Hint");
+await asked(askHint);
 assert.equal(board.fen, start);
-await submit({ from_square: "d2" }, hint);
+await submit({ from_square: "d2" }, hint, "pz-sure-yes");
 assert.deepEqual(board.shapes, [{ orig: "d2", brush: "blue" }]);
 ctx.onPuzzleMove("d2", "d4");
-click("pz-skip");
-await tick();
-paint();
+await skip();
 await pending();
 assert.equal(board.fen, start);
 await enter("lines", vision);
@@ -1237,7 +1242,7 @@ for (const [source, fields, hidden] of [
     assert.equal($("pz-source").hidden, !card.deck);
     assert.equal($("pz-deck").hidden, true);
     assert.equal($("pz-quiz-day").hidden, !card.day);
-    if (card.day) assert.equal($("pz-quiz-day").textContent, card.day.text);
+    if (card.day) assert.equal($("pz-quiz-day").textContent, card.day.text.match(/Today \d+\/\d+/)[0]);
     assert.equal(surface.style.visibility, "hidden");
     assert.equal(surface.inert, false);
     assert.equal($("pz-solve").inert, false);
@@ -1263,7 +1268,7 @@ const day = $("pz-quiz-day");
 const tactics = { text: "Today 3/10 · right first try 2/3" };
 const played = { ok: true, json: () => ({ tactics }) };
 
-// Quiz drills hide the day line while the next card loads.
+// Quiz drills hide the day line while the next card loads, and the way back to the previous card waits with them.
 for (const [source, fields] of [
   ["scan", {}],
   ["safety", safety],
@@ -1274,17 +1279,19 @@ for (const [source, fields] of [
   card = { ...card, id: "next" };
   const loading = ctx.loadNextPuzzle();
   assert.equal(day.hidden, true, source);
+  assert.equal($("pz-prev").inert, true);
   await loading;
   paint();
+  assert.equal($("pz-prev").inert, false);
 }
 
 // Before the first answer only From your games has a day entry. The page can be newer than the server, whose answer then
 // still counts Defense: Tactics shows its own count.
 for (const [source, fields, text] of [
-  ["lichess", { goals: { tactics: 10 } }, "Today 0/10"],
-  ["lichess", { goals: { tactics: 10 }, defense: { text: "Today 2/8 · right first try 1/2" } }, "Today 0/10"],
-  ["lichess", { goals: { defense: 8 }, tactics: { text: "Today 1/10 · right first try 1/1" } }, "Today 1/10 · right first try 1/1"],
-  ["your_games", { your_games: { text: "Today 0/45" } }, "Today 0/45"],
+  ["lichess", { goals: { tactics: 10 } }, "Card 1/10"],
+  ["lichess", { goals: { tactics: 10 }, defense: { done: 2, goal: 8, clean: 1, text: "Today 2/8 · right first try 1/2" } }, "Card 1/10"],
+  ["lichess", { goals: { defense: 8 }, tactics: { done: 1, goal: 10, clean: 1, text: "Today 1/10 · right first try 1/1" } }, "Card 2/10"],
+  ["your_games", { your_games: { done: 0, goal: 45, clean: 0, text: "Today 0/45" } }, "Card 1/45"],
 ]) {
   days.push({ ok: true, json: () => fields });
   await enter(source);
@@ -1414,12 +1421,16 @@ for (const error of [false, true]) {
   assert.deepEqual(posts.splice(0), [desktopMove]);
 }
 
-// A personal mistake mixed into Tactics keeps the Tactics line.
-days.push({ ok: true, json: () => ({ tactics, your_games: { text: "Today 0/45" } }) });
+// A personal mistake mixed into Tactics says so while it is open and in its result.
 await enter("lichess", { source: "your_games", solve_fen: start });
 await tick();
 assert.equal(day.hidden, false);
-assert.equal(day.textContent, tactics.text);
+assert.equal(day.textContent, "From your games");
+response = { ...solved, source: "your_games" };
+await ctx.onPuzzleMove("e2", "e4");
+await tick();
+assert.equal(posts.splice(0).length, 1);
+assert.equal(day.textContent, "From your games");
 
 // The empty deck and its daily total are visible together.
 card = { empty: "Nothing is due today.", deck: { cards: 45, due: 0, new: 0 } };
@@ -1428,7 +1439,7 @@ await ctx.setPuzzleMode(true, ctx.trainingChoice("your_games"));
 await tick();
 assert.equal($("pz-status").textContent, card.empty);
 assert.equal(day.hidden, false);
-assert.equal(day.textContent, "Today 45/45 done · right first try 40/45");
+assert.equal(day.textContent, "Today 45/45");
 
 // Resume uses the open puzzle, without loading a new card.
 async function reload(source, fields) {
@@ -1462,26 +1473,27 @@ for (const [source, served, taken] of [
 
 // A card from the player's games asks for more than their move in the game, in Tactics too.
 const mine = "Find a better move than you played", best = "Find the best move";
-for (const [source, fields, sentence] of [
-  ["lichess", { source: undefined }, best],
-  ["lichess", { source: "your_games", solve_fen: start }, mine],
-  ["your_games", { source: "your_games", solve_fen: start }, mine],
+const asks = () => ["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent);
+for (const [source, fields, sentences] of [
+  ["lichess", { source: undefined }, [best, ""]],
+  ["lichess", { source: "your_games", solve_fen: start, played_san: "Nc3", win_drop: 23.6 }, [mine, "You played Nc3. It cost 24% win chance."]],
+  ["your_games", { source: "your_games", solve_fen: start, played_san: "Nc3", win_drop: 0.4 }, [mine, "You played Nc3."]],
 ]) {
-  $("pz-prompt-sub").textContent = "";
+  await enter("endgame", { goal: "win", move_index: 1, move_limit: 5 });
   await enter(source, fields);
-  assert.equal($("pz-prompt-sub").textContent, sentence);
-  $("pz-prompt-sub").textContent = "";
+  assert.deepEqual(asks(), sentences);
+  await enter("endgame", { goal: "win", move_index: 1, move_limit: 5 });
   await reload(source, fields);
   assert.equal($("pz-status").textContent, "Resumed your puzzle.");
-  assert.equal($("pz-prompt-sub").textContent, sentence);
+  assert.deepEqual(asks(), sentences);
 }
 for (const [source, fields, ...texts] of [
-  ["endgame", { goal: "win", move_index: 1, move_limit: 5 }, "Win it", "Move 1 of 5"],
+  ["endgame", { goal: "win", move_index: 1, move_limit: 5, move_number: 31 }, "Win it", "From your game · move 31"],
   ["scan", {}, "Do you have a tactic?", ""],
   ["safety", safety, "Is Ra1 safe?", ""],
 ]) {
   await enter(source, fields);
-  assert.deepEqual(["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent), texts);
+  assert.deepEqual(asks(), texts);
 }
 
 // A reload shows their last move again, in the text and on the board. A card without one shows none.
@@ -1489,17 +1501,17 @@ const replied = new Chess();
 for (const san of ["e4", "e5"]) replied.move(san);
 await reload("lichess", { fen: replied.fen(), setup_move: "e7e5", setup_san: "e5" });
 assert.equal(board.fen, replied.fen());
-assert.equal($("pz-last").textContent, "e5");
-assert.equal($("pz-last").parentElement.hidden, false);
+assert.equal($("pz-last").textContent, "1…e5");
+assert.equal($("pz-last-line").hidden, false);
 assert.deepEqual([...board.lastMove], ["e7", "e5"]);
 response = { correct: false, can_retry: true };
 await ctx.onPuzzleMove("g1", "h3");
 assert.deepEqual(posts.splice(0), [[move, "POST", { id: "open", uci: "g1h3" }]]);
-assert.equal($("pz-last").textContent, "e5");
+assert.equal($("pz-last").textContent, "1…e5");
 for (const [source, fields] of [["lichess", { setup_move: null, setup_san: null }], ["your_games", { source: "your_games" }]]) {
   await reload(source, fields);
   assert.equal($("pz-last").textContent, "");
-  assert.equal($("pz-last").parentElement.hidden, true);
+  assert.equal($("pz-last-line").hidden, true);
   assert.equal(board.lastMove, undefined);
 }
 

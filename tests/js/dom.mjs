@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
 
 const noop = () => {};
+const single = /^(br|hr|img|input|link|meta)$/;
 export const settle = () => new Promise(resolve => setImmediate(resolve));
 const dashed = name => "data-" + name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
 const unescaped = text => text.replace(/&(amp|lt|gt|quot);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"' })[name]);
+const escaped = text => text.replace(/[&<>"]/g, sign => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[sign]);
 
 export class El {
   constructor(tag) {
@@ -54,6 +56,12 @@ export class El {
   }
   get textContent() { return this.childNodes.map(node => node.textContent).join(""); }
   set textContent(text) { this.replaceChildren(...[text ?? ""].map(String).filter(Boolean)); }
+  get innerHTML() { return this.childNodes.map(node => node.outerHTML ?? escaped(node.textContent)).join(""); }
+  get outerHTML() {
+    const tag = this.tagName.toLowerCase();
+    const attributes = Object.entries(this.attributes).map(([name, value]) => ` ${name}="${escaped(value)}"`).join("");
+    return `<${tag}${attributes}>${this.innerHTML}` + (single.test(tag) ? "" : `</${tag}>`);
+  }
   set innerHTML(markup) {
     this.replaceChildren();
     parse(markup, this);
@@ -152,7 +160,7 @@ for (const [name, attribute] of [["id", "id"], ["className", "class"], ["type", 
 export function parse(markup, root) {
   let at = root;
   const tokens = /<!--[^]*?-->|<![^>]*>|<\/([\w-]+)>|<([\w-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
-  for (const [, closed, tag, attributes, single, text] of markup.matchAll(tokens)) {
+  for (const [, closed, tag, attributes, ended, text] of markup.matchAll(tokens)) {
     if (text) at.append(unescaped(text));
     if (closed) at = at.closest(closed)?.parentElement ?? at;
     if (!tag) continue;
@@ -161,7 +169,7 @@ export function parse(markup, root) {
       el.attributes[name] = unescaped(double ?? quoted ?? bare ?? "");
     }
     at.append(el);
-    if (!single && !/^(br|hr|img|input|link|meta)$/.test(tag)) at = el;
+    if (!ended && !single.test(tag)) at = el;
   }
 }
 
@@ -222,7 +230,7 @@ function browser(html, { phone = false, still = false, before = [], entry = null
 // Runs the code of the page on its html. The server answers at once unless a test keeps an answer back, and the clock only
 // moves when a test says so. `globals` gives the code what is not part of the browser, and gets the clock. `late` is an address
 // whose first answer is kept back from the start.
-export function load(html, code, server, globals, { saved = {}, address = "http://localhost/", late, ...options } = {}) {
+export function load(html, code, server, globals, { saved = {}, session = { chessAppSession: "1" }, address = "http://localhost/", late, ...options } = {}) {
   const { document, window, history } = browser(html, options);
   const $ = document.getElementById;
 
@@ -261,7 +269,7 @@ export function load(html, code, server, globals, { saved = {}, address = "http:
   const storage = kept => ({ getItem: key => kept[key] ?? null, setItem(key, value) { kept[key] = value; }, removeItem(key) { delete kept[key]; } });
   const api = runInNewContext(code, {
     document, window, history, fetch, URL, URLSearchParams, location: new URL(address),
-    localStorage: storage(saved), sessionStorage: storage({ chessAppSession: "1" }), CSS: { escape: String },
+    localStorage: storage(saved), sessionStorage: storage(session), CSS: { escape: String },
     setTimeout: later, clearTimeout: stop, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: stop,
     requestAnimationFrame: fn => later(fn, 16), performance: clock, ResizeObserver: class { observe() {} },
     getComputedStyle: () => ({ columnGap: "40px", maxWidth: "320px" }),

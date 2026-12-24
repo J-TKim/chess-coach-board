@@ -595,22 +595,41 @@
           <div class="task-name">
             <h1 id="task-title" tabindex="-1"></h1>
             <details class="difficulty status" id="solve-difficulty" hidden>
-              <summary>Difficulty <span id="solve-level"></span><span aria-hidden="true">▾</span></summary>
+              <summary>Difficulty <span id="solve-level"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></summary>
               <div class="group">
                 <button type="button" id="pz-easier" aria-pressed="false">◂ Easier</button>
                 <button type="button" id="pz-harder" aria-pressed="false">Harder ▸</button>
+                <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
+                  <input type="checkbox" id="pz-weakness" /> Train my weaknesses
+                </label>
               </div>
             </details>
+            <div class="status" id="pz-source-badge" hidden></div>
             <div id="game-meta" role="status"></div>
           </div>
           <div class="task-side">
-            <div class="status" id="pz-quiz-day" hidden></div>
+            <button type="button" id="pz-prev" aria-label="Previous card" title="Go back to the card you just finished" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <div class="day-line"><span id="pz-quiz-day" hidden></span><span id="pz-first-try"></span></div>
+            <div class="cells" id="pz-track" aria-hidden="true"></div>
+            <button type="button" id="pz-more" hidden>More cards</button>
           </div>
         </div>
         <div class="sub-line">
           <div class="position-info" id="pz-position" hidden>
             <h2><span class="disk" aria-hidden="true"></span><span id="pz-side"></span></h2>
-            <span class="last" hidden>Last move <b id="pz-last"></b></span>
+            <span class="last" id="pz-last-line" hidden><span id="pz-last-label"></span> <b id="pz-last"></b></span>
+            <button type="button" id="pz-undo" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11.5a6 6 0 0 1 0 12H10"/></svg>Undo move</button>
+            <button type="button" id="pz-change" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11.5a6 6 0 0 1 0 12H10"/></svg>Change answer</button>
+            <details id="pz-endgame-help" hidden>
+              <summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17v-1c0-2.4-3.7-3.4-3.7-7.5a6.7 6.7 0 0 1 13.4 0C18.7 12.6 15 13.6 15 16v1H9Zm1.2 4h3.6"/></svg>Tip</summary>
+              <p class="group"><b></b> <span></span></p>
+            </details>
+          </div>
+          <div class="switch" id="pz-scenes" role="group" aria-label="Compare positions" hidden></div>
+          <div class="pz-review-nav" id="pz-review-nav" role="group" aria-label="Compare positions" hidden>
+            <button type="button" id="pz-review-prev" aria-label="Previous move" title="Previous move (←)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <span id="pz-review-label"></span>
+            <button type="button" id="pz-review-next" aria-label="Next move" title="Next move (→)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
           </div>
           <div class="position-info" id="pz-storm-info" hidden>
             <h2 id="pz-storm-side" aria-live="polite" hidden></h2>
@@ -652,18 +671,6 @@
         </div>
       </section>
 
-      <div class="question" hidden>
-        <!-- "From your game" badge (mistake puzzles only); hidden for curated tactics. -->
-        <div class="pz-source-badge" id="pz-source-badge" hidden></div>
-        <div id="pz-lines" hidden></div>
-
-        <div class="pz-card" id="pz-prompt">
-          <h2 class="pz-prompt-line" id="pz-prompt-line">Loading puzzle…</h2>
-          <div class="pz-prompt-sub" id="pz-prompt-sub">Find the best move</div>
-        </div>
-
-      </div>
-
       <!-- Puzzle mode: a single slim rail beside the board (the dense 3-column analysis layout is
            hidden in puzzle mode). The prompt card is the hero; the result block replaces it in
            place after solving. Shown only when body.puzzle-mode is set. -->
@@ -672,51 +679,68 @@
              block while a storm run is on so the scoreboard becomes the single focal point. -->
         <div id="pz-solve" class="answers">
         <div id="pz-ask">
-        <div class="pz-scan" id="pz-scan" hidden>
-          <div class="pz-scan-call" id="pz-scan-call">
-            <button type="button" id="pz-scan-yes" class="pz-scan-btn no" aria-pressed="false">Tactic</button>
-            <button type="button" id="pz-scan-no" class="pz-scan-btn no">No tactic</button>
-          </div>
-          <div class="pz-scan-note" id="pz-scan-note" hidden></div>
-        </div>
-
-        <div class="pz-scan" id="pz-safety" hidden>
-          <div class="pz-safety-instruction" id="pz-safety-instruction" role="status"></div>
-          <div class="pz-scan-call">
-            <button type="button" id="pz-safety-safe" class="pz-scan-btn no">Safe</button>
-            <button type="button" id="pz-safety-unsafe" class="pz-scan-btn no" aria-pressed="false">Unsafe</button>
-          </div>
-        </div>
-
         <div class="pz-ghosts" id="pz-ghosts">
-          <button type="button" id="pz-hint" class="pz-ghost outline">Hint</button>
-          <button type="button" id="pz-solution" class="pz-ghost outline">Show solution</button>
-          <button type="button" id="pz-skip" class="skip">Skip <span class="chevron" aria-hidden="true">›</span></button>
-          <button type="button" id="pz-confirm" class="pz-next" hidden disabled>Confirm</button>
-          <details class="pp-help" id="pz-endgame-help" hidden>
-            <summary></summary>
-            <ul><li></li></ul>
-          </details>
-          <!-- Shown only right after an auto-advance: jumps back to the puzzle you just solved so you
-               can still ask "why?" once the trainer has already moved you on. -->
-          <button type="button" id="pz-prev" class="pz-ghost" hidden
-            title="Go back to the puzzle you just solved (to review it or ask why)">‹ Previous</button>
+          <button type="button" id="pz-hint"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17v-1c0-2.4-3.7-3.4-3.7-7.5a6.7 6.7 0 0 1 13.4 0C18.7 12.6 15 13.6 15 16v1H9Zm1.2 4h3.6"/></svg>Hint</button>
+          <button type="button" id="pz-solution"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M1.8 12S5.3 4.7 12 4.7 22.2 12 22.2 12 18.7 19.3 12 19.3 1.8 12 1.8 12Z"/><circle cx="12" cy="12" r="3.2"/></svg><span id="pz-solution-label">Show solution</span></button>
+          <button type="button" id="pz-skip">Skip<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         </div>
-
+        <div class="pz-sure" id="pz-sure" role="group" aria-labelledby="pz-sure-text" hidden>
+          <p id="pz-sure-text"></p>
+          <button type="button" id="pz-keep" class="secondary">Keep trying</button>
+          <button type="button" id="pz-sure-yes" class="secondary"></button>
+        </div>
+        <div id="pz-lines" hidden></div>
+        <div class="question">
+          <div id="pz-prompt">
+            <h2 id="pz-prompt-line">Loading puzzle…</h2>
+            <span id="pz-step"></span>
+            <div class="cells" id="pz-moves" aria-hidden="true"></div>
+            <div id="pz-prompt-sub"></div>
+          </div>
+          <div id="pz-message">
+            <div id="pz-status" role="status"></div>
+            <button id="pz-retry" class="secondary" hidden>Retry</button>
+            <button id="pz-home" class="secondary" hidden>Back to Today</button>
+            <button id="pz-import" class="secondary" hidden>Import a game</button>
+          </div>
+        </div>
+        <div class="pz-call" id="pz-scan" role="group" aria-labelledby="pz-prompt-line" hidden>
+          <button type="button" id="pz-scan-yes" class="secondary" aria-keyshortcuts="1">Tactic</button>
+          <button type="button" id="pz-scan-no" class="secondary" aria-keyshortcuts="2">No tactic</button>
+        </div>
+        <div class="pz-call" id="pz-safety" role="group" aria-labelledby="pz-prompt-line" hidden>
+          <button type="button" id="pz-safety-safe" class="secondary" aria-keyshortcuts="1">Safe</button>
+          <button type="button" id="pz-safety-unsafe" class="secondary" aria-keyshortcuts="2">Unsafe</button>
+        </div>
+        <button type="button" id="pz-confirm" class="primary" hidden disabled>Confirm</button>
         </div>
 
         <div class="pz-result" id="pz-result" hidden>
-          <div class="pz-verdict" id="pz-verdict" role="status" aria-live="polite"></div>
-          <div class="pz-actions">
-            <button type="button" id="pz-endgame-retry" class="secondary" aria-describedby="pz-verdict" hidden>Try again</button>
-            <button type="button" id="pz-next" class="pz-next" aria-describedby="pz-verdict">Next puzzle →</button>
+          <div class="outcome">
+            <div class="pz-verdict" id="pz-verdict" role="status">
+              <svg class="icon" viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="22"/><path class="check" d="M12 22l7 7 13-14"/><path class="cross" d="M15 15l14 14M29 15L15 29"/></svg>
+              <h2 id="pz-verdict-word"></h2>
+              <p id="pz-verdict-line"></p>
+            </div>
+            <button type="button" id="pz-next" class="butter" aria-describedby="pz-verdict">
+              <span><small id="pz-next-count"></small> <span id="pz-next-label"></span></span>
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg>
+              <kbd aria-hidden="true">Enter</kbd>
+            </button>
           </div>
+          <section class="pz-story" id="pz-story">
+            <h3 id="pz-answer"></h3>
+            <div class="endgame-keys">
+              <button type="button" id="pz-endgame-retry" class="primary" aria-describedby="pz-verdict" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5V11h6.4M3.6 11a8.3 8.3 0 1 1 1.8 6.4"/></svg><span>Try again <small>Doesn’t count</small></span></button>
+              <button type="button" id="pz-endgame-show" class="secondary" hidden>Show the move</button>
+            </div>
+            <p id="pz-sentences"></p>
+          </section>
+          <div class="pz-scan-result" id="pz-quiz-result" hidden></div>
           <div class="pz-theme" id="pz-rating-change"></div>
           <div class="pz-theme" id="pz-theme"></div>
-          <div class="pz-scan-result" id="pz-quiz-result" hidden></div>
-          <button type="button" id="pz-explain" class="pz-explain">✨ Explain why</button>
+          <button type="button" id="pz-explain" class="pz-explain"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 17v-1c0-2.4-3.7-3.4-3.7-7.5a6.7 6.7 0 0 1 13.4 0C18.7 12.6 15 13.6 15 16v1H9Zm1.2 4h3.6"/></svg> Explain why</button>
           <div class="pz-explain-out" id="pz-explain-out" hidden></div>
-          <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
           <!-- Follow-up chat: appears only after "Explain why", threaded on that explanation. -->
           <div class="pz-chat" id="pz-chat" hidden>
             <div id="pz-chat-messages" class="chat-messages"></div>
@@ -726,14 +750,7 @@
               <button type="submit" id="pz-chat-send" aria-label="Send" title="Send">→</button>
             </form>
           </div>
-        </div>
-
-        <!-- Storm review: step through a finished puzzle's solution on the board. Puzzle mode only,
-             shown while reviewing one storm puzzle (see openStormReview in main.js). -->
-        <div id="pz-review-nav" class="pz-review-nav" hidden>
-          <button type="button" id="pz-review-prev" title="Previous move (←)">‹</button>
-          <span id="pz-review-label" class="pz-review-label">Start position</span>
-          <button type="button" id="pz-review-next" title="Next move (→)">›</button>
+          <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
         </div>
 
         <div class="source" id="pz-game-source" hidden></div>
@@ -751,9 +768,6 @@
                 <span class="pz-daily" id="pz-daily" hidden></span>
                 <span class="pz-streak" id="pz-streak"></span>
               </div>
-              <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
-                <input type="checkbox" id="pz-weakness" /> Train my weaknesses
-              </label>
               <div class="muted" id="solve-stats-status" role="status" hidden></div>
 
               <!-- Rating progress from /api/puzzle/state: collapsed to "Rating <current>"; pressing the
@@ -791,11 +805,6 @@
             <div class="pz-storm-review-list group" id="pz-storm-review-list"></div>
           </div>
         </div>
-
-        <div id="pz-status" class="pz-status" role="status"></div>
-        <button id="pz-retry" class="secondary" hidden>Retry</button>
-        <button id="pz-home" class="secondary" hidden>Back to Today</button>
-        <button id="pz-import" class="secondary" hidden>Import a game</button>
       </aside>
 
       <aside class="side-col reading" aria-label="Game review">

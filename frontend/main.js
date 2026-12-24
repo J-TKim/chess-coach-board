@@ -1569,7 +1569,6 @@ function showRoute() {
   $("task-header").hidden = !task;
   $("workspace").hidden = !task;
   $("puzzle-rail").hidden = kind === "review" || !task;
-  document.querySelector(".question").hidden = $("puzzle-rail").hidden || kind === "storm";
   document.querySelector(".side-col").hidden = kind !== "review";
   $("game-meta").hidden = kind !== "review";
   const title = cause || page?.title || titles[kind] || trainingChoice(source).title;
@@ -4477,11 +4476,21 @@ function init() {
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
     if (e.defaultPrevented || modal() || e.ctrlKey || e.altKey || e.metaKey ||
         e.target.closest?.("select, [contenteditable]") || !window.getSelection().isCollapsed ||
-        (e.key === " " && e.target.closest?.("button, a, summary, [role=button]"))) return;
+        ([" ", "Enter"].includes(e.key) && e.target.closest?.("button, a, summary, [role=button]"))) return;
+    if (e.key === "Enter" && puzzleMode && route.kind !== "storm" && $("pz-next").offsetWidth) {
+      e.preventDefault();
+      $("pz-next").click();
+      return;
+    }
     if (solutionPlay) {
       // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).
       if (e.key === "ArrowLeft") { e.preventDefault(); solutionStep(-1); return; }
       if (e.key === "ArrowRight") { e.preventDefault(); solutionStep(1); return; }
+    }
+    if (e.key === "1" || e.key === "2") {
+      const answers = document.querySelectorAll(`#pz-ask [aria-keyshortcuts="${e.key}"]`);
+      [...answers].find(button => button.offsetWidth)?.click();
+      return;
     }
     if (puzzleMode || openingsMode) return;
     if (route.kind !== "review" || !timeline.length || $("workspace").inert) return;

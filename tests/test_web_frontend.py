@@ -345,7 +345,7 @@ def test_the_numbers_stand_in_the_first_file_and_the_letters_in_a_strip_under_th
 def test_the_focus_ring_is_butter_on_the_pine_and_pine_on_the_white_difficulty_list():
     css = _served_js("styles.css")
     assert "\n.pine :focus-visible { outline-color: var(--butter); }\n" in css
-    assert "\n.difficulty .group :focus-visible { outline-color: var(--action); }\n" in css
+    assert "\n.difficulty .group :focus-visible, .pz-weakness:has(input:focus-visible) { outline-color: var(--action); }\n" in css
 
 
 def test_the_first_colour_of_the_browser_is_the_pine_of_the_header():
@@ -451,7 +451,7 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     board = _declared(".board-col", PHONE)
     assert "order: -1;" in board and "margin-bottom: 8px;" in board
     assert "width: calc(var(--measure) - 28px);" in _declared(".transport", PHONE)
-    assert "width: var(--measure);" in _declared("#analysis-progress, .question, .puzzle-rail, .reading", PHONE)
+    assert "width: var(--measure);" in _declared("#analysis-progress, .puzzle-rail, .reading", PHONE)
     # While a game loads there is no board yet, and the message about it stands right under the lines.
     assert "order: -1;" in _declared("main:has(> #workspace[inert]) > :is(#route-message, #analysis-progress)", PHONE)
     assert "display: none;" in _declared('[data-view="review"] #task-back span', PHONE)
@@ -468,7 +468,7 @@ def test_the_laptop_spreads_the_lines_over_the_columns_and_the_board_stays_in_si
     for part, area in ((".task-header > .sub-line", "1 / 1"), (".task-header > .top-line", "1 / 2 / 3 / 3"), (".board-col", "2 / 1 / -1 / 2")):
         assert f"grid-area: {area};" in _declared(part, LAPTOP), part
     assert "position: sticky; top: 12px; align-self: start;" in _declared(".board-col", LAPTOP)
-    beside = "main:has(> #task-header:not([hidden])) > #route-message, #analysis-progress, .question, .puzzle-rail, .reading"
+    beside = "main:has(> #task-header:not([hidden])) > #route-message, #analysis-progress, .puzzle-rail, .reading"
     assert "grid-column: 2;" in _declared(beside, LAPTOP)
 
 
@@ -479,8 +479,8 @@ def test_an_exercise_shows_nothing_of_the_review_above_the_board():
 
 def test_the_small_words_of_the_header_are_big_enough_for_a_finger():
     assert "width: var(--tap); height: var(--tap);" in _declared(".meta-open::after")
-    # The line of the difficulty is 17px high: 26 above it, on the title, and 1 below make 44.
-    assert "inset: -26px -20px -1px;" in _declared(".difficulty summary::after")
+    # The line of the difficulty is 17px high: 28 above it, on the title, and 2 below make more than 44.
+    assert "margin-top: -28px; padding: 28px 12px 2px;" in _declared(".difficulty summary")
 
 
 @pytest.mark.parametrize("view, source", TASKS)
@@ -543,46 +543,21 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     index = _served_js("index.html")
     task = index.split('id="task-header"', 1)[1].split('id="pz-storm"', 1)[0]
     slots = [
-        "pz-quiz-day", "pz-position", "board", "pz-prompt", "pz-solve",
-        "pz-scan-call", "pz-scan-note", "pz-safety-instruction", "pz-safety-safe",
-        "pz-safety-unsafe", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-confirm",
-        "pz-endgame-help", "pz-prev", "pz-result", "pz-review-nav", "pz-game-source",
+        "solve-difficulty", "pz-source-badge", "pz-prev", "pz-quiz-day", "pz-first-try", "pz-track", "pz-more", "pz-position", "pz-undo",
+        "pz-change", "pz-endgame-help", "pz-scenes", "pz-review-nav", "board", "pz-solve", "pz-ask", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-sure",
+        "pz-lines", "pz-prompt", "pz-message", "pz-scan", "pz-safety", "pz-safety-safe", "pz-safety-unsafe", "pz-confirm",
+        "pz-result", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
     ]
     positions = [task.index(f'id="{key}"') for key in slots]
     assert positions == sorted(positions)
-    ghosts = task.split('id="pz-ghosts"', 1)[1].split("</div>", 1)[0]
-    tip = _tag(ghosts, "pz-endgame-help")
-    assert "hidden" in tip and f"Confirm</button> {tip}" in " ".join(ghosts.split())
-    assert 'id="pz-prev"' in ghosts
+    assert "hidden" in _tag(task, "pz-endgame-help")
     js = _served_js("training.js")
-    prompt = _body(js, "function setQuizPrompt(")
-    assert 'text.indexOf("?") + 1' in prompt and "text = full || fallback" in prompt
-    assert '$("pz-prompt-line").textContent = text.slice(0, split)' in prompt
-    assert '$("pz-prompt-sub").textContent = text.slice(split).trim()' in prompt
     assert 'setGhosts("line")' in _body(js, "async function scanCall(")
     assert 'answerPhase = "pick"' in _body(js, "function safetyUnsafe(")
     css = _served_js("styles.css")
-    assert ".pz-ghosts:not(:has(> :not([hidden])))" in css
-    assert "#pz-endgame-help, #pz-confirm { flex-basis: 100%; }" in css
-    phone = _body(css[css.rindex("@media (max-width: 640px)") :], "@media (max-width: 640px)")
-    assert '[data-view="drill"] .question { display: block;' in css
-    assert "pz-prompt-short" not in css and "main:has(#board.safety-pick) .pz-safety-instruction" in phone
+    assert ".pz-ghosts:not(:has(> :not([hidden]))) { display: none; }" in css
     assert "flex-direction: column" in css.split("#pz-solve {", 1)[1].split("}", 1)[0]
-    assert "nav.hidden = true" in _body(js, "function updateSolutionNav(").split("if (!p) {", 1)[1]
-
-
-def test_phone_drill_source_badge_expands_without_resizing_the_board():
-    assert 'class="pz-source-badge"' in _tag(_served_js("index.html"), "pz-source-badge")
-    phone = _media(_served_js("styles.css"), "(width < 960px)")
-    clamp = phone.split(".history .reason, .pz-source-badge:not(.expanded) {", 1)[1].split("}", 1)[0]
-    assert "display: -webkit-box;" in clamp and "-webkit-box-orient: vertical;" in clamp
-    assert "-webkit-line-clamp: 2;" in clamp and "overflow: hidden;" in clamp
-    assert "\n  .pz-source-badge:not(.expanded) { -webkit-line-clamp: 1; }" in phone.split(clamp, 1)[1]
-    wiring = _body(_served_js("training.js"), "export function initTraining(")
-    assert 'const badge = $("pz-source-badge");' in wiring
-    handler = wiring.split('badge.addEventListener("click", () => {', 1)[1].split("});", 1)[0]
-    assert 'badge.classList.toggle("expanded")' in handler
 
 
 def test_the_board_is_drawn_again_when_its_size_changes_and_only_then():
@@ -590,70 +565,47 @@ def test_the_board_is_drawn_again_when_its_size_changes_and_only_then():
     assert layout.count("observe(") == 1 and '.observe($("board"))' in layout and "scheduleBoardRedraw" in layout
 
 
-def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
+def test_every_step_of_a_question_fills_the_same_space_under_the_board_of_a_phone():
+    # Confirm stands at the bottom of it, whatever the texts of the step are.
     css = _served_js("styles.css")
     phone = _media(css, "(width < 960px)")
-    assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
-    assert ".pz-safety-instruction { min-height: 2lh; }" in phone
-    assert "\n#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }\n" in css
-    assert ".pz-scan, #pz-ghosts { row-gap: var(--space); }" in phone
-    assert '.pz-scan-btn, #pz-confirm, [data-view="solve"] .outline { min-height: var(--tap);' in phone
-    assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
-    assert "#pz-solve:has(#pz-scan-odds) #pz-scan { display: contents; }" in phone
-    assert "#pz-solve:has(#pz-scan-odds) .pz-ghosts { order: -1; }" in phone
-    wide, line = (part.split("#pz-lines .pz-scan-words {", 1)[1].split("}", 1)[0] for part in (css, phone))
-    assert "display: grid;" in line and "grid-template-columns: 1fr 1fr;" in line and "gap: var(--space) 12px;" in line
-    assert "#pz-lines li + li { margin-top: 0; }" in phone
-    assert "grid" not in wide and "\n#pz-lines li + li { margin-top: var(--space); }\n" in css
-    # Five half-moves stand in three rows. They and the empty status row give way, so Confirm stays on the screen.
-    assert "#pz-lines .pz-scan-words:has(:nth-child(5)) { row-gap: 0; line-height: 1.25rem; }" in phone
-    assert '[data-view="drill"] main:has(#pz-lines:not([hidden]) :nth-child(5)) #pz-status { min-height: var(--space); }' in phone
-    # The result plays the line on the board, so the words make room for "Next card" there.
-    assert "#workspace:has(#pz-result:not([hidden])) .question:has(#pz-lines:not([hidden])) { display: none; }" in phone
+    space = phone.split("#pz-ask:has(#pz-prompt:not([hidden])) {", 1)[1].split("}", 1)[0]
+    assert ("min-height: min(100svh - env(safe-area-inset-top) - var(--top-line) - var(--sub-line) - var(--letters)"
+            " - var(--board-size), 214px);") in space
+    for width, height, drawn in ((393, 696, 193), (375, 560, 150)):
+        for view, source in TASKS[:4]:
+            frame = _frame(width, height, view, source)
+            assert height - sum(frame[name] for name in ("top-line", "sub-line", "letters", "board-size")) == drawn
+    assert "\n#pz-ask { position: relative; display: flex; flex-direction: column; }\n" in css
+    assert "\n.question { flex: 1; display: grid;" in css
 
 
-def test_an_exercise_without_a_card_shows_the_message_and_no_empty_board():
+def test_undo_move_stands_where_the_last_move_was_and_only_a_laptop_has_room_for_the_track_of_the_day():
     css = _served_js("styles.css")
-    assert "\nmain:has(#pz-home:not([hidden])) .board-col { display: none; }\n" in css
-    assert ".puzzle-rail:has(#pz-home:not([hidden])) { padding-top: 20px; }" in _media(css, "(width < 960px)")
+    assert "\n.position-info:has(#pz-undo:not([hidden])) :is(.last, #pz-endgame-help) { display: none; }\n" in css
+    assert "\n.cells:empty, #pz-track { display: none; }\n" in css
+    assert "\n  #pz-track { display: flex;" in _media(css, "(min-width: 960px)")
 
 
-def test_a_low_phone_gives_the_empty_rows_under_the_board_to_the_answers():
+def test_an_exercise_without_a_card_keeps_the_place_of_the_board():
+    gone = [name for _, name, text in _rules(_served_js("styles.css")) if "display: none" in text]
+    assert not [name for name in gone if ".board-col" in name or ".board-wrap" in name]
+
+
+def test_a_low_phone_draws_the_question_smaller_but_never_the_buttons_under_the_size_of_a_finger():
     low = _media(_served_js("styles.css"), "(width < 960px) and (max-height: 625px)")
-    rail = ':is([data-view="drill"], [data-view="solve"]) .puzzle-rail:has(#pz-result[hidden]) #pz-status'
     assert ".board-col { margin-bottom: var(--space); }" in low
-    assert rail + " { min-height: var(--space); }" in low
-    assert "#workspace:has([data-endgame-show]) .question { display: none; }" in low
-    # A verdict of two lines leaves "Next card" on the screen, so the page need not scroll and the board stays where it was.
-    assert "#pz-result { row-gap: var(--space); }" in low and "#pz-result .pz-verdict { padding-block: var(--space); }" in low
-
-
-def test_endgame_step_bar_stands_right_below_the_board_only_while_the_move_is_not_shown():
-    css = _served_js("styles.css")
-    phone = _media(css, "(width < 960px)")
-    bar = "#pz-solve:has([data-endgame-show]) #pz-review-nav { order: -1; }"
-    assert css.count(bar) == 1 and bar not in phone
-    assert css.count("#pz-review-nav") == 1
-    assert ":is(#pz-solve, #pz-result):has([data-endgame-show]) { row-gap: var(--space); }" in phone
-    assert "#pz-result:has([data-endgame-show]) .pz-verdict { padding-block: var(--space); }" in phone
-
-
-def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
-    css = _served_js("styles.css")
-    hint = css.split('[data-view="drill"] .puzzle-rail:has(#pz-result[hidden]) #pz-status {', 1)[1].split("}", 1)[0]
-    assert "display: block;" in hint and "min-height: 1lh;" in hint
-    assert 'pzStatus("Tap Safe or Unsafe first.")' in _body(_served_js("training.js"), "function onPuzzleSquare(")
-
-
-def test_a_message_below_the_board_does_not_push_confirm_off_the_phone():
-    phone = _media(_served_js("styles.css"), "(width < 960px)")
-    line = '[data-view="solve"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }'
-    assert line in phone
+    assert "#pz-ask :is(.pz-call button, #pz-confirm) { min-height: var(--tap); padding-block: 8px; }" in low
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_one_tap_answers_and_coarse_pointer_confirmation():
     subprocess.run(["node", Path(__file__).parent / "js/confirm.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_every_question_up_to_the_moment_its_answer_is_sent():
+    subprocess.run(["node", Path(__file__).parent / "js/question.mjs"], check=True, timeout=30)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -666,62 +618,82 @@ def test_a_branch_run_from_the_openings_tree_to_its_last_card():
     subprocess.run(["node", Path(__file__).parent / "js/branch.mjs"], check=True, timeout=30)
 
 
-def test_coarse_pointer_confirmation_has_its_own_row_and_preserves_the_unsafe_toggle():
+def test_coarse_pointer_confirmation_has_its_own_row_and_marks_the_chosen_answer():
     index = _served_js("index.html")
     assert index.count('id="pz-confirm"') == 1
     button = _tag(index, "pz-confirm")
-    assert 'class="pz-next"' in button and "hidden" in button and "disabled" in button
+    assert 'class="primary"' in button and "hidden" in button and "disabled" in button
     main = _served_main_js()
     assert 'window.matchMedia("(pointer: coarse)")' in main
     assert '$("pz-confirm").hidden = !isCoarsePointer()' in _body(_served_js("training.js"), "function setGhosts(")
-    css = _served_js("styles.css")
-    assert "#pz-confirm { flex-basis: 100%; }" in css
-    pressed = _body(css, '.difficulty [aria-pressed="true"]')
-    assert '.pz-scan-btn[aria-pressed="true"]:not(#pz-safety-unsafe)' in pressed
-    assert "background: var(--wash)" in pressed and "box-shadow: inset 0 0 0 1px var(--action)" in pressed
-    assert '#pz-safety-unsafe[aria-pressed="true"] { background: var(--danger)' in css
+    assert '\n.pz-call [aria-pressed="true"] { box-shadow: inset 0 0 0 3px var(--action); }\n' in _served_js("styles.css")
 
 
-def test_result_starts_with_verdict_and_optional_retry_before_next():
+def test_result_starts_with_verdict_and_next_before_the_answer_and_the_rest():
     index = _served_js("index.html")
-    verdict, button = _tag(index, "pz-verdict"), _tag(index, "pz-next")
-    retry = _tag(index, "pz-endgame-retry")
-    result = index.split(_tag(index, "pz-result"), 1)[1].split('id="pz-review-nav"', 1)[0]
-    assert " ".join(result.split()).startswith(f'{verdict}</div> <div class="pz-actions"> {retry}Try again</button> {button}')
-    assert 'class="secondary"' in retry and "hidden" in retry
-    assert 'aria-live="polite"' in verdict and 'aria-describedby="pz-verdict"' in button
-    assert "tabindex" not in result and "disabled" not in button
+    result = index.split(_tag(index, "pz-result"), 1)[1].split('id="pz-game-source"', 1)[0]
+    slots = [
+        "pz-verdict", "pz-verdict-word", "pz-verdict-line", "pz-next", "pz-story", "pz-answer", "pz-endgame-retry", "pz-endgame-show",
+        "pz-sentences", "pz-quiz-result", "pz-rating-change", "pz-theme", "pz-explain", "pz-explain-out", "pz-chat", "pz-replay",
+    ]
+    positions = [result.index(f'id="{key}"') for key in slots]
+    assert positions == sorted(positions)
+    assert 'role="status"' in _tag(result, "pz-verdict")
+    for key in ("pz-next", "pz-endgame-retry"):
+        assert 'aria-describedby="pz-verdict"' in _tag(result, key)
+    assert '<kbd aria-hidden="true">Enter</kbd>' in result
+    assert "tabindex" not in result and "disabled" not in result
     css = _served_js("styles.css")
-    layout = _body(css, ".pz-result {")
-    assert "flex-direction: column" in layout and "gap: 10px" in layout
-    for selector in ("\n.pz-actions {", "\n#pz-next {"):
-        assert "width: 100%" in css.split(selector, 1)[1].split("}", 1)[0]
-    js = _served_js("training.js")
-    for name in ("finishAnswer", "finishScan", "finishPuzzle", "restorePrevPuzzle", "openStormReview"):
-        assert "presentResult()" in _body(js, f"function {name}(")
-    assert "if (puzzleAdvanceTimer === null) next.focus(" in _body(js, "function presentResult(")
-    assert 'ratingChange: $("pz-rating-change").textContent' in _body(js, "function capturePrevPuzzle(")
-    assert '$("pz-rating-change").textContent = s.ratingChange' in _body(js, "function restorePrevPuzzle(")
-    assert '$("pz-rating-change").textContent = ""' in _body(js, "function openStormReview(")
+    for selector in ("\n.pz-result, .pz-story {", "\n.outcome {", "\n#pz-next {"):
+        assert " order:" not in css.split(selector, 1)[1].split("}", 1)[0]
 
 
-def test_result_actions_keep_their_order_under_the_verdict_at_every_width():
+def test_the_verdict_and_next_stand_right_below_the_board():
     css = _served_js("styles.css")
-    media = "@media (max-width: 640px)"
-    phone = _body(css[css.rindex(media) :], media)
-    for rule in (".pz-verdict { order: -2; }", ".pz-actions {"):
-        assert rule not in phone
-        assert css.count(rule) == 1
-        before_rule = css[: css.index(rule)]
-        assert before_rule.count("{") == before_rule.count("}")
-    assert "order: -1;" in _body(css, ".pz-actions {")
-    assert "order:" not in _body(css, "#pz-next {")
-    assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in css
+    phone, laptop = _media(css, "(width < 960px)"), _media(css, "(min-width: 960px)")
+    assert "#workspace:has(#pz-result:not([hidden])) .board-col { margin-bottom: 0; }" in phone
+    assert "min-height: 68px;" in phone.split("\n  .outcome {", 1)[1].split("}", 1)[0]
+    assert ".pz-story { min-height: calc(var(--reserve) - 68px); padding-block: 6px; }" in phone
+    # On a laptop they stand in the pine above the rail: 90px up, with 34px of pine left below them.
+    assert ".outcome { min-height: 56px; margin: -90px 0 34px; }" in laptop
+    assert "\n.puzzle-mode .puzzle-rail:has(#pz-result:not([hidden])) { padding-top: 0; }" in css
 
-    index = _served_js("index.html")
-    result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
-    actions = result.split('<div class="pz-actions">', 1)[1].split("</div>", 1)[0]
-    assert 'id="pz-next"' in actions
+
+def test_verdict_shows_one_mark_and_next_never_breaks():
+    css = _served_js("styles.css")
+    phone, laptop = _media(css, "(width < 960px)"), _media(css, "(min-width: 960px)")
+    strip, key = (css.split(f"\n{selector} {{", 1)[1].split("}", 1)[0] for selector in (".outcome", "#pz-next"))
+    assert "grid-auto-flow: column;" in strip, "a second button gets a place of its own"
+    assert "min-width: max-content;" in key and "white-space: nowrap;" in key
+    assert ".pz-verdict:not(.bad) .cross, .pz-verdict.bad .check { display: none; }" in css
+    # The hint for the key is for the exercises on a laptop. Storm goes back to its results, without the arrow.
+    assert '#pz-next small:empty, #pz-next kbd, [data-view="storm"] #pz-next .icon { display: none; }' in css
+    assert 'body:not([data-view="storm"]) #pz-next kbd {' in laptop
+    # "First try" stands once: in the verdict on the phone, next to the count on the laptop.
+    assert ".task-header:not(.last-card) #pz-first-try, .last-card #pz-prev { display: none; }" in phone
+    assert 'body:not([data-view="storm"]) .pz-verdict.ok p, #pz-next .icon { display: none; }' in laptop
+
+
+def test_header_after_the_answer_has_the_positions_and_the_way_to_more_cards():
+    css = _served_js("styles.css")
+    phone, index = _media(css, "(width < 960px)"), _served_js("index.html")
+    assert "#pz-position:has(~ :is(#pz-scenes, #pz-review-nav):not([hidden])) { display: none; }" in css
+    line = index.split('<div class="sub-line">', 1)[1]
+    assert line.index('id="pz-position"') < line.index('id="pz-scenes"') < line.index('id="pz-review-nav"') < line.index('id="pz-storm-info"')
+    for key in ("pz-scenes", "pz-review-nav"):
+        assert 'role="group" aria-label="Compare positions"' in _tag(index, key)
+    # Three long names do not fit into one line of a phone: they break between words, and the row keeps its height.
+    names = css.split("\n#pz-scenes button {", 1)[1].split("}", 1)[0]
+    assert "\n#pz-scenes { display: flex; flex: 1; }" in css and "nowrap" not in names
+    for rule in ("flex: auto;", "min-width: min-content;", "overflow-wrap: normal;", "line-height: 1;"):
+        assert rule in names
+    for rule in (".task-side { display: contents; }", ":is(.difficulty, #pz-source-badge) { display: none; }", ".day-line { grid-area: 2 / 2;", "#pz-more { grid-area: 1 / 3 / 3;"):
+        assert f".last-card {rule}" in phone
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_result_of_every_exercise():
+    subprocess.run(["node", Path(__file__).parent / "js/results.mjs"], check=True, timeout=30)
 
 
 def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
@@ -1023,7 +995,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert "disabled" in _tag(index, "pz-mode-storm")
     assert "pz-mode-solve" not in index and index.count('id="board"') == 1
     workspace = index.split('id="workspace"', 1)[1].split("</main>", 1)[0]
-    slots = ["board", "pz-prompt", "pz-result", "pz-review-nav", "pz-source", "pz-statcard"]
+    slots = ["board", "pz-prompt", "pz-result", "pz-source", "pz-statcard"]
     positions = [workspace.index(f'id="{key}"') for key in slots]
     assert positions == sorted(positions)
     main_js, training_js = _served_main_js(), _served_js("training.js")
@@ -1478,20 +1450,18 @@ def test_the_deck_readout_shows_due_and_new_counts():
     assert "${deckStatus.due} due · ${deckStatus.new} new" in body
     assert 'puzzleSource === "your_games"' in body
     assert "renderDeckStatus(p.deck)" in _body(training_js, "function applyPuzzle(")
-    assert "same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
+    assert "Same mistake in ${p.games} games" in _body(training_js, "function renderPuzzleBadge(")
 
 
 def test_cards_from_your_games_have_their_own_prompt_and_retry_and_solve_texts():
     js = _served_js("training.js")
-    prompt = 'return isMine ? "Find a better move than you played" : "Find the best move";'
-    assert prompt in _body(js, "function puzzlePrompt(")
-    for function in ("async function resumeCurrentPuzzle(", "function applyPuzzle("):
-        assert '$("pz-prompt-sub").textContent = puzzlePrompt(isMine);' in _body(js, function)
+    ask = _body(js, "function askForMove(")
+    assert 'mine ? "Find a better move than you played" : "Find the best move";' in ask
+    assert "askForMove(puzzleData);" in _body(js, "async function resumeCurrentPuzzle(")
+    assert "askForMove(p);" in _body(js, "function applyPuzzle(")
     retry = _body(js, "function takeBackTry(")
     assert 'res.source === "your_games"\n      ? "Still drops too much' in retry
     assert ': "Not quite — try again."' in retry
-    finish = _body(js, "function finishPuzzle(")
-    assert '"✓ Solved (after a miss)"' in finish and "if (isMine && solved) {" in finish
 
 
 def test_completing_a_puzzle_clears_the_status_line():
@@ -1508,9 +1478,7 @@ def test_a_solve_from_your_games_shows_the_move_played_and_a_reveal_the_stored_o
     assert "await playLine(line, myGen)" in shown and "ucis: line" in shown
     for path in (move, shown):
         assert "base: puzzleData.solve_fen" in path and "turned: res.turned" in path
-    assert "startSolutionPlayback({ solved, line: revealedLine });" in _body(js, "function finishPuzzle(")
-    playback = _body(js, "async function startSolutionPlayback(")
-    assert "const rest = restAt ?? fens.length - 1;" in playback and "solutionGotoStep(rest);" in playback
+        assert "story: res.story" in path
 
 
 def test_from_your_games_statcard_renders_the_server_lines():
@@ -1603,7 +1571,7 @@ def test_clicking_a_choice_selects_its_source():
     assert 'const PZ_SOURCE_KEY = "pzSource"' in training
     assert start.index("puzzleSource = src;") < start.index("lsSet(PZ_SOURCE_KEY, src)") < start.index("syncSourceUI();")
     assert "src === puzzleSource" not in start and start.count("loadNextPuzzle()") == 1
-    assert start.index("if (opts.resume && !opts.snapshot?.result)") < start.index("!isQuizSource() && (await resumeCurrentPuzzle(")
+    assert start.index("if (opts.resume && !snapshot?.result)") < start.index("!isQuizSource() && (await resumeCurrentPuzzle(")
     assert start.index("if (!choice.available) return false;") < start.index("loadNextPuzzle()")
     assert "loadNextPuzzle" not in _body(training, "function refreshCatalogue(")
     assert 'id="train-stats"' in index
@@ -1632,10 +1600,9 @@ def test_tactic_or_not_has_its_own_answers_and_result():
     index = TestClient(app_module.create_app()).get("/").text
     result = index.split('id="pz-result"', 1)[1].split("\n        </div>", 1)[0]
     assert result.index('id="pz-next"') < result.index('id="pz-quiz-result"')
-    assert "#pz-result:has(#pz-scan-odds) > :not(#pz-quiz-result) { display: none; }" in _served_js("styles.css")
     assert "pz-scan-odds" not in index
     assert "pz-scan-chips" not in index
-    for element in ("pz-quiz-day", "pz-scan-yes", "pz-scan-no", "pz-scan-note", "pz-quiz-stats"):
+    for element in ("pz-quiz-day", "pz-scan-yes", "pz-scan-no", "pz-quiz-stats"):
         assert f'id="{element}"' in index, element
     training_js = _served_js("training.js")
     wiring = _body(training_js, "export function initTraining(")
@@ -1648,11 +1615,12 @@ def test_tactic_or_not_has_its_own_answers_and_result():
     assert "loadPuzzleStatCard();" in _body(training_js, "function setPuzzleSource(")
 
 
-def test_tactic_calls_start_with_the_same_outline_as_safety():
+def test_the_two_answers_look_the_same_and_have_the_keys_1_and_2():
     index = _served_js("index.html")
-    for button in ("pz-scan-yes", "pz-scan-no", "pz-safety-safe", "pz-safety-unsafe"):
-        assert 'class="pz-scan-btn no"' in _tag(index, button)
-    assert 'aria-pressed="false"' in _tag(index, "pz-scan-yes")
+    for pair in (("pz-scan-yes", "pz-scan-no"), ("pz-safety-safe", "pz-safety-unsafe")):
+        for key, button in enumerate(pair, 1):
+            tag = " ".join(_tag(index, button).split())
+            assert tag == f'<button type="button" id="{button}" class="secondary" aria-keyshortcuts="{key}">'
 
 
 def test_the_scan_card_starts_locked_and_posts_only_the_call_and_id():
@@ -1662,9 +1630,7 @@ def test_the_scan_card_starts_locked_and_posts_only_the_call_and_id():
     assert "odds" not in _body(training_js, "function applyScan(")
     call = _body(training_js, "async function scanCall(")
     assert 'cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call }))' in call
-    assert call.index('cardRequest("/api/puzzle/answer"') < call.index('const result = $("pz-quiz-result")') < call.index("escapeHtml(res.odds)")
-    assert '$("pz-result").hidden = false;' in call and "renderPuzzleBoard(true);" in call
-    assert "finishScan(res);" in call
+    assert "renderPuzzleBoard(true);" in call and "finishScan(res);" in call
 
 
 def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
@@ -1673,17 +1639,8 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     moves = _body(training_js, "async function scanMoveResult(")
     assert "res.opponent_reply_uci" in moves and 'res.verdict === "keeps"' in moves
     assert "puzzleShapes = refutationShapes(res.refutation_uci);" in moves
-    # After a miss, the note offers another move or Show line and the board scrolls into view.
-    assert (
-        moves.index("if (res.can_retry) {")
-        < moves.index('showScanNote(res.headline, res.refutation, "One more try: play another move on the board, or tap Show line.");')
-        < moves.index('$("board").scrollIntoView({ block: "nearest" });')
-        < moves.index("\n  }", moves.index("if (res.can_retry) {"))
-    )
-    assert 'pzStatus("One more try' not in moves
-    note = _body(training_js, "function showScanNote(")
-    assert "refutation && refutation.why ?" in note
-    assert '`<p class="pz-scan-retry">${escapeHtml(tail)}</p>`' in note
+    retry = moves.split("if (res.can_retry) {", 1)[1].split("\n  }", 1)[0]
+    assert 'pzStatus(scanMissText(res) + " One more try.");' in retry
     assert "await playLine(res.solution_uci || [], myGen);" in moves
     assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation });" in moves
     shown = _body(training_js, "async function puzzleShowSolution(")
@@ -1693,7 +1650,7 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
 def test_the_scan_result_and_stats_show_only_server_text():
     training_js = _served_js("training.js")
     finish = _body(training_js, "function finishScan(")
-    assert "verdict.textContent = result.headline;" in finish and "renderScanResult(result, extra);" in finish
+    assert "tellAnswer(!tactic ?" in finish and "renderScanResult(result," in finish
     render = _body(training_js, "function renderScanResult(")
     assert 'wrong.why ? `: ${wrong.why}` : ""' in render
     for text in ("result.credit.text", "result.free", "result.note", "result.odds", "result.times.text", "t.text"):
@@ -1708,7 +1665,7 @@ def test_the_scan_result_and_stats_show_only_server_text():
     assert "escapeHtml(c.label)" in rows and "escapeHtml(c.text)" in rows
     stats = _body(training_js, "function renderQuizStats(")
     assert "block.lines.concat(block.motifs ? [block.motifs] : [])" in stats and "block.chips" not in training_js
-    start = training_js.index("function isScan(")
+    start = training_js.index("function applyScan(")
     section = training_js[start : training_js.index("// --- puzzle follow-up chat", start)]
     for formatting in ("toFixed(", "Math.round(", "%"):
         assert formatting not in section, formatting
@@ -1730,10 +1687,8 @@ def test_line_vision_and_endgames_share_the_day_count_beside_the_title():
     header = _served_js("index.html").split('id="task-header"', 1)[1].split("</header>", 1)[0]
     assert "hidden" in _tag(header.split('class="task-side"', 1)[1], "pz-quiz-day")
     training = _served_js("training.js")
-    count = _body(training, "function renderQuizDay(")
-    assert "const show = !stormShown && !!day?.text;" in count and "classList" not in count
     for finish in ("finishAnswer", "finishEndgame"):
-        assert "renderQuizDay(result.day);" in _body(training, f"function {finish}(")
+        assert "settleDay(result.day);" in _body(training, f"function {finish}(")
 
 
 def test_a_tap_on_the_board_wrapper_neither_flashes_nor_zooms():
@@ -1743,15 +1698,14 @@ def test_a_tap_on_the_board_wrapper_neither_flashes_nor_zooms():
 
 
 def test_retry_and_back_to_today_take_the_place_of_the_answers():
-    shown = '[data-view="drill"] .puzzle-rail:has(:is(#pz-retry, #pz-home):not([hidden])) .answers'
-    assert shown + " { display: none; }" in _served_js("styles.css")
+    assert "\n#pz-ask:has(#pz-prompt[hidden]) > :not(.question)," in _served_js("styles.css")
 
 
 def test_back_to_today_sits_right_below_the_message():
     # Below the deck line and the stats it would be off the screen of a small phone.
-    assert '<button id="pz-home" class="secondary" hidden>Back to Today</button>' in _served_js("index.html")
-    below = ".puzzle-mode .puzzle-rail:has(#pz-result[hidden]) :is(#pz-status, #pz-home) { order: -1; }"
-    assert below in _served_js("styles.css")
+    message = _served_js("index.html").split('id="pz-message"', 1)[1].split('id="pz-scan"', 1)[0]
+    assert '<button id="pz-home" class="secondary" hidden>Back to Today</button>' in message
+    assert message.index('id="pz-status"') < message.index('id="pz-retry"') < message.index('id="pz-home"')
 
 
 def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
@@ -1763,10 +1717,10 @@ def test_a_safety_card_shows_the_move_as_an_arrow_on_a_locked_board():
     assert "else if (safety) applySafety(p);" in apply and '$("pz-safety").hidden = !safety;' in apply
     assert "if (safety) puzzleShapes = answerShapes({ move: p.move, squares: [] });" in apply
     assert apply.index("chess.move(") < apply.index('renderPuzzleBoard(!safety && (!scan || scanPhase === "line"));')
-    card = _body(training_js, "function applySafety(")
-    assert 'answerPhase = "ask";' in card and "renderQuizDay(p.day);" in card
-    assert "setQuizPrompt(p.question, `Is ${p.move_san} safe?`)" in card and 'setGhosts("call");' in card
-    assert "day.text" in _body(training_js, "function renderQuizDay(")
+    card, ask = _body(training_js, "function applySafety("), _body(training_js, "function askSafety(")
+    assert "askSafety();" in card and "renderQuizDay(p.day);" in card and 'setGhosts("call");' in card
+    assert 'answerPhase = "ask";' in ask
+    assert "setQuizPrompt(puzzleData.question, `Is ${puzzleData.move_san} safe?`)" in ask
 
 
 def test_unsafe_then_a_tapped_square_posts_the_answer():
@@ -1774,46 +1728,21 @@ def test_unsafe_then_a_tapped_square_posts_the_answer():
     assert "events: { move: onUserMove, select: onPuzzleSquare }," in main_js
     tap = _body(training_js, "export function onPuzzleSquare(")
     assert 'if (answerPhase === "pick") sendAnswer("unsafe", square);' in tap
-    assert '$("pz-safety-unsafe").setAttribute("aria-pressed", "true");' in _body(training_js, "function safetyUnsafe(")
     answer = _body(training_js, "async function sendAnswer(")
     assert 'cardRequest("/api/puzzle/answer"' in answer and "{ id: puzzleData.id, call, square }" in answer
     assert 'method: "POST"' in _body(training_js, "function cardRequest(")
     assert "pzStatus(res.error);" in answer and "finishAnswer(res);" in answer
 
 
-def test_unsafe_locks_the_pick_until_a_piece_is_tapped():
-    # The first pick is the score: after Unsafe, Safe is disabled and "‹ Previous" hidden, so the
-    # only way on is to name the piece you lose.
+def test_unsafe_opens_the_pick_and_change_answer_leads_back():
+    # Only the piece that is sent counts, so until then both answers stay open.
     training_js = _served_js("training.js")
     pick = _body(training_js, "function safetyUnsafe(")
-    assert '$("pz-safety-safe").disabled = true;' in pick and '$("pz-prev").hidden = true;' in pick
-    assert '$("pz-safety-safe").disabled = false;' in _body(training_js, "function applySafety(")
+    assert 'answerPhase = "pick";' in pick and "cardRequest" not in pick and "disabled" not in pick
+    wiring = _body(training_js, "export function initTraining(")
+    assert '$("pz-change").addEventListener("click", () => { if (!puzzleBusy) askSafety(); });' in wiring
     answer = _body(training_js, "async function sendAnswer(")
     assert 'answerPhase !== (call === "safe" ? "ask" : "pick")' in answer
-
-
-def test_phone_safety_pick_shows_the_board_instruction_only_while_waiting():
-    js = _served_js("training.js")
-    pick = _body(js, "function safetyUnsafe(")
-    assert "↑ Tap the piece you lose on the board (your king if it's mate)" in pick
-    assert pick.index('answerPhase = "pick"') < pick.index("syncSafetyPick()")
-    cue = _body(js, "function syncSafetyPick(")
-    assert 'isSafety() && answerPhase === "pick" && !puzzleBusy && !puzzleDone' in cue
-    assert '$("board").classList.toggle("safety-pick", waiting)' in cue
-    send = _body(js, "async function sendAnswer(")
-    assert send.index("puzzleBusy = true") < send.index("syncSafetyPick()") < send.index("await cardRequest(")
-    assert send.index("if (myGen !== puzzleGen) return") < send.index("if (res.error)") < send.rindex("syncSafetyPick()")
-    for change in ("async function loadNextPuzzle(", "function setStormMode(", "async function setPuzzleMode("):
-        assert "syncSafetyPick()" in _body(js, change)
-
-    css = _served_js("styles.css")
-    phone = css[css.rindex("@media (max-width: 640px)") :]
-    assert "#board.safety-pick { outline:" in phone
-    waiting = "main:has(#board.safety-pick)"
-    assert f"{waiting} .pz-prompt-line {{ display: none; }}" in phone
-    assert f'[data-view="drill"] {waiting} .question {{ padding: 0; }}' in phone
-    assert f"{waiting} .pz-prompt-sub {{ display: none; }}" in phone
-    assert f"{waiting} .pz-safety-instruction {{" in phone
 
 
 def test_unrated_sources_hide_the_tactics_rating_chrome():
@@ -1825,17 +1754,11 @@ def test_unrated_sources_hide_the_tactics_rating_chrome():
     assert 'return isQuizSource() || (!stormShown && puzzleSource === "your_games");' in _body(training_js, "function isUnratedSource(")
     assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function syncSourceUI(")
     assert 'document.body.classList.toggle("puzzle-unrated", isUnratedSource());' in _body(training_js, "function setStormMode(")
-    assert "if (!puzzleMode || isQuizSource()) {" in _body(training_js, "function updateSolutionNav(")
 
 
-def test_the_question_is_hidden_in_tactics_and_visible_on_an_own_card():
-    # "Find the best move" is for screen readers only. A card from the player's own games that is mixed into Tactics
-    # asks for something else.
-    styles = _served_js("styles.css")
-    assert '\n[data-view="solve"] .question { display: block; padding: 18px var(--inset); }' in styles
-    rules = re.findall(r"([^{}]+){([^{}]*)}", styles)
-    clipped = [selector.strip() for selector, rule in rules if ".question" in selector and "clip-path" in rule]
-    assert clipped == ['[data-view="solve"]:not(.puzzle-unrated) .question']
+def test_every_exercise_shows_its_question():
+    hidden = [name for _, name, text in _rules(_served_js("styles.css")) if "clip-path" in text]
+    assert not [name for name in hidden if ".question" in name or "#pz-prompt" in name]
 
 
 def test_a_safe_answer_offers_explain_why_collapsed():
@@ -1844,23 +1767,18 @@ def test_a_safe_answer_offers_explain_why_collapsed():
     assert "if (result.why.length) {" in render and "data-answer-why" in render and "<div hidden>${wordsList(result.why)}</div>" in render
     wiring = _body(training_js, "export function initTraining(")
     assert 'e.target.closest("[data-answer-why]")' in wiring and "why.nextElementSibling.hidden = !open;" in wiring
-    styles = _served_js("styles.css")
-    assert ".pz-scan-result .pz-statcard-toggle { align-self: flex-start; }" in styles
 
 
 def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     training_js = _served_js("training.js")
     finish = _body(training_js, "function finishAnswer(")
-    assert "verdict.textContent = result.headline;" in finish and "renderAnswerResult(result);" in finish
-    assert "puzzleShapes = answerShapes(result.marks);" in finish and "renderPuzzleBoard(false);" in finish
+    assert "start: answerShapes(result.marks)" in finish and "renderAnswerResult(result," in finish
     assert 'result.ok ? "ok" : result.outcome === "wrong_piece" ? "part" : "bad"' in finish
-    for body in (finish, _body(training_js, "function restorePrevPuzzle(")):
-        assert '$("pz-safety").hidden = true;' in body
+    assert '"pz-safety"' in _body(training_js, "function showOutcome(")
     render = _body(training_js, "function renderAnswerResult(")
     for text in ("result.title", "result.explain", "result.steps_lead", "result.note", "result.times.text"):
         assert f"escapeHtml({text})" in render, text
-    assert "wordsList(result.steps)" in render and "data-answer-play" in render
-    assert "startSolutionPlayback({ solved: result.ok, animate: true, line: result.line, restAt });" in _body(training_js, "function playAnswerLine(")
+    assert "wordsList(result.steps)" in render and "lineParts(result.line.sans)" in render
     assert "renderQuizStats(st);" in _body(training_js, "async function loadPuzzleStatCard(")
 
 
