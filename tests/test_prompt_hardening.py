@@ -349,6 +349,7 @@ def stdin_with_a_message():
         os.close(descriptor)
 
 
+@pytest.mark.skipif(os.name == "nt", reason="the stand-in for Claude is a shell script")
 def test_claude_never_reads_the_stdin_of_the_board(answer_of_claude, stdin_with_a_message, monkeypatch, tmp_path):
     claude = tmp_path / "claude"
     claude.write_text("""#!/bin/sh\nread -r line\nprintf '{"result": "read [%s]"}' "$line"\n""")
