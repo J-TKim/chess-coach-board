@@ -6,7 +6,7 @@ import { load, settle } from "./dom.mjs";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
-const script = name => read(name).replace(/^import [^;]+;\n/gm, "").replace(/^export /gm, "");
+const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
 // Two of the files have a function of the same name.
 const app = [
   script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
