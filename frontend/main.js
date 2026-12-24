@@ -2052,7 +2052,7 @@ async function checkSetup() {
       "<b>AI chat &amp; AI coach summary are off</b> — the <code>claude</code> CLI isn't installed. " +
         "Everything else works. Install it from " +
         '<a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noopener">code.claude.com/docs</a>, ' +
-        "then run <code>claude login</code>.",
+        "then run <code>claude auth login</code>.",
       () => localStorage.setItem("hideClaudeSetupBanner", "1")
     );
   } else {

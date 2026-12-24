@@ -54,18 +54,19 @@ _ALT_WIN_GAP = 5.0
 _ONLY_MOVE_GAP = 15.0
 
 # Heuristic markers that Claude's Agent SDK credit / usage allowance is exhausted.
-_LIMIT_MARKERS = ("usage limit", "rate limit", "credit", "quota", "billing", "limit reached")
+_LIMIT_MARKERS = ("usage limit", "rate limit", "credit", "quota", "billing", "limit reached", "you've hit your")
 
-# Heuristic markers that the `claude` CLI couldn't authenticate (not logged in, or a bad/stale
-# ANTHROPIC_API_KEY). Distinct from the limit case: here the fix is to log in, not wait.
+# Heuristic markers that the `claude` CLI couldn't authenticate. Distinct from the limit case: here
+# the fix is to log in, not wait.
 _AUTH_MARKERS = (
-    "401",
+    "api error: 401",
     "invalid authentication",
     "failed to authenticate",
     "authentication_error",
     "unauthorized",
     "invalid x-api-key",
     "invalid api key",
+    "please run /login",
 )
 
 
@@ -78,12 +79,8 @@ class ChatError(Exception):
 # NO `is_error`, `subtype == "success"`, zero tokens and zero cost. That sails past the normal
 # error checks, so without this the user sees the raw `/login` JSON instead of a real message.
 _LOGIN_HINT = (
-    "The `claude` CLI on this machine isn't signed in, so the AI features can't run yet "
-    "(it answered with `/login` and never called the model — 0 tokens, $0). To fix it, open a "
-    "terminal and run `claude` once: choose “Claude account with subscription”, approve in the "
-    "browser, and paste the full code back in a SINGLE clean attempt — don't refresh the auth "
-    "tab or run `claude` twice, or the code's state won't match and you'll get “Invalid code”. "
-    "Then run `claude -p \"hi\"` to confirm it answers, and restart this app."
+    "Claude isn't signed in on the computer that runs this board, or the sign-in has ended. Open a terminal "
+    "there, run `claude auth login`, approve it in the browser, then try again."
 )
 
 
@@ -695,13 +692,7 @@ def _compose_prompt(
 def _friendly_error(text: str) -> str:
     low = (text or "").lower()
     if any(marker in low for marker in _AUTH_MARKERS):
-        return (
-            "Claude couldn't authenticate (HTTP 401). The in-browser AI chat signs in with YOUR "
-            "Claude CLI login, which isn't valid on this machine yet. To fix it, open a terminal "
-            "and run `claude login`, then sign in with your Claude subscription. (If you've set an "
-            "ANTHROPIC_API_KEY environment variable, make sure it's a valid key or unset it so the "
-            "subscription login is used instead.)"
-        )
+        return _LOGIN_HINT
     if any(marker in low for marker in _LIMIT_MARKERS):
         return (
             "Claude's Agent SDK credit / usage limit looks exhausted. Ask your 'why?' in the "
@@ -1348,6 +1339,26 @@ _NO_CLI = (
 _TIMED_OUT = "Claude took too long to answer (timed out)."
 
 
+def _run_claude(cmd: list[str], timeout: int, timed_out: str) -> tuple[str, str | None]:
+    try:
+        proc = subprocess.run(
+            cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
+            cwd=str(_REPO_ROOT), env=_child_env(),
+        )
+    except subprocess.TimeoutExpired:
+        raise ChatError(timed_out)
+    try:
+        data = json.loads(proc.stdout)
+    except json.JSONDecodeError:
+        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
+    answer = (data.get("result") or "").strip()
+    if _is_login_response(data, answer):
+        raise ChatError(_LOGIN_HINT)
+    if proc.returncode != 0 or data.get("is_error") or data.get("subtype") not in (None, "success") or not answer:
+        raise ChatError(_friendly_error(answer or proc.stderr or proc.stdout))
+    return answer, data.get("session_id")
+
+
 def _run_coach(
     prompt: str, timeout: int, *, no_cli: str = _NO_CLI, timed_out: str = _TIMED_OUT
 ) -> tuple[str, str | None]:
@@ -1367,25 +1378,7 @@ def _run_coach(
     if not claude:
         raise ChatError(no_cli)
     cmd = [claude, "-p", prompt, "--output-format", "json", *_tool_lockdown_args(), "--safe-mode"]
-    env = _child_env()
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
-        )
-    except subprocess.TimeoutExpired:
-        raise ChatError(timed_out)
-    if proc.returncode != 0:
-        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise ChatError(_friendly_error(proc.stdout))
-    answer = (data.get("result") or "").strip()
-    if _is_login_response(data, answer):
-        raise ChatError(_LOGIN_HINT)
-    if data.get("is_error") or data.get("subtype") not in (None, "success") or not answer:
-        raise ChatError(_friendly_error(answer or proc.stdout))
-    return answer, data.get("session_id")
+    return _run_claude(cmd, timeout, timed_out)
 
 
 _NOTE_TRIED_LINES = 6
@@ -1396,7 +1389,7 @@ _SAN_TOKEN = re.compile(
     r"(?<![A-Za-z0-9])(?:O-O-O|O-O|0-0-0|0-0|[KQRBN][a-h]?[1-8]?x?[a-h][1-8]"
     r"|[a-h]x[a-h][1-8](?:=[QRBN])?|[a-h][18]=[QRBN])[+#]?(?![A-Za-z0-9])"
 )
-_SQUARE_TOKEN = re.compile(r"(?<![A-Za-z0-9])[a-h][1-8](?![A-Za-z0-9])")
+_SQUARE_TOKEN = re.compile(r"(?<![A-Za-z0-9])[A-Ha-h][1-8](?![A-Za-z0-9])")
 _TAG_LINE = re.compile(r"^covered:\s*(?P<covered>.*?)\s*\|\s*skipped:\s*(?P<skipped>.*?)\s*$", re.IGNORECASE)
 _NO_TAGS = "none"
 
@@ -1405,9 +1398,13 @@ def _san_key(token: str) -> str:
     return token.rstrip("+#").replace("0", "O")
 
 
+def _square_tokens(text: str) -> list[str]:
+    return list(dict.fromkeys(token.lower() for token in _SQUARE_TOKEN.findall(text)))
+
+
 def _fact_tokens(facts: str) -> tuple[set[str], set[str]]:
     sans = {_san_key(token) for token in _SAN_TOKEN.findall(facts)}
-    squares = set(_SQUARE_TOKEN.findall(facts))
+    squares = set(_square_tokens(facts))
     squares.update(square for san in sans for square in re.findall(r"[a-h][1-8]", san))
     return sans, squares
 
@@ -1493,7 +1490,7 @@ def _legal_in(positions: tuple[chess.Board, ...], token: str) -> tuple[chess.Boa
 def _named_move_facts(board: chess.Board, after: chess.Board, note: str, known: tuple[set[str], set[str]], threshold: float, played: str) -> list[str]:
     known_sans, known_squares = known
     tokens = [token for token in dict.fromkeys(_SAN_TOKEN.findall(note)) if _san_key(token) not in known_sans]
-    tokens += [square for square in dict.fromkeys(_SQUARE_TOKEN.findall(note)) if square not in known_squares]
+    tokens += [square for square in _square_tokens(note) if square not in known_squares]
     out, calls = [], 0
     for token in tokens:
         found = _legal_in((board, after), token)
@@ -1524,7 +1521,7 @@ def _square_pieces(board: chess.Board, color: chess.Color, square: chess.Square)
 
 def _square_facts(board: chess.Board, note: str) -> list[str]:
     out = []
-    for name in list(dict.fromkeys(_SQUARE_TOKEN.findall(note)))[:_NOTE_NAMED_SQUARES]:
+    for name in _square_tokens(note)[:_NOTE_NAMED_SQUARES]:
         square = chess.parse_square(name)
         piece = board.piece_at(square)
         if piece is None:
@@ -1628,7 +1625,7 @@ def _grounding(answer: str, facts: str, catalog: list[dict]) -> tuple[str, list[
         feedback, covered, skipped, misses = answer.strip(), [], [], []
     fact_sans, fact_squares = _fact_tokens(facts)
     strays = [token for token in _SAN_TOKEN.findall(feedback) if _san_key(token) not in fact_sans]
-    strays += [square for square in _SQUARE_TOKEN.findall(feedback) if square not in fact_squares]
+    strays += [square for square in _square_tokens(feedback) if square not in fact_squares]
     if strays:
         misses = [f"moves or squares that are not in the facts: {', '.join(dict.fromkeys(strays))}"] + misses
     return feedback, covered, skipped, misses
@@ -1783,27 +1780,7 @@ def ask(
     cmd += ["--mcp-config", str(_MCP_CONFIG), "--allowedTools", _ALLOWED_TOOLS]
     if session_id:
         cmd += ["--resume", session_id]
-
-    env = _child_env()
-    try:
-        proc = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, cwd=str(_REPO_ROOT), env=env
-        )
-    except subprocess.TimeoutExpired:
-        raise ChatError("Claude took too long to respond (timed out). Try again or use the terminal.")
-
-    if proc.returncode != 0:
-        raise ChatError(_friendly_error(proc.stderr or proc.stdout))
-
-    try:
-        data = json.loads(proc.stdout)
-    except json.JSONDecodeError:
-        raise ChatError(_friendly_error(proc.stdout))
-
-    answer = data.get("result") or ""
-    if _is_login_response(data, answer):
-        raise ChatError(_LOGIN_HINT)
-    if data.get("is_error") or data.get("subtype") not in (None, "success"):
-        raise ChatError(_friendly_error(answer or proc.stdout))
-
-    return {"answer": answer, "session_id": data.get("session_id")}
+    answer, session_id = _run_claude(
+        cmd, timeout, "Claude took too long to respond (timed out). Try again or use the terminal."
+    )
+    return {"answer": answer, "session_id": session_id}

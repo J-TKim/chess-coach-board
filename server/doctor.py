@@ -76,7 +76,7 @@ def _check_claude() -> bool:
         return True
     print(f"{WARN} claude CLI: not found (optional)")
     print("    Only needed for the in-browser 'why?' chat and the Claude Code terminal "
-          "workflow. Install from https://code.claude.com/docs/en/quickstart and run `claude login`, "
+          "workflow. Install from https://code.claude.com/docs/en/quickstart and run `claude auth login`, "
           "or set your own model / Claude API key in Settings.")
     return True  # optional: never fails the overall check
 
@@ -117,7 +117,7 @@ def status() -> dict:
             "hint": ""
             if (claude_path or local_llm_on)
             else "Needed only for the in-browser AI chat and the AI coach summary. Install from "
-            "https://code.claude.com/docs/en/quickstart, then run `claude login` — or set your own "
+            "https://code.claude.com/docs/en/quickstart, then run `claude auth login` — or set your own "
             "model / Claude API key in Settings.",
         },
     }
