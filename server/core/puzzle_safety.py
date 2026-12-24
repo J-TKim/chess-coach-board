@@ -585,8 +585,8 @@ def rests(card: dict, scanned: dict[str, list], today: datetime.date) -> bool:
     return any((today - tactic_cards.attempt_day(attempt, None)).days in range(REST_DAYS) for attempt in answers)
 
 
-def next_card(state: dict) -> Optional[dict]:
-    today = config.training_day(_now())
+def next_card(state: dict, today: Optional[datetime.date] = None) -> Optional[dict]:
+    today = today or config.training_day(_now())
     data = pool()
     recent = {
         card_id for card_id, day in data["deciding"].items()
@@ -599,8 +599,6 @@ def next_card(state: dict) -> Optional[dict]:
     found = pick_daily(cards, attempts, today, recent)
     if found is None:
         return None
-    goal = daily_goal()
-    puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, QUEUE, today, goal))
     return {**found, "source": SOURCE, "phase": ASK, "answer": None}
 
 

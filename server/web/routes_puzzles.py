@@ -29,6 +29,7 @@ from server.core import puzzle_rating
 from server.core import puzzle_safety
 from server.core import puzzle_scan
 from server.core import puzzle_session
+from server.core import puzzle_shards
 from server.core import puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import jobs
@@ -36,6 +37,7 @@ from server.web import jobs
 router = APIRouter()
 _ANALYSIS_BUSY = "A game is being analysed. Try again when it finishes."
 _ENDGAME_ENGINE = "Endgames need the chess engine (Stockfish)."
+_DRILLS = {drill.SOURCE: drill for drill in (puzzle_scan, puzzle_safety, puzzle_endgame, puzzle_lines)}
 
 
 def _has_engine() -> bool:
@@ -101,6 +103,14 @@ def _nothing_to_serve(state: dict) -> JSONResponse:
     return JSONResponse({"empty": f"Nothing is due today.{after}", "deck": status})
 
 
+def _setup(puzzle: dict) -> dict:
+    known = puzzle.get("setup_uci") and puzzle.get("prev_fen")
+    return {
+        "setup_move": puzzle["setup_uci"] if known else None,
+        "setup_san": puzzle.get("setup_san") if known else None,
+    }
+
+
 def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] | None = None) -> JSONResponse:
     """Serve the next card of the 'from your games' deck (P3): due cards, then new ones."""
     puzzle = puzzle_mistakes.next_mistake_puzzle(state, branch=branch)
@@ -118,16 +128,13 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
     # Play in the opponent's preceding move (when we could reconstruct it) so the solver sees the
     # move that created the position, exactly like a curated puzzle's setup move. `solve_fen` stays
     # the mistake position (the engine validates from `puzzle["fen"]`, which is unchanged).
-    setup_uci = puzzle.get("setup_uci")
-    prev_fen = puzzle.get("prev_fen")
-    start_fen = prev_fen if (setup_uci and prev_fen) else puzzle["fen"]
+    setup = _setup(puzzle)
     return JSONResponse({
         "id": puzzle["id"],
         "source": "your_games",
-        "fen": start_fen,
+        "fen": puzzle["prev_fen"] if setup["setup_move"] else puzzle["fen"],
         "solve_fen": puzzle["fen"],  # the mistake position the solver actually answers from
-        "setup_move": setup_uci if (setup_uci and prev_fen) else None,
-        "setup_san": puzzle.get("setup_san") if (setup_uci and prev_fen) else None,
+        **setup,
         "side_to_move": puzzle.get("side_to_move", "white"),
         "themes": puzzle.get("motifs", []),
         "your_rating": int(round(state["rating"])),
@@ -154,7 +161,8 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
 
 
 def _scan_puzzle_response(state: dict) -> JSONResponse:
-    puzzle = puzzle_scan.next_card(state)
+    today = config.training_day(puzzle_scan._now())
+    puzzle = puzzle_scan.next_card(state, today)
     if puzzle is None:
         day = puzzle_scan.day_status(state)
         if not day["total"]:
@@ -164,16 +172,21 @@ def _scan_puzzle_response(state: dict) -> JSONResponse:
         return JSONResponse(
             {"empty": f"Today's {day['total']} cards are done. {day['text']}. New cards come tomorrow.", "day": day}
         )
+    total = len(puzzle_scan.today_cards(state, today))
+    puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, puzzle_scan.QUEUE, today, total))
     puzzle_session.set_current(puzzle)
     return JSONResponse(puzzle_scan.served(puzzle, state))
 
 
 def _safety_puzzle_response(state: dict) -> JSONResponse:
-    puzzle = puzzle_safety.next_card(state)
+    today = config.training_day(puzzle_safety._now())
+    puzzle = puzzle_safety.next_card(state, today)
     if puzzle is None:
         return JSONResponse(
             {"empty": "No Safety cards yet - analyse some of your rapid games first.", "day": puzzle_safety.day_status(state)}
         )
+    goal = puzzle_safety.daily_goal()
+    puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, puzzle_safety.QUEUE, today, goal))
     puzzle_session.set_current(puzzle)
     return JSONResponse(puzzle_safety.served(puzzle, state))
 
@@ -224,6 +237,7 @@ def puzzle_next(
     if source == puzzle_safety.SOURCE:
         return _safety_puzzle_response(state)
     if source == puzzle_lines.SOURCE:
+        puzzle_shards.ensure_all_bands()
         puzzle = puzzle_lines.next_card(state)
         loading = puzzle_lines.ensure_games()
         if puzzle is None:
@@ -276,6 +290,41 @@ def puzzle_next(
         "game_url": puzzle.get("game_url"),
         "trained_themes": themes or [],
     })
+
+
+def _open_or_next_mistake(state: dict) -> dict | None:
+    prog = puzzle_session.get_current()
+    if prog is not None and prog.puzzle.get("source") == "your_games" and not prog.finished:
+        return prog.puzzle
+    return puzzle_mistakes.next_mistake_puzzle(state)
+
+
+def _preview_response(source: str, state: dict) -> dict:
+    if source == "your_games":
+        puzzle = _open_or_next_mistake(state)
+        card = puzzle and {**puzzle, **_setup(puzzle)}
+    elif drill := _DRILLS.get(source):
+        puzzle = drill.next_card(state)
+        card = puzzle and drill.served(puzzle, state)
+    else:
+        return {}
+    if not card:
+        return {} if source == puzzle_lines.SOURCE else {"empty": True}
+    return {
+        "fen": card.get("solve_fen") or card["fen"],
+        "last_move": card.get("setup_move"),
+        "side_to_move": card["side_to_move"],
+    }
+
+
+@router.get("/puzzle/preview")
+def puzzle_preview(source: str = "lichess") -> dict:
+    if not config.PUZZLES_ENABLED or not os.path.exists(puzzle_rating._state_path()):
+        return {}
+    try:
+        return _preview_response(source, puzzle_rating.load_state(read_only=True))
+    except Exception:
+        return {}
 
 
 def _prepare_response() -> dict:
@@ -599,9 +648,7 @@ def puzzle_current() -> JSONResponse:
     if prog is None:
         return JSONResponse({"active": False})
     p = prog.puzzle
-    if p.get("source") in (
-        puzzle_scan.SOURCE, puzzle_safety.SOURCE, puzzle_endgame.SOURCE, puzzle_lines.SOURCE,
-    ):
+    if p.get("source") in _DRILLS:
         return JSONResponse({"active": False})
     state = puzzle_rating.load_state()
 
@@ -612,6 +659,7 @@ def puzzle_current() -> JSONResponse:
             "source": "your_games",
             "id": p.get("id"),
             "fen": p.get("fen"),  # the mistake position is the solve position (no forced line)
+            **_setup(p),
             "side_to_move": p.get("side_to_move", "white"),
             "themes": p.get("motifs", []),
             "your_rating": int(round(state["rating"])),

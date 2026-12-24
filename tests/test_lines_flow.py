@@ -19,7 +19,7 @@ from server.core import puzzle_safety, puzzle_scan, puzzle_session, puzzle_shard
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
 from server.web.app import create_app
-from test_deck_flow import REVIEW_DAYS, play_fourteen_days
+from test_deck_flow import REVIEW_DAYS, assert_preview_is_the_next_card, play_fourteen_days, preview
 from test_english_only import HANGUL
 
 NOW = datetime(2026, 10, 15, 12).astimezone()
@@ -788,6 +788,34 @@ def test_only_the_next_card_reads_the_puzzle_files(client, monkeypatch):
     assert answer(client, card, "e2h5").json()["ok"]
     assert client.get("/api/puzzle/day").status_code == 200
     assert calls == ["download", "files"]
+
+
+def test_preview_is_the_next_card(client, monkeypatch, tmp_path):
+    rows = stock(36)
+    set_pool(monkeypatch, *rows)
+    store(*rows)
+    puzzle_rating.save_state(player())
+    fens = set()
+    for uci in ("a1a2", "e2h5", "e3e4", "a1a2"):
+        card = assert_preview_is_the_next_card(client, "lines", tmp_path / "puzzles" / "state.json")
+        assert answer(client, card, uci).status_code == 200
+        fens.add(card["fen"])
+    assert len(fens) > 1
+
+
+def test_preview_starts_no_download(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(puzzle_shards, "ensure_all_bands", lambda: calls.append("puzzles"))
+    monkeypatch.setattr(pl, "ensure_games", lambda: calls.append("games"))
+    puzzle_rating.load_state()
+    set_pool(monkeypatch)
+    assert preview(client, "lines") == {}
+    set_pool(monkeypatch, puzzle(1, "check"))
+    store(puzzle(1, "check"))
+    assert preview(client, "lines").keys() == {"fen", "last_move", "side_to_move"}
+    assert calls == []
+    serve(client)
+    assert calls == ["puzzles", "games"]
 
 
 def test_line_vision_payloads_have_no_hangul(client, monkeypatch):

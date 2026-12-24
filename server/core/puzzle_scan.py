@@ -290,10 +290,8 @@ def serving_order(state: dict, cards: list[dict], today: datetime.date) -> list[
 def next_card(state: dict, today: Optional[datetime.date] = None) -> Optional[dict]:
     today = today or config.training_day(_now())
     attempts = histories(state, SOURCE)
-    mix = today_cards(state, today)
-    for card in serving_order(state, mix, today):
+    for card in serving_order(state, today_cards(state, today), today):
         if card["setup"] and not tactic_cards.answered_on(card, attempts, today, None):
-            puzzle_rating.update_state(lambda fresh: _queue(fresh, QUEUE, today, len(mix)))
             return _puzzle(card, pool()["odds"])
     return None
 

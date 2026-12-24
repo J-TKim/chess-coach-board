@@ -34,7 +34,7 @@ from server.insights.tactic_cards import NO_TACTIC, TACTIC
 from server.insights.tagger import condition_count
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
-from test_deck_flow import play_fourteen_days, set_engine
+from test_deck_flow import assert_preview_is_the_next_card, play_fourteen_days, preview, set_engine
 from test_insights_openings import SHUFFLE, synthetic_game
 from test_tactic_cards import QUIET, fork_game, game, refute_record
 
@@ -956,6 +956,8 @@ def test_no_games_means_no_cards(board):
     assert missing.json()["empty"] == "No Tactic or not? cards yet - analyse some of your rapid games first."
     assert "error" not in missing.json()
     assert missing.json()["day"] == {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"}
+    assert puzzle_rating.load_state()[ps.QUEUE] == {}
+    assert preview(client, "scan") == {"empty": True}
 
 
 def test_the_day_counts_answers_and_ends_after_the_mix(board):
@@ -970,6 +972,35 @@ def test_the_day_counts_answers_and_ends_after_the_mix(board):
     assert "error" not in done.json()
 
 
+def test_preview_is_the_next_card(board, tmp_path):
+    client, cards, _ = board
+    puzzle_rating.load_state()
+    served = []
+    for _ in cards:
+        card = assert_preview_is_the_next_card(client, "scan", tmp_path / "puzzles" / "state.json")
+        served.append(card["id"])
+        _play(client, card["id"])
+    assert sorted(served) == [card["id"] for card in cards]
+
+
+def test_preview_is_empty_when_the_day_is_used_up(board):
+    client, cards, _ = board
+    for _ in cards:
+        _play(client, _next(client).json()["id"])
+    assert preview(client, "scan") == {"empty": True}
+
+
+def test_preview_leaves_an_open_card_alone(board):
+    client, _, _ = board
+    card_id = client.get("/api/puzzle/next").json()["id"]
+    prog = puzzle_session.get_current()
+    assert prog is not None and prog.id == card_id
+    assert preview(client, "scan").keys() == {"fen", "last_move", "side_to_move"}
+    assert preview(client, "your_games") == {"empty": True}
+    assert puzzle_session.get_current() is prog
+    assert _move(client, card_id, prog.puzzle["moves"][1]).json()["correct"]
+
+
 def test_ten_cards_a_day(board):
     client, cards, _ = board
     cards[:] = [dict(FORK, id=f"scn-t{n:02d}") for n in range(7)] + [dict(DECOY, id=f"scn-d{n:02d}") for n in range(7)]
@@ -980,6 +1011,7 @@ def test_ten_cards_a_day(board):
         _call(client, prog.id, NO_TACTIC)
         answered += 1
     assert answered == 10
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 10}
     assert done.status_code == 200
     assert done.json()["empty"] == "Today's 10 cards are done. Today 10/10 · right first try 5/10. New cards come tomorrow."
     assert "error" not in done.json()
@@ -1373,6 +1405,18 @@ def test_each_serve_records_the_days_queue_on_the_training_day_and_the_latest_se
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 3, 0).astimezone())
     _next(client)
     assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 2, "2026-12-11": 2}
+
+
+def test_a_card_dealt_as_the_day_ends_belongs_to_that_day(board, monkeypatch):
+    # The clock passes 03:00 right after the card is dealt, and the new day begins with another card.
+    client, cards, _ = board
+    _fill(cards, 5)
+    puzzle_rating.update_state(lambda state: state.update(user_seed=7))
+    clock = iter([datetime(2026, 12, 11, 2, 59, 59).astimezone()])
+    monkeypatch.setattr(ps, "_now", lambda: next(clock, datetime(2026, 12, 11, 3, 0).astimezone()))
+    dealt = _next(client).json()["id"]
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 10}
+    assert _next(client).json()["id"] != dealt
 
 
 def test_the_attempts_command_prints_the_queue_and_an_old_state_without_it_still_loads(board, tmp_path, monkeypatch):

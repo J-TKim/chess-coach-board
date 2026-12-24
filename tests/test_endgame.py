@@ -16,7 +16,7 @@ from server.core.evaluation import win_percent
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles
 from server.web.app import create_app
-from test_deck_flow import REVIEW_DAYS
+from test_deck_flow import REVIEW_DAYS, assert_preview_is_the_next_card, preview
 from test_today_drills import _utc
 
 
@@ -372,6 +372,17 @@ def test_endgame_day_carries_over_to_the_next_card(play):
     day = client.get(f"/api/puzzle/day?day={NOW.date()}").json()["endgame"]
     assert result["day"] == day == {"done": 1, "goal": 2, "clean": 0, "text": "Today 1/2 · right first try 0/1"}
     assert _next(client).json()["day"] == day
+
+
+def test_preview_is_the_next_card(play, tmp_path):
+    client, cards, *_ = play
+    cards.extend([_card(ROOK.replace(" w ", " b "), key="second"), _card(MATE, "win", "first")])
+    puzzle_rating.load_state()
+    for key in ("first", "second"):
+        card = assert_preview_is_the_next_card(client, "endgame", tmp_path / "puzzles" / "state.json")
+        assert card["id"] == key
+        _answer(key, NOW.isoformat(), True)
+    assert preview(client, "endgame") == {"empty": True}
 
 
 def _answer(key, at, ok):

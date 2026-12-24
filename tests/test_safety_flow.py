@@ -30,7 +30,7 @@ from server.insights import __main__ as insights_cli
 from server.insights import explainer, tactic_cards
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
-from test_deck_flow import play_fourteen_days, set_engine
+from test_deck_flow import assert_preview_is_the_next_card, play_fourteen_days, preview, set_engine
 from test_insights_openings import synthetic_game
 
 ITALIAN = ["e4", "e5", "Nf3", "Nc6", "Bc4", "Bc5", "c3", "Nf6", "d3", "d6", "O-O", "O-O", "h3", "h6", "Nbd2", "a6",
@@ -520,6 +520,14 @@ def test_a_served_card_says_nothing_new(board):
     assert _next(board).json().keys() == {
         "id", "source", "fen", "setup_move", "setup_san", "solve_fen", "side_to_move", "move", "move_san", "question", "day",
         "game_id", "reviewed_side", "ply", "game_url", "badge"}
+
+
+def test_preview_is_the_next_card(board, tmp_path):
+    puzzle_rating.load_state()
+    for card_id in (MATED, BEST, HUNG):
+        card = assert_preview_is_the_next_card(board, "safety", tmp_path / "puzzles" / "state.json")
+        assert card["id"] == card_id
+        _answer(board, card_id, "safe")
 
 
 def test_calling_safe_on_an_unsafe_move_is_a_miss_that_marks_what_you_lose(board):
@@ -1279,6 +1287,8 @@ def test_no_games_means_no_cards(board, monkeypatch):
     assert missing.json()["empty"] == "No Safety cards yet - analyse some of your rapid games first."
     assert "error" not in missing.json()
     assert missing.json()["day"] == {"done": 0, "goal": 0, "clean": 0, "text": "Today 0/0"}
+    assert puzzle_rating.load_state()[ps.QUEUE] == {}
+    assert preview(client, "safety") == {"empty": True}
 
 
 # --- stats and the daily check ----------------------------------------------------------------------
@@ -1364,6 +1374,15 @@ def test_each_serve_records_the_days_goal_on_the_training_day_and_the_latest_ser
     monkeypatch.setattr(ps.dataset, "history_key", lambda: ("one game",))
     assert _next(client).json()["day"]["goal"] == 2
     assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 2}
+
+
+def test_a_card_dealt_as_the_day_ends_belongs_to_that_day(board, monkeypatch):
+    # The clock passes 03:00 right after the card is dealt, and the new day begins with a safe card.
+    clock = iter([datetime(2026, 12, 15, 2, 59, 59).astimezone()])
+    monkeypatch.setattr(ps, "_now", lambda: next(clock, datetime(2026, 12, 15, 3, 0).astimezone()))
+    assert _next(board).json()["id"] == MATED
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-14": 3}
+    assert _next(board).json()["id"] == BEST
 
 
 def test_the_attempts_command_prints_the_queue_and_an_old_state_without_it_still_loads(board, tmp_path, monkeypatch):

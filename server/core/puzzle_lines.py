@@ -14,7 +14,7 @@ import chess
 from server import config
 from server.insights.tagger import simple_capture
 
-from . import lichess, lines, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_shards, puzzles
+from . import lichess, lines, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles
 
 SOURCE = "lines"
 DAILY_GOAL = 10
@@ -159,7 +159,6 @@ def _new_card(state: dict, histories: dict[str, list], pool: list[dict], games: 
 
 
 def next_card(state: dict) -> dict | None:
-    puzzle_shards.ensure_all_bands()
     games = read_games()
     loaded = {puzzle["id"]: puzzle for puzzle in puzzles._merged_pool() if puzzle["id"] in games}
     known = {f"{SOURCE}-{puzzle_id}": loaded[puzzle_id] for puzzle_id in games if puzzle_id in loaded}

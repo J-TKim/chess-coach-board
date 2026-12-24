@@ -86,6 +86,25 @@ def set_engine(monkeypatch, state):
     monkeypatch.setattr(rp.jobs, "prepare_status", lambda: {"status": "pending" if state == "prepare" else "idle"})
 
 
+def preview(client, source):
+    return client.get("/api/puzzle/preview", params={"source": source}).json()
+
+
+def assert_preview_is_the_next_card(client, source, state_file):
+    """The preview shows the card that is served right after it and changes nothing itself. Returns that card."""
+    before, current = state_file.read_bytes(), puzzle_session.get_current()
+    shown = preview(client, source)
+    assert state_file.read_bytes() == before
+    assert puzzle_session.get_current() is current
+    card = client.get("/api/puzzle/next", params={"source": source}).json()
+    assert shown == {
+        "fen": card.get("solve_fen") or card["fen"],
+        "last_move": card.get("setup_move"),
+        "side_to_move": card["side_to_move"],
+    }
+    return card
+
+
 def test_position_and_merge_keys_keep_castling_rights_and_en_passant():
     fen = "r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq - 0 12"
     for other in (fen.replace("KQkq", "KQk"), fen.replace(" - ", " d6 ")):
@@ -1148,9 +1167,7 @@ NEXT_FIELDS = {
     "game_url", "played_uci", "played_san", "game_id", "reviewed_side", "ply", "win_drop", "games", "dates",
     "deck", "badge",
 }
-CURRENT_FIELDS = NEXT_FIELDS - {"solve_fen", "setup_move", "setup_san", "deck"} | {
-    "active", "finished", "failed", "hinted",
-}
+CURRENT_FIELDS = NEXT_FIELDS - {"solve_fen", "deck"} | {"active", "finished", "failed", "hinted"}
 TOOL_FIELDS = {
     "id", "source", "fen", "side_to_move", "motifs", "your_rating", "unrated", "games", "deck", "from_game", "note",
 }
@@ -1417,9 +1434,9 @@ INSIDE = "1. e4 e5 2. Nf3 d6 3. d4"
 OUTSIDE = "1. e4 e5 2. Nf3 Nc6 3. d4"
 
 
-def _opened(game_id, line, uci, *, ply=5, side="white", speed="rapid", date="2026.11.20", drop=30.0):
+def _opened(game_id, line, uci, *, ply=5, side="white", speed="rapid", date="2026.11.20", drop=30.0, fen=START):
     # A made-up game that opens with `line`; `uci` tells its one mistake apart from the other games'.
-    record = _record(game_id, [{**_mistake(ply, uci, drop=drop), "color": side}], date)
+    record = _record(game_id, [{**_mistake(ply, uci, fen, drop), "color": side}], date)
     return {**record, "reviewed_side": side, "speed": speed, "pgn": line and f"{line} *"}
 
 
@@ -1600,6 +1617,69 @@ def test_without_moves_the_deck_serves_the_cards_it_always_did(board, monkeypatc
         ("g3:white:5", 2, 3), ("g1:white:5", 1, 3), ("g5:black:6", 0, 3), ("g4:white:31", 0, 2), ("g2:white:5", 0, 1),
     ]
     assert card["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
+
+
+# --- the next card on the Today page --------------------------------------------------------------
+
+AFTER_NF3 = "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+
+
+def _three_cards(monkeypatch):
+    # In the order they are served. The moves of the third game are not stored, so its last move is unknown.
+    _history(monkeypatch,
+             _opened("white", "1. f3 e5 2. h4", "h2h4", ply=3, fen=AFTER_F3, date="2026.11.22"),
+             _opened("black", "1. e4 c5 2. Nf3 a6", "a7a6", ply=4, side="black", fen=AFTER_NF3, date="2026.11.21"),
+             _opened("no_moves", None, "a2a3", date="2026.11.20"))
+
+
+def test_preview_is_the_next_card(board, monkeypatch, tmp_path):
+    client, _ = board
+    _three_cards(monkeypatch)
+    puzzle_rating.load_state()
+    served = []
+    for _ in range(3):
+        card = assert_preview_is_the_next_card(client, "your_games", tmp_path / "puzzles" / "state.json")
+        served.append((card["id"], card["setup_move"]))
+        assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    assert served == [("white:white:3", "e7e5"), ("black:black:4", "g1f3"), ("no_moves:white:5", None)]
+    assert preview(client, "your_games") == {"empty": True}
+
+
+def test_preview_of_an_open_own_game_card_is_that_card(board, monkeypatch, tmp_path):
+    client, _ = board
+    _verdict("a2a3", "b8c6", "Nc6")
+    _three_cards(monkeypatch)
+    card = _next(client).json()
+    here = {"fen": AFTER_F3, "last_move": "e7e5", "side_to_move": "white"}
+    assert preview(client, "your_games") == here
+    assert _move(client, card["id"], "a2a3").json()["can_retry"]
+    assert preview(client, "your_games") == here
+    assert _move(client, card["id"], "e2e4").json()["is_complete"]
+    following = assert_preview_is_the_next_card(client, "your_games", tmp_path / "puzzles" / "state.json")
+    assert following["id"] == "black:black:4"
+
+
+@pytest.mark.parametrize(("line", "start", "last_move"), [
+    pytest.param(
+        "1. f3 e5 2. h4", "rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR b KQkq - 0 1", ("e7e5", "e5"), id="known"),
+    pytest.param(None, AFTER_F3, (None, None), id="unknown"),
+])
+def test_a_resumed_own_game_card_has_the_last_move(board, monkeypatch, line, start, last_move):
+    client, _ = board
+    _history(monkeypatch, _opened("g1", line, "h2h4", ply=3, fen=AFTER_F3))
+    served, resumed = _next(client).json(), client.get("/api/puzzle/current").json()
+    assert served["fen"] == start
+    assert resumed["fen"] == served["solve_fen"] == AFTER_F3
+    for card in (served, resumed):
+        assert (card["setup_move"], card["setup_san"]) == last_move
+
+
+@pytest.mark.parametrize("missing", ["prev_fen", "setup_uci"])
+def test_the_last_move_is_known_only_together_with_the_position_before_it(missing):
+    puzzle = {"prev_fen": START, "setup_uci": "e2e4", "setup_san": "e4"}
+    assert rp._setup(puzzle) == {"setup_move": "e2e4", "setup_san": "e4"}
+    del puzzle[missing]
+    assert rp._setup(puzzle) == {"setup_move": None, "setup_san": None}
 
 
 def _tries(*marks):

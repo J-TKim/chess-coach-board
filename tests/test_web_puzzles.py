@@ -12,10 +12,11 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config, mcp_server
-from server.core import puzzle_rating, puzzle_session, puzzle_storm
+from server.core import puzzle_endgame, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
 from server.web import routes_puzzles
+from test_deck_flow import preview
 from test_puzzles import ONLY_CAPTURES_IN_ENDGAMES, first_of_the_shuffle, mixed_pool, rated_pool
 
 
@@ -273,6 +274,49 @@ def test_next_when_puzzles_are_disabled(client, monkeypatch):
     response = client.get("/api/puzzle/next")
     assert response.status_code == 404
     assert response.json() == {"error": "Puzzle mode is disabled."}
+
+
+@pytest.mark.parametrize("source", ["lichess", "nope"])
+def test_preview_shows_nothing_for_tactics_and_unknown_sources(client, source):
+    puzzle_rating.load_state()
+    assert preview(client, source) == {}
+
+
+def test_preview_without_a_source_is_tactics(client):
+    puzzle_rating.load_state()
+    assert client.get("/api/puzzle/preview").json() == {}
+
+
+@pytest.mark.parametrize("source", ["scan", "safety", "lines", "endgame", "your_games", "lichess"])
+def test_preview_writes_no_state_on_a_new_install(client, tmp_path, source):
+    assert preview(client, source) == {}
+    assert not (tmp_path / "puzzles").exists()
+
+
+def test_preview_leaves_a_damaged_state_file_alone(client, tmp_path):
+    path = tmp_path / "puzzles" / "state.json"
+    path.parent.mkdir()
+    path.write_text("{", encoding="utf-8")
+    preview(client, "your_games")
+    assert [file.name for file in path.parent.iterdir()] == [path.name]
+    assert path.read_text(encoding="utf-8") == "{"
+
+
+def test_preview_when_puzzles_are_disabled(client, monkeypatch):
+    puzzle_rating.load_state()
+    assert preview(client, "your_games") == {"empty": True}
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", False)
+    assert preview(client, "your_games") == {}
+
+
+@pytest.mark.parametrize("drill", [puzzle_scan, puzzle_safety, puzzle_endgame], ids=lambda drill: drill.SOURCE)
+def test_preview_shows_nothing_when_the_cards_cannot_be_built(client, monkeypatch, drill):
+    def broken():
+        raise ValueError("made-up failure")
+
+    puzzle_rating.load_state()
+    monkeypatch.setattr(drill, "pool", broken)
+    assert preview(client, drill.SOURCE) == {}
 
 
 def test_next_when_curated_puzzles_are_missing(client, monkeypatch):
