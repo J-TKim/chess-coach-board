@@ -6,6 +6,7 @@ import {
   atMistakeAnchor,
   chess,
   classGlyph,
+  coachNoteOpen,
   cur,
   currentPrompt,
   escapeHtml,
@@ -162,6 +163,7 @@ function explainLines(title, lines) {
 }
 
 let notes = new Map();
+export let coachNotes = [];
 let notesGen = 0;
 let noteVersion = 0;
 let noteNode = -1;
@@ -190,6 +192,7 @@ export function invalidateNotes() {
   notesGen++;
   noteVersion++;
   noteNode = -1;
+  coachNotes = [];
   $("note").hidden = true;
   $("review-lines").hidden = true;
 }
@@ -208,9 +211,7 @@ export async function loadNotes() {
   for (const note of (res && res.notes) || []) {
     if (!notes.has(note.ply)) notes.set(note.ply, note);
   }
-  if (noteNode >= 0 && ($("note-save").disabled || drafts.has(draftKey(timeline[noteNode].ply)))) return;
-  noteNode = -1;
-  renderNote();
+  coachNotes = ((res && res.coach) || []).map((note) => ({ ...note, step: 0 }));
 }
 
 export function initNotes() {
@@ -259,6 +260,30 @@ function ownMoveNode() {
   if (here && here.move_uci && here.is_my_move) return cur;
   const before = timeline[cur - 1];
   return before && before.is_my_move ? cur - 1 : -1;
+}
+
+export function coachNoteHere() {
+  const node = ownMoveNode();
+  return coachNotes.find((note) => note.ply - 1 === node);
+}
+
+export function laterCoachNote(note) {
+  return coachNotes.find((later) => later.ply > note.ply);
+}
+
+export function renderCoachNote(note) {
+  const open = coachNoteOpen();
+  $("coach-heading").textContent = note.title;
+  $("coach-show").textContent = open ? "Close" : "Show";
+  $("coach-opening").replaceChildren();
+  if (!open) return;
+  const text = document.createElement("p");
+  text.textContent = note.steps[note.step].text;
+  $("coach-opening").append(text);
+  $("coach-count").textContent = `${note.step + 1} of ${note.steps.length}`;
+  $("coach-back").disabled = !note.step;
+  const next = note.step < note.steps.length - 1 ? "Next" : laterCoachNote(note) ? "Next note" : "";
+  $("coach-next").innerHTML = next ? `${next} <span aria-hidden="true">›</span>` : "Done";
 }
 
 function renderNote() {

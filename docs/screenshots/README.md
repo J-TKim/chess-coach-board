@@ -6,7 +6,7 @@ These pictures are used in the main [README](../../README.md) and on the project
 
 | File | Size | What it shows |
 | --- | --- | --- |
-| `review.jpg` | Desktop | A reviewed game: the board with the move played (red) and the better move (green) as arrows, the comment on the mistake, the box for your own note, and the win chance graph |
+| `review.jpg` | Desktop | A reviewed game with a coach note open: the board with the move played (red) and the better move (green) as arrows, the buttons for the steps, the coach's sentence, the comment on the mistake, and the box for your own note |
 | `today.jpg` | Phone | The **Today** page with the daily goals and the training streak |
 | `drill.jpg` | Phone | A **Tactic or not?** card before the answer |
 | `drill-result.jpg` | Phone | The same card after the right answer **No tactic**, with the explanation |

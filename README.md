@@ -11,7 +11,7 @@ API key or an AI model of your own, the app also explains moves in words and ans
 on your computer or on your phone.
 
 <p align="center">
-  <img src="docs/screenshots/review.jpg" width="900" alt="A reviewed game: the chessboard with a red arrow for the move played and a green arrow for the better move, the comment on the mistake, a box for your own note, and the win chance graph">
+  <img src="docs/screenshots/review.jpg" width="900" alt="A reviewed game with a coach note open: the chessboard with a red arrow for the move played and a green arrow for the better move, the buttons for the steps of the note, the coach's sentence, the comment on the mistake, and a box for your own note">
 </p>
 
 **What you need:** a computer with macOS, Windows or Linux, a browser, and internet for the first start. You do not need a chess
@@ -89,6 +89,7 @@ Close the double-clicked app before you start Claude Code, so that the two do no
 | `goto_mistake` | Moves the review to one of the mistakes |
 | `get_player_profile` | Your recurring mistakes over all reviewed games |
 | `get_move_notes` | Your notes on moves and the coach's feedback on them |
+| `save_coach_note` | Saves an explanation of one of your moves, which the review page plays on the board step by step |
 | `next_puzzle`, `solve_puzzle` | Solve puzzles in the terminal, in the same session as the page |
 
 <details>
@@ -147,6 +148,9 @@ unless you have moved through the game already.
 - **Line facts** gives the reason in short, both lines and the material after them. Click a move to see its position.
 - **Timing** shows the time per move, if the game has clock data. A mistake played in 10 seconds or less with more than half of
   the clock left is marked as rushed.
+- **Coach notes.** Ask Claude in the terminal to explain a move and to save it as a coach note. The note opens by itself with
+  the game or its mistake, and the board plays it: **Next** goes from step to step, each with a sentence and a few arrows.
+  **Close** takes you back to the game. When you step through the moves yourself, **Show** opens the note of a move.
 - **My note** asks *"Why did you play this?"* on any of your own moves. **Check my reasoning** lets the AI compare your reason
   with the engine's lines.
 - **Full summary** and **Chat** hold the AI's summary of the game and your questions, see [The AI coach](#the-ai-coach).
