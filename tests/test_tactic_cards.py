@@ -644,6 +644,11 @@ def test_hidden_refutation_uses_largest_capture_then_first_check():
     assert not tactic_cards.hidden_refutation(board, [check, pawn, knight])
     assert not tactic_cards.hidden_refutation(board, [pawn, dict(knight, refutation_uci=[])])
     assert tactic_cards.hidden_refutation(board, [check, pawn, stored("d2d5", "e8e7")])
+    # The board shows the same try: the largest capture, then the first check, and never a quiet move.
+    for tries, tempting in (
+        ([], None), ([quiet], None), ([quiet, check], check), ([check, pawn, knight], knight), ([pawn, dict(pawn), check], pawn),
+    ):
+        assert tactic_cards.tempting_try(board, tries) is tempting
 
 
 def test_decoy_pool_scores_the_call_position_and_stored_reply():

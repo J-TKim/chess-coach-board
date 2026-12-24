@@ -309,6 +309,17 @@ def test_max_plies_five_shows_mate_on_ply_five_even_when_a_rook_falls_first():
     assert shown["boards"][-1].is_checkmate()
 
 
+@pytest.mark.parametrize(("reply", "plies", "lost"), [
+    (["a8a2", "f3f4", "a2a1"], 4, True),
+    # The mate comes too late to be shown, so the line ends with the rook.
+    (["a8a2", "f3f4", "a2a3", "f4f5", "a3a1"], 2, True),
+    (["b6b5", "a2a8"], 2, False),
+], ids=["mate", "a-rook-before-a-late-mate", "nothing-lost"])
+def test_a_punishment_ends_with_the_mate_or_the_lost_piece(reply, plies, lost):
+    ucis = ["f2f3", *reply]
+    assert ps.punished(chess.Board("r7/8/1k6/8/8/8/R4PPP/7K w - - 0 1"), ucis) == (ucis[:plies], lost)
+
+
 @pytest.mark.parametrize("kind", ["hung_piece", "allowed_mate"])
 def test_max_plies_at_or_below_the_default_keeps_these_refutations_unchanged(kind):
     before = chess.Board()
@@ -602,6 +613,61 @@ def test_a_safe_move_called_safe_shows_their_best_reply_and_that_you_can_take_ba
     # Explain why: what the safe move itself does, then the stored line, at most three plies.
     assert res["why"] == ["You: knight to d2 (Nbd2)", "They: bishop takes the pawn on f2 (Bxf2+) · check"]
     assert res["marks"] == {"move": "b1d2", "threat": None, "squares": [], "pick": None, "pick_ok": True}
+
+
+@pytest.mark.parametrize(("card_id", "answer", "ucis", "scenes", "story"), [
+    (MATED, ("unsafe", "e8"), ["g8f6", "h5f7"], [("Nf6", 1), ("Checkmate", 2)],
+     ["If you play Nf6, White's queen takes your pawn on f7. Checkmate."]),
+    (HUNG, ("unsafe", "g5"), ["f3g5", "h6g5"], [("Ng5", 1), ("Knight lost", 2)],
+     ["If you play Ng5, Black takes your knight on g5."]),
+    (BEST, ("safe", None), ["b1d2", "c5f2"], [("Nbd2", 1), ("Bishop takes", 2)],
+     ["If you play Nbd2, Black takes your pawn on f2 with check.", "You can take back."]),
+], ids=["mated", "hung", "safe"])
+def test_the_result_shows_what_the_move_leads_to(board, monkeypatch, card_id, answer, ucis, scenes, story):
+    card = _card(card_id)
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [card], "deciding": {}})
+    _next(board)
+    shown = _answer(board, card_id, *answer).json()["show"]
+    assert (shown["base"], shown["ucis"], shown["story"]) == (card["fen"], ucis, story)
+    assert shown["scenes"] == [{"label": label, "plies": plies} for label, plies in scenes]
+
+
+@pytest.mark.parametrize(("played", "reply", "labels", "story"), [
+    ("d2d4", ["e5d4", "f3d4"], ["d4", "Pawn takes", "Knight takes"],
+     ["If you play d4, Black takes your pawn on d4.", "Then you take back on d4."]),
+    # Without a third move the board alone says that the pawn can be taken.
+    ("d2d4", ["e5d4"], ["d4", "Pawn takes"], ["If you play d4, Black takes your pawn on d4.", "You can take back."]),
+    ("d2d4", ["e5d4", "c2c3"], ["d4", "Pawn takes"], ["If you play d4, Black takes your pawn on d4."]),
+    ("f1b5", ["a7a6"], ["Bb5", "Pawn to a6"], ["If you play Bb5, Black's pawn goes to a6 and attacks your bishop."]),
+    # The card keeps this answer to itself, because it threatens nothing.
+    ("d2d3", ["a7a6", "h2h3"], ["d3"], []),
+    ("d2d3", ["a7a6"], ["d3"], []),
+    ("d2d3", [], ["d3"], []),
+], ids=["taken-back", "can-take-back", "goes-on-in-another-way", "quiet", "answer-not-shown", "last-answer-not-shown", "no-answer"])
+def test_a_safe_move_shows_their_answer_and_my_taking_back(played, reply, labels, story):
+    card, _ = ps.safe_card(_cand(KNIGHTS_OUT, played, reply))
+    shown = ps._show(dict(card, color="white"))
+    assert [scene["label"] for scene in shown["scenes"]] == labels and shown["story"] == story
+    assert shown["ucis"] == [played, *reply][:len(labels)]
+
+
+@pytest.mark.parametrize(("fen", "played", "reply", "story"), [
+    # Pawn for pawn. The rook could take the knight too, but that is no answer to the trade.
+    ("6k1/5ppp/2np4/4p3/3P4/8/5PPP/3QR1K1 w - - 0 10", "d4e5", "c6e5", "If you take on e5, Black takes back on e5."),
+    # The knight covers d4, but it shields the king from the rook. The pawn on c4 can only take on d5.
+    ("4r1k1/5ppp/1b6/3p4/2PP4/8/4N2P/4K3 w - - 0 10", "h2h3", "b6d4", "If you play h3, Black takes your pawn on d4."),
+], ids=["a-trade", "pinned"])
+def test_taking_back_is_only_named_where_it_answers_a_capture_and_is_legal(fen, played, reply, story):
+    card, _ = ps.safe_card(_cand(fen, played, [reply]))
+    assert ps._show(dict(card, color="white"))["story"] == [story]
+
+
+def test_a_piece_that_falls_later_is_shown_in_three_scenes():
+    card, _ = ps.unsafe_card(_cand("6k1/8/8/8/1n6/8/P6P/R3K3 w - - 0 1", "h2h3", ["b4c2", "e1e2", "c2a1", "e2d2"], "hung_piece"))
+    shown = ps._show(dict(card, color="white"))
+    assert shown["ucis"] == ["h2h3", "b4c2", "e1e2", "c2a1"]
+    assert shown["scenes"] == [{"label": "h3", "plies": 1}, {"label": "Knight to c2", "plies": 2}, {"label": "Rook lost", "plies": 4}]
+    assert shown["story"] == ["If you play h3, Black's knight goes to c2 with check.", "Then Black takes your rook on a1."]
 
 
 def test_a_tap_that_is_not_your_piece_or_the_arrows_end_is_refused_and_the_card_stays_open(board):

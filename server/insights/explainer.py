@@ -10,17 +10,21 @@ from server.insights.filters import MOVE_NUMBER
 from server.insights.openings import SIDES
 from server.insights.tagger import (
     MINOR_PIECE,
+    NET_LOSS_MIN,
     FlaggedMove,
+    captured_value,
     hanging_targets,
     legal_prefix,
     pin_victims,
     play,
+    recaptured,
     tag_move,
 )
 
 MAX_PLIES = 6
 LINE_PLIES = 3
 STEP_PLIES = 12
+MAX_SCENES = 3
 NUMBER_WORDS = ("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten")
 STOPS = "stops"
 RULES_OUT = "rules out"
@@ -34,6 +38,9 @@ CHECK_STEPPED = "king steps out"
 YOU, THEY = "You", "They"
 CAPTURE_TAGS = ("capture", "recapture")
 ESCAPED = "escapes"
+AIMS = "aims at"
+OPENS = "opens an attack on"
+CHECKMATE = "Checkmate"
 ORDINALS = ("1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th")
 
 
@@ -354,9 +361,223 @@ def described(fen, moves, recapture_square, player=None):
         return []
 
 
+def side_name(color, player):
+    name = chess.COLOR_NAMES[color]
+    return YOU if name == player else name.capitalize()
+
+
+def whose(color, player):
+    name = side_name(color, player)
+    return "Your" if name == YOU else f"{name}'s"
+
+
+def article(color, player):
+    return "your" if chess.COLOR_NAMES[color] == player else "the"
+
+
+def moved_text(board, move, player):
+    piece = piece_name(board.piece_type_at(move.from_square))
+    return f"{whose(board.turn, player)} {piece} goes to {chess.square_name(move.to_square)}"
+
+
+def capture_text(board, move, player, recapture_square, mates):
+    square = captured_square(board, move)
+    taken = f"{article(not board.turn, player)} {piece_name(board.piece_type_at(square))} on {chess.square_name(square)}"
+    if board.is_en_passant(move):
+        taken += " en passant"
+    if move.promotion or mates:
+        text = f"{whose(board.turn, player)} {piece_name(board.piece_type_at(move.from_square))} takes {taken}"
+        return f"{text} and becomes a {piece_name(move.promotion)}" if move.promotion else text
+    if recapture_square == chess.square_name(move.to_square):
+        taken = f"back on {recapture_square}"
+    who = side_name(board.turn, player)
+    return f"{who} {'take' if who == YOU else 'takes'} {taken}"
+
+
+def hit_text(after, move, verb, squares, player):
+    theirs = chess.SquareSet(after.occupied_co[after.turn])
+    seen = after.attacks(move.to_square) & theirs
+    ranked = by_value(after, squares)
+    direct = ranked[0] in seen
+    if verb == AIMS and (not direct or after.piece_type_at(move.to_square) == chess.KING):
+        return None
+    told = [square for square in ranked if (square in seen) == direct]
+    labels = piece_labels(after, seen if direct else theirs)
+    return f"{verb if direct else OPENS} {article(after.turn, player)} {listed([labels[square] for square in told])}"
+
+
+def guard_text(after, move, squares, player):
+    guarded = [
+        f"{article(not after.turn, player)} {piece_name(after.piece_type_at(square))} on {chess.square_name(square)}"
+        for square in squares
+        if square in after.attacks(move.to_square)
+    ]
+    return f"guards {listed(guarded)}" if guarded else None
+
+
+def effect_text(board, after, move, player):
+    null = None if board.is_check() else play(board, [chess.Move.null()])
+    threat, _ = stopped_threat(after, null) if null else (None, None)
+    if threat:
+        return f"{STOPS} the mate on {chess.square_name(threat.to_square)}"
+    if check_blocked(board, move):
+        return CHECK_BLOCKED
+    winning, pressing = new_attacks(board, after, move)
+    for kind, text, _ in purpose_tags(board, move):
+        if kind in ("fork", "pin"):
+            effect = text.replace("the", article(after.turn, player))
+        elif kind == "attack":
+            effect = hit_text(after, move, "attacks", winning, player)
+        elif kind == "aim":
+            effect = hit_text(after, move, AIMS, pressing, player)
+        elif kind == "guard":
+            effect = guard_text(after, move, guards(board, after, move, null)[0], player)
+        elif text == ESCAPED:
+            effect = None if after.attackers(after.turn, move.to_square) else f"{ESCAPED} the attack"
+        else:
+            effect = None if kind == "block" else text
+        if effect:
+            return effect
+    return None
+
+
+def sentence(board, move, player, recapture_square=None):
+    after = play(board, [move])
+    effect = None
+    if board.is_castling(move):
+        who = side_name(board.turn, player)
+        text = f"{who} {'castle' if who == YOU else 'castles'}"
+    elif board.is_capture(move):
+        text = capture_text(board, move, player, recapture_square, after.is_checkmate())
+    elif move.promotion:
+        text = f"{whose(board.turn, player)} pawn becomes a {piece_name(move.promotion)} on {chess.square_name(move.to_square)}"
+    else:
+        text = moved_text(board, move, player)
+        effect = effect_text(board, after, move, player)
+    if after.is_checkmate():
+        return f"{text}. {CHECKMATE}."
+    if after.is_check():
+        direct = board.is_castling(move) or move.to_square in after.checkers()
+        return f"{text} with {'check' if direct else 'a discovered check'}."
+    if effect is None:
+        return f"{text}."
+    return f"{text}. It {effect}." if " and " in effect else f"{text} and {effect}."
+
+
+def answer_text(board, move, player, recapture_square=None):
+    text = sentence(board, move, player, recapture_square)
+    if text != f"{moved_text(board, move, player)}.":
+        return text
+    number = f"{board.fullmove_number}{'.' if board.turn == chess.WHITE else ''}"
+    return f"{whose(board.turn, player)} best answer is {number}{move_label(board, move)}."
+
+
 def move_label(board, move):
     san = board.san(move)
     return san if board.turn == chess.WHITE else f"…{san}"
+
+
+def if_text(board, move):
+    if board.is_castling(move):
+        return "If you castle"
+    if board.is_en_passant(move):
+        return "If you take en passant"
+    if board.is_capture(move):
+        return f"If you take on {chess.square_name(move.to_square)}"
+    return f"If you play {board.san(move)}"
+
+
+def scene_label(board, move, lost):
+    piece = piece_name(board.piece_type_at(move.from_square)).capitalize()
+    if play(board, [move]).is_checkmate():
+        return CHECKMATE
+    if lost and board.is_capture(move):
+        return f"{piece_name(board.piece_type_at(captured_square(board, move))).capitalize()} lost"
+    if board.is_castling(move):
+        return "Castles"
+    if move.promotion:
+        return f"{piece} promotes"
+    return f"{piece} takes" if board.is_capture(move) else f"{piece} to {chess.square_name(move.to_square)}"
+
+
+def take_back_square(board, move):
+    spent = history._val(board.piece_at(move.from_square)) - captured_value(board, move)
+    return chess.square_name(move.to_square) if board.is_capture(move) and spent < NET_LOSS_MIN else None
+
+
+def reply_text(board, move, reply_line, player):
+    after = play(board, [move])
+    reply = legal_prefix(after, reply_line[:1])
+    return answer_text(after, reply[0], player, take_back_square(board, move)) if reply else None
+
+
+def shield_text(board, move, reply):
+    between = strictly_between(reply.from_square, reply.to_square) & board.occupied
+    if between != chess.SquareSet([move.from_square]) or board.color_at(reply.to_square) != board.turn:
+        return None
+    shield = f"{piece_name(board.piece_type_at(move.from_square))} on {chess.square_name(move.from_square)}"
+    return f"Your {shield} shields your {piece_labels(board, [move.from_square, reply.to_square])[reply.to_square]}."
+
+
+def told_plies(boards, moves, first):
+    turns = range(1 if first else 0, len(moves), 2)
+    if len(turns) > MAX_SCENES:
+        return [turns[0], turns[-1]]
+    if first:
+        return [ply for ply in range(1, len(moves)) if ply in turns or recaptured(boards, moves, ply)]
+    return list(turns if len(moves) > LINE_PLIES else range(len(moves)))
+
+
+def led(lead, text):
+    return f"{lead} {text[0].lower() + text[1:] if text.startswith(YOU) else text}"
+
+
+def line_story(boards, moves, player, first):
+    told = told_plies(boards, moves, first)
+    shield = shield_text(boards[0], moves[0], moves[1]) if first and len(moves) > 1 else None
+    story = [shield] if shield else []
+    again = None
+    for previous, ply in zip([0, *told], told):
+        took_back = again == chess.square_name(moves[previous].to_square)
+        again = take_back_square(boards[previous], moves[previous]) if ply - previous == 1 and not took_back else None
+        text = sentence(boards[ply], moves[ply], player, again)
+        if ply - previous > 2:
+            text = led("At the end", text)
+        elif first:
+            text = led(f"{if_text(boards[0], moves[0])}," if ply == 1 else "Then", text)
+        story.append(text)
+    return story
+
+
+def shown_plies(boards, moves, first, lost):
+    if not first:
+        return range(0, len(moves), 2)
+    last = len(moves) - 1
+    return [
+        ply for ply in range(len(moves))
+        if ply == 0 or ply % 2 or ply == last and not lost and recaptured(boards, moves, ply)
+    ]
+
+
+def shown_line(fen, ucis, player, *, first=None, lost=False):
+    board = chess.Board(fen)
+    moves = legal_prefix(board, ucis)
+    boards = [play(board, moves[:ply]) for ply in range(len(moves))]
+    plies = shown_plies(boards, moves, first, lost)
+    scenes = [
+        {
+            "label": first if first and ply == 0 else scene_label(boards[ply], moves[ply], lost and ply == plies[-1]),
+            "plies": ply + 1,
+        }
+        for ply in plies
+    ]
+    return {
+        "base": fen,
+        "ucis": [move.uci() for move in moves],
+        "sans": [before.san(move) for before, move in zip(boards, moves)],
+        "scenes": scenes if len(scenes) <= MAX_SCENES else None,
+        "story": line_story(boards, moves, player, first),
+    }
 
 
 def steps(board, moves, color):
@@ -507,6 +728,20 @@ def review_facts(sess, review, mistake_threshold, player=None):
     line = [move] + legal_prefix(play(board, [move]), flagged.reply_line)
     delta = material_balance(play(board, line), board.turn) - material_balance(board, board.turn)
     return move_facts(flagged, review.classification, delta, player)
+
+
+def compared(sess, review):
+    flagged = flagged_move(sess, review, thresholds_of(sess)[1])
+    board = chess.Board(flagged.fen_before)
+    best = legal_prefix(board, flagged.best_line[:1])
+    again = None
+    if flagged.recapture_square:
+        theirs = sess.timeline[review.ply - 2]
+        again = take_back_square(chess.Board(theirs["fen"]), chess.Move.from_uci(theirs["move_uci"]))
+    return {
+        "played": reply_text(board, chess.Move.from_uci(flagged.move_uci), flagged.reply_line, sess.player),
+        "better": sentence(board, best[0], sess.player, again) if best else None,
+    }
 
 
 def mate_in(evaluation):

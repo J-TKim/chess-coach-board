@@ -520,6 +520,7 @@ def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, 
     assert res["result"] == {
         **attempt, **extra, "phase": "done", "outcome": "draw", "median_secs": 8, "counted": True,
         "line": {"ucis": [], "sans": []},
+        "show": {"base": before, "ucis": ["b2b3"], "sans": ["b3"], "scenes": [{"label": "Your move", "plies": 1}], "story": []},
         "day": {"done": 1, "goal": 1, "clean": 0, "text": "Today 1/1 done · right first try 0/1"},
     }
 
@@ -608,6 +609,43 @@ def test_slip_that_ends_the_game_has_no_line(play, fen, uci, searched, reply):
     res = _move(client, uci).json()
     assert not res["correct"] and res.get("opponent_reply_san") == reply and not lines
     assert res["result"]["outcome"] == "draw" and res["result"]["line"] == {"ucis": [], "sans": []}
+
+
+@pytest.mark.parametrize("fen, uci, searched, answer, label, story", [
+    pytest.param(SEVEN, "a2a3", [("b2b3", 0), ("h7h6 b2b3 g7g6", 600)], "h7h6", "Pawn to h6",
+                 ["If you play a3, Black's pawn goes to h6."], id="white"),
+    pytest.param(SEVEN.replace(" w ", " b "), "h7h6", [("g7g6", 0), ("a2a3 g7g6", 600)], "a2a3", "Pawn to a3",
+                 ["If you play h6, White's pawn goes to a3."], id="black"),
+    pytest.param("7k/1R6/8/8/8/8/8/6K1 w - - 0 31", "b7h7", [("b7b8", 0), ("h8h7", 0)], "h8h7", "King takes",
+                 ["If you play Rh7+, Black takes your rook on h7."], id="the-answer-ends-the-game"),
+    pytest.param(MATE, "g6f7", [("g6g7", 0)], None, None, [], id="stalemate"),
+    pytest.param(SEVEN, "a2a3", [("b2b3", 0), (None, 600)], None, None, [], id="no-known-answer"),
+])
+def test_a_lost_ending_shows_the_move_and_the_answer(play, fen, uci, searched, answer, label, story):
+    client, cards, _, lines, _ = play
+    cards.append(_card(fen, "win"))
+    _next(client)
+    lines.extend(searched)
+    result = _move(client, uci).json()["result"]
+    assert not result["ok"]
+    shown = result["show"]
+    assert (shown["base"], shown["ucis"], shown["story"]) == (fen, [uci, *([answer] if answer else [])], story)
+    answered = [{"label": label, "plies": 2}] if answer else []
+    assert shown["scenes"] == [{"label": "Your move", "plies": 1}, *answered]
+
+
+def test_an_ending_that_is_not_lost_shows_no_line(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card())
+    _next(client)
+    lines.append(("a2a3", 0))
+    for uci, reply in zip("a2a3 a3a4 b2b3 c2c3".split(), "h7h6 g7g6 f7f6 h6h5".split()):
+        lines.append((reply, 0))
+        response = _move(client, uci).json()
+        assert response["correct"] and response["opponent_reply_uci"] == reply
+        assert not {"show", "story", "result"} & response.keys()
+    lines.append((None, 0))
+    assert "show" not in _move(client, "b3b4").json()["result"]
 
 
 def test_right_end_has_no_line(play):

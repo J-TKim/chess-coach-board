@@ -12,6 +12,7 @@ from typing import Iterator
 import chess
 
 from server import config
+from server.insights import explainer
 from server.insights.tagger import simple_capture
 
 from . import lichess, lines, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles
@@ -293,13 +294,24 @@ def answer(prog, call: str, value: str | None) -> dict:
 def result(puzzle: dict) -> dict:
     attempt = puzzle["attempt"]
     expected = attempt["expected"]
-    text = chess.Board(puzzle["final_fen"]).san(chess.Move.from_uci(expected))
+    final, plies = chess.Board(puzzle["final_fen"]), puzzle["plies"]
+    text = final.san(chess.Move.from_uci(expected))
     ucis = [*puzzle["line"], expected, *puzzle["rest"]]
     sans = lines.pv_to_san(chess.Board(puzzle["fen"]), ucis, max_plies=len(ucis))
+    line = {"base": puzzle["fen"], "ucis": ucis, "sans": sans}
+    best = explainer.shown_line(puzzle["final_fen"], [expected, *puzzle["rest"]], chess.COLOR_NAMES[final.turn])
     return {
         "phase": puzzle["phase"], "ok": attempt["ok"], "answer": attempt["answer"], "expected": expected,
         "headline": "Right." if attempt["ok"] else f"Not quite: {text}.",
-        "line": {"base": puzzle["fen"], "ucis": ucis, "sans": sans},
+        "line": line,
+        "show": {
+            **line,
+            "scenes": [
+                {"label": f"After {plies} moves", "plies": plies},
+                {"label": "Your move" if attempt["ok"] else "Best move", "plies": plies + 1},
+            ],
+            "story": best["story"],
+        },
         "marks": {"move": expected, "squares": []},
         "day": day_status(puzzle_rating.load_state()),
     }

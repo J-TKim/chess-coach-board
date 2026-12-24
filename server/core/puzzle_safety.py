@@ -14,7 +14,7 @@ import chess
 from server import config
 from server.core.session import format_seconds
 from server.insights import dataset, explainer, filters, tactic_cards
-from server.insights.tagger import MINOR_PIECE, NET_LOSS_MIN, legal_prefix, play
+from server.insights.tagger import MINOR_PIECE, NET_LOSS_MIN, legal_prefix, play, recaptured
 
 from . import engine
 from . import history
@@ -43,7 +43,7 @@ SAFE_LOSS_MAX = 2.0
 ENGINE, LONG = "engine", "long"
 REPLIES_FILE = "safety-replies.jsonl"
 SAFE_REASON = "nothing hangs and there is no mate in one."
-TAKE_BACK = ". You can take back"
+TAKE_BACK = "You can take back"
 PICK_ERROR = "Tap the piece you lose, or the arrow's end square."
 CAUGHT, TRUSTED, MISSED, WRONG_PIECE, FALSE_ALARM = "caught", "trusted", "missed", "wrong_piece", "false_alarm"
 CARD_FIELDS = (
@@ -85,15 +85,6 @@ def replay(board: chess.Board, ucis: list[str]) -> tuple[list[chess.Move], list[
     for move in moves:
         boards.append(play(boards[-1], [move]))
     return moves, boards
-
-
-def recaptured(boards: list[chess.Board], moves: list[chess.Move], n: int) -> bool:
-    return (
-        0 < n < len(moves)
-        and boards[n - 1].is_capture(moves[n - 1])
-        and boards[n].is_capture(moves[n])
-        and moves[n].to_square == moves[n - 1].to_square
-    )
 
 
 def settled_at(boards: list[chess.Board], moves: list[chess.Move], n: int) -> bool:
@@ -139,6 +130,20 @@ def refutation(
     if shown > max_plies:
         return {"held": LONG}
     return {"kind": "hung_piece", "moves": moves[:shown], "boards": boards[: shown + 1], "final": final}
+
+
+def answered(before: chess.Board, ucis: list[str]) -> list[str]:
+    moves, boards = replay(before, ucis)
+    return ucis[: 3 if recaptured(boards, moves, 2) else 2]
+
+
+def punished(before: chess.Board, ucis: list[str]) -> tuple[list[str], bool]:
+    after = play(before, [chess.Move.from_uci(ucis[0])])
+    for kind in reversed(TAGS):
+        found = refutation(before, after, ucis[1:], kind)
+        if "moves" in found:
+            return [ucis[0], *(move.uci() for move in found["moves"])], True
+    return answered(before, ucis), False
 
 
 def castling_rook_squares(board: chess.Board, move: chess.Move) -> tuple[int, int]:
@@ -746,8 +751,29 @@ def steps(puzzle: dict) -> list[str]:
     if found and puzzle["expected"] == SAFE:
         after = play(chess.Board(puzzle["fen"]), [chess.Move.from_uci(puzzle["move"])])
         if after.is_capture(chess.Move.from_uci(puzzle["line"][0])):
-            found[0] += TAKE_BACK
+            found[0] += f". {TAKE_BACK}"
     return found
+
+
+def can_take_back(before: chess.Board, ucis: list[str]) -> bool:
+    (move, reply, *_), boards = replay(before, ucis)
+    there = reply.to_square
+    return (
+        boards[1].is_capture(reply)
+        and explainer.take_back_square(before, move) != chess.square_name(there)
+        and any(boards[2].generate_legal_captures(to_mask=chess.BB_SQUARES[there]))
+    )
+
+
+def _show(puzzle: dict) -> dict:
+    before, known = chess.Board(puzzle["fen"]), puzzle["why_line"]
+    ucis, unsafe = [puzzle["move"], *puzzle["line"]], puzzle["expected"] == UNSAFE
+    if puzzle["line"] and not unsafe:
+        ucis = answered(before, known)
+    shown = explainer.shown_line(puzzle["fen"], ucis, puzzle["color"], first=puzzle["move_san"], lost=unsafe)
+    if len(known) == 2 and can_take_back(before, known):
+        shown["story"].append(f"{TAKE_BACK}.")
+    return shown
 
 
 def result(prog) -> dict:
@@ -774,6 +800,7 @@ def result(prog) -> dict:
             "ucis": [puzzle["move"]] + puzzle["line"],
             "sans": [puzzle["move_san"]] + puzzle["line_san"],
         },
+        "show": _show(puzzle),
         "marks": {
             "move": puzzle["move"],
             "threat": puzzle["line"][0] if unsafe and puzzle["line"] else None,

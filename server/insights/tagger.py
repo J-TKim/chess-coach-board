@@ -88,6 +88,15 @@ def captured_value(board, move):
     return history._val(board.piece_at(move.to_square))
 
 
+def recaptured(boards, moves, n):
+    return (
+        0 < n < len(moves)
+        and boards[n - 1].is_capture(moves[n - 1])
+        and boards[n].is_capture(moves[n])
+        and moves[n].to_square == moves[n - 1].to_square
+    )
+
+
 def settled(board, moves, plies):
     replay = board.copy(stack=False)
     capture_square = None

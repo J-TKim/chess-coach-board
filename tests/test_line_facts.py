@@ -255,7 +255,61 @@ def test_the_settled_material_counts_the_line_the_board_shows_not_the_engine_tai
 
 def test_an_illegal_move_gets_no_facts(fake_engine):
     res = _evaluate(GAME2, "e1e3")
-    assert "error" in res and "facts" not in res
+    assert "error" in res and "facts" not in res and "answer" not in res
+
+
+@pytest.mark.parametrize(("side", "fen", "move", "answer"), [
+    (None, GAME2, "e1f1", "Black's best answer is 12…Qb6."),
+    ("white", GAME2, "e1f1", "Black's best answer is 12…Qb6."),
+    ("black", GAME2, "e1f1", "Your best answer is 12…Qb6."),
+    (None, GAME1, "e3d4", "Black's queen goes to e6 and offers a queen trade."),
+    ("black", GAME1, "e3d4", "Your queen goes to e6 and offers a queen trade."),
+])
+def test_a_tried_move_comes_with_their_answer(fake_engine, side, fen, move, answer):
+    if side:
+        session_mod.set_session(ReviewSession(pgn="", player=side))
+    assert _evaluate(fen, move)["answer"] == answer
+
+
+# White's knight can take on d5, where Black's pawn or queen takes it.
+TRADE = "3qk3/8/2p5/3n4/8/2N5/8/3QK3 w - - 0 20"
+
+
+@pytest.mark.parametrize(("side", "reply", "answer"), [
+    ("white", "c6d5", "Black takes back on d5."),
+    ("black", "c6d5", "You take back on d5."),
+    (None, "e8f8", "Black's best answer is 20…Kf8."),
+])
+def test_their_answer_can_take_back(fake_engine, monkeypatch, side, reply, answer):
+    monkeypatch.setitem(ENGINE, TRADE, (0, ["c3d5"]))
+    monkeypatch.setitem(ENGINE, _after(TRADE, "c3d5"), (0, [reply]))
+    if side:
+        session_mod.set_session(ReviewSession(pgn="", player=side))
+    assert _evaluate(TRADE, "c3d5")["answer"] == answer
+
+
+def test_a_move_that_ends_the_game_has_no_answer(fake_engine, monkeypatch):
+    fen = "6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 20"
+    monkeypatch.setitem(ENGINE, fen, (900, ["a1a8"]))
+    assert _evaluate(fen, "a1a8")["answer"] is None
+
+
+@pytest.mark.parametrize(("broken", "lost", "kept"), [("engine_facts", "facts", "answer"), ("reply_text", "answer", "facts")])
+def test_facts_and_answer_do_not_need_each_other(fake_engine, monkeypatch, broken, lost, kept):
+    def fail(*args):
+        raise ValueError("cannot be read")
+
+    monkeypatch.setattr(explainer, broken, fail)
+    res = _evaluate(GAME2, "e1f1")
+    assert res[kept] and res[lost] is None
+
+
+def test_their_answer_needs_no_search_of_its_own(fake_engine, monkeypatch):
+    searched = []
+    fake = engine.analyse
+    monkeypatch.setattr(engine, "analyse", lambda fen, **options: searched.append(fen) or fake(fen, **options))
+    assert _evaluate(GAME2, "e1f1")["answer"]
+    assert searched == [GAME2, _after(GAME2, "e1f1")]
 
 
 def _kf1_session() -> ReviewSession:

@@ -581,5 +581,20 @@ def test_puzzle_solution_reveals_the_line_for_review(client):
     assert len(sol["solution_san"]) == len(full) - 1 and sol["solve_fen"]
 
 
+@pytest.mark.parametrize(("fen", "moves", "scenes", "story"), [
+    ("5rk1/6pp/7N/8/8/1Q6/8/6K1 b - - 0 21", "g8h8 b3g8 f8g8 h6f7", ["Queen to g8", "Checkmate"],
+     ["Your queen goes to g8 with check.", "Black takes your queen on g8.", "Your knight goes to f7. Checkmate."]),
+    ("6k1/8/1q6/8/8/7n/6PP/5RK1 w - - 0 21", "g1h1 b6g1 f1g1 h3f2", ["Queen to g1", "Checkmate"],
+     ["Your queen goes to g1 with check.", "White takes your queen on g1.", "Your knight goes to f2. Checkmate."]),
+], ids=["white", "black"])
+def test_the_solution_of_a_puzzle_comes_with_scenes_and_sentences(client, monkeypatch, fen, moves, scenes, story):
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [{"id": "made-up", "fen": fen, "moves": moves.split()}])
+    solution = client.get("/api/puzzle/solution", params={"id": "made-up"}).json()
+    assert solution["show"] == {
+        "base": solution["solve_fen"], "ucis": moves.split()[1:], "sans": solution["solution_san"],
+        "scenes": [{"label": label, "plies": plies} for label, plies in zip(scenes, (1, 3))], "story": story,
+    }
+
+
 def test_puzzle_solution_unknown_id_404s(client):
     assert client.get("/api/puzzle/solution", params={"id": "nope"}).status_code == 404

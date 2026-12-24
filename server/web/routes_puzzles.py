@@ -32,6 +32,7 @@ from server.core import puzzle_session
 from server.core import puzzle_shards
 from server.core import puzzle_storm
 from server.core import puzzles as puzzles_mod
+from server.insights import explainer
 from server.web import jobs
 
 router = APIRouter()
@@ -809,10 +810,12 @@ def puzzle_solution(id: str) -> JSONResponse:
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
     moves = puzzle.get("moves", []) or []
+    solve_fen = puzzle.get("solve_fen") or puzzles_mod.position_fen(puzzle, 1)
     return JSONResponse({
-        "solve_fen": puzzle.get("solve_fen") or puzzles_mod.position_fen(puzzle, 1),
+        "solve_fen": solve_fen,
         "solution_uci": moves[1:],
         "solution_san": puzzles_mod.solution_san(puzzle)[1:],
+        "show": explainer.shown_line(solve_fen, moves[1:], puzzle["side_to_move"]),
     })
 
 

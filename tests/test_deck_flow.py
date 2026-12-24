@@ -1191,9 +1191,65 @@ def test_what_had_just_turned_comes_after_the_answer_and_never_before(board, mon
     solved = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"}).json()
     shown = client.post("/api/puzzle/giveup", json={"id": _next(client).json()["id"]}).json()
     assert solved.keys() == {"correct", "is_complete", "source", "win_swing", "better_move_san", "is_engine_best",
-                             "turned"}
-    assert shown.keys() == {"solution_uci", "solution_san", "turned"}
+                             "turned", "story"}
+    assert shown.keys() == {"solution_uci", "solution_san", "turned", "story"}
     assert solved["turned"] == shown["turned"] == "The game just turned: their last move gave you +20."
+
+
+def _own_card(client, monkeypatch, moves, best, pgn=True):
+    """The id of the card for the move after `moves`, where the player missed `best`."""
+    position = chess.Board()
+    for san in moves.split():
+        position.push_san(san)
+    side = chess.COLOR_NAMES[position.turn]
+    mistake = {
+        **_mistake(position.ply() + 1, next(iter(position.legal_moves)).uci(), fen=position.fen()), "color": side,
+        "best_uci": best and position.parse_san(best).uci(), "best_san": best,
+    }
+    _history(monkeypatch, {**_record("g1", [mistake]), "reviewed_side": side, "pgn": f"{moves} *" if pgn else None})
+    return _next(client).json()["id"], position
+
+
+@pytest.mark.parametrize(("moves", "best", "pgn", "story"), [
+    pytest.param("e4 e5", "Nf3", True, "Your knight goes to f3.", id="quiet"),
+    pytest.param("e4 d5", "exd5", True, "You take the pawn on d5.", id="takes"),
+    pytest.param("e4 e5 Nf3 d6 d4 exd4", "Nxd4", True, "You take back on d4.", id="takes-back"),
+    pytest.param("e4 d5 exd5", "Qxd5", True, "You take back on d5.", id="takes-back-with-black"),
+    pytest.param("e4 e5 Nf3 d6 d4 exd4", "Nxd4", False, "You take the pawn on d4.", id="their-move-is-not-known"),
+    pytest.param("e4 e5 Nf3 d6 d4 exd4", "Bc4", True, "Your bishop goes to c4.", id="on-another-square"),
+    # A queen for a pawn is no trade, so the sentence names the queen.
+    pytest.param("d4 e5 dxe5 d6 exd6 Qxd6", "Qxd6", True, "You take the queen on d6.", id="their-queen-took-a-pawn"),
+])
+def test_an_answered_own_card_says_what_the_move_does(board, monkeypatch, moves, best, pgn, story):
+    client, _ = board
+    card_id, position = _own_card(client, monkeypatch, moves, best, pgn)
+    shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
+    assert shown["solution_san"] == [best] and shown["story"] == [story]
+    puzzle_rating.save_state({**puzzle_rating.load_state(), "practiced": {}})
+    card_id, _ = _own_card(client, monkeypatch, moves, best, pgn)
+    uci = position.parse_san(best).uci()
+    _verdict(uci, drop=2.0, fen=position.fen())
+    solved = _move(client, card_id, uci).json()
+    assert solved["is_complete"] and solved["story"] == [story]
+
+
+def test_another_good_move_gets_its_own_sentence(board, monkeypatch):
+    client, _ = board
+    card_id, position = _own_card(client, monkeypatch, "e4 e5 Nf3 d6 d4 exd4", "Nxd4")
+    _verdict("f1c4", drop=2.0, fen=position.fen())
+    _verdict("d1d4", "b8c6", "Nc6", fen=position.fen())
+    assert "story" not in _move(client, card_id, "d1d4").json()
+    solved = _move(client, card_id, "f1c4").json()
+    assert solved["is_complete"] and solved["story"] == ["Your bishop goes to c4."]
+
+
+@pytest.mark.parametrize("best_uci", [None, "e4e5"], ids=["unknown", "not-legal"])
+def test_a_card_without_a_playable_best_move_has_no_sentence(board, monkeypatch, best_uci):
+    client, _ = board
+    card_id, _ = _own_card(client, monkeypatch, "e4 e5", None)
+    puzzle_session.get_current().puzzle["best_uci"] = best_uci
+    shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
+    assert shown == {"solution_uci": [best_uci] if best_uci else [], "solution_san": [], "turned": None, "story": []}
 
 
 # --- the reply that punishes a wrong try ---------------------------------------------------------
@@ -1379,7 +1435,7 @@ def test_after_the_step_the_tries_go_on_as_before(board, monkeypatch, reply):
     assert _move(client, card_id, "d2d4").json() == TAKEN
     assert _move(client, card_id, "e2e4").json() == {
         "correct": True, "is_complete": True, "source": "your_games", "win_swing": 2.0, "better_move_san": "e4",
-        "is_engine_best": True, "turned": None}
+        "is_engine_best": True, "turned": None, "story": ["Your pawn goes to e4."]}
     assert _practiced(card_id) == stored and len(stored) == 1 and stored[0]["ok"] is False
     # A missed card comes back tomorrow, so the step comes at most once a day.
     assert _next(client).json()["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
@@ -1398,7 +1454,8 @@ def test_a_move_that_is_no_reply_closes_the_step_and_is_judged_as_before(board, 
     assert client.get("/api/puzzle/current").json()["fen"] == AFTER_F3
     if how == "solution":
         shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
-        assert shown == {"solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None}
+        assert shown == {
+            "solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None, "story": ["Your pawn goes to e4."]}
     else:
         answer = mcp_server.solve_puzzle("e4") if how == "tool" else _move(client, card_id, "e2e4" if correct else "g2g4").json()
         assert answer["correct"] is correct and "phase" not in answer

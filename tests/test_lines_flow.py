@@ -261,6 +261,33 @@ def test_the_card_of_each_length(client, monkeypatch, step, name, fen, side, wor
     assert (history["plies"], history["step"]) == (plies, step)
 
 
+@pytest.mark.parametrize("right", [True, False], ids=["right", "wrong"])
+@pytest.mark.parametrize(("step", "name", "story"), [
+    (0, "check", ["Your bishop goes to h5 with check.", "Black's pawn goes to g6 and blocks the check.",
+                  "You take the pawn on g6 with check."]),
+    (2, "capture", ["You take the pawn on d5.", "Black takes back on d5.", "Your pawn goes to c4."]),
+    (6, "check by Black", ["Your bishop goes to h4 with check.", "White's pawn goes to g3 and blocks the check.",
+                           "You take the pawn on g3 with check."]),
+    # Four moves of Black's: exd4, c5, bxc5 and a5.
+    (8, "capture by Black", ["You take the pawn on d4.", "At the end your pawn goes to a5."]),
+])
+def test_the_result_shows_the_memorized_board_and_the_best_move(client, monkeypatch, step, name, story, right):
+    row = puzzle(1, name)
+    set_pool(monkeypatch, row)
+    store(row)
+    puzzle_rating.save_state(player(step))
+    result = answer(client, serve(client), row["moves"][1] if right else "a1a2").json()
+    plies = LADDER[step][0]
+    assert result["ok"] is right
+    assert result["show"] == {
+        **result["line"], "story": story,
+        "scenes": [
+            {"label": f"After {plies} moves", "plies": plies},
+            {"label": "Your move" if right else "Best move", "plies": plies + 1},
+        ],
+    }
+
+
 @pytest.mark.parametrize(("answers", "step"), [
     pytest.param([], 2, id="at-the-start"),
     pytest.param([(2, "+++++++++")], 2, id="nine-right-answers"),
