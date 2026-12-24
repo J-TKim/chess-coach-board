@@ -62,6 +62,7 @@ class Game:
     opening_name: str
     opening_family: str
     stamp: tuple | None = None
+    analyzed_at: str | None = None
 
 
 def iso_week(day):
@@ -151,6 +152,7 @@ def game_from(record, sess):
         thresholds=thresholds_of(sess),
         opening_name=name,
         opening_family=opening_family(name),
+        analyzed_at=record.get("analyzed_at"),
     )
 
 

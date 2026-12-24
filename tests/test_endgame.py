@@ -1,6 +1,6 @@
 import shutil
 import subprocess
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 import chess
@@ -11,12 +11,13 @@ from fastapi.testclient import TestClient
 
 from server import config
 from server.core import analysis_cache, engine, game_analysis, history, puzzle_endgame as endgame
-from server.core import puzzle_rating, puzzle_scan, puzzle_session, tablebase
+from server.core import puzzle_mistakes, puzzle_rating, puzzle_scan, puzzle_session, tablebase
 from server.core.evaluation import win_percent
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles
 from server.web.app import create_app
 from test_deck_flow import REVIEW_DAYS
+from test_today_drills import _utc
 
 
 ROOK = "6k1/5ppp/8/8/8/8/PPP5/1R4K1 w - - 0 31"
@@ -123,11 +124,23 @@ def test_available_tablebase_categories_override_both_mining_bands_without_warmu
     assert card["goal"] == "win" and card["slip"]["san"] == "a3"
 
 
-def _card(fen=ROOK, goal="draw", key="end-test", accept_swing=5.0):
+# The training day of the analysis decides, not the day of the game, which was played on 1 December at 00:00 UTC.
+@pytest.mark.parametrize("analyzed_at, day", [
+    (_utc("2026-12-04T02:59"), "2026-12-03"),
+    (_utc("2026-12-04T03:00"), "2026-12-04"),
+    (None, config.training_day(datetime(2026, 12, 1, tzinfo=timezone.utc).astimezone()).isoformat()),
+], ids=["before-the-day-starts", "after-the-day-starts", "no-analysis-time"])
+def test_card_keeps_the_training_day_of_the_analysis(monkeypatch, analyzed_at, day):
+    monkeypatch.setattr(history, "_now_iso", lambda: analyzed_at)
+    _record(monkeypatch)
+    assert [card["analyzed"] for card in endgame.pool()["cards"]] == [day]
+
+
+def _card(fen=ROOK, goal="draw", key="end-test", accept_swing=5.0, analyzed="2026-12-01"):
     board = chess.Board(fen)
     side = "white" if board.turn else "black"
     return {
-        "id": key, "color": side, "fen": fen, "goal": goal, "move_number": board.fullmove_number,
+        "id": key, "analyzed": analyzed, "color": side, "fen": fen, "goal": goal, "move_number": board.fullmove_number,
         "accept_swing": accept_swing,
         "game_id": "test-game", "reviewed_side": side, "game_url": None, "ply": board.ply() + 1,
         "white": "test-white", "black": "test-black", "speed": "rapid", "date": "2026-12-01",
@@ -224,8 +237,8 @@ def _next(client):
     return client.get("/api/puzzle/next?source=endgame")
 
 
-def _move(client, uci, secs=4):
-    return client.post("/api/puzzle/move", json={"id": "end-test", "uci": uci, "secs": secs})
+def _move(client, uci, secs=4, key="end-test"):
+    return client.post("/api/puzzle/move", json={"id": key, "uci": uci, "secs": secs})
 
 
 def _attempts():
@@ -361,6 +374,111 @@ def test_endgame_day_carries_over_to_the_next_card(play):
     assert _next(client).json()["day"] == day
 
 
+def _answer(key, at, ok):
+    puzzle_rating.update_state(lambda state: puzzle_scan._file(state, "endgame", key, {"at": at, "ok": ok}))
+
+
+def _day(client, day="2026-12-04"):
+    # The answered cards and the goal of a day. The page and the export must always give the same goal.
+    shown = client.get(f"/api/puzzle/day?day={day}").json()
+    status = shown.get("endgame") or {"done": 0, "goal": shown["goals"]["endgame"]}
+    assert status["goal"] == ATTEMPT_MODES["endgame"](puzzle_rating.load_state())["queue"][day]
+    return status["done"], status["goal"]
+
+
+def test_goal_is_what_was_ready_when_the_day_began_and_no_answer_moves_it(play, monkeypatch):
+    client, cards, *_ = play
+    monkeypatch.setattr(puzzle_mistakes, "_now", lambda: NOW)
+    cards.extend(_card(key=key, analyzed="2026-11-27") for key in ("done", "resting", "right", "missed", "new-1", "new-2"))
+    _answer("done", "2026-11-28T12:00:00", True)
+    _answer("done", "2026-12-01T12:00:00", True)
+    _answer("right", "2026-12-01T12:00:00", True)
+    _answer("resting", "2026-12-02T12:00:00", True)
+    _answer("missed", "2026-12-03T12:00:00", False)
+    # Ready on 4 December: "right" after its three days, "missed" since yesterday, and the two new cards.
+    assert _day(client) == (0, 4)
+
+    minutes = iter(range(60))
+
+    def answer(key, ok):
+        _answer(key, (NOW + timedelta(minutes=next(minutes))).isoformat(), ok)
+        return _day(client)
+
+    assert answer("right", True) == (1, 4)
+    assert answer("new-1", False) == (2, 4)
+    assert answer("new-1", True) == (2, 4)
+    # A game analysed today brings a new card. It joins the day with its answer.
+    cards.append(_card(key="today", analyzed="2026-12-04"))
+    assert _day(client) == (2, 4)
+    assert answer("today", False) == (3, 5)
+    assert answer("missed", False) == (4, 5)
+    assert answer("new-2", True) == (5, 5)
+    assert endgame.next_card(puzzle_rating.load_state()) is None
+
+
+def test_card_of_a_game_analysed_after_a_finished_day_counts_with_its_answer_or_from_the_next_day(play, monkeypatch):
+    client, cards, _, lines, _ = play
+    monkeypatch.setattr(puzzle_mistakes, "_now", lambda: NOW + timedelta(days=1))
+
+    def solve():
+        served = _next(client).json()
+        lines.append(("g6g7", 500))
+        result = _move(client, "g6g7", key=served["id"]).json()["result"]
+        assert _day(client) == (result["day"]["done"], result["day"]["goal"])
+        return served["id"], served["day"]["text"], result["day"]["text"]
+
+    cards.extend(_card(MATE, "win", key) for key in "abcd")
+    assert [solve() for _ in cards] == [
+        ("a", "Today 0/4", "Today 1/4 · right first try 1/1"),
+        ("b", "Today 1/4 · right first try 1/1", "Today 2/4 · right first try 2/2"),
+        ("c", "Today 2/4 · right first try 2/2", "Today 3/4 · right first try 3/3"),
+        ("d", "Today 3/4 · right first try 3/3", "Today 4/4 done · right first try 4/4"),
+    ]
+    assert "empty" in _next(client).json()
+
+    cards.append(_card(MATE, "win", "today", analyzed="2026-12-04"))
+    assert _day(client) == (4, 4)
+    assert _day(client, "2026-12-05") == (0, 1)
+    assert solve() == ("today", "Today 4/4 done · right first try 4/4", "Today 5/5 done · right first try 5/5")
+    assert _day(client, "2026-12-05") == (0, 0)
+
+
+def test_past_day_keeps_its_goal_after_later_answers_and_games(play, monkeypatch):
+    client, cards, *_ = play
+    monkeypatch.setattr(puzzle_mistakes, "_now", lambda: NOW)
+    analyzed = {"a": "2026-11-30", "b": "2026-11-30", "c": "2026-12-03", "d": "2026-12-03"}
+    cards.extend(_card(key=key, analyzed=day) for key, day in analyzed.items())
+    expected = {}
+    for day, answers, status in [
+        ("2026-12-01", [("a", True)], (1, 2)),
+        ("2026-12-02", [], (0, 1)),
+        # "c" and "d" come from a game analysed on this day. Only "c" is answered on it.
+        ("2026-12-03", [("b", False), ("c", False)], (2, 2)),
+        ("2026-12-04", [("a", True), ("b", True), ("c", True), ("d", True)], (4, 4)),
+    ]:
+        for key, ok in answers:
+            _answer(key, f"{day}T12:00:00", ok)
+        expected[day] = status
+        assert {past: _day(client, past) for past in expected} == expected
+
+
+def test_game_analysed_again_keeps_the_card_that_was_already_answered_in_the_goal(monkeypatch):
+    monkeypatch.setattr(puzzle_mistakes, "_now", lambda: NOW)
+    client = TestClient(create_app())
+    monkeypatch.setattr(history, "_now_iso", lambda: _utc("2026-12-01T12:00"))
+    _record(monkeypatch)
+    card, = endgame.pool()["cards"]
+    _answer(card["id"], "2026-12-02T12:00:00", False)
+    before = {day: _day(client, day) for day in ("2026-12-02", "2026-12-03", "2026-12-04")}
+    assert before == {"2026-12-02": (1, 1), "2026-12-03": (0, 1), "2026-12-04": (0, 1)}
+    # The history keeps only the last analysis of a game. The answer proves that there was an earlier one.
+    monkeypatch.setattr(history, "_now_iso", lambda: _utc("2026-12-04T12:00"))
+    _record(monkeypatch)
+    again, = endgame.pool()["cards"]
+    assert (again["id"], again["analyzed"]) == (card["id"], "2026-12-04")
+    assert {day: _day(client, day) for day in before} == before
+
+
 @pytest.mark.parametrize("game_slip", [False, True])
 def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, game_slip):
     client, cards, searches, lines, _ = play
@@ -368,7 +486,7 @@ def test_slip_uses_position_before_slip_for_better_move_and_exact_history(play, 
     if game_slip:
         cards[0]["slip"] = {"san": "c3", "best_san": "a3"}
     served = _next(client).json()
-    assert not {"slip", "game_slip", "best_san"} & served.keys()
+    assert not {"slip", "game_slip", "best_san", "analyzed"} & served.keys()
     prog = puzzle_session.get_current()
     puzzle = prog.puzzle
     lines.extend([("b2b3", 500), ("h7h6", -500), (None, 0), ("a3a4", 500)])

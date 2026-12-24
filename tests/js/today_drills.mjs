@@ -162,10 +162,13 @@ tap(bySource.lines);
 assert.deepEqual(opened, [["solve", "endgame"], ["drill", "lines"]]);
 await show({ ...days, goals: { ...days.goals, lines: 1 }, lines: played.lines });
 assert.deepEqual(labels(), { ...initial, lines: [played.lines.text] });
-await show({ ...days, endgame: { done: 1, goal: 0 }, lines: { done: 1, goal: 0 } });
-assert.deepEqual(labels(), { ...initial, endgame: ["No cards"], lines: ["No cards"] });
+const none = { done: 1, goal: 0 };
+await show({ ...days, scan: { done: 0, total: 0 }, safety: none, endgame: none, lines: none });
+assert.deepEqual(labels(), {
+  ...initial, scan: ["No cards"], safety: ["No cards"], endgame: ["No cards due"], lines: ["No cards"],
+});
 await show({ day: days.day, goals: { lines: 0 }, endgame: { done: 1, goal: 0 }, your_games: played.your_games });
-assert.deepEqual(labels(), { endgame: ["No cards"], lines: ["No cards"], your_games: ["No cards due"] });
+assert.deepEqual(labels(), { endgame: ["No cards due"], lines: ["No cards"], your_games: ["No cards due"] });
 assert.equal(summary(), "No goals due");
 await show(days);
 assert.deepEqual(labels(), initial);

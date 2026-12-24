@@ -860,15 +860,14 @@ def quiz_docs(state: dict, mode: str, kind: str) -> dict:
 
 
 def quiz_attempts(
-    state: dict, mode: str, pool: Callable[[], dict], daily_goal: Callable[[], int],
-    *, kind: str = "kind", expected: str = "expected",
+    state: dict, mode: str, pool: Callable[[], dict], *, kind: str = "kind", expected: str = "expected",
 ) -> dict:
     docs = quiz_docs(state, mode, kind)
     records = {
         card_id: {"id": card_id, "expected": doc["last"].get(expected), "kind": doc["kind"]}
         for card_id, doc in docs.items()
     }
-    queue = puzzle_mistakes.drill_queue(state, docs, pool, daily_goal)
+    queue = puzzle_mistakes.drill_queue(state, docs, pool)
     return {"mode": mode, "docs": docs, "records": records, "queue": queue}
 
 

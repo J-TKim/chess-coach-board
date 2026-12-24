@@ -199,7 +199,9 @@ solution. The exercises from your own games need reviewed games first.
 **Rules for all exercises except Storm:**
 
 - **Daily goal.** The goal is 10 cards per exercise, or fewer if there are not enough cards. In **From your games** it is the
-  cards that are due plus up to 10 new ones, at most 30. **✓ Done** marks a finished exercise. A training day starts at 3 AM.
+  cards that are due plus up to 10 new ones, at most 30. In **Endgames** it is the number of cards that are ready that day, at
+  most 10; an ending from a game that was reviewed today counts from the next day. **✓ Done** marks a finished exercise. A
+  training day starts at 3 AM.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
 - **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
   after two right first tries in a row, at least three days apart. In **Tactics** each puzzle comes only once as long as there

@@ -1776,7 +1776,7 @@ async function refreshDrillProgress() {
         label.append(badge);
       }
     } else {
-      line.textContent = row.dataset.source === "your_games" ? "No cards due" : "No cards";
+      line.textContent = ["your_games", "endgame"].includes(row.dataset.source) ? "No cards due" : "No cards";
     }
     label.append(line);
   }
