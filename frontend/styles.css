@@ -528,6 +528,22 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
 .coach-ai-refresh { display: grid; place-items: center; width: var(--tap); padding: 0; border: 0; border-radius: 50%; background: transparent; }
 .coach-ai-refresh .icon { width: 18px; height: 18px; }
 .coach-ai-refresh:hover { background: var(--action); color: var(--surface); }
+.lesson {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 56px;
+  padding: 6px 16px;
+  border: 0;
+  border-radius: var(--radius);
+  background: var(--wash);
+  color: var(--action);
+  font: var(--title);
+  text-align: left;
+}
+.lesson > span:first-child { flex: none; }
+.lesson > span + span { font: 500 .9375rem/1.25rem system-ui, sans-serif; }
+.lesson .icon { margin-left: auto; }
 
 .controls > * {
   display: flex;
@@ -663,24 +679,7 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
   #verdict p, #no-mistakes p { font: var(--prose); }
   #coach-heading, .long #coach-heading { font: 700 1.75rem/2.125rem system-ui, sans-serif; }
   #coach-opening, .long #coach-opening { padding-top: 10px; font: 430 1.25rem/1.75rem system-ui, sans-serif; }
-  #coach-lesson {
-    grid-row: 5;
-    display: flex;
-    align-items: center;
-    gap: 14px;
-    min-height: 56px;
-    margin-top: 12px;
-    padding: 6px 16px;
-    border: 0;
-    border-radius: var(--radius);
-    background: var(--wash);
-    color: var(--action);
-    font: var(--title);
-    text-align: left;
-  }
-  #coach-lesson > span:first-child { flex: none; }
-  #coach-lesson-title { font: 500 .9375rem/1.25rem system-ui, sans-serif; }
-  #coach-lesson .icon { margin-left: auto; }
+  #coach-lesson { grid-row: 5; margin-top: 12px; }
   .note { grid-row: 6; padding-block: 12px 20px; }
   #note-check { width: 220px; }
   #review-lines { grid-row: 7; }
@@ -3374,6 +3373,10 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     clip-path: inset(0 -100vmax);
   }
   .pz-story { min-height: calc(var(--reserve) - 68px); padding-block: 6px; }
+  .pz-story:has(+ .lesson:not([hidden])) { min-height: 0; }
+  .lesson { display: grid; grid-template-columns: 1fr auto; gap: 0 14px; align-content: center; margin-top: 4px; }
+  .lesson > span:first-child { font: var(--small); }
+  .lesson .icon { grid-area: 1 / 2 / span 2; }
   .pz-story:has(.endgame-keys > :not([hidden])) { gap: 13px; padding-top: 15px; }
   .pz-story:has(#pz-endgame-retry:not([hidden]) + [hidden]) { gap: 8px; padding-top: 8px; }
   .pz-story:has(#pz-endgame-retry:not([hidden]) + [hidden]) .endgame-keys { order: 1; }

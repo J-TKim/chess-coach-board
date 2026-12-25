@@ -25,6 +25,7 @@ from server.core import history
 from server.core import puzzle_flow
 from server.core import puzzle_mistakes as pm
 from server.core import puzzle_rating
+from server.core import puzzle_scan
 from server.core import puzzle_session
 from server.core import puzzles
 from server.insights import __main__ as insights_cli
@@ -1191,9 +1192,38 @@ def test_what_had_just_turned_comes_after_the_answer_and_never_before(board, mon
     solved = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"}).json()
     shown = client.post("/api/puzzle/giveup", json={"id": _next(client).json()["id"]}).json()
     assert solved.keys() == {"correct", "is_complete", "source", "win_swing", "better_move_san", "is_engine_best",
-                             "turned", "story"}
-    assert shown.keys() == {"solution_uci", "solution_san", "turned", "story"}
+                             "turned", "story", "lesson"}
+    assert shown.keys() == {"solution_uci", "solution_san", "turned", "story", "lesson"}
     assert solved["turned"] == shown["turned"] == "The game just turned: their last move gave you +20."
+
+
+LESSON = "Castle before you attack"
+
+
+@pytest.mark.parametrize("how", ["solved", "shown"])
+@pytest.mark.parametrize(("notes", "lesson"), [
+    pytest.param([("g1", "white", 5, "An older title"), ("g1", "white", 5, LESSON)], LESSON, id="the-newest"),
+    pytest.param([("g1", "white", 5, LESSON), ("g1", "white", 5, "")], None, id="removed"),
+    pytest.param([("g1", "white", 7, LESSON), ("g1", "black", 5, LESSON), ("g2", "white", 5, LESSON)], None, id="on-other-moves"),
+    pytest.param([], None, id="none"),
+])
+def test_a_finished_card_names_the_coachs_lesson_on_its_move_and_an_open_one_does_not(board, monkeypatch, how, notes, lesson):
+    client, _ = board
+    for game_id, side, ply, title in notes:
+        note = {"key": pm.practice_key(game_id, side, ply), "title": title, "steps": [{"text": title}] if title else []}
+        puzzle_scan.append_record(os.path.join(config.DATA_DIR, "coach-notes.jsonl"), note)
+    _history(monkeypatch, _record("g1", [_mistake(5, "a2a3")]))
+    served = _next(client)
+    card_id = served.json()["id"]
+    missed = _move(client, card_id, "h2h3")
+    assert missed.json()["is_complete"] is False
+    for open_card in (served, missed, client.get("/api/puzzle/current")):
+        assert "lesson" not in open_card.json() and LESSON not in open_card.text
+    if how == "shown":
+        finished = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
+    else:
+        finished = _move(client, card_id, "e2e4").json()
+    assert finished["lesson"] == lesson
 
 
 def _own_card(client, monkeypatch, moves, best, pgn=True):
@@ -1249,7 +1279,8 @@ def test_a_card_without_a_playable_best_move_has_no_sentence(board, monkeypatch,
     card_id, _ = _own_card(client, monkeypatch, "e4 e5", None)
     puzzle_session.get_current().puzzle["best_uci"] = best_uci
     shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
-    assert shown == {"solution_uci": [best_uci] if best_uci else [], "solution_san": [], "turned": None, "story": []}
+    assert shown == {"solution_uci": [best_uci] if best_uci else [], "solution_san": [], "turned": None, "story": [],
+                     "lesson": None}
 
 
 # --- the reply that punishes a wrong try ---------------------------------------------------------
@@ -1435,7 +1466,7 @@ def test_after_the_step_the_tries_go_on_as_before(board, monkeypatch, reply):
     assert _move(client, card_id, "d2d4").json() == TAKEN
     assert _move(client, card_id, "e2e4").json() == {
         "correct": True, "is_complete": True, "source": "your_games", "win_swing": 2.0, "better_move_san": "e4",
-        "is_engine_best": True, "turned": None, "story": ["Your pawn goes to e4."]}
+        "is_engine_best": True, "turned": None, "story": ["Your pawn goes to e4."], "lesson": None}
     assert _practiced(card_id) == stored and len(stored) == 1 and stored[0]["ok"] is False
     # A missed card comes back tomorrow, so the step comes at most once a day.
     assert _next(client).json()["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
@@ -1455,7 +1486,7 @@ def test_a_move_that_is_no_reply_closes_the_step_and_is_judged_as_before(board, 
     if how == "solution":
         shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
         assert shown == {
-            "solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None, "story": ["Your pawn goes to e4."]}
+            "solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None, "story": ["Your pawn goes to e4."], "lesson": None}
     else:
         answer = mcp_server.solve_puzzle("e4") if how == "tool" else _move(client, card_id, "e2e4" if correct else "g2g4").json()
         assert answer["correct"] is correct and "phase" not in answer

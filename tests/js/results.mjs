@@ -100,7 +100,8 @@ const answers = {
   [done + "move"]: (_, { uci }) => ({
     d5c7: { correct: true, is_complete: false, opponent_reply_uci: "e8d8" },
     c7a8: { correct: true, is_complete: true, rating: { rated: true, rating_before: 1200, rating_after: 1208, delta: 8, streak: 2 } },
-    f3g5: { correct: true, is_complete: true, better_move_san: "Ng5", is_engine_best: true, turned: "The game just turned.", story: ["Your knight attacks f7."] },
+    f3g5: { correct: true, is_complete: true, better_move_san: "Ng5", is_engine_best: true, turned: "The game just turned.", story: ["Your knight attacks f7."],
+      lesson: "Look at f7 first" },
     e2e7: { correct: false, is_complete: true, can_retry: true, result: slip },
     e2e8: { correct: true, is_complete: true, result: held },
   })[uci] ?? { correct: false, rating: { rated: true, rating_before: 1200, rating_after: 1190, delta: -10, streak: 0 } },
@@ -174,7 +175,7 @@ function outcome(page) {
     place: place(page),
     ...($("pz-scenes").shown && { tabs: tabs.map(text), open: tabs.filter(button => button.getAttribute("aria-pressed") === "true").map(text) }),
     ...($("pz-review-nav").shown && { moves: text($("pz-review-label")) }),
-    answer: text($("pz-answer")), story: story(page),
+    answer: text($("pz-answer")), story: story(page), ...($("pz-lesson").shown && { lesson: text($("pz-lesson")) }),
     day: text($("pz-quiz-day")), next: text($("pz-next-label")), fen: board.fen, arrows: board.arrows,
   };
 }
@@ -503,8 +504,8 @@ for (const solution of [new Error("offline"), { solve_fen: fork, solution_uci: [
   await move(page, "f3", "g5");
   assert.deepEqual(outcome(page), {
     verdict: ["Right", "First try 1/2"], place: "tabs", tabs: ["Before", "Your game move", "Better move"], open: ["Better move"],
-    answer: "Better move: Ng5", story: ["Your knight attacks f7."], day: "2/6 done", next: "Next card",
-    fen: after(opened, "f3g5"), arrows: [arrow("f3g5", "green")],
+    answer: "Better move: Ng5", story: ["Your knight attacks f7."], lesson: "Coach's lessonLook at f7 first", day: "2/6 done",
+    next: "Next card", fen: after(opened, "f3g5"), arrows: [arrow("f3g5", "green")],
   });
   await press(page, tab(page, "Your game move"));
   assert.deepEqual([page.board.fen, page.board.arrows], [after(opened, "d2d4"), [arrow("d2d4", "played")]]);
@@ -539,9 +540,58 @@ for (const [card, line] of [
   assert.equal(text(page.$("pz-game-source")).replace("BenRapid", "Ben Rapid"), "From your game vs Ben Rapid · White", "a drill tells no more than before the answer");
 }
 {
-  const page = await open("your_games", { [done + "giveup"]: { solution_uci: ["f3g5"], solution_san: ["Ng5"], turned: null, story: ["Your knight attacks f7."] } });
+  const page = await open("your_games", { [done + "giveup"]: { solution_uci: ["f3g5"], solution_san: ["Ng5"], turned: null, story: ["Your knight attacks f7."],
+    lesson: "Look at <i>f7</i> first" } });
   await press(page, "pz-solution", playedOut);
   assert.deepEqual([outcome(page).verdict, outcome(page).answer, outcome(page).open], [["Wrong", "Solution shown"], "Better move: Ng5", ["Better move"]]);
+  assert.equal(outcome(page).lesson, "Coach's lessonLook at <i>f7</i> first");
+}
+// The coach's lesson on the move of the card comes with the result and goes with it. A move without one shows nothing.
+{
+  const found = { correct: true, is_complete: true, story: ["Your knight attacks f7."], lesson: "Look at f7 first" };
+  let answer = found;
+  const page = await open("your_games", { [done + "move"]: () => answer });
+  assert.equal(page.$("pz-lesson").shown, false);
+  answer = { correct: false, is_complete: false, can_retry: true, source: "your_games", repeat: null };
+  await move(page, "b1", "c3");
+  assert.equal(page.$("pz-lesson").shown, false, "the card is still open");
+  const lesson = () => [page.$("pz-result").shown, page.$("pz-lesson").shown];
+  for (const [title, shown] of [["Look at f7 first", true], [null, false]]) {
+    answer = { ...found, lesson: title };
+    await move(page, "f3", "g5");
+    assert.deepEqual(lesson(), [true, shown]);
+    await press(page, "pz-next", 1000);
+    assert.deepEqual(lesson(), [false, false]);
+    await press(page, "pz-prev", 100);
+    assert.deepEqual(lesson(), [true, shown], "the card before");
+    await press(page, "pz-next", 1000);
+    assert.deepEqual(lesson(), [false, false]);
+  }
+}
+{
+  const page = await open("your_games", { [done + "answer"]: scan() });
+  await move(page, "f3", "g5");
+  page.history.back();
+  await page.pass(1000);
+  await press(page, "today-continue", 1000);
+  await press(page, "pz-scan-no", playedOut);
+  assert.deepEqual([page.document.body.dataset.source, page.$("pz-result").shown, page.$("pz-lesson").shown], ["scan", true, false]);
+}
+// It opens the game of the card at its move, and the way back leads to the result.
+{
+  const pgn = "1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d4 *";
+  const page = await open("your_games", {
+    [done + "next"]: { ...cards.your_games, ply: 7 },
+    "/api/history": { games: [{ game_id: "game-1", reviewed_side: "white", has_pgn: true, pgn }] },
+  });
+  await move(page, "f3", "g5", playedOut);
+  const early = outcome(page);
+  await press(page, "pz-lesson", 1000);
+  const { kind: place, node, side, practice } = page.history.state;
+  assert.deepEqual([place, node, side, practice, page.$("pz-result").shown], ["review", 6, "white", false, false]);
+  page.history.back();
+  await page.pass(1000);
+  assert.deepEqual([page.history.state.kind, outcome(page)], ["solve", early]);
 }
 
 // Endgames: a move that loses opens on its punishment, with a second try and the better move.
