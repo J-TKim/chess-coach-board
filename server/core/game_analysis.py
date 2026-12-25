@@ -288,8 +288,7 @@ def analyze_game(
         if before.turn != my_turn:
             continue  # only build full reviews for my moves
 
-        best_uci = eval_at.best_pv_uci[0] if eval_at.best_pv_uci else move.uci()
-        is_best = move.uci() == best_uci
+        is_best = eval_at.best_pv_uci[:1] == [move.uci()]
         classification = classify(win_before, win_after, is_best=is_best, thresholds=thresholds)
 
         best_line_san = lines.pv_to_san(before, eval_at.best_pv_uci)
