@@ -2307,7 +2307,7 @@ body.puzzle-mode .puzzle-rail { display: flex; }
 #pz-next { justify-self: end; width: 100%; min-width: max-content; max-width: 162px; padding: 6px 14px; white-space: nowrap; }
 #pz-next span { text-align: left; }
 #pz-next small { display: block; font: var(--caption); letter-spacing: normal; }
-#pz-next small:empty, #pz-next kbd, [data-view="storm"] #pz-next .icon { display: none; }
+#pz-next small:empty, #pz-next kbd { display: none; }
 .pz-story { justify-content: center; gap: 5px; }
 #pz-ask:not(:has(> :not([hidden]))), .pz-story:has(#pz-answer:empty), #pz-sentences:empty,
 .endgame-keys:not(:has(> :not([hidden]))) { display: none; }
@@ -2397,101 +2397,226 @@ body.puzzle-mode .puzzle-rail { display: flex; }
 #pz-more { padding: 0; border: 0; background: none; color: var(--surface); font: var(--small); white-space: nowrap; }
 .pz-status { color: var(--muted); font-size: var(--label-size); line-height: 1.25rem; }
 
-/* Storm scoreboard (the hero while a timed run is on). */
-.pz-storm, .pz-storm-review {
-  display: flex;
-  flex-direction: column;
-  gap: 20px;
-}
-.pz-storm-line {
-  width: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 20px;
-}
-.pz-storm-time {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: auto;
-}
-.pz-storm-clock {
-  font: var(--display);
-  letter-spacing: -.045em;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-.pz-storm-clock.low { color: var(--error); }
-#pz-storm-bonus { width: 2.25rem; }
-.pz-storm-bonus {
-  display: inline-block;
-  font-weight: 700;
-  color: var(--action);
-  animation: pz-bonus-float .9s ease-out forwards;
-}
+/* Storm: its start, the run against the clock, and the result with the puzzles of the run. */
+#task-back:not([aria-haspopup]) .leave, #task-back[aria-haspopup] .icon:not(.leave), [data-view="storm"] :is(#pz-ask, #pz-next) { display: none; }
+#task-back[aria-haspopup] { gap: 7px; margin-left: -3px; }
+#task-back .leave { width: 19px; height: 19px; }
+body[data-view="storm"] .puzzle-rail { gap: 0; padding-top: 0; }
+#puzzle-rail:has(#pz-storm-intro:not([hidden])) { display: grid; }
+#puzzle-rail:has(#pz-storm-intro:not([hidden])) :is(#pz-storm, #pz-storm-intro) { display: contents; }
+.pz-storm-art { width: 100%; }
+#pz-storm-goal { margin: 0; text-wrap: balance; }
+.pz-storm-rules, .pz-storm-marks { display: flex; margin: 0; padding: 0; list-style: none; }
+.pz-storm-rules { flex-direction: column; }
+.pz-storm-rules li { display: flex; align-items: center; }
+.pz-storm-rules .icon { color: var(--action); }
+.pz-storm-rules li:last-child .icon { color: var(--error); }
+.pz-storm-figures { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); align-items: center; margin: 0; }
+.pz-storm-figures > div { display: flex; }
+.pz-storm-figures > div + div { box-shadow: inset 1px 0 var(--rule); }
+.pz-storm-figures dt { color: var(--muted); }
+:is(.pz-storm-figures, .pz-storm-tally) dd { margin: 0; }
+.icon.pz-storm-mark { stroke: var(--good); stroke-width: 4; }
+.icon.pz-storm-mark.bad { stroke: var(--error); }
+.pz-storm-mark circle { fill: var(--mint); stroke: none; }
+.pz-storm-mark.bad circle { fill: var(--danger); }
+.pz-storm-time { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: baseline; color: var(--surface); }
+.pz-storm-clock { margin-left: -8px; padding-inline: 8px; border-radius: 10px; white-space: nowrap; }
+.pz-storm-clock.low { background: var(--error); }
+#pz-storm-clock, #pz-storm-score, #pz-storm-combo { font-variant-numeric: tabular-nums; }
+.pz-storm-clock + span { color: var(--mint); }
+#pz-storm-bonus { justify-self: end; align-self: center; color: var(--butter); }
+.pz-storm-bonus { display: inline-block; animation: pz-bonus-float .9s ease-out forwards; }
 @keyframes pz-bonus-float { from { transform: translateY(8px); } to { opacity: 0; transform: translateY(-8px); } }
-.pz-storm-count {
-  display: grid;
-  text-align: right;
-  font: 600 var(--label);
-}
-.pz-storm-count b {
-  font: var(--section);
-  font-variant-numeric: tabular-nums;
-  letter-spacing: -.025em;
-}
-.pz-storm-results {
-  display: flex;
-  flex: 1;
-  justify-content: end;
-  gap: 3px;
-}
-.pz-storm-results .pz-pip { width: 8px; height: 8px; background: var(--mint); }
-.pz-storm-results .bad { border-radius: 1px; background: var(--butter); }
-.pz-storm-results:empty, .pz-storm-bests:empty, #pz-storm-msg:empty { display: none; }
-.pz-storm-bests { margin: 0; }
-.pz-storm-bests > div {
-  display: flex;
-  justify-content: space-between;
-  align-items: baseline;
-  gap: 8px;
-  margin-inline: 16px;
-  padding-block: 12px;
-}
-.pz-storm-bests > div + div { border-top: 1px solid var(--rule); }
-.pz-storm-bests dd { margin: 0; font-weight: 700; }
-
-/* Post-run review: the finished run's puzzles, opened one-by-one into the Solve result card + AI. */
-.pz-storm-review { gap: 12px; }
-.pz-storm-review h2 { margin: 0; font: var(--section); letter-spacing: -.025em; }
-#pz-storm-summary-btn { font: 600 var(--body); }
-#pz-storm-summary-out { font: var(--body); overflow-wrap: anywhere; }
+.pz-storm-time .bar { grid-column: 1 / -1; background: var(--on-action); }
+.pz-storm-time .bar > span { background: var(--butter); }
+.puzzle-rail > #pz-message:has(> #pz-status:not(:empty)) { display: flex; align-items: center; gap: 16px; padding-block: 14px; }
+.puzzle-rail > #pz-message > .secondary { flex: none; width: auto; margin-left: auto; }
+#storm-exit-end { color: var(--error); }
+.pz-storm-result { color: var(--surface); }
+.pz-storm-result :focus-visible { outline-color: var(--butter); outline-offset: 3px; }
+.pz-storm-record h2 { display: flex; align-items: center; gap: 8px; margin: 0; font: var(--heading); letter-spacing: -.018em; }
+.pz-storm-record h2:not(.best) .icon { display: none; }
+.pz-storm-record .best { color: var(--butter); }
+.pz-storm-record p { margin: 0; color: var(--mint); }
+.pz-storm-total { margin: 0; }
+.pz-storm-tally { margin: 0; box-shadow: inset 1px 0 var(--on-action); }
+.pz-storm-tally > div { display: flex; align-items: center; justify-content: space-between; }
+.pz-storm-tally dt { color: var(--mint); font: 520 1rem/1.375rem system-ui, sans-serif; }
+.pz-storm-tally dd { font: var(--section); }
+.pz-storm-review-head { display: flex; align-items: center; }
+.pz-storm-review-head h2 { margin: 0; font: var(--section); letter-spacing: -.025em; }
+#pz-storm-order { color: var(--muted); font: var(--small); }
 .pz-storm-review-row {
   display: flex;
   align-items: center;
-  gap: 10px;
   width: 100%;
-  min-height: 60px;
-  padding: 10px 14px;
-  text-align: left;
-  background: transparent;
   border: 0;
-  font: 650 var(--body);
-  letter-spacing: -.012em;
+  background: none;
+  font: var(--title);
+  text-align: left;
 }
-.pz-storm-review-row + .pz-storm-review-row { border-top: 1px solid var(--rule); }
-.pz-rr-mark {
-  background: var(--wash);
-  color: var(--action);
-  padding: 3px 8px;
-  border-radius: 8px;
-  font: 650 var(--label);
-}
-.pz-storm-review-row.bad .pz-rr-mark { color: var(--error); background: var(--danger); }
-.pz-rr-theme { flex: 1; min-width: 0; }
+.pz-storm-review-row:is(:hover, :active) { background: var(--wash); }
+.pz-storm-review-row .ahead { width: 18px; color: var(--action); }
+.pz-rr-theme { min-width: 0; letter-spacing: -.012em; }
 .pz-rr-theme::first-letter { text-transform: uppercase; }
-.pz-rr-rating { color: var(--muted); font: var(--label); font-variant-numeric: tabular-nums; }
+.pz-rr-rating { flex: none; margin-left: auto; color: var(--muted); font: var(--label); font-variant-numeric: tabular-nums; }
+.pz-storm-browse { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+[data-view="storm"] #pz-result { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 12px; }
+[data-view="storm"] .outcome { display: contents; }
+[data-view="storm"] .pz-verdict { color: var(--ink); }
+[data-view="storm"] .pz-verdict .icon { width: 36px; height: 36px; }
+[data-view="storm"] .pz-verdict h2 { font: var(--heading); letter-spacing: -.018em; }
+[data-view="storm"] .pz-verdict p { color: var(--muted); }
+[data-view="storm"] #pz-result > .pz-story ~ * { grid-column: 1 / -1; margin-top: 8px; }
+[data-view="storm"] #pz-result > #pz-explain { grid-area: 1 / 2; align-self: center; margin: 0; }
+.pz-storm-summary { padding-top: 16px; }
+#pz-storm-summary-out { margin-top: 12px; font: var(--body); overflow-wrap: anywhere; }
+@media (width < 960px) {
+  body[data-view="storm"]:has(#pz-storm:not([hidden]) > #pz-storm-run[hidden]) { --top-line: 56px; --sub-line: 1px; --board-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  body[data-view="storm"]:has(#pz-storm-run:not([hidden])) { --board-bottom: env(safe-area-inset-bottom); }
+  #workspace:has(#pz-storm:not([hidden]) > #pz-storm-run[hidden]) .board-col, .pz-storm-hint, .pz-storm-last { display: none; }
+  #workspace:has(#pz-storm-run:not([hidden])) .board-col { margin-bottom: 0; }
+  .pz-storm-scene, .pz-storm-time, .pz-storm-result {
+    margin-inline: calc(-1 * var(--inset));
+    padding-inline: var(--inset);
+    background: var(--action-deep);
+    box-shadow: 0 0 0 100vmax var(--action-deep);
+    clip-path: inset(0 -100vmax);
+  }
+  #puzzle-rail:has(#pz-storm-intro:not([hidden])) {
+    grid-template-rows: minmax(11rem, 1fr);
+    min-height: calc(100svh - env(safe-area-inset-top) - var(--top-line) - var(--sub-line) - var(--board-bottom));
+  }
+  .pz-storm-scene { display: grid; grid-template-rows: minmax(0, 1fr) auto; padding-block: 12px; }
+  .pz-storm-art { height: 100%; min-height: 0; max-height: 250px; align-self: center; }
+  .pz-storm-figures > div { flex-direction: column-reverse; gap: 3px; text-align: center; }
+  .pz-storm-figures dt { font: var(--label); }
+  .pz-storm-figures dd { font: 700 1.875rem/2.1875rem system-ui, sans-serif; letter-spacing: -.022em; }
+  #pz-storm-bests { min-height: 66px; padding-top: 4px; }
+  #pz-storm-bests > div + div { box-shadow: inset 1px 0 var(--on-action); }
+  #pz-storm-bests dt { color: var(--mint); }
+  #pz-storm-bests dd { color: var(--surface); font: 700 1.625rem/1.9375rem system-ui, sans-serif; letter-spacing: -.017em; }
+  #pz-storm-goal { margin-top: clamp(16px, 6.6svh, 46px); font: 700 1.6875rem/2rem system-ui, sans-serif; letter-spacing: -.02em; }
+  #pz-storm-goal span { display: block; }
+  .pz-storm-rules { gap: 14px; margin-block: 22px clamp(16px, 6.6svh, 46px); font: 500 1.0625rem/1.375rem system-ui, sans-serif; }
+  .pz-storm-rules li { gap: 12px; }
+  .pz-storm-rules .icon { width: 24px; height: 24px; }
+  .pz-storm-run { display: grid; grid-template-rows: clamp(76px, var(--reserve) / 2, 94px) 1fr; min-height: var(--reserve); }
+  .pz-storm-time { align-content: center; row-gap: 9px; padding-bottom: 6px; }
+  .pz-storm-clock { font: 700 2.5rem/2.75rem system-ui, sans-serif; letter-spacing: -.025em; }
+  .pz-storm-clock + span { margin-left: 4px; font: var(--label); }
+  #pz-storm-bonus { font: var(--section); }
+  #pz-storm-results { gap: 7px; }
+  #pz-storm-results .icon { width: 19px; height: 19px; }
+  #puzzle-rail:has(> #pz-message > #pz-status:not(:empty)) .pz-storm-run { min-height: 0; }
+  #puzzle-rail:has(> #pz-message > #pz-status:not(:empty)) .pz-storm-run > .pz-storm-figures { display: none; }
+  #storm-exit .firstrun-card { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 12px; }
+  #storm-exit-title { grid-column: 1 / -1; }
+  .pz-storm-result { display: grid; grid-template-columns: minmax(0, 1fr) 54%; align-items: center; padding-block: 22px 24px; }
+  .pz-storm-record, #pz-storm-again { grid-column: 1 / -1; }
+  .pz-storm-record { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  .pz-storm-record .icon { width: 24px; height: 24px; }
+  .pz-storm-record p { font: var(--small); }
+  .pz-storm-total { color: var(--mint); font: var(--title); }
+  .pz-storm-total strong { display: block; color: var(--surface); font: 720 4rem/4rem system-ui, sans-serif; letter-spacing: -.031em; }
+  .pz-storm-total, .pz-storm-tally { margin-block: 14px 21px; }
+  .pz-storm-tally { padding-left: 20px; }
+  .pz-storm-tally > div { min-height: 34px; }
+  .pz-storm-review-head { justify-content: space-between; min-height: 68px; }
+  .pz-storm-review-row { gap: 12px; min-height: 70px; padding: 6px 0; }
+  .pz-storm-review-row + .pz-storm-review-row { box-shadow: inset 0 1px var(--rule); }
+  .pz-storm-review-row .pz-storm-mark { width: 30px; height: 30px; }
+  .pz-storm-browse { width: calc(var(--measure) - 2 * var(--gutter)); margin-inline: auto; padding-block: 12px; }
+}
+@media (width < 960px) and (max-height: 625px) {
+  body[data-view="storm"]:has(#pz-storm:not([hidden]) > #pz-storm-intro:not([hidden])) { --board-bottom: calc(60px + env(safe-area-inset-bottom)); }
+  .pz-storm-scene { padding-block: 6px 8px; }
+  #pz-storm-bests { min-height: 58px; padding-top: 0; }
+  #pz-storm-goal { margin-top: 14px; font: 700 1.5625rem/1.875rem system-ui, sans-serif; }
+  .pz-storm-rules { gap: 10px; margin-block: 14px; }
+  .pz-storm-time { row-gap: 6px; }
+  .pz-storm-clock { font: 700 2.125rem/2.375rem system-ui, sans-serif; }
+  .pz-storm-result { padding-block: 14px 18px; }
+  .pz-storm-total strong { font: 720 3.25rem/3.375rem system-ui, sans-serif; }
+  .pz-storm-total, .pz-storm-tally { margin-block: 8px 12px; }
+  .puzzle-rail > #pz-message:has(> #pz-status:not(:empty)) { padding-block: 8px; }
+  .pz-storm-review-head { min-height: 52px; }
+  .pz-storm-review-row { min-height: clamp(52px, (100svh - 352px) / 4, 70px); }
+  .pz-storm-browse { padding-block: 8px; }
+}
+@media (min-width: 960px) {
+  body[data-view="storm"]:has(#pz-storm-intro:not([hidden])) { --upper: clamp(374px, 55svh, 494px); --drop: calc(var(--upper) / 2 - 117px); }
+  body[data-view="storm"] .puzzle-rail { grid-row: 1 / -1; }
+  #pz-storm { padding-top: calc(62px + 2.875rem); }
+  [data-view="storm"] .task-header > .top-line { align-self: start; }
+  #task-back[aria-haspopup] { position: absolute; top: 6px; right: calc(100% + var(--aisle)); width: max-content; margin: 0; padding: 0; color: var(--mint); outline-offset: 2px; }
+  #task-back[aria-haspopup]:is(:hover, :active) { color: var(--surface); }
+  #task-back[aria-haspopup] + .task-name { margin-top: 62px; }
+  #workspace:has(#pz-storm-intro:not([hidden])) .board-col { display: none; }
+  #puzzle-rail:has(#pz-storm-intro:not([hidden])) {
+    grid-column: 1 / -1;
+    grid-template: calc(var(--drop) + 1.625rem) auto auto 1fr auto / var(--board-size) minmax(0, 1fr);
+    column-gap: var(--aisle);
+  }
+  body:has(#pz-storm-intro:not([hidden])) #task-title { color: var(--mint); font: var(--section); }
+  body:has(#pz-storm-intro:not([hidden])) .task-name { margin-top: calc(var(--drop) - 62px); }
+  .pz-storm-scene { display: contents; }
+  .pz-storm-art { grid-area: 1 / 1 / 5 / 2; height: var(--upper); padding-block: 32px; }
+  #pz-storm-goal { grid-area: 2 / 2; margin-block: 14px 34px; color: var(--surface); font: 710 2.625rem/2.9375rem system-ui, sans-serif; letter-spacing: -.031em; }
+  #pz-storm-goal span { color: var(--butter); white-space: nowrap; }
+  #pz-storm-start, #pz-storm-start:enabled:active { grid-area: 3 / 2; width: 244px; min-height: 58px; background: var(--butter); color: var(--ink); font: var(--heading); }
+  #pz-storm-start:focus-visible { outline-color: var(--butter); outline-offset: 3px; }
+  #pz-storm-bests, .pz-storm-rules { align-self: center; margin-top: clamp(46px, 9svh, 96px); }
+  #pz-storm-bests { grid-area: 5 / 1; text-align: center; }
+  .pz-storm-rules { grid-area: 5 / 2; gap: 18px; font: 500 1.125rem/1.625rem system-ui, sans-serif; }
+  .pz-storm-rules li { gap: 14px; }
+  .pz-storm-rules .icon { width: 26px; height: 26px; }
+  #puzzle-rail:has(#pz-storm-intro:not([hidden])) > #pz-message { grid-area: 4 / 2; align-self: start; color: var(--surface); }
+  .pz-storm-figures > div { flex-direction: column; gap: 4px; }
+  .pz-storm-figures dt { font: 550 1.0625rem/1.5rem system-ui, sans-serif; }
+  .pz-storm-figures dd { font: 700 2.25rem/2.75rem system-ui, sans-serif; letter-spacing: -.025em; }
+  .pz-storm-time, .pz-storm-result { height: calc(var(--upper) - 62px - 2.875rem); }
+  .pz-storm-time { align-content: start; padding-top: 12px; }
+  .pz-storm-clock { font: 710 5.125rem/5.75rem system-ui, sans-serif; letter-spacing: -.024em; }
+  .pz-storm-clock + span { margin-left: 6px; font: var(--heading); }
+  #pz-storm-bonus { font: 680 2.125rem/2.5rem system-ui, sans-serif; }
+  .pz-storm-time .bar { height: 12px; margin-top: 22px; border-radius: 6px; }
+  .pz-storm-time .bar > span { border-radius: 6px; }
+  #pz-storm-results { display: none; }
+  .pz-storm-hint { display: grid; place-content: center; min-height: 52px; margin: 12px 0 0; color: var(--muted); font: var(--prose); }
+  .pz-storm-run > .pz-storm-figures { padding-top: 58px; }
+  .pz-storm-run > .pz-storm-figures > div { gap: 12px; }
+  .pz-storm-run > .pz-storm-figures > div + div { padding-left: 50px; }
+  .pz-storm-run > .pz-storm-figures dt { color: var(--ink); font: var(--section); }
+  .pz-storm-run > .pz-storm-figures dd { font: 700 4rem/4.25rem system-ui, sans-serif; letter-spacing: -.031em; }
+  .pz-storm-last { display: flex; align-items: center; justify-content: space-between; min-height: 57px; margin-top: 48px; padding-top: 28px; border-top: 1px solid var(--rule); }
+  .pz-storm-last h2 { margin: 0; color: var(--muted); font: var(--title); }
+  .pz-storm-last .pz-storm-marks { gap: 10px; }
+  .pz-storm-last .icon { width: 28px; height: 28px; }
+  .pz-storm-result { position: relative; display: grid; grid-template: 68px auto auto / minmax(0, 1fr) 48%; align-content: start; padding-top: 14px; }
+  .pz-storm-record { display: contents; }
+  .pz-storm-record h2 { position: absolute; right: 0; bottom: 100%; min-height: 2.875rem; }
+  .pz-storm-record .icon { width: 25px; height: 25px; }
+  .pz-storm-record p { grid-area: 2 / 1; min-height: 1.25rem; font: var(--label); }
+  .pz-storm-total { grid-area: 1 / 1; font: var(--heading); }
+  .pz-storm-total strong { margin-right: 4px; font: 720 4rem/4.25rem system-ui, sans-serif; letter-spacing: -.031em; }
+  .pz-storm-tally { grid-area: 1 / 2 / 3; align-self: center; padding-left: 28px; }
+  .pz-storm-tally > div { min-height: 38px; }
+  #pz-storm-again { grid-area: 3 / 1 / auto / -1; margin-top: 16px; }
+  .pz-storm-review-head { min-height: 56px; }
+  #pz-storm-order { margin: 3px auto 0 14px; }
+  .pz-storm-review-head button { display: grid; place-items: center; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--action); }
+  .pz-storm-review-head button:enabled:hover { background: var(--wash); }
+  .pz-storm-review-head button:disabled { color: var(--muted); }
+  .pz-storm-review-row { gap: 14px; min-height: clamp(48px, (100svh - 512px) / 6, 72px); padding: 4px 12px; box-shadow: inset 0 -1px var(--rule); }
+  .pz-storm-review-row .pz-storm-mark { width: 28px; height: 28px; }
+  .pz-storm-review-row .ahead { transform: rotate(180deg); }
+  .pz-storm-review-row:not([aria-pressed="true"]) .ahead { visibility: hidden; }
+  .pz-storm-review-row[aria-pressed="true"] { border-radius: 12px; background: var(--wash); box-shadow: none; }
+  .pz-storm-browse { margin-top: 12px; }
+  [data-view="storm"] #pz-solve { padding-top: 14px; }
+}
 
 /* Difficulty + weakness controls (low-emphasis, so solve mode stays calm). */
 .difficulty, #pz-endgame-help { position: relative; z-index: 7; }
@@ -3244,7 +3369,6 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     scroll-padding-bottom: var(--board-bottom);
   }
   :is([data-view="drill"], [data-view="solve"]) .puzzle-rail { padding-top: 0; gap: 0; }
-  .pz-storm-line, #pz-storm-start { order: -1; }
   #workspace:has(#pz-result:not([hidden])) .board-col { margin-bottom: 0; }
   .outcome {
     min-height: 68px;

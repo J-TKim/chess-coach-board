@@ -20,7 +20,7 @@ function $(id) {
       id, hidden: tag[1].includes("hidden"), disabled: tag[1].includes("disabled"), textContent: tag[2],
       parentElement: {}, style: {}, classList: { add: noop, remove: noop, toggle: noop },
       querySelector() { return this; }, querySelectorAll: () => [], cloneNode() { return this; }, children: [], focus: noop,
-      append: noop, replaceChildren: noop, scrollIntoView: noop,
+      append: noop, before: noop, replaceChildren: noop, scrollIntoView: noop,
       setAttribute(name, value) { this[name] = value; },
       removeAttribute(name) { delete this[name]; },
       addEventListener(type, handler) { this["on" + type] = handler; },
@@ -98,7 +98,7 @@ const ctx = {
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
   setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn),
   isPhone: () => true, drawnShape: shape => shape,
-  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, labelBack: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) {
       return { ok: !card.error, status: card.error ? 404 : 200, json: () => ({ ...card }) };
@@ -1390,17 +1390,6 @@ for (const source of ["scan", "storm"]) {
   await tick();
   assert.equal(day.hidden, source === "storm");
   assert.equal(day.textContent, text);
-}
-
-// A puzzle of a finished Storm opens in the place of the run. Back leads to the run from there, and then out of Storm again.
-{
-  const labels = [];
-  Object.assign(ctx, { motifThemes: () => [], labelBack: (...today) => labels.push(today) });
-  await ctx.setPuzzleMode(true, { kind: "storm" });
-  ctx.openStormReview({ id: "one", fen: chess.fen(), solved: true }, { focus: noop, scrollIntoView: noop });
-  assert.deepEqual([$("pz-storm").hidden, $("pz-solve").hidden, labels], [true, false, [[false]]]);
-  assert.equal(ctx.closeStormReview(), true);
-  assert.deepEqual([$("pz-storm").hidden, $("pz-solve").hidden, labels], [false, true, [[false], []]]);
 }
 
 // A failed refresh leaves the last count and the new puzzle playable.

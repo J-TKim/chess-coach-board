@@ -28,7 +28,9 @@ import {
   cardCount,
   drillProgress,
   exercises,
+  fitStormReview,
   initTraining,
+  leaveStorm,
   nextExercise,
   refreshCatalogue,
   refreshDrillSource,
@@ -1084,7 +1086,7 @@ export const escapeHtml = (s) =>
 
 // Themes that describe a puzzle's length/format/phase/outcome, not a tactical motif — mirrors
 // `_STORM_NON_MOTIF_THEMES` in claude_bridge.py so a review row labels the real motif (fork/pin/…)
-// rather than "middlegame". Falls back to the raw themes when nothing tactical is tagged.
+// rather than "middlegame". Falls back to the length of the mate, then to the raw themes, when nothing tactical is tagged.
 const NON_MOTIF_THEMES = new Set([
   "oneMove", "short", "long", "veryLong", "master", "masterVsMaster", "superGM",
   "opening", "middlegame", "endgame",
@@ -1092,8 +1094,14 @@ const NON_MOTIF_THEMES = new Set([
   "crushing", "advantage", "equality", "mate",
 ]);
 export function motifThemes(themes) {
-  const t = (themes || []).filter((x) => x && !NON_MOTIF_THEMES.has(x) && !/^mateIn\d/.test(x));
-  return t.length ? t : (themes || []).filter((x) => x && !/^mateIn\d/.test(x));
+  const named = (themes || []).filter(Boolean);
+  const mates = named.filter((x) => /^mateIn\d/.test(x));
+  const motifs = named.filter((x) => !NON_MOTIF_THEMES.has(x) && !mates.includes(x));
+  return [motifs, mates, named].find((list) => list.length) ?? [];
+}
+
+export function themeName(theme) {
+  return theme.replace(/[A-Z]+\d*|\d+/g, (part) => " " + part.toLowerCase());
 }
 
 // Minimal, safe markdown → HTML: escape first, then bold / italic / code / lists / paragraphs.
@@ -1609,12 +1617,16 @@ function showRoute() {
 }
 
 export function labelBack(today = (entries.get(route.parent) ?? { tab: route.root }).tab === "home") {
-  $("task-back").querySelector("span").textContent = today ? "Today" : "Back";
-  $("task-back").setAttribute("aria-label", today ? "Back to Today" : "Back");
+  const back = $("task-back");
+  back.querySelector("span").textContent = stormRunning ? "Exit" : today ? "Today" : "Back";
+  back.setAttribute("aria-label", stormRunning ? "Exit" : today ? "Back to Today" : "Back");
+  if (stormRunning) back.setAttribute("aria-haspopup", "dialog");
+  else back.removeAttribute("aria-haspopup");
 }
 
 function goBack() {
   if (closeStormReview()) return;
+  if (stormRunning) return leaveStorm();
   if (entries.has(route.parent)) history.back();
   else navigate(route.root, { replace: true, source: route.cause && route.source });
 }
@@ -3785,19 +3797,19 @@ function modal() {
   return document.querySelector(".firstrun-overlay:not([hidden])");
 }
 
-function showModal(dialog) {
+export function showModal(dialog) {
   dialog.hidden = false;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = true;
   dialog.querySelector("button, input").focus();
 }
 
-function closeModal() {
+export function closeModal() {
   dialogGen++;
   const dialog = modal();
   if (!dialog) return;
   dialog.hidden = true;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = false;
-  $("root-title").focus({ preventScroll: true });
+  $(route.kind === "storm" ? "task-back" : "root-title").focus({ preventScroll: true });
 }
 
 async function loadSettings() {
@@ -4253,6 +4265,7 @@ function initNavigation() {
   }
   document.querySelector(".brand").addEventListener("click", () => navigate("home"));
   $("task-back").addEventListener("click", goBack);
+  $("storm-exit-keep").addEventListener("click", closeModal);
   $("root-back").addEventListener("click", goBack);
   const link = $("week-link");
   link.addEventListener("click", () => {
@@ -4418,6 +4431,7 @@ function init() {
       renderMyGames();
       loadGamesSummary();
     }
+    fitStormReview();
     if (Object.hasOwn(roots, route.kind)) showRoute();
     if (!reviewReady) return;
     renderMoveBadge();
