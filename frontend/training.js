@@ -1573,6 +1573,31 @@ async function endgameMoveResult(res, before, myGen) {
   renderPuzzleBoard(true);
 }
 
+function fetchRefutation(uci) {
+  const query = new URLSearchParams({ id: puzzleData.id, uci });
+  return fetch("/api/puzzle/refutation?" + query).then((r) => r.json()).catch(() => null);
+}
+
+function nextTap() {
+  return new Promise((resolve) => {
+    document.addEventListener("pointerdown", () => document.addEventListener("pointerup", () => resolve(), { once: true }), { once: true });
+  });
+}
+
+async function showRefutation({ uci, text }, tapped, myGen) {
+  const shapes = puzzleShapes;
+  if (uci) {
+    playReply(uci);
+    puzzleShapes = refutationShapes([uci]);
+    renderPuzzleBoard(false);
+  }
+  pzStatus("Not quite. " + text);
+  await Promise.race([tapped, sleep(1500 + 50 * text.length)]);
+  if (!uci || myGen !== puzzleGen) return;
+  chess.undo();
+  puzzleShapes = shapes;
+}
+
 function takeBackTry(res, lead = res.repeat) {
   if (answerPhase === "prove") {
     answerPhase = null;
@@ -1713,6 +1738,10 @@ export async function onPuzzleMove(orig, dest) {
   if (!res.correct) {
     // Wrong move: flash red and take it back, but DON'T reveal the solution — let them try again.
     // The first miss already cost the rating server-side; reflect that, but keep the board live.
+    const curated = puzzleData.source !== "your_games";
+    const tapped = nextTap();
+    const refutation = curated && Promise.race([fetchRefutation(uci), sleep(1000)]);
+    if (curated) pzStatus("Not quite.");
     blinkSquare(dest, "bad");
     shakeBoard();
     await sleep(440);
@@ -1722,6 +1751,9 @@ export async function onPuzzleMove(orig, dest) {
       puzzleMissRating = res.rating; // remember the applied loss for the final card
       updatePuzzleStats(res.rating.rating_after, res.rating.streak);
     }
+    const theirs = await Promise.race([tapped, refutation]);
+    if (myGen === puzzleGen && theirs?.text) await showRefutation(theirs, tapped, myGen);
+    if (myGen !== puzzleGen) return;
     if (res.phase !== "prove") return takeBackTry(res);
     puzzleData._wrongTry = res;
     setQuizPrompt(res.prompt);

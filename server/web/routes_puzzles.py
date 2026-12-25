@@ -384,12 +384,7 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
     result = puzzles_mod.validate_step(prog.puzzle, prog.ply_index, body.uci)
     moves = prog.puzzle.get("moves", [])
     # Remember what was tried (and from where) so the coach can analyse it, engine-grounded.
-    prog.tried.append({
-        "uci": body.uci,
-        "fen_before": puzzles_mod.position_fen(prog.puzzle, prog.ply_index),
-        "correct": result["correct"],
-        "ply_index": prog.ply_index,
-    })
+    prog.record_try(body.uci, puzzles_mod.position_fen(prog.puzzle, prog.ply_index), result["correct"])
 
     if not result["correct"]:
         prog.attempts += 1
@@ -399,16 +394,14 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         if not prog.scored:
             prog.failed = True
             summary = puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=False)
-        if not prog.finished:
-            puzzle_rating.update_state(lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts))
+        puzzle_flow.store_tries(prog)
         return JSONResponse({
             "correct": False, "is_complete": False, "can_retry": True, "rating": summary,
             "clue": puzzle_flow.clue(prog.puzzle, prog.ply_index),
         })
 
     if result["is_complete"]:
-        if prog.scored and not prog.finished:
-            puzzle_rating.update_state(lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts, solved=True))
+        puzzle_flow.store_tries(prog, solved=True)
         prog.finished = True
         summary = None
         if not prog.scored:
@@ -422,6 +415,7 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
             "correct": True, "is_complete": True, "rating": summary, **puzzle_flow.returning_note(prog.puzzle),
         })
 
+    puzzle_flow.store_tries(prog)
     # Correct but more to come: skip past the solver move + the forced opponent reply.
     prog.ply_index += 2
     return JSONResponse({
@@ -440,6 +434,16 @@ class AnswerBody(BaseModel):
     call: str
     square: str | None = None
     uci: str | None = None
+
+
+@router.get("/puzzle/refutation")
+def puzzle_refutation(id: str, uci: str) -> JSONResponse:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    prog = puzzle_session.get_current()
+    if prog is None or prog.id != id or prog.puzzle.get("source") or not _engine_free():
+        return JSONResponse({})
+    return JSONResponse(puzzle_flow.refutation(prog, uci))
 
 
 @router.post("/puzzle/answer")
@@ -519,8 +523,8 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
     if not prog.scored:
         prog.failed = True
         puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=True)
-    elif not prog.finished:
-        puzzle_rating.update_state(lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts, solved=False))
+    else:
+        puzzle_flow.store_tries(prog, solved=False)
     prog.finished = True
     moves = prog.puzzle.get("moves", [])
     return JSONResponse({

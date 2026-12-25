@@ -19,7 +19,7 @@ class PuzzleProgress:
         self.puzzle: dict = puzzle
         self.ply_index: int = 1  # moves[0] is the auto-played setup; the solver starts at 1
         self.attempts: int = 0
-        # Every move the solver submitted, in order: {uci, fen_before, correct, ply_index}. Lets the
+        # Every move the solver submitted, in order: {uci, fen_before, correct, ply_index, secs}. Lets the
         # coach discuss what the player actually tried (engine-grounded), not just the failing move.
         self.tried: list[dict] = []
         self.hints_used: int = 0
@@ -37,6 +37,15 @@ class PuzzleProgress:
     @property
     def first_try(self) -> bool:
         return self.attempts == 0 and self.hints_used == 0
+
+    def record_try(self, uci: str, fen_before: str, correct: bool) -> None:
+        self.tried.append({
+            "uci": uci,
+            "fen_before": fen_before,
+            "correct": correct,
+            "ply_index": self.ply_index,
+            "secs": round(time.time() - self.started_at, 1),
+        })
 
 
 _CURRENT: Optional[PuzzleProgress] = None

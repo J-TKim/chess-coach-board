@@ -23,7 +23,7 @@ BISHOP_FOR_KNIGHT = ("6k1/1p6/2n5/1B6/8/8/8/6K1 b - - 0 1", "g8f8 b5c6 b7c6 g1f2
 QUEEN_FOR_ROOK = ("3qk3/8/8/8/8/8/8/3R2K1 b - - 0 1", "e8e7 d1d8 e7d8 g1f2")
 KNIGHT_FOR_BISHOP = ("b4k2/8/8/3N4/8/8/r7/6K1 b - - 0 1", FORK[1])
 WRONG = "g1h1"
-FILED = {"id", "puzzle_rating", "result", "rated", "rating_after", "date", "theme"}
+FILED = {"id", "puzzle_rating", "result", "rated", "rating_after", "date", "theme", "secs", "tried"}
 
 
 def _puzzle(puzzle_id, fen, line):
@@ -205,6 +205,52 @@ def test_the_history_keeps_the_tries_and_how_the_puzzle_ended(play, steps, added
     assert _added() == [("fork", added)]
 
 
+@pytest.mark.parametrize(("steps", "tried"), [
+    ("right right", "d5c7 c7a8"),
+    ("wrong", "g1h1"),
+    ("wrong right", "g1h1 d5c7"),
+    ("wrong wrong right wrong right", "g1h1 g1h1 d5c7 g1h1 c7a8"),
+    ("right wrong", "d5c7 g1h1"),
+    ("hint right right", "d5c7 c7a8"),
+    ("right giveup", "d5c7"),
+    ("right wrong giveup", "d5c7 g1h1"),
+    # What is played after the solution was shown is no try.
+    ("wrong giveup right right", "g1h1"),
+])
+def test_the_history_keeps_the_moves_as_they_were_tried(play, steps, tried):
+    play("fork", steps)
+    entry, = puzzle_rating.load_state()["history"]
+    assert entry["tried"] == tried.split()
+
+
+# The time is that of the first move, whether it was right or not, and not that of the move that settled the result.
+@pytest.mark.parametrize("steps", ["right right", "right wrong", "right giveup", "wrong right right", "wrong wrong", "hint right right"])
+def test_the_history_keeps_the_seconds_to_the_first_move(play, steps):
+    play("fork", "")
+    current = puzzle_session.get_current()
+    for step in steps.split():
+        if step != "hint":
+            current.started_at -= 40
+        play("fork", step, resume=True)
+    entry, = puzzle_rating.load_state()["history"]
+    assert 40 <= entry["secs"] < 60
+
+
+def test_the_seconds_are_kept_to_the_tenth(play, monkeypatch):
+    play("fork", "")
+    started = puzzle_session.get_current().started_at
+    monkeypatch.setattr(puzzle_session, "time", SimpleNamespace(time=lambda: started + 7.26))
+    play("fork", "wrong", resume=True)
+    entry, = puzzle_rating.load_state()["history"]
+    assert entry["secs"] == 7.3
+
+
+def test_a_puzzle_without_a_move_keeps_no_time_and_no_moves(play):
+    play("shown", "giveup")
+    play("hinted", "hint giveup")
+    assert [set(entry) & {"secs", "tried"} for entry in puzzle_rating.load_state()["history"]] == [set(), set()]
+
+
 def test_each_puzzle_keeps_its_own_tries(play):
     play("left-open", "wrong wrong")
     play("solved", "wrong right right")
@@ -261,8 +307,8 @@ def test_the_rest_of_the_state_and_the_day_are_as_before(client, play, clock):
         play(puzzle_id, steps, query)
     state, day = puzzle_rating.load_state(), client.get("/api/puzzle/day?day=2026-12-08").json()
     for entry in state["history"]:
-        entry.pop("tries", None)
-        entry.pop("solved", None)
+        for added in ("tries", "solved", "secs", "tried"):
+            entry.pop(added, None)
 
     puzzle_rating.save_state(start)
     for puzzle_id, query, _, score, unrated in plays:

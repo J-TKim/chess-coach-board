@@ -23,7 +23,8 @@ import chess
 import chess.engine
 
 from .. import config
-from ..insights import explainer
+from ..insights import explainer, principles, tactic_cards
+from ..insights.tagger import NET_LOSS_MIN, legal_prefix, play
 from . import engine
 from . import lines
 from . import puzzle_mistakes
@@ -32,6 +33,8 @@ from . import puzzles as puzzles_mod
 from .evaluation import MISTAKE_DROP
 
 TACTICS = "tactics"
+_GOALS = {"mate": "win", "crushing": "win", "advantage": "advantage"}
+_EVEN = 55.0
 _AHEAD_LOCK = threading.Lock()
 
 
@@ -95,10 +98,18 @@ def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
         returning=returning,
         score=score,
         rated=rated,
+        tried=prog.tried,
     )
     puzzle_rating.save_state(state)
     prog.scored = True
     return summary
+
+
+def store_tries(prog, solved: Optional[bool] = None) -> None:
+    if prog.scored and not prog.finished:
+        puzzle_rating.update_state(
+            lambda state: puzzle_rating.record_tries(state, prog.id, prog.attempts, prog.tried, solved)
+        )
 
 
 def apply_solver_moves(prog, tokens: list[str]) -> dict:
@@ -133,12 +144,7 @@ def apply_solver_moves(prog, tokens: list[str]) -> dict:
             break
 
         result = puzzles_mod.validate_step(prog.puzzle, prog.ply_index, uci)
-        prog.tried.append({
-            "uci": uci,
-            "fen_before": fen,
-            "correct": result["correct"],
-            "ply_index": prog.ply_index,
-        })
+        prog.record_try(uci, fen, result["correct"])
 
         if not result["correct"]:
             steps.append({"move": uci, "correct": False})
@@ -205,6 +211,46 @@ def clue(puzzle: dict, ply_index: int) -> str:
     if lost or not gained:
         return f"{kind} that wins material"
     return f"{kind} that wins a {explainer.piece_name(max(gained))}"
+
+
+def _loss(puzzle: dict, board: chess.Board, line: list[chess.Move], win: float, mate: Optional[int]) -> Optional[str]:
+    if mate:
+        return f"{explainer.side_name(not board.turn, None)} mates in {mate - 1}." if mate > 1 else None
+    if play(board, line[:1]).is_capture(line[1]) and principles.line_gain(board, line) <= -NET_LOSS_MIN:
+        return None
+    if win <= tactic_cards.BALANCED[0]:
+        return "Now you are losing."
+    goal = next((_GOALS[theme] for theme in puzzle["themes"] if theme in _GOALS), None)
+    return f"The {goal} is gone." if goal and win <= _EVEN else None
+
+
+def refutation(prog, uci: str) -> dict:
+    tried = prog.tried[-1] if prog.tried else None
+    if prog.finished or not tried or tried["correct"] or tried["uci"] != uci:
+        return {}
+    board = chess.Board(tried["fen_before"])
+    played = legal_prefix(board, [uci])
+    if not played:
+        return {}
+    after = play(board, played)
+    if after.is_stalemate():
+        return {"text": explainer.reply_text(board, played[0], [], None)}
+    if after.is_game_over() or not engine.any_free():
+        return {}
+    try:
+        found = engine.analyse(after.fen(), depth=config.SWEEP_DEPTH, persist=True, seconds=1)
+    except (OSError, RuntimeError, chess.engine.EngineError):
+        return {}
+    line = played + legal_prefix(after, found.best.pv_uci)
+    win = 100 - found.best.win_percent
+    if found.depth < config.SWEEP_DEPTH or len(line) < 2 or win >= tactic_cards.BALANCED[1]:
+        return {}
+    player = chess.COLOR_NAMES[board.turn]
+    text = explainer.sentence(after, line[1], player, explainer.take_back_square(board, line[0]))
+    if f"{explainer.STOPS} the mate" in text:
+        text = f"{explainer.moved_text(after, line[1], player)}."
+    loss = _loss(prog.puzzle, board, line, win, found.best.mate)
+    return {"uci": line[1].uci(), "text": f"{text} {loss}" if loss else text}
 
 
 def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:

@@ -195,8 +195,10 @@ def test_right_at_the_first_try_is_done(client, past):  # noqa: F811
     assert [after[key] for key in kept] == [before[key] for key in kept]
     assert after["daily_streak"] == 1 and after["solved_ids"][-1] == "old"
     assert client.get("/api/puzzle/day?day=2026-12-17").json()["tactics"]["done"] == done + 1
-    assert _entries("old")[-1] == {
-        **_filed("old", TODAY, 1), "rated": False, "rating_after": round(before["rating"], 1), "returning": True,
+    filed = _entries("old")[-1]
+    assert filed.pop("secs") >= 0
+    assert filed == {
+        **_filed("old", TODAY, 1), "rated": False, "rating_after": round(before["rating"], 1), "returning": True, "tried": ["b5c6"],
     }
 
 
