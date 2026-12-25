@@ -252,6 +252,31 @@ def test_the_result_has_its_fields_in_this_order(two_solved):
     ]
 
 
+@pytest.mark.parametrize("left_at", [1060.0, 1300.0], ids=["still running", "time over"])
+def test_a_new_start_ends_the_run_before_it_and_keeps_its_bests(two_solved, left_at):
+    two_solved(storm_high=1, storm_best_combo=1)
+    left = puzzle_storm.get_run()
+    first = puzzle_storm.start(puzzle_rating.load_state(), now=left_at)["puzzle"]
+    saved = puzzle_rating.load_state()
+    assert (left.ended, saved["storm_high"], saved["storm_best_combo"]) == (True, 2, 2)
+    run = puzzle_storm.get_run()
+    assert run is not left and (run.ended, run.score, run.log) == (False, 0, [])
+    assert puzzle_session.get_current().id == first["id"]
+
+    assert _solve_current(puzzle_rating.load_state(), now=left_at)["score"] == 1
+    result = puzzle_storm.end(puzzle_rating.load_state(), now=left_at)
+    assert (result["score"], result["previous_high"], result["high"], result["new_high"]) == (1, 2, 2, False)
+
+
+def test_a_new_start_does_not_end_a_finished_run_again(two_solved, monkeypatch):
+    two_solved()
+    puzzle_storm.end(puzzle_rating.load_state(), now=1060.0)
+    puzzle_rating.save_state({**puzzle_rating.load_state(), "storm_high": 0, "storm_best_combo": 0})
+    puzzle_storm.start(puzzle_rating.load_state(), now=1100.0)
+    saved = puzzle_rating.load_state()
+    assert (saved["storm_high"], saved["storm_best_combo"], puzzle_storm.get_run().previous_high) == (0, 0, 0)
+
+
 def test_ending_no_run_does_nothing():
     state = puzzle_rating.load_state()
     assert puzzle_storm.end(dict(state), now=1000.0) == {"ended": True}
@@ -302,13 +327,17 @@ def test_the_log_has_the_move_before_each_puzzle_and_no_solution(monkeypatch):
     assert puzzle_storm.get_run().log == []
     puzzle_storm.submit_move(state, "c7b5", now=1000.0)
     [missed] = puzzle_storm.get_run().log
-    assert missed == {**entry, "solved": False, "your_move": "c7b5"}
+    assert missed == {**entry, "solved": False, "your_move": "c7b5", "ply_index": 3}
     assert not any(move in json.dumps(missed) for move in fork["moves"][1:])
 
     puzzle_storm.next_puzzle(state, now=1000.0)
     puzzle_storm.submit_move(state, "d5c7", now=1000.0)
     puzzle_storm.submit_move(state, "c7a8", now=1000.0)
-    assert puzzle_storm.get_run().log == [missed, {**entry, "solved": True, "your_move": "c7a8"}]
+    assert puzzle_storm.get_run().log == [missed, {**entry, "solved": True, "your_move": "c7a8", "ply_index": 3}]
+
+    puzzle_storm.start(state, now=1000.0)
+    puzzle_storm.submit_move(state, "d5b4", now=1000.0)
+    assert puzzle_storm.get_run().log == [{**entry, "solved": False, "your_move": "d5b4", "ply_index": 1}]
 
 
 def test_a_puzzle_that_cannot_be_read_has_no_last_move(monkeypatch):

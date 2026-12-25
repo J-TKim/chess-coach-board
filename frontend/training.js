@@ -1952,16 +1952,17 @@ function setStormSide(color) {
   el.hidden = false;
 }
 
-async function goOnStorm(request, trouble, retry) {
+async function goOnStorm(request, trouble, retry, waiting) {
   if (!stormRunning) return;
   const gen = stormGen;
   stormBusy = true;
   ground.cancelMove();
   ground.stop();
   $("pz-retry").hidden = true;
-  pzStatus("");
+  pzStatus(waiting);
   const view = await stormRequest(() => request().then((r) => r.json())).catch(() => null);
   if (gen !== stormGen || !stormRunning) return;
+  pzStatus("");
   if (view?.ended) return finishStorm(view);
   if (!view?.puzzle?.fen || view.error || !Number.isFinite(view.remaining)) {
     pzStatus(view?.error || trouble);
@@ -1980,7 +1981,9 @@ function stormServeNext() {
 function endStorm() {
   closeModal();
   stormGen++;
-  return goOnStorm(() => fetch("/api/puzzle/storm/end", { method: "POST" }), "Couldn't end the run. Retry to see the result.", endStorm);
+  return goOnStorm(
+    () => fetch("/api/puzzle/storm/end", { method: "POST" }), "Couldn't end the run. Retry to see the result.", endStorm, "Ending the run…",
+  );
 }
 
 export function leaveStorm() {
@@ -2139,7 +2142,8 @@ function stormReviewRow({ solved, themes, rating }, at) {
 
 function openStormReview(at) {
   const scroll = stormReviewReturn?.scroll ?? window.scrollY;
-  const { id, fen, last_move, side_to_move, themes, solved, your_move } = stormReviews[at].entry;
+  const { id, fen, last_move, side_to_move, themes, solved, your_move, ply_index } = stormReviews[at].entry;
+  const missed = !solved && your_move ? { step: ply_index - 1, shape: arrowShape(your_move, "played") } : null;
   clearStormReview();
   stormReviewReturn = { at, scroll };
   puzzleBusy = false;
@@ -2152,7 +2156,8 @@ function openStormReview(at) {
     source: "lichess",
     side_to_move: side_to_move || "white",
     _outcome: solved ? "solved_first_try" : "failed",
-    _yourMove: your_move || null,
+    _yourMove: solved ? null : your_move || null,
+    _plyIndex: ply_index,
   };
   puzzleFailed = !solved;
   puzzleHinted = false;
@@ -2160,7 +2165,7 @@ function openStormReview(at) {
   puzzleSolveColor = side_to_move || "white";
   setOrient(puzzleSolveColor);
   puzzleLastMove = last_move && [last_move.slice(0, 2), last_move.slice(2, 4)];
-  puzzleShapes = !solved && your_move ? [arrowShape(your_move, "played")] : [];
+  puzzleShapes = missed?.step === 0 ? [missed.shape] : [];
 
   $("pz-solve").hidden = $("pz-storm-browse").hidden = false;
   renderPositionInfo(puzzleData);
@@ -2182,7 +2187,7 @@ function openStormReview(at) {
     if (gen !== puzzleGen) return;
     if (!solution) return pzStatus("Solution unavailable. Reopen this puzzle to try again.");
     renderRest(lineParts(solution.sans));
-    playAnswer(solution, { start: puzzleShapes });
+    playAnswer(solution, { missed });
   });
 }
 
@@ -2234,7 +2239,7 @@ function uciMove(uci) {
   return { from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined };
 }
 
-function solutionSteps({ base, ucis, scenes, apart, played }, { start = [], punished = false, rest } = {}) {
+function solutionSteps({ base, ucis, scenes, apart, played }, { start = [], missed, punished = false, rest } = {}) {
   const setup = base === puzzleData.solve_fen && puzzleData.setup_move;
   const steps = { fens: [base], lastMoves: [setup ? [setup.slice(0, 2), setup.slice(2, 4)] : null], arrows: [start], idx: 0, apart };
   const board = new Chess(base);
@@ -2250,6 +2255,7 @@ function solutionSteps({ base, ucis, scenes, apart, played }, { start = [], puni
     steps.lastMoves.push([uci.slice(0, 2), uci.slice(2, 4)]);
     steps.arrows.push([arrowShape(uci, uci === played ? "played" : punished && theirs ? "red" : "green")]);
   }
+  if (missed) steps.arrows[missed.step]?.push(missed.shape);
   steps.rest = Math.min(scenes?.at(-1).plies ?? rest ?? ucis.length, steps.fens.length - 1);
   steps.scenes = scenes?.length > 1 ? [{ label: "Before", plies: 0 }, ...scenes] : null;
   return steps;
@@ -2890,6 +2896,7 @@ async function puzzleExplain() {
         id: puzzleData.id,
         outcome: puzzleData._outcome,
         your_move: puzzleData._yourMove,
+        ply_index: puzzleData._plyIndex,
       }),
     }).then((r) => r.json());
   } catch (_) {

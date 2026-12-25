@@ -465,6 +465,14 @@ def position_fen(puzzle: dict, ply_index: int) -> str:
         return puzzle.get("fen", "")
 
 
+def tried_moves(puzzle: dict, ply_index: int, uci: str) -> list[dict]:
+    moves = [*puzzle.get("moves", [])[:ply_index], uci]
+    return [
+        {"uci": move, "fen_before": position_fen(puzzle, at), "correct": at < ply_index, "ply_index": at}
+        for at, move in enumerate(moves) if at % 2
+    ]
+
+
 def solution_san(puzzle: dict) -> list[str]:
     """The full solution line (including the setup move) in SAN, for the coach facts."""
     out: list[str] = []

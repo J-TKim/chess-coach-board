@@ -292,7 +292,8 @@ If you set more than one, your own model wins, then the API key, then the `claud
 active, and offers the Claude models you can pick with an API key.
 
 - For a model on your computer, start its server and press **Detect models**. This looks at Ollama's usual address. For another
-  program, type its **Address** first. For a hosted service, enter **Address**, **Model** and **API key**.
+  program, type its **Address** first. From the models that it finds, pick one, then save the address and the model. For a hosted
+  service, enter **Address**, **Model** and **API key**.
 - **Use my history** (**Settings → Coaching**) lets the chat use your recurring mistakes. The game summary always uses them.
   **Write the full summary for every game** does that for every game you open, without a click. It is off at first.
 

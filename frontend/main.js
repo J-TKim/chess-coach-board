@@ -3684,6 +3684,7 @@ function showSettingsGroup() {
   for (const panel of document.querySelectorAll(".set-panel")) panel.hidden = panel.dataset.panel !== group;
   if (group === openedGroup) return;
   openedGroup = group;
+  $("set-saved").textContent = "";
   closePhoneAccess();
   if (group === "phone") openPhoneAccess();
 }
@@ -3709,9 +3710,11 @@ function showSaveButton(input, word) {
   const button = saveButton(input);
   const changed = input.value.trim() !== input.defaultValue;
   const kept = input.type === "password" && storedSettings[input.dataset.setting];
+  const focused = document.activeElement === button;
   button.textContent = word ?? (kept && !changed ? "Saved" : "Save");
-  button.disabled = word === "Saving…" || !changed;
-  button.classList.toggle("saved", button.textContent === "Saved");
+  button.disabled = input.disabled || word === "Saving…" || !changed;
+  button.classList.toggle("saved", ["Saved", "Removed"].includes(button.textContent));
+  if (focused && button.disabled && !isCoarsePointer()) input.focus({ preventScroll: true });
 }
 
 function offerRemoval(input) {
@@ -3726,10 +3729,13 @@ function drawField(input, sent) {
   const stored = storedSettings[input.dataset.setting];
   const typed = input.value.trim();
   const untouched = typed === (sent ?? input.defaultValue);
-  if (input.type === "password") input.placeholder = stored ? "Saved" : "";
+  if (input.type === "password") input.placeholder = stored ? (isLocalPage() ? "Saved (Backspace removes it)" : "Saved") : "";
   else input.defaultValue = stored;
   if (untouched) input.value = input.defaultValue;
-  showSaveButton(input, sent !== undefined && untouched ? "Saved" : undefined);
+  const word = input.type === "password" && !stored ? "Removed" : "Saved";
+  showSaveButton(input, sent !== undefined && untouched ? word : undefined);
+  const button = saveButton(input);
+  if (sent !== undefined && button.classList.contains("saved")) $("set-saved").textContent = button.textContent;
 }
 
 function drawChoice(select, stored) {
@@ -3842,7 +3848,7 @@ async function loadSettings() {
   showEngineAndAi(data.stockfish_ok);
   $("set-version").textContent = `Chess Coach Board v${data.current_version || "?"}`;
   $("set-data-dir").value = data.data_dir || "";
-  for (const id of ["set-update-status", "set-update-detail", "set-ollama-status"]) $(id).textContent = "";
+  for (const id of ["set-saved", "set-update-status", "set-update-detail", "set-ollama-status"]) $(id).textContent = "";
   $("set-ollama-pick-row").hidden = true;
 }
 
@@ -3856,6 +3862,7 @@ function saveSettings(patch, control) {
   const turn = {}, keys = Object.keys(patch);
   for (const key of keys) settingsTurns.set(key, turn);
   showReason(control, "");
+  $("set-saved").textContent = "";
   if (control.closest("form")) showSaveButton(control, "Saving…");
   settingsQueue = settingsQueue.then(async () => {
     const answer = await fetch("/api/settings", {
@@ -3963,7 +3970,10 @@ async function detectOllama() {
   const current = $("set-local-llm-model").value.trim();
   select.value = data.models.includes(current) ? current : data.models[0];
   suggestSetting("set-local-llm-model", select.value);
-  status.textContent = `Found ${data.models.length} model${data.models.length === 1 ? "" : "s"} ✓ — pick one and Save.`;
+  const next = $("set-local-llm-url").value.trim() === storedSettings.local_llm_base_url
+    ? "pick one and save it."
+    : "pick one, then save the address and the model.";
+  status.textContent = `Found ${data.models.length} model${data.models.length === 1 ? "" : "s"} ✓ — ${next}`;
 }
 
 function openSource(source) {
@@ -4564,7 +4574,10 @@ function init() {
   initTraining();
 
   for (const row of document.querySelectorAll("#settings-list button")) {
-    row.addEventListener("click", () => navigate("settings", { source: row.dataset.group }));
+    row.addEventListener("click", () => {
+      if (row.dataset.group === "phone" && openedGroup === "phone") openPhoneAccess();
+      else navigate("settings", { source: row.dataset.group });
+    });
   }
   $("settings-form").addEventListener("submit", submitSetting);
   $("settings-form").addEventListener("input", typeSetting);
@@ -4581,10 +4594,10 @@ function init() {
   $("set-ollama-detect").addEventListener("click", detectOllama);
   $("set-check-update").addEventListener("click", checkUpdateFromSettings);
   if (!isLocalPage()) {
-    $("set-ollama-detect").hidden = true;
+    $("set-ollama-detect").hidden = $("set-ollama-detect").disabled = true;
     for (const note of document.querySelectorAll(".set-elsewhere")) {
       note.hidden = false;
-      for (const el of note.closest(".setting").querySelectorAll("input, select, button")) el.hidden = true;
+      for (const el of note.closest(".setting").querySelectorAll("input, select, button")) el.hidden = el.disabled = true;
     }
   }
   window.addEventListener("keydown", (e) => {

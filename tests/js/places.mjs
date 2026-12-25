@@ -704,7 +704,7 @@ const wrong = control => reasonLine(control).classList.contains("error");
 const button = input => input.closest("form").querySelector("button");
 function word(input) {
   const { classList, disabled } = button(input), shown = text(button(input));
-  assert.equal(classList.contains("saved"), shown === "Saved");
+  assert.equal(classList.contains("saved"), ["Saved", "Removed"].includes(shown));
   return [shown, !disabled];
 }
 const sent = page => plain(page.asked("/api/settings").filter(Boolean));
@@ -953,13 +953,127 @@ for (const [id, value, refused] of [
   assert.deepEqual(sent(page), []);
 }
 
+// Save is switched off while it saves. The field beside it then takes the focus from it, whether the text is saved in the end or
+// not. On a touch screen that would open the keyboard, so there it does not. A line that is only heard repeats the word of the
+// button after each save.
+const said = ({ $ }) => text($("set-saved"));
+for (const [touch, wide] of [[false, true], [false, false], [true, false], [true, true]]) {
+  const server = keeper();
+  const page = await openSettings(server, { phone: touch });
+  const { $, document } = page;
+  await page.widen(wide);
+  await page.press("settings-accounts");
+  const name = $("set-chesscom"), left = touch ? "BODY" : "set-chesscom";
+  const holder = () => focused(page) || document.activeElement.tagName;
+  let how;
+  name.focus = function (options) {
+    how = options && plain(options);
+    El.prototype.focus.call(this, options);
+  };
+  assert.ok($("set-saved").shown);
+  assert.equal(said(page), "");
+  const byMouse = () => page.press(button(name));
+  const byKey = async () => {
+    button(name).focus();
+    await page.key(" ");
+    await page.pass(100);
+  };
+  for (const [press, value] of [[byMouse, "bea"], [byKey, "cleo"], [byMouse, "dora"]]) {
+    write(name, value);
+    for (const [online, ...outcome] of [[false, "Save", true, "Could not save settings.", ""], [true, "Saved", false, "", "Saved"]]) {
+      server.online = online;
+      const arrive = page.hold("/api/settings");
+      await press();
+      assert.deepEqual([...word(name), reason(name), said(page), holder()], ["Saving…", false, "", "", left], "the word before is gone");
+      await arrive();
+      assert.deepEqual([...word(name), reason(name), said(page), holder()], [...outcome, left]);
+      assert.deepEqual(how, touch ? undefined : { preventScroll: true });
+    }
+  }
+  write(name, "emma");
+  await enter(page, name);
+  assert.deepEqual([...word(name), holder(), said(page)], ["Saved", false, "set-chesscom", "Saved"], "Enter leaves it in the field");
+  $("set-chesscom-sync").focus();
+  await choose(page, $("set-chesscom-sync"), false);
+  assert.deepEqual([server.has.chesscom_sync, said(page), holder()], [false, "", "set-chesscom-sync"], "a switch is heard by itself");
+}
+{
+  const server = keeper({ lichess_token: "made-up-secret" });
+  const page = await openSettings(server);
+  const { $ } = page;
+  const token = $("set-token"), name = $("set-username");
+  token.focus();
+  await page.key("Backspace");
+  server.online = false;
+  await page.press(button(token));
+  assert.deepEqual([...word(token), reason(token), said(page)], ["Saved", false, "Could not save settings.", ""], "the key is still there");
+  server.online = true;
+  assert.equal(focused(page), "set-token");
+  await page.key("Backspace");
+  await page.press(button(token));
+  assert.deepEqual([...word(token), focused(page), said(page)], ["Removed", false, "set-token", "Removed"]);
+
+  write(name, "bea");
+  let arrive = page.hold("/api/settings");
+  await page.press(button(name));
+  turn($("set-chesscom-sync"), false);
+  await arrive();
+  await page.pass(100);
+  assert.deepEqual([server.has.chesscom_sync, said(page)], [false, "Saved"], "a switch does not cut the word off");
+  write(name, "cleo");
+  arrive = page.hold("/api/settings");
+  await page.press(button(name));
+  write(name, "dora");
+  button(name).focus();
+  await arrive();
+  assert.deepEqual([server.has.username, ...word(name), said(page)], ["cleo", "Save", true, ""], "there is something new to save");
+  assert.equal(page.document.activeElement === button(name), true, "it can be pressed at once");
+  write(token, "made-up");
+  arrive = page.hold("/api/settings");
+  await page.press(button(token));
+  write(token, "");
+  await arrive();
+  assert.deepEqual([...word(token), said(page)], ["Saved", false, "Saved"]);
+  for (const id of ["set-elo", "set-profile-mode", "set-anthropic-model"]) {
+    const control = $(id);
+    await choose(page, control, { "set-elo": "1800", "set-profile-mode": "all", "set-anthropic-model": "claude-haiku-4-5" }[id]);
+    assert.deepEqual([sent(page).length > 0, said(page)], [true, ""], id);
+  }
+
+  await page.press(button(name));
+  assert.equal(said(page), "Saved");
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  assert.equal(said(page), "", "it is not said again on the next visit");
+  write(name, "emma");
+  arrive = page.hold("/api/settings");
+  await page.press(button(name));
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  await arrive();
+  await page.pass(100);
+  assert.deepEqual([server.has.username, $("settings-form").shown, said(page)], ["emma", true, ""]);
+}
+{
+  const page = await openSettings(keeper(), { phone: true });
+  const name = page.$("set-username");
+  await page.press("settings-accounts");
+  write(name, "bea");
+  await page.press(button(name));
+  assert.equal(said(page), "Saved");
+  await page.press("root-back");
+  await page.press("settings-engine");
+  assert.equal(said(page), "", "the next group does not bring it back");
+}
+
 // A stored key never comes to the page. An empty field removes it only on the computer itself, and only after the field was changed.
+// There the field says how.
 for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "local_llm_api_key"], ["set-anthropic-key", "anthropic_api_key"]]) {
   for (const away of [false, true]) {
     const server = keeper({ [key]: "made-up-secret" }, away);
     const page = await openSettings(server, away ? elsewhere : {});
     const { $, document } = page;
-    const field = $(id), empty = ["", "Saved", "Saved", false];
+    const field = $(id), empty = ["", away ? "Saved" : "Saved (Backspace removes it)", "Saved", false];
     const shows = () => [field.value, field.placeholder, ...word(field)];
     const everything = () => JSON.stringify(document.inside.map(el => [el.attributes, el.typed])) + text(document);
     assert.deepEqual(shows(), empty);
@@ -978,8 +1092,9 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
     field.fire("keydown", { key: "Backspace" });
     await enter(page, field);
     assert.deepEqual(sent(page), away ? [] : [{ [key]: "" }]);
-    assert.deepEqual(shows(), away ? empty : ["", "", "Saved", false]);
+    assert.deepEqual(shows(), away ? empty : ["", "", "Removed", false]);
     write(field, "another-secret");
+    assert.deepEqual(word(field), ["Save", true]);
     await enter(page, field);
     assert.equal(server.has[key], "another-secret");
     assert.deepEqual(shows(), empty);
@@ -993,6 +1108,9 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   assert.deepEqual([field.value, field.placeholder, ...word(field)], ["", "", "Save", false]);
   field.fire("keydown", { key: "Delete" });
   assert.deepEqual(word(field), ["Save", false], "there is no key to remove");
+  write($("set-username"), "");
+  await enter(page, $("set-username"));
+  assert.deepEqual([$("set-username").value, ...word($("set-username"))], ["", "Saved", false], "an empty text is a value like any other");
 }
 {
   const page = await openSettings(keeper({ lichess_token: "made-up-secret" }));
@@ -1067,6 +1185,20 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   write(recent, "70");
   await choose(page, mode, "all");
   assert.deepEqual([mode.value, recent.shown, recent.value, server.has.profile_recent], ["all", false, "0", "0"]);
+}
+
+// The field for all-time games takes its value with spaces around it: a phone puts one after a word that it completes. They are
+// not sent.
+{
+  const server = keeper({ profile_lifetime: "300" });
+  const page = await openSettings(server);
+  const field = page.$("set-lifetime");
+  const taken = value => new RegExp(`^(?:${field.getAttribute("pattern")})$`, "v").test(value);
+  for (const value of ["all", "ALL", "0", "300", "all ", " All", "  300 "]) assert.ok(taken(value), `"${value}"`);
+  for (const value of [" ", "al l", "all 300", "3 0", "-1", "1.5", "none", "allx"]) assert.ok(!taken(value), `"${value}"`);
+  write(field, "all ");
+  await enter(page, field);
+  assert.deepEqual([sent(page), field.value, ...word(field)], [[{ profile_lifetime: "all" }], "all", "Saved", false]);
 }
 
 // The number of games to check belongs to the switch above it, and the way to send a key to a key.
@@ -1252,7 +1384,7 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   await page.press("settings-engine");
   assert.equal($("set-ollama-model-select").shown, false);
   await page.press("set-ollama-detect");
-  assert.equal(text($("set-ollama-status")), "Found 2 models ✓ — pick one and Save.");
+  assert.equal(text($("set-ollama-status")), "Found 2 models ✓ — pick one, then save the address and the model.");
   assert.deepEqual([$("set-local-llm-url").value, ...word($("set-local-llm-url"))], ["http://192.0.2.9:1", "Save", true]);
   assert.deepEqual([$("set-local-llm-model").value, ...word($("set-local-llm-model"))], ["made-up-a", "Save", true]);
   await choose(page, $("set-ollama-model-select"), "made-up-b");
@@ -1268,6 +1400,32 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   await page.press("settings-engine");
   assert.equal($("set-ollama-model-select").shown, false);
   assert.equal($("set-local-llm-model").value, "made-up-b");
+}
+// It asks for the address only while the field holds another one than the stored one. A model alone changes nothing.
+{
+  let models = ["made-up-a", "made-up-b"];
+  const page = await start({
+    "/api/settings": keeper({ local_llm_base_url: "http://192.0.2.9:1" }).answer,
+    "/api/ollama/models": () => ({ ok: true, base_url: "http://192.0.2.9:1", models }),
+  });
+  const { $ } = page;
+  const address = $("set-local-llm-url");
+  const told = async () => {
+    await page.press("set-ollama-detect");
+    return text($("set-ollama-status"));
+  };
+  await page.press("tab-settings");
+  await page.press("settings-engine");
+  assert.equal(await told(), "Found 2 models ✓ — pick one and save it.");
+  write(address, "");
+  assert.equal(await told(), "Found 2 models ✓ — pick one and save it.", "it found the stored address again");
+  write(address, "http://192.0.2.9:2");
+  assert.equal(await told(), "Found 2 models ✓ — pick one, then save the address and the model.");
+  models = ["made-up-a"];
+  assert.equal(await told(), "Found 1 model ✓ — pick one, then save the address and the model.");
+  await enter(page, address);
+  write(address, " http://192.0.2.9:2 ");
+  assert.equal(await told(), "Found 1 model ✓ — pick one and save it.");
 }
 {
   const page = await start({ "/api/ollama/models": { ok: true, base_url: "http://192.0.2.9:1", models: [] } });
@@ -1293,8 +1451,6 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   assert.doesNotMatch(text($("phone-access")), /made-up/, "the key is in the code only");
   assert.equal(document.querySelector("#phone-access img").getAttribute("alt"), "QR code for http://192.0.2.7:8765/", "without the key");
   assert.equal(focused(page), "settings-phone");
-  await page.press("settings-phone");
-  assert.equal(page.asked("/api/phone-access").length, 0, "it is open already");
   await page.press("settings-coaching");
   assert.equal(text($("phone-access")), "");
   assert.doesNotMatch(secret(), /made-up/);
@@ -1321,6 +1477,48 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   assert.ok(page.document.querySelector("#phone-access img"));
   await page.press("root-back");
   assert.equal(page.$("phone-access").childElementCount, 0);
+}
+
+// Another press on the open Phone row reads it again, for example after the app has restarted. Only that press does: a new key
+// that is being asked for stays when the page comes back to the group by itself.
+{
+  let access = { active: false, enabled: true, port: 8765, address: "http://192.0.2.7:8765", url: "http://192.0.2.7:8765" };
+  const page = await start({ "/api/phone-access": () => access });
+  const { $, document } = page;
+  const asked = () => page.asked("/api/phone-access").length;
+  await page.press("tab-settings");
+  await page.press("settings-phone");
+  assert.match(text($("phone-access")), /restart the app so your phone can connect/);
+  assert.notEqual(text($("set-lan-connect")), "");
+  assert.equal(asked(), 1);
+  access = answers["/api/phone-access"];
+  await page.press("settings-phone");
+  assert.equal(asked(), 1);
+  assert.ok(document.querySelector("#phone-access img"));
+  assert.equal(text($("set-lan-connect")), "");
+  assert.deepEqual([openGroup(page), focused(page)], ["phone", "settings-phone"]);
+
+  await page.press("pp-new-key");
+  for (const again of [
+    () => page.api.navigate("settings", { source: "phone" }), () => page.press("tab-settings"),
+    () => page.widen(false), () => page.widen(true),
+  ]) {
+    await again();
+    await page.pass(100);
+    assert.deepEqual([asked(), $("pp-replace").shown], [0, true]);
+  }
+  await page.press("settings-phone");
+  assert.deepEqual([asked(), $("pp-replace").shown, focused(page)], [1, false, "settings-phone"]);
+
+  page.asked("/api/settings");
+  for (const row of document.querySelectorAll("#settings-list button")) {
+    if (row.id === "settings-phone") continue;
+    await page.press(row);
+    const before = JSON.stringify(page.history.state);
+    asked();
+    await page.press(row);
+    assert.deepEqual([asked(), page.asked("/api/settings").length, JSON.stringify(page.history.state)], [0, 0, before], row.id);
+  }
 }
 
 // What it says when there is no code to show, or when it will stop.
@@ -1502,6 +1700,36 @@ for (const [access, words, broken] of [
 {
   const page = await openSettings(keeper());
   assert.equal(page.document.querySelectorAll(".set-elsewhere").filter(note => !note.hidden).length, 0, "this is the computer");
+}
+
+// What is hidden there is switched off as well. The words of a hidden switch still stand there, and a tap on them does nothing.
+for (const away of [true, false]) {
+  const server = keeper({ local_llm_api_key: "made-up", stockfish_path: "/made/up/old" }, away);
+  const page = await openSettings(server, away ? elsewhere : {});
+  const { $, document } = page;
+  const fields = ["set-stockfish", "set-local-llm-url"].map($), box = $("set-lan-access"), detect = $("set-ollama-detect");
+  const controls = [box, ...fields.flatMap(field => [field, button(field)]), detect, $("set-local-llm-key-header")];
+  const hidden = document.querySelectorAll("#settings-form input, #settings-form select, #settings-form button").filter(el => el.hidden);
+  assert.equal(hidden.length, away ? controls.length : 0);
+  assert.ok(hidden.every(el => controls.includes(el)));
+  assert.deepEqual(controls.map(el => el.disabled), controls.map(el => away || fields.some(field => button(field) === el)));
+
+  box.closest("label").click();
+  await page.pass(100);
+  assert.deepEqual([sent(page), box.checked, reason(box) !== ""], away ? [[], false, false] : [[{ web_host: "0.0.0.0" }], true, true]);
+  for (const field of fields) {
+    write(field, "/made/up/new");
+    assert.deepEqual(word(field), ["Save", !away], "typing does not switch it on again");
+    button(field).click();
+    await enter(page, field);
+    assert.deepEqual([sent(page).length, server.has[field.dataset.setting] === "/made/up/new"], [away ? 0 : 1, !away], field.id);
+  }
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  assert.deepEqual(fields.map(field => word(field)[1]), [false, false]);
+  detect.click();
+  await page.pass(100);
+  assert.equal(page.asked("/api/ollama/models?url=%2Fmade%2Fup%2Fnew").length, away ? 0 : 1);
 }
 
 // The first run asks for a name. Closing it leaves the focus on the page.

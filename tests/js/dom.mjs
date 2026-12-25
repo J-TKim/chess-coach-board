@@ -149,7 +149,17 @@ export class El {
     }
     return event;
   }
-  click() { this.fire("click", { detail: 1 }); }
+  // What a press does by itself: a label presses the control in it, a switch turns, and a button sends its form. A control that is
+  // switched off does nothing.
+  click() {
+    if (this.disabled || this.fire("click", { detail: 1 }).defaultPrevented) return;
+    if (this.tagName === "LABEL") this.querySelector("input")?.click();
+    if (this.tagName === "BUTTON" && this.type !== "button") this.closest("form")?.fire("submit");
+    if (this.type !== "checkbox") return;
+    this.checked = !this.checked;
+    this.fire("input");
+    this.fire("change");
+  }
 }
 for (const name of ["hidden", "disabled", "open", "checked", "inert"]) {
   Object.defineProperty(El.prototype, name, {
@@ -325,9 +335,11 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
 
   return {
     $, api, document, window, history, hold, arrive,
+    // A control that is switched off while it has the focus keeps it until the page is drawn again. Then the body has it.
     async pass(ms) {
       const end = now + ms;
       for (await settle(); ; await settle()) {
+        if (document.activeElement.disabled) document.activeElement.blur();
         const [next] = timers.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at);
         if (!next) break;
         now = next.at;

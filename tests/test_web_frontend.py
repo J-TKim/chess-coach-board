@@ -1306,7 +1306,16 @@ def test_each_setting_says_beside_it_why_it_could_not_be_saved_and_where_it_can_
     view = _settings_view()
     assert 'type="number" min="1" max="50" step="1" required' in _tag(view, "set-chesscom-sync-max")
     assert 'type="number" min="0" step="1" required' in _tag(view, "set-recent")
-    assert 'pattern="[Aa][Ll][Ll]|[0-9]+"' in _tag(view, "set-lifetime")
+    assert r'pattern="\s*([Aa][Ll][Ll]|[0-9]+)\s*"' in _tag(view, "set-lifetime")
+
+
+def test_the_word_after_a_save_is_heard_and_not_seen():
+    form = _settings_view().split('<div id="settings-form" hidden>', 1)[1]
+    assert form.split("<section", 1)[0].strip() == '<p id="set-saved" role="status"></p>', "in the form, and in none of its groups"
+    # A screen reader passes over what is not displayed.
+    look = _declared("#set-saved")
+    assert "position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;" in look
+    assert not re.search(r"display|visibility", look)
 
 
 def test_every_control_in_settings_has_a_name():
@@ -1325,6 +1334,22 @@ def test_a_switch_is_as_large_as_a_finger():
     rules = {selector: text for around, selector, text in _rules(_served_js("styles.css")) if not around}
     assert "min-height: 66px" in rules[".set-check"]
     assert "width: 52px" in rules[".set-check input"] and "height: var(--tap)" in rules[".set-check input"]
+
+
+def test_a_message_under_a_switch_keeps_off_the_line_of_the_next_setting():
+    assert "box-shadow: inset 0 1px var(--rule);" in _declared(".setting:has(.set-check) + .setting:has(.set-check)")
+    assert "margin-bottom: 12px;" in _declared(".set-check ~ .set-reason:not(:empty)")
+    assert "margin: 0;" in _declared(":is(.set-hint, .set-reason):empty"), "without a message nothing moves"
+    switches = [row for row in _settings_view().split('class="setting"') if '<label class="set-check">' in row]
+    assert len(switches) == 8 and all(row.index("</label>") < row.index('class="set-reason"') for row in switches)
+
+
+def test_a_field_leaves_room_for_a_save_button_only_where_it_has_one():
+    fields = re.findall(r'<(form|div)(?: id="[\w-]+")? class="setting"[^>]*>\s*<label for="([\w-]+)">[^<]*</label>\s*<input', _settings_view())
+    assert [name for around, name in fields if around == "div"] == ["set-data-dir"]
+    assert "grid-column: 1 / -1;" in _declared(".setting > *", PHONE)
+    assert "grid-column: 2;" in _declared("#settings-form .setting > .primary", PHONE)
+    assert "grid-column: 1;" in _declared("form.setting > input", PHONE) and not _declared(".setting > input", PHONE)
 
 
 def test_the_switch_for_the_network_names_its_risks():
@@ -1374,6 +1399,22 @@ def test_a_help_text_names_only_places_that_exist():
         assert [path for path in paths if not path.startswith(names)] == [], place
 
 
+def test_the_web_page_and_the_readme_tell_each_step_with_an_own_model_as_the_app_does():
+    # Address and model are saved one by one: with a model alone Coach stays on Claude. An empty key field alone removes nothing.
+    from server import config
+
+    main = _served_main_js()
+    page, readme = (
+        " ".join(re.sub(r"<[^>]+>|\*\*", "", (Path(config.PROJECT_ROOT) / name).read_text(encoding="utf-8")).split())
+        for name in ("docs/index.html", "README.md")
+    )
+    for text in (main, page, readme):
+        assert "pick one, then save the address and the model." in text
+    assert '"Saved (Backspace removes it)"' in main and 'button.textContent = "Remove";' in main
+    assert "To go back to your subscription, empty the address and save it. Remove the API key as well: press Backspace in its " \
+           "empty field, then Remove." in page
+
+
 def test_the_pairing_code_is_read_only_in_the_phone_group():
     # Opening the page or Settings never asks for the key. The group does, and leaving it takes the code off the page.
     main, index = _served_main_js(), _served_js("index.html")
@@ -1401,6 +1442,15 @@ def test_a_list_of_choices_has_the_arrow_of_the_page():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_games_and_add_games_on_the_phone_and_on_the_laptop():
     subprocess.run(["node", Path(__file__).parent / "js/games.mjs"], check=True, timeout=30)
+
+
+def test_review_game_beside_the_list_is_in_sight_on_a_laptop():
+    side = _px(_of(_declared('[data-view="games"][data-source=""]', LAPTOP), "--side"))
+    head, words = _declared("#game-preview header", LAPTOP), _declared("#preview-mistake", LAPTOP)
+    # The last game ends 239px below the top of the window. The preview begins there.
+    assert 239 + _px(_of(head, "min-height")) + side + _px(_of(words, "min-height")) + 52 <= 800
+    # Two lines of words below the board do not move the button.
+    assert 2 * _px(_of(words, "padding-block")) + 2 * 22 + 4 <= _px(_of(words, "min-height"))
 
 
 def test_the_header_switch_has_three_activities_and_shows_without_puzzles():

@@ -44,7 +44,9 @@ const deal = (marks, remaining, { sent }) => run(marks, remaining, { puzzle: sen
 const right = (marks, remaining, time_bonus = 0) => run(marks, remaining, { correct: true, puzzle_done: true, solved: true, time_bonus });
 const reply = (marks, remaining, uci) => run(marks, remaining, { correct: true, puzzle_done: false, solved: false, opponent_reply_uci: uci });
 const wrong = (marks, remaining) => run(marks, remaining, { correct: false, puzzle_done: true, solved: false });
-const played = ({ sent }, your_move, solved = true) => ({ ...sent, solved, your_move });
+// The place of a move in the puzzle: 1 is the first move of the player, 3 the second.
+const played = ({ sent, solution }, your_move, solved = true, ply_index = solved ? solution.solution_uci.length : 1) =>
+  ({ ...sent, solved, your_move, ply_index });
 // The end of a run. `before` is the best of the runs before it.
 function over(marks, before, log) {
   const view = run(marks, 0, { active: false, ended: true, previous_high: before, log });
@@ -332,7 +334,7 @@ for (const phone of [false, true]) {
   // The coach explains the move that was wrong, and answers questions about it.
   await page.press("pz-explain");
   assert.equal(seen($("pz-explain-out")), "The rook leaves the last rank.");
-  assert.deepEqual(page.asked("/api/puzzle/explain"), [{ id: "rank", outcome: "failed", your_move: "d8d2" }]);
+  assert.deepEqual(page.asked("/api/puzzle/explain"), [{ id: "rank", outcome: "failed", your_move: "d8d2", ply_index: 1 }]);
   $("pz-chat-input").value = "Why?";
   $("pz-chat-form").fire("submit");
   await page.pass(0);
@@ -346,7 +348,7 @@ for (const phone of [false, true]) {
   assert.deepEqual([seen($("pz-explain-out")), $("pz-chat").shown], [null, false], "the words about the other puzzle are gone");
   const explained = page.hold("/api/puzzle/explain");
   await page.press("pz-explain");
-  assert.deepEqual(page.asked("/api/puzzle/explain"), [{ id: "mate", outcome: "solved_first_try", your_move: "d1d8" }]);
+  assert.deepEqual(page.asked("/api/puzzle/explain"), [{ id: "mate", outcome: "solved_first_try", your_move: null, ply_index: 1 }]);
   $("pz-storm-next").focus();
   await page.press("pz-storm-next");
   await page.pass(100);
@@ -534,10 +536,30 @@ for (const [uci, address, move, asked] of [
   await page.pass(500);
   if (arrive) await arrive();
   assert.ok(locked(page), "nothing comes before the result");
+  assert.equal(seen(page.$("pz-status")), "Ending the run…");
   await finish();
+  assert.equal(seen(page.$("pz-status")) || "", "");
   assert.deepEqual([page.sent(), result(page)[0]], [asked, "Run complete"]);
   await page.pass(100);
   assert.deepEqual([board(page), told(page)[0]], [fork.sent.fen, "Missed You played White"]);
+}
+
+// The words of a run that is ending stay with it: neither another page nor the next run shows them.
+{
+  const page = await start({ start: [deal("", 180, mate), deal("", 180, fork)], end: [over("", 12, [])] });
+  const { $ } = page;
+  await page.begin();
+  const arrive = page.hold("/api/puzzle/storm/end");
+  await page.press("task-back");
+  await page.press("storm-exit-end");
+  assert.equal(seen($("pz-status")), "Ending the run…");
+  await page.press("tab-games");
+  await page.press("tab-today");
+  await page.enter();
+  assert.equal(text($("pz-status")), "");
+  await arrive();
+  await page.press("pz-storm-start");
+  assert.equal(text($("pz-status")), "");
 }
 
 // A result that did not come can be asked for again: after End run, and when the answer to the last move was lost.
@@ -676,6 +698,56 @@ for (const [count, grouped, left] of [[6, false], [7, true, 1], [12, true, 6]]) 
   assert.equal($("pz-storm-later").disabled, false);
   await page.press("pz-storm-later");
   assert.deepEqual([numbers(page).length, $("pz-storm-later").disabled], [left, true]);
+}
+
+// A miss at the second move: its arrow stands on that step of the line, and the coach is told where it was played. About a
+// solved puzzle no move is in question. A log that does not know the place shows no arrow.
+for (const phone of [false, true]) {
+  const place = "/api/puzzle/explain";
+  const page = await start({
+    start: [deal("", 1, fork)],
+    next: [over("--+", 12, [played(fork, "c7b5", false, 3), { ...played(rank, "d8d2", false), ply_index: undefined }, played(fork, "c7a8")])],
+  }, {
+    [place]: { answer: "The knight leaves the rook alone.", session_id: "one", chat_fen: fork.fens[2] },
+    "/api/chat": { answer: "It is not a check.", session_id: "one" },
+  }, { phone });
+  const { $, board } = page;
+  await page.begin();
+  const arrive = page.hold("/api/puzzle/solution?id=fork");
+  await page.pass(1000);
+  if (phone) await page.press(list(page)[0]);
+  await page.pass(500);
+  const opened = [["Missed You played White", "Theme: fork, hanging piece, pin"], fork.sent.fen, []];
+  assert.deepEqual([told(page).slice(0, 2), board.fen, board.arrows], opened, "the solution is not there yet");
+  await arrive();
+  await page.pass(500);
+  assert.deepEqual([told(page).slice(0, 2), board.fen, board.arrows], opened);
+  await page.pass(5000);
+  const step = async (button, label, fen, ...arrows) => {
+    if (button) await page.press(button);
+    assert.deepEqual([told(page)[2], board.fen, board.arrows], [label, fen, arrows]);
+  };
+  await step(null, "Move 3 of 3", fork.fens[3], "green c7a8");
+  await step("pz-review-prev", "Move 2 of 3", fork.fens[2], "green e8d7", "played c7b5");
+  await step("pz-review-prev", "Move 1 of 3", fork.fens[1], "green d5c7");
+  await step("pz-review-prev", "Before", fork.sent.fen);
+
+  const ask = async () => {
+    await page.press("pz-explain");
+    $("pz-chat-input").value = "Why?";
+    $("pz-chat-form").fire("submit");
+    await page.pass(0);
+    const [{ fen, last_move }] = page.asked("/api/chat");
+    return [page.asked(place), fen, last_move];
+  };
+  assert.deepEqual(await ask(), [[{ id: "fork", outcome: "failed", your_move: "c7b5", ply_index: 3 }], fork.fens[2], "c7b5"]);
+  await page.press("pz-storm-next");
+  await page.pass(500);
+  await step(null, "Before", rank.sent.fen);
+  await page.press("pz-storm-next");
+  await page.pass(5000);
+  await step("pz-review-prev", "Move 2 of 3", fork.fens[2], "green e8d7");
+  assert.deepEqual(await ask(), [[{ id: "fork", outcome: "solved_first_try", your_move: null, ply_index: 3 }], fork.fens[2], null]);
 }
 
 // The solution of a puzzle that is not open any more changes nothing.

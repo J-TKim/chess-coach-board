@@ -111,6 +111,7 @@ async function start(changes = {}, options) {
     await page.pass(100);
   };
   await page.pass(1000);
+  options?.restore?.(page);
   await page.press("mode-openings");
   return Object.assign(page, { board, answers });
 }
@@ -151,7 +152,7 @@ const lists = ({ $ }) => $("openings-body").querySelectorAll("h2").map(text);
   assert.deepEqual($("op-replies").querySelectorAll(".bar > span").map(el => el.getAttribute("style")), ["width: 44%", "width: 40%"]);
   // The arrow of a weak line lies on top, and a move is as thick as its share of the games.
   assert.deepEqual(arrows(page), [["d7d5", "paleGrey", 7], ["f7f5", "paleGrey", 5], ["e7e6", "paleGrey", 5], ["c7c5", "paleGrey", 5], ["g8f6", "red", 5]]);
-  assert.equal(told($("op-weakest")), "Weakest: 1…Nf6 40% in 5 games");
+  assert.equal(told($("op-weakest")), "Weakest: 1…Nf6 in 5 games");
   assert.equal(told($("op-practise")), "Practise 9 positions");
   assert.deepEqual([$("op-start").disabled, $("op-back").disabled], [false, false]);
   assert.deepEqual([line(page), text($("op-side")), $("op-side").querySelector(".disk").className], [["1.d4"], "Black to move", "disk black"]);
@@ -193,7 +194,7 @@ const lists = ({ $ }) => $("openings-body").querySelectorAll("h2").map(text);
   assert.deepEqual(arrows(page), [["d2d4", "paleGrey", 11], ["c2c4", "paleGrey", 4]]);
   assert.deepEqual([told($("op-practise")), told($("op-detail")), line(page)], [null, null, []]);
   assert.deepEqual([$("op-start").disabled, $("op-back").disabled], [true, true]);
-  assert.equal(told($("op-weakest")), "Weakest: 1…Nf6 40% in 5 games");
+  assert.equal(told($("op-weakest")), "Weakest: 1…Nf6 in 5 games");
   // The button that was pressed cannot keep the focus.
   assert.equal(focused(page), "reply-d2d4");
 }
@@ -217,7 +218,7 @@ const lists = ({ $ }) => $("openings-body").querySelectorAll("h2").map(text);
   assert.equal(jumps, false);
   delete $("op-back").focus;
   assert.equal(at(page), "2…e6 Opening d4 d5 c4 e6 4 games Few games so far score 50%");
-  assert.deepEqual([tiles(page), arrows(page)], [["No reply here in three or more games."], []]);
+  assert.deepEqual([tiles(page), arrows(page)], [["The tree ends here."], []]);
   assert.deepEqual([text($("op-others")), told($("op-practise"))], ["", "Practise 1 position"]);
   assert.equal(focused(page), "op-back");
   // The last three moves are buttons too.
@@ -285,7 +286,7 @@ const lists = ({ $ }) => $("openings-body").querySelectorAll("h2").map(text);
   const page = await start();
   const { $, board } = page;
   const weakest = () => [shown(page), $("op-weakest").getAttribute("aria-pressed"), text($("op-weakest"))];
-  const name = "Weakest: 1…Nf6 40% in 5 games";
+  const name = "Weakest: 1…Nf6 in 5 games";
   await page.press(tile(page, closed));
   await page.press(tile(page, gambit));
   assert.deepEqual(weakest(), [gambit.fen, "false", name]);
@@ -302,14 +303,33 @@ const lists = ({ $ }) => $("openings-body").querySelectorAll("h2").map(text);
   await page.press("op-weakest");
   assert.deepEqual(weakest(), [pawn.fen, "false", name]);
 
-  // A look at the replies of the weakest line does not change where its second press leads.
-  const deeper = await start({ "/api/insights/openings": { ...answer, sides: { black, white: { ...white, weakest: gambit.moves } } } });
-  await deeper.press("op-weakest");
-  await deeper.press(tile(deeper, declined));
-  await deeper.press("op-back");
-  assert.equal(shown(deeper), gambit.fen);
-  await deeper.press("op-weakest");
-  assert.equal(shown(deeper), pawn.fen);
+  // That place is forgotten as soon as another button moves the tree.
+  for (const walk of [
+    async deeper => {
+      await deeper.press(tile(deeper, declined));
+      await deeper.press("op-back");
+    },
+    async deeper => {
+      await deeper.press(tile(deeper, declined));
+      await deeper.press(deeper.document.querySelectorAll("#op-line button").find(button => text(button) === "2.c4"));
+    },
+    async deeper => {
+      await deeper.key("ArrowLeft");
+      await deeper.key("ArrowRight");
+    },
+    async deeper => {
+      for (const id of ["op-start", "op-weakest", "op-weakest", "op-weakest"]) await deeper.press(id);
+      await deeper.press("op-start");
+      for (const node of [pawn, closed, gambit]) await deeper.press(tile(deeper, node));
+    },
+  ]) {
+    const deeper = await start({ "/api/insights/openings": { ...answer, sides: { black, white: { ...white, weakest: gambit.moves } } } });
+    await deeper.press("op-weakest");
+    await walk(deeper);
+    assert.equal(shown(deeper), gambit.fen);
+    await deeper.press("op-weakest");
+    assert.equal(shown(deeper), closed.fen);
+  }
 }
 
 // The words of one line can begin like those of another: castling short, and castling long.
@@ -439,6 +459,17 @@ const lists = ({ $ }) => $("openings-body").querySelectorAll("h2").map(text);
   await walk.press(tile(walk, knight));
   await walk.press("op-weakest");
   assert.equal(shown(walk), pawn.fen);
+}
+
+// A browser fills in the lists as they were before a reload. They show what the page asks for.
+{
+  const page = await start({}, { saved: { openingsTimeClass: "blitz" }, restore: ({ $ }) => {
+    $("openings-class").value = "rapid";
+    $("openings-period").value = "30";
+  } });
+  assert.deepEqual(["openings-class", "openings-period"].map(id => page.$(id).value), ["blitz", "0"]);
+  assert.equal(page.asked(url(0, "blitz")).length, 1);
+  assert.equal(text(page.$("openings-choice")), "Blitz · All time");
 }
 
 // The list of the two choices closes as the one of the difficulty does.
