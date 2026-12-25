@@ -160,7 +160,9 @@ for (const name of ["hidden", "disabled", "open", "checked", "inert"]) {
     },
   });
 }
-for (const [name, attribute] of [["id", "id"], ["className", "class"], ["type", "type"], ["title", "title"]]) {
+for (const [name, attribute] of [
+  ["id", "id"], ["className", "class"], ["type", "type"], ["title", "title"], ["placeholder", "placeholder"], ["defaultValue", "value"],
+]) {
   Object.defineProperty(El.prototype, name, {
     get() { return this.attributes[attribute] ?? ""; },
     set(value) { this.attributes[attribute] = String(value); },
@@ -217,11 +219,15 @@ function is(el, simple) {
 // One load of the page. The history keeps copies of its entries, as the browser does; `before` and `after` are entries that
 // an earlier load left around the one that is open now.
 function browser(html, { phone = false, still = false, before = [], entry = null, after = [] }) {
-  const document = new El("#document"), ids = new Map();
+  const document = new El("#document"), ids = new Map(), widths = [];
   parse(html, document);
   const window = Object.assign(new El("window"), {
     scrollY: 0, innerWidth: phone ? 393 : 1280, innerHeight: phone ? 696 : 800, scrollTo(_, y) { window.scrollY = y; },
-    matchMedia: query => Object.assign(new El("media"), { matches: /reduce/.test(query) ? still : phone }),
+    matchMedia(query) {
+      const media = Object.assign(new El("media"), { matches: /reduce/.test(query) ? still : phone });
+      if (/width/.test(query)) widths.push(media);
+      return media;
+    },
     getSelection: () => ({ isCollapsed: true }),
   });
   Object.assign(document, {
@@ -243,7 +249,7 @@ function browser(html, { phone = false, still = false, before = [], entry = null
     back() { window.fire("popstate", { state: stack[--index] }); },
     forward() { window.fire("popstate", { state: stack[++index] }); },
   };
-  return { document, window, history };
+  return { document, window, history, widths };
 }
 
 // An answer of the server with an error status. It can say something like any other answer.
@@ -255,7 +261,7 @@ export class Failure {
 // moves when a test says so. `globals` gives the code what is not part of the browser, and gets the clock. `late` is an address
 // whose first answer is kept back from the start.
 export function load(html, code, server, globals, { saved = {}, session = { chessAppSession: "1" }, address = "http://localhost/", late, ...options } = {}) {
-  const { document, window, history } = browser(html, options);
+  const { document, window, history, widths } = browser(html, options);
   const $ = document.getElementById;
 
   let now = 0, timers = [];
@@ -314,6 +320,14 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
         next.fn();
       }
       now = end;
+    },
+    // The window gets as wide as on a laptop, or as narrow as on a phone.
+    async widen(wide) {
+      for (const media of widths) {
+        media.matches = !wide;
+        media.fire("change");
+      }
+      await settle();
     },
     // What was asked of one address since the last look.
     asked(url) {

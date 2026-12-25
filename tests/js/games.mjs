@@ -571,7 +571,7 @@ const send = async (page, id) => {
   assert.deepEqual(heading(page), ["Games", null]);
   await open(page, "add");
   await page.press("add-accounts");
-  assert.deepEqual([heading(page)[0], page.$("settings-view").shown], ["Settings", true]);
+  assert.deepEqual([heading(page)[0], page.$("settings-view").shown], ["Accounts", true]);
 }
 
 // On the laptop the four forms share one screen. Nothing is read before Load, and the games stand in one list with its title.
@@ -633,6 +633,18 @@ for (const source of ["add", "lichess", "chesscom", "paste", "supabase"]) {
 
   await page.press("set-as-me");
   assert.deepEqual([page.asked("/api/settings"), status(page), text(page.$("set-as-me"))], [[{ username: "Remote 6" }], "Account saved.", "✓ This is your account"]);
+
+  // Settings waits for a name that is still being saved: it would show the old one.
+  type(page, "lichess-user", "Remote 7");
+  const saved = page.hold("/api/settings");
+  await page.press("set-as-me");
+  assert.deepEqual(page.asked("/api/settings"), [{ username: "Remote 7" }]);
+  await page.press("tab-settings");
+  assert.deepEqual(page.asked("/api/settings"), []);
+  await saved();
+  assert.equal(page.asked("/api/settings").length, 1);
+  await page.back();
+  type(page, "lichess-user", "Remote 6");
 
   for (const [answer, words] of [
     [{ games: [] }, "No games found."], [{ error: "User not found." }, "User not found."], [offline, "Could not reach Lichess. Try again."],
@@ -915,22 +927,6 @@ for (const [source, options, back] of [[undefined, phone, "Games"], ["lichess", 
   assert.deepEqual([heading(page)[0], shown(page, forms)], ["Add games", forms]);
   await turn(true);
   assert.deepEqual([heading(page)[0], shown(page, forms)], ["Paste PGN", ["paste-form"]]);
-}
-
-// Settings saves the name of the user while the form of Lichess is open again: the form knows it at once.
-{
-  const page = await start();
-  await open(page, "add");
-  type(page, "lichess-user", "Zoe");
-  await page.press("add-accounts");
-  page.changes["/api/settings"] = { settings: { username: "zoe" } };
-  const saved = page.hold("/api/settings");
-  page.$("settings-form").fire("submit");
-  await settle();
-  await page.back();
-  assert.deepEqual([heading(page)[0], text(page.$("set-as-me"))], ["Add games", "Set as my account"]);
-  await saved();
-  assert.equal(text(page.$("set-as-me")), "✓ This is your account");
 }
 
 // Two visits of the same page keep their own name, rows, selection and place, and a new visit starts without the rows of the last one.

@@ -512,16 +512,17 @@ _APP_HELP = (
     "computer, \"Coach's lesson\" opens it again. The tool save_coach_note writes them, not this chat.\n"
     "- Under Review tools, the button Review …'s side (with the opponent's name) re-analyses the same "
     "game from the opponent's perspective, and \"Open this game on\" Lichess or Chess.com leads to the original.\n"
-    "- Settings: Account (Lichess and Chess.com usernames, other accounts, Lichess token, auto-sync of "
-    "new Chess.com games on launch), Coaching (mistake sensitivity, AI coach summary, personalisation), "
-    "Puzzles, Phone, Engine & AI (network access, Stockfish, AI model or API key) and About (version, "
-    "data folder).\n"
+    "- Settings has six groups: Accounts (Chess.com and Lichess usernames, other names, Lichess token, auto-sync "
+    "of new Chess.com games on launch), Coaching (how strict, AI coach summary, personalisation, coaching "
+    "memory), Exercises (animations, next puzzle, positions from the user's games), Phone (network access, QR "
+    "code), Engine and AI (Stockfish, AI model or API key) and About (version, updates, data folder). A switch "
+    "or a choice is saved at once, a text with the \"Save\" button beside it.\n"
     "- Settings → Phone (on the computer): use this board on a phone or tablet on the same "
     "Wi-Fi. It shows a QR code to scan with the phone's camera; scanning pairs the phone (the address alone "
-    "is refused), and it stays paired when the app restarts. \"New pairing key\" there "
+    "is refused), and it stays paired when the app restarts. \"New key\" there "
     "replaces the key, and every paired phone then has to scan the new code. It needs "
-    "network access: Settings → Engine & AI → \"Allow other devices on my network to connect\" "
-    "(or \"Turn on\" in Settings → Phone), then restart the app. Only turn it on on a "
+    "network access: turn on \"Allow other devices on my network to connect\" "
+    "in Settings → Phone, then restart the app. Only turn it on on a "
     "network you trust (e.g. home Wi-Fi). On the phone the board uses a phone layout with the menu at the "
     "bottom.\n"
     "- If the phone can't connect (same list as \"Problems connecting?\" in Settings → Phone): the "
@@ -603,9 +604,8 @@ def _phone_access_facts() -> str:
     then = f" The board will then be at {url}, but typing the address alone is refused." if url else ""
     return (
         "PHONE ACCESS RIGHT NOW: OFF (only this computer can open the board). To use a phone: open "
-        "Settings → Phone → Turn on (or Settings → Engine & AI → \"Allow other devices on my network to "
-        "connect\"), restart the app, open Settings → Phone again and scan the QR code with a phone on the "
-        "same Wi-Fi." + then
+        "Settings → Phone, turn on \"Allow other devices on my network to connect\", restart the app, "
+        "open Settings → Phone again and scan the QR code with a phone on the same Wi-Fi." + then
     )
 
 

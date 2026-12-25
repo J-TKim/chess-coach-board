@@ -2,7 +2,7 @@
 // that has made-up games, cards and settings.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { load, settle } from "./dom.mjs";
+import { El, load, settle } from "./dom.mjs";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
@@ -10,7 +10,8 @@ const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^expo
 // Two of the files have a function of the same name.
 const app = [
   script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress", "renderRatingProgress"),
-  script("main.js"), "({ navigate, exercises, trainingChoice })",
+  script("main.js"),
+  "({ navigate, exercises, trainingChoice, live: () => ({ coachAiAuto, personalizeHistory, chesscomSync, puzzleAnimations, puzzleAutoAdvance }) })",
 ].join("\n");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};
@@ -18,6 +19,7 @@ const text = el => el.textContent.replace(/\s+/g, " ").trim();
 const plain = value => JSON.parse(JSON.stringify(value));
 
 // --- what the server answers ---
+const never = new Error("offline");
 const position = new Chess();
 for (const san of ["e4", "e5", "Bc4", "Nc6"]) position.move(san);
 const card = {
@@ -41,7 +43,27 @@ const game = {
   game_id: "game-1", reviewed_side: "white", speed: "rapid", has_pgn: true, white: "Ann", black: "Ben", player_result: "win",
   date: "2026.01.04", pgn: "1. e4 e5 2. Nf3 Nc6",
 };
-const kept = { username: "ann", chesscom_username: "ann_c", web_host: "127.0.0.1" };
+const kept = {
+  username: "ann", chesscom_username: "ann_c", chesscom_sync: true, chesscom_sync_max: "5", aliases: "", lichess_token: "",
+  profile_recent: "100", profile_lifetime: "all", player_elo: "", stockfish_path: "/made/up/stockfish", coach_ai_auto: false,
+  coach_ai_persist: true, personalize_history: true, puzzle_animations: true, puzzle_auto_advance: false, puzzle_mistake_interleave: true,
+  local_llm_base_url: "", local_llm_model: "", local_llm_api_key: "", local_llm_api_key_header: "", anthropic_api_key: "",
+  anthropic_model: "claude-opus-5", web_host: "127.0.0.1",
+};
+// A server that keeps the settings it is sent. Another device only learns which keys it has. While it is not online, nothing is saved.
+function keeper(changes = {}, away = false) {
+  const has = { ...kept, ...changes };
+  const server = { has, online: true, answer(_, body) {
+    if (body && !server.online) return never;
+    for (const [key, value] of Object.entries(body ?? {})) if (!away || value !== "" || !/key$|token/.test(key)) has[key] = value;
+    const hidden = Object.keys(has).filter(key => away && /key$|token/.test(key) && has[key]);
+    return {
+      settings: { ...has, ...Object.fromEntries(hidden.map(key => [key, ""])) }, secrets_hidden: hidden, stockfish_ok: true,
+      web_port: 8765, lan_ip: "192.0.2.7", current_version: "1.2.3", data_dir: "/made/up/data",
+    };
+  } };
+  return server;
+}
 const answers = {
   "/api/puzzle/config": { enabled: true, has_engine: true, your_rating: 1200, streak: 0, daily_streak: 3, best_daily_streak: 5,
     storm_high: 12, storm_best_combo: 7 },
@@ -54,10 +76,9 @@ const answers = {
   "/api/session": { empty: true },
   "/api/analyze": { status: "running" },
   "/api/insights/progress": { day: session, weeks: [week] },
-  "/api/settings": (_, body) => ({ settings: { ...kept, ...body }, web_port: 8765, lan_ip: "192.0.2.7", current_version: "1.2.3" }),
+  "/api/settings": (url, body) => keeper().answer(url, body),
   "/api/phone-access": { active: true, enabled: true, address: "http://192.0.2.7:8765/", url: "http://192.0.2.7:8765/?key=made-up" },
 };
-const never = new Error("offline");
 
 async function start(changes = {}, options) {
   const page = load(html, app, (url, body) => {
@@ -65,6 +86,7 @@ async function start(changes = {}, options) {
     return typeof answer === "function" ? answer(url, body) : answer;
   }, () => ({
     Chess, validateFen, AbortSignal,
+    Option: function (label, value) { return Object.assign(new El("option"), { textContent: label, value }); },
     Chessground: () => ({
       state: { dom: { bounds: { clear: noop }, redraw: noop }, drawable: { brushes: {} } },
       set: noop, setShapes: noop, setAutoShapes: noop, cancelMove: noop, stop: noop, redrawAll: noop,
@@ -520,80 +542,645 @@ for (const saved of [{ pzLastMode: "1", pzSource: "safety" }, { pzLastMode: "1",
   assert.equal(text(page.$("route-message")), "Saved view unavailable. Choose a tab.");
 }
 
-// Settings reads the values of the server each time it is opened, and says while it does.
+// Settings has six groups. It reads the values of the server each time it is opened, and says while it does.
+const groups = ["Accounts", "Coaching", "Exercises", "Phone", "Engine and AI", "About"];
+const group = name => ["settings-view", name, "Settings"];
+const openGroup = ({ document }) => document.querySelectorAll(".set-panel").filter(panel => panel.shown).map(panel => panel.dataset.panel).join();
 {
   const page = await start();
-  const { $ } = page;
+  const { $, document } = page;
   const arrive = page.hold("/api/settings");
   await page.press("tab-settings");
   assert.equal(text($("settings-status")), "Loading…");
   assert.equal($("settings-form").shown, false);
   assert.equal($("settings-retry").shown, false);
+  assert.deepEqual(document.querySelectorAll("#settings-list strong").map(text), groups);
   await arrive();
   assert.equal(text($("settings-status")), "");
   assert.ok($("settings-form").shown);
-  assert.ok($("settings-save").shown);
   assert.equal($("set-username").value, "ann");
+  assert.equal(text($("set-version")), "Chess Coach Board v1.2.3");
+  assert.equal($("set-data-dir").value, "/made/up/data");
+  assert.equal(text($("set-sf-status")), "Stockfish engine found ✓");
   assert.equal(focused(page), "root-title");
-  assert.deepEqual(page.document.querySelectorAll(".set-tab-btn").map(text),
-    ["Account", "Coaching", "Puzzles", "Phone", "Engine & AI", "About"]);
-
-  $("set-username").value = "typed, never saved";
-  $("set-username").focus();
-  scroll(page, 200);
-  await page.press("tab-today");
-  const again = page.hold("/api/settings");
-  await page.press("tab-settings");
-  assert.ok(!$("settings-form").shown && !$("settings-save").shown);
-  await again();
-  assert.equal($("set-username").value, "ann", "what was not saved is gone");
-  assert.deepEqual([page.window.scrollY, focused(page)], [0, "root-title"]);
-  assert.equal(page.asked("/api/settings").length, 2);
-
-  $("set-username").value = "Bea";
-  $("settings-form").fire("submit");
-  await page.pass(100);
-  assert.equal(text($("settings-status")), "Saved");
-  assert.deepEqual(place(page), settings);
-  assert.equal(page.asked("/api/settings")[0].username, "Bea");
-  $("set-username").fire("input");
-  assert.equal(text($("settings-status")), "");
-
-  $("set-lan-access").checked = true;
-  $("settings-form").fire("submit");
-  await page.pass(5000);
-  assert.equal(text($("settings-status")), "Saved. Restart the app for the network-access change to take effect.");
-  assert.deepEqual(place(page), settings);
-  assert.equal(page.asked("/api/settings").at(-1).web_host, "0.0.0.0");
-  $("settings-form").fire("submit");
-  await page.pass(100);
-  assert.equal(text($("settings-status")), "Saved");
-  assert.ok(!("web_host" in page.asked("/api/settings")[0]), "the access is sent once");
 }
 
-// A laptop has the menu beside the board. Settings opened from an exercise starts at Puzzles.
+// On a laptop the list stays beside the open group. Going from group to group is no step of the way back.
 {
   const page = await start();
-  const open = () => page.document.querySelectorAll(".set-panel").filter(panel => panel.classList.contains("active"))
-    .map(panel => panel.dataset.panel).join();
-  await page.press(pick(page, "safety"));
+  const { $, document } = page;
+  const current = () => document.querySelectorAll("#settings-list [aria-current=true]").map(row => row.dataset.group).join();
   await page.press("tab-settings");
+  assert.deepEqual([openGroup(page), current(), text($("settings-group"))], ["accounts", "accounts", "Accounts Usernames and game sync"]);
+  await page.press("settings-engine");
   assert.deepEqual(place(page), settings);
-  assert.equal(open(), "puzzles");
-  await page.press("tab-games");
+  assert.equal(back(page), null);
+  assert.deepEqual([openGroup(page), current(), text($("settings-group"))],
+    ["engine", "engine", "Engine and AI Stockfish, AI model and API key"]);
+  assert.equal(focused(page), "settings-engine");
+  assert.equal(page.history.state.source, "engine");
   await page.press("tab-settings");
-  assert.equal(open(), "account");
+  assert.equal(openGroup(page), "engine");
+  page.api.navigate("settings", { source: "coaching" });
+  await page.pass(100);
+  assert.equal(openGroup(page), "coaching");
+  assert.equal(page.asked("/api/settings").length, 1, "the values are read once a visit");
+  await page.back();
+  assert.deepEqual(place(page), today);
+  await page.forward();
+  assert.deepEqual([...place(page), openGroup(page)], [...settings, "coaching"]);
 }
 
-// It says when that fails, and tries again.
+// On a phone the list comes first, and each group is a page behind it.
 {
-  let online = false;
-  const page = await start({ "/api/settings": (url, body) => online ? answers["/api/settings"](url, body) : never });
+  const page = await start({}, { phone: true });
+  const { $, window } = page;
+  await page.press("tab-settings");
+  assert.deepEqual(place(page), settings);
+  assert.deepEqual([$("settings-list").shown, openGroup(page), back(page)], [true, "", null]);
+  scroll(page, 90);
+  await page.press("settings-engine");
+  assert.deepEqual(place(page), group("Engine and AI"));
+  assert.deepEqual([$("settings-list").shown, openGroup(page), back(page)], [false, "engine", ["Settings", "Back to Settings"]]);
+  assert.deepEqual([window.scrollY, focused(page)], [0, "root-title"]);
+  await page.press("root-back");
+  assert.deepEqual(place(page), settings);
+  assert.deepEqual([window.scrollY, focused(page)], [90, "settings-engine"]);
+  await page.forward();
+  assert.deepEqual([...place(page), openGroup(page)], [...group("Engine and AI"), "engine"]);
+  await page.press("tab-settings");
+  assert.deepEqual(place(page), settings);
+  await page.press("settings-about");
+  page.api.navigate("settings", { source: "phone" });
+  await page.pass(100);
+  assert.deepEqual([...place(page), openGroup(page)], [...group("Phone"), "phone"]);
+  assert.equal(page.asked("/api/settings").length, 1);
+  await page.press("tab-games");
+  page.api.navigate("settings", { source: "accounts" });
+  await page.pass(100);
+  assert.deepEqual([...place(page), openGroup(page)], [...group("Accounts"), "accounts"]);
+  assert.deepEqual(back(page), ["Games", "Back to Games"]);
+  await page.press("root-back");
+  assert.deepEqual(place(page), games);
+}
+
+// A list that could not be read yet can already be used. The reason stands in the group.
+{
+  const page = await start({ "/api/settings": never }, { phone: true });
+  const { $ } = page;
+  await page.press("tab-settings");
+  assert.equal($("settings-status").shown, false);
+  await page.press("settings-about");
+  assert.equal(text($("settings-status")), "Could not load settings.");
+  assert.ok($("settings-status").shown && $("settings-retry").shown);
+}
+
+// A group can be opened while the values are still on their way.
+{
+  const page = await start({}, { phone: true });
+  const { $ } = page;
+  const arrive = page.hold("/api/settings");
+  await page.press("tab-settings");
+  await page.press("settings-accounts");
+  assert.equal(text($("settings-status")), "Loading…");
+  await arrive();
+  assert.ok($("settings-form").shown);
+  assert.equal($("set-username").value, "ann");
+}
+
+// The window gets wide or narrow while a group is open.
+{
+  const page = await start({}, { phone: true });
+  await page.press("tab-settings");
+  await page.press("settings-phone");
+  await page.press("pp-new-key");
+  await page.widen(true);
+  assert.ok(page.$("pp-replace").shown);
+  assert.equal(page.asked("/api/phone-access").length, 1, "the page stays as it was");
+  await page.widen(false);
+  await page.press("root-back");
+  await page.press("settings-exercises");
+  await page.widen(true);
+  assert.deepEqual([...place(page), openGroup(page), page.$("settings-list").shown], [...settings, "exercises", true]);
+  await page.widen(false);
+  assert.deepEqual([...place(page), openGroup(page), page.$("settings-list").shown], [...group("Exercises"), "exercises", false]);
+}
+
+// Places that an older version saved still open, under the names of today. Settings opened from an exercise starts at Exercises.
+for (const [source, name, open] of [
+  ["account", "Accounts", "accounts"], ["puzzles", "Exercises", "exercises"], ["system", "Engine and AI", "engine"],
+  ["coaching", "Coaching", "coaching"], ["phone", "Phone", "phone"], ["about", "About", "about"],
+]) {
+  const entry = () => old("now", { root: "settings", kind: "settings", source, parent: "gone" });
+  const phone = await start({}, { phone: true, entry: entry() });
+  assert.deepEqual([...place(phone), openGroup(phone)], [...group(name), open]);
+  assert.deepEqual(back(phone), ["Settings", "Back to Settings"]);
+  const laptop = await start({}, { entry: entry() });
+  assert.deepEqual([...place(laptop), openGroup(laptop)], [...settings, open]);
+}
+for (const [phone, open] of [[true, ""], [false, "accounts"]]) {
+  const page = await start({}, { phone, entry: old("now", { root: "settings", kind: "settings", source: "progress" }) });
+  assert.deepEqual([...place(page), openGroup(page)], [...settings, open]);
+}
+{
+  const page = await start();
+  await page.press(pick(page, "safety"));
+  await page.press("tab-settings");
+  assert.deepEqual([...place(page), openGroup(page)], [...settings, "exercises"]);
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  assert.equal(openGroup(page), "accounts");
+  await page.press("tab-today");
+  await page.press(pick(page, "safety"));
+  page.api.navigate("settings", { source: "engine" });
+  await page.pass(100);
+  assert.equal(openGroup(page), "engine", "a link that names a group opens that one");
+}
+
+// --- what is saved, and when ---
+const reasonLine = control => control.closest(".setting").querySelector(".set-reason");
+const reason = control => text(reasonLine(control));
+const wrong = control => reasonLine(control).classList.contains("error");
+const button = input => input.closest("form").querySelector("button");
+function word(input) {
+  const { classList, disabled } = button(input), shown = text(button(input));
+  assert.equal(classList.contains("saved"), shown === "Saved");
+  return [shown, !disabled];
+}
+const sent = page => plain(page.asked("/api/settings").filter(Boolean));
+// The browser reports the text while it is typed, and once more when the field is left.
+function write(input, value) {
+  input.focus();
+  input.value = value;
+  input.fire("input");
+  input.fire("change");
+}
+async function enter(page, input) {
+  assert.ok(input.closest("form").fire("submit").defaultPrevented, "the browser does not load a new page");
+  await page.pass(100);
+}
+function turn(control, value) {
+  if (typeof value === "boolean") control.checked = value;
+  else control.value = value;
+  control.fire("change");
+}
+async function choose(page, control, value) {
+  turn(control, value);
+  await page.pass(100);
+}
+async function openSettings(server, options) {
+  const page = await start({ "/api/settings": server.answer }, options);
+  await page.press("tab-settings");
+  assert.deepEqual(sent(page), []);
+  return page;
+}
+const elsewhere = { address: "http://192.0.2.7:8765/" };
+
+// Every setting is sent alone, as soon as its switch or choice changes, and a text when its own Save is pressed. When that
+// fails, a switch or choice goes back to what the server has, a text stays, and the reason stands beside it.
+{
+  const server = keeper({ player_elo: "1500", local_llm_api_key: "made-up" });
+  const page = await openSettings(server);
+  const { $ } = page;
+  const saved = new Set();
+  const shows = control => control.type === "checkbox" ? control.checked : control.value;
+  for (const [id, value, patch] of [
+    ["set-chesscom-sync", false, { chesscom_sync: false }],
+    ["set-coach-ai-auto", true, { coach_ai_auto: true }],
+    ["set-coach-ai-persist", false, { coach_ai_persist: false }],
+    ["set-personalize", false, { personalize_history: false }],
+    ["set-puzzle-animations", false, { puzzle_animations: false }],
+    ["set-puzzle-auto-advance", true, { puzzle_auto_advance: true }],
+    ["set-puzzle-interleave", false, { puzzle_mistake_interleave: false }],
+    ["set-lan-access", true, { web_host: "0.0.0.0" }],
+    ["set-lan-access", false, { web_host: "127.0.0.1" }],
+    ["set-elo", "1800", { player_elo: "1800" }],
+    ["set-profile-mode", "recent", { profile_recent: "100", profile_lifetime: "0" }],
+    ["set-profile-mode", "all", { profile_recent: "0", profile_lifetime: "all" }],
+    ["set-local-llm-key-header", "bearer", { local_llm_api_key_header: "bearer" }],
+    ["set-anthropic-model", "claude-haiku-4-5", { anthropic_model: "claude-haiku-4-5" }],
+  ]) {
+    const control = $(id), before = shows(control);
+    assert.notEqual(before, value, id);
+    server.online = false;
+    await choose(page, control, value);
+    assert.deepEqual([shows(control), reason(control), wrong(control)], [before, "Could not save settings.", true], id);
+    server.online = true;
+    await choose(page, control, value);
+    assert.deepEqual([shows(control), wrong(control)], [value, false], id);
+    if (id !== "set-lan-access") assert.equal(reason(control), "", id);
+    assert.deepEqual(sent(page), [patch, patch], id);
+    Object.keys(patch).forEach(key => saved.add(key));
+  }
+  for (const [id, key, value] of [
+    ["set-username", "username", "bea"], ["set-chesscom", "chesscom_username", "bea_c"], ["set-chesscom-sync-max", "chesscom_sync_max", "7"],
+    ["set-aliases", "aliases", "other, chesscom:third"], ["set-token", "lichess_token", "made-up-token"],
+    ["set-recent", "profile_recent", "60"], ["set-lifetime", "profile_lifetime", "300"], ["set-stockfish", "stockfish_path", "/made/up/other"],
+    ["set-local-llm-url", "local_llm_base_url", "http://192.0.2.9:1"], ["set-local-llm-model", "local_llm_model", "made-up-model"],
+    ["set-local-llm-key", "local_llm_api_key", "made-up-key"], ["set-anthropic-key", "anthropic_api_key", "made-up-claude"],
+  ]) {
+    const input = $(id), secret = input.type === "password";
+    await enter(page, input);
+    assert.deepEqual(sent(page), [], id + " has nothing to save yet");
+    write(input, `  ${value} `);
+    assert.deepEqual(word(input), ["Save", true], id);
+    server.online = false;
+    await enter(page, input);
+    assert.deepEqual([input.value.trim(), ...word(input), reason(input)], [value, "Save", true, "Could not save settings."], id);
+    server.online = true;
+    await enter(page, input);
+    assert.deepEqual([input.value, ...word(input), reason(input)], [secret ? "" : value, "Saved", false, ""], id);
+    assert.deepEqual(sent(page), [{ [key]: value }, { [key]: value }], id);
+    assert.equal(server.has[key], value);
+    saved.add(key);
+  }
+  assert.deepEqual([...saved].sort(), Object.keys(kept).sort(), "every setting can be saved here");
+}
+
+// A refusal shows the words of the server.
+for (const [id, value, refused] of [
+  ["set-stockfish", "/made/up/wrong", "Stockfish not found or not executable at '/made/up/wrong'."],
+  ["set-lan-access", true, "These settings can only be changed on the computer running the app: web_host"],
+]) {
+  const server = keeper();
+  const page = await start({ "/api/settings": (url, body) => body ? { error: refused } : server.answer(url) });
+  const { $ } = page;
+  await page.press("tab-settings");
+  if (value === true) await choose(page, $(id), value);
+  else {
+    write($(id), value);
+    await enter(page, $(id));
+    assert.deepEqual([$(id).value, ...word($(id))], [value, "Save", true]);
+    assert.equal(text($("set-sf-status")), "Stockfish engine found ✓", "the engine that is in use");
+  }
+  assert.equal(reason($(id)), refused);
+  assert.equal($("set-lan-access").checked, false);
+  if (value === true) continue;
+  write($(id), "/made/up");
+  assert.equal(reason($(id)), "", "it was about the text before");
+  await enter(page, $(id));
+  assert.equal(reason($(id)), refused);
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  assert.deepEqual([$(id).value, ...word($(id)), reason($(id))], ["/made/up", "Save", true, ""], "a new visit starts without it");
+}
+
+// An answer that says nothing, or that the page cannot use, does not hold up the next change.
+{
+  let answer = keeper().answer;
+  const page = await start({ "/api/settings": (url, body) => answer(url, body) });
+  const { $ } = page;
+  const box = $("set-puzzle-animations");
+  await page.press("tab-settings");
+  answer = () => ({ detail: "made up" });
+  await choose(page, box, false);
+  assert.deepEqual([box.checked, reason(box)], [true, "Could not save settings."]);
+  answer = () => ({ settings: {} });
+  await choose(page, $("set-puzzle-interleave"), false);
+  answer = keeper().answer;
+  await choose(page, box, false);
+  assert.deepEqual([box.checked, reason(box)], [false, ""]);
+}
+
+// The field shows what the server made of the text. An emptied path is found again by the server.
+{
+  const server = keeper({ stockfish_path: "" });
+  const page = await start({ "/api/settings"(url, body) {
+    const answer = server.answer(url, body);
+    if (body?.stockfish_path === "") answer.settings.stockfish_path = "/found/stockfish";
+    return { ...answer, stockfish_ok: !!body };
+  } });
+  const { $ } = page;
+  const path = $("set-stockfish");
+  await page.press("tab-settings");
+  assert.match(text($("set-sf-status")), /^Stockfish not found — analysis won't run/);
+  server.has.stockfish_path = "/made/up/old";
+  await page.press("tab-today");
+  await page.press("tab-settings");
+  write(path, "");
+  assert.deepEqual(word(path), ["Save", true]);
+  await enter(page, path);
+  assert.deepEqual([path.value, ...word(path)], ["/found/stockfish", "Saved", false]);
+  assert.equal(text($("set-sf-status")), "Stockfish engine found ✓");
+}
+
+// Changes are sent one after the other. The last one of a control counts, and an older answer does not turn it back.
+{
+  const server = keeper();
+  const page = await openSettings(server);
+  const { $ } = page;
+  const box = $("set-puzzle-animations");
+  let first = page.hold("/api/settings");
+  turn(box, false);
+  turn(box, true);
+  turn($("set-personalize"), false);
+  await settle();
+  assert.deepEqual(sent(page), [{ puzzle_animations: false }]);
+  let second = page.hold("/api/settings");
+  await first();
+  assert.equal(box.checked, true);
+  assert.deepEqual(sent(page), [{ puzzle_animations: true }]);
+  await second();
+  await page.pass(100);
+  assert.deepEqual(sent(page), [{ personalize_history: false }]);
+  assert.deepEqual([box.checked, server.has.puzzle_animations, $("set-personalize").checked], [true, true, false]);
+
+  first = page.hold("/api/settings");
+  turn(box, false);
+  await settle();
+  turn(box, true);
+  server.online = false;
+  await first();
+  await page.pass(100);
+  assert.deepEqual([box.checked, server.has.puzzle_animations], [false, false], "what the first change left on the server");
+  assert.equal(reason(box), "Could not save settings.");
+  server.online = true;
+  await choose(page, box, true);
+  assert.equal(reason(box), "");
+
+  const name = $("set-chesscom");
+  write(name, "bea");
+  first = page.hold("/api/settings");
+  name.closest("form").fire("submit");
+  await settle();
+  assert.deepEqual(word(name), ["Saving…", false]);
+  write(name, "beatrix");
+  await first();
+  await page.pass(100);
+  assert.deepEqual([name.value, ...word(name), server.has.chesscom_username], ["beatrix", "Save", true, "bea"]);
+  first = page.hold("/api/settings");
+  name.closest("form").fire("submit");
+  write(name, "cleo");
+  name.closest("form").fire("submit");
+  await settle();
+  second = page.hold("/api/settings");
+  await first();
+  assert.deepEqual([name.value, ...word(name)], ["cleo", "Saving…", false]);
+  await second();
+  assert.deepEqual([name.value, ...word(name), server.has.chesscom_username], ["cleo", "Saved", false, "cleo"]);
+  write(name, "beatrix");
+  await enter(page, name);
+  assert.deepEqual([server.has.chesscom_username, ...word(name)], ["beatrix", "Saved", false]);
+  write(name, "bea");
+  assert.deepEqual(word(name), ["Save", true]);
+  write(name, " beatrix ");
+  assert.deepEqual(word(name), ["Save", false], "the name that is stored");
+}
+
+// Text that was typed and not saved waits in its field through other groups and tabs, a typed key in the field alone.
+// Everything else shows what the server has now.
+{
+  const server = keeper(), saved = {};
+  const page = await openSettings(server, { saved });
+  const { $, document, history } = page;
+  const name = $("set-username"), key = $("set-anthropic-key");
+  write(name, "typed");
+  await page.press("settings-engine");
+  write(key, "typed-key");
+  await page.press("settings-accounts");
+  assert.deepEqual([name.value, ...word(name)], ["typed", "Save", true]);
+  await page.press("tab-today");
+  Object.assign(server.has, { username: "bea", aliases: "other", puzzle_animations: false });
+  await page.press("tab-settings");
+  assert.deepEqual([name.value, ...word(name)], ["typed", "Save", true]);
+  assert.deepEqual([key.value, ...word(key)], ["typed-key", "Save", true]);
+  assert.deepEqual([$("set-aliases").value, $("set-puzzle-animations").checked], ["other", false]);
+  assert.doesNotMatch(JSON.stringify([saved, history.state, document.inside.map(el => el.attributes)]), /typed-key/);
+  server.has.username = "typed";
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  assert.deepEqual([name.value, ...word(name)], ["typed", "Save", false], "it was saved somewhere else");
+  assert.deepEqual(sent(page), []);
+}
+
+// A stored key never comes to the page. An empty field removes it only on the computer itself, and only after the field was changed.
+for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "local_llm_api_key"], ["set-anthropic-key", "anthropic_api_key"]]) {
+  for (const away of [false, true]) {
+    const server = keeper({ [key]: "made-up-secret" }, away);
+    const page = await openSettings(server, away ? elsewhere : {});
+    const { $, document } = page;
+    const field = $(id), empty = ["", "Saved", "Saved", false];
+    const shows = () => [field.value, field.placeholder, ...word(field)];
+    const everything = () => JSON.stringify(document.inside.map(el => [el.attributes, el.typed])) + text(document);
+    assert.deepEqual(shows(), empty);
+    assert.doesNotMatch(everything(), /made-up-secret/);
+    await enter(page, field);
+    assert.deepEqual(sent(page), []);
+    write(field, "x");
+    write(field, "");
+    assert.deepEqual(word(field), away ? ["Saved", false] : ["Remove", true]);
+    await page.press("tab-games");
+    await page.press("tab-settings");
+    assert.deepEqual(shows(), empty, "it is not left ready to be removed");
+    await enter(page, field);
+    assert.deepEqual([sent(page), server.has[key]], [[], "made-up-secret"]);
+
+    field.fire("keydown", { key: "Backspace" });
+    await enter(page, field);
+    assert.deepEqual(sent(page), away ? [] : [{ [key]: "" }]);
+    assert.deepEqual(shows(), away ? empty : ["", "", "Saved", false]);
+    write(field, "another-secret");
+    await enter(page, field);
+    assert.equal(server.has[key], "another-secret");
+    assert.deepEqual(shows(), empty);
+    assert.doesNotMatch(everything(), /another-secret/);
+  }
+}
+{
+  const page = await openSettings(keeper());
+  const { $ } = page;
+  const field = $("set-token");
+  assert.deepEqual([field.value, field.placeholder, ...word(field)], ["", "", "Save", false]);
+  field.fire("keydown", { key: "Delete" });
+  assert.deepEqual(word(field), ["Save", false], "there is no key to remove");
+}
+{
+  const page = await openSettings(keeper({ lichess_token: "made-up-secret" }));
+  const field = page.$("set-token");
+  field.fire("keydown", { key: "Tab" });
+  assert.deepEqual(word(field), ["Saved", false], "going through the fields offers nothing");
+}
+
+// How strict: by the rating of the game, or by the slider, which is sent when it is let go.
+{
+  const server = keeper();
+  const page = await openSettings(server);
+  const { $ } = page;
+  const pressed = () => ["set-skill-own", "set-skill-auto"].filter(id => $(id).getAttribute("aria-pressed") === "true").join();
+  await page.press("settings-coaching");
+  assert.deepEqual([pressed(), $("skill-manual").shown, $("skill-auto").shown], ["set-skill-auto", false, true]);
+  const arrive = page.hold("/api/settings");
+  await page.press("set-skill-own");
+  assert.deepEqual([pressed(), $("skill-manual").shown, $("skill-auto").shown], ["set-skill-own", true, false], "at once");
+  await arrive();
+  assert.deepEqual([pressed(), $("skill-manual").shown, $("skill-auto").shown], ["set-skill-own", true, false]);
+  assert.deepEqual(sent(page), [{ player_elo: "1200" }]);
+  $("set-elo").value = "1800";
+  $("set-elo").fire("input");
+  assert.equal(text($("set-elo-label")), "Advanced · ~1800 Elo");
+  assert.deepEqual(sent(page), []);
+  await choose(page, $("set-elo"), "1850");
+  assert.deepEqual(sent(page), [{ player_elo: "1850" }]);
+  await page.press("set-skill-auto");
+  await page.press("set-skill-own");
+  assert.deepEqual(sent(page), [{ player_elo: "" }, { player_elo: "1850" }], "the slider stays where it was");
+  server.online = false;
+  await page.press("set-skill-auto");
+  assert.deepEqual([pressed(), $("skill-manual").shown, reason($("set-elo"))], ["set-skill-own", true, "Could not save settings."]);
+  await choose(page, $("set-elo"), "2400");
+  assert.deepEqual([$("set-elo").value, text($("set-elo-label"))], ["1850", "Advanced · ~1850 Elo"]);
+  sent(page);
+  await page.press("set-skill-own");
+  assert.deepEqual(sent(page), [], "it is the open one already");
+}
+
+// Coaching memory: each choice saves its two windows. Custom opens the fields for them and saves nothing by itself.
+{
+  const server = keeper();
+  const page = await openSettings(server);
+  const { $ } = page;
+  const mode = $("set-profile-mode"), recent = $("set-recent");
+  await page.press("settings-coaching");
+  assert.deepEqual([mode.value, recent.shown], ["balanced", false]);
+  assert.match(text($("set-profile-hint")), /^Coaches on your last 100 games/);
+  await choose(page, mode, "custom");
+  assert.deepEqual([recent.shown, recent.value, $("set-lifetime").value], [true, "100", "all"]);
+  assert.match(text($("set-profile-hint")), /^Using your own window sizes/);
+  assert.deepEqual(sent(page), []);
+  write(recent, "60");
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  assert.deepEqual([mode.value, recent.value, ...word(recent)], ["custom", "60", "Save", true]);
+  await page.press("settings-coaching");
+  await enter(page, recent);
+  assert.deepEqual([sent(page), mode.value, recent.shown], [[{ profile_recent: "60" }], "custom", true]);
+  write(recent, "100");
+  await enter(page, recent);
+  assert.deepEqual([mode.value, recent.shown, ...word(recent)], ["custom", true, "Saved", false], "the field does not vanish under the hand");
+  write(recent, "60");
+  await enter(page, recent);
+  sent(page);
+  server.online = false;
+  await choose(page, mode, "all");
+  assert.deepEqual([mode.value, recent.shown, recent.value], ["custom", true, "60"]);
+  server.online = true;
+  write(recent, "70");
+  await choose(page, mode, "all");
+  assert.deepEqual([mode.value, recent.shown, recent.value, server.has.profile_recent], ["all", false, "0", "0"]);
+}
+
+// The number of games to check belongs to the switch above it, and the way to send a key to a key.
+{
+  const server = keeper();
+  const page = await openSettings(server);
+  const { $ } = page;
+  assert.ok($("set-chesscom-sync-max").shown);
+  await choose(page, $("set-chesscom-sync"), false);
+  assert.equal($("set-chesscom-sync-max").shown, false);
+  server.online = false;
+  turn($("set-chesscom-sync"), true);
+  assert.ok($("set-chesscom-sync-max").shown);
+  await page.pass(100);
+  assert.equal($("set-chesscom-sync-max").shown, false);
+  server.online = true;
+
+  await page.press("settings-engine");
+  const header = $("set-local-llm-key-header"), key = $("set-local-llm-key");
+  assert.equal(header.shown, false);
+  key.value = "typed";
+  key.fire("input");
+  assert.ok(header.shown, "while it is typed");
+  write(key, "");
+  assert.equal(header.shown, false);
+  server.has.local_llm_api_key = "made-up";
+  server.has.local_llm_api_key_header = "x-made-up";
+  server.has.anthropic_model = "claude-made-up";
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  await page.press("settings-engine");
+  assert.ok(header.shown, "there is a key");
+  assert.equal(header.value, "x-made-up");
+  assert.deepEqual([header, $("set-anthropic-model")].map(list => text(list.options.at(-1))),
+    ["x-made-up (custom)", "claude-made-up (custom)"], "a value that the page does not know stays");
+}
+{
+  const page = await openSettings(keeper({ anthropic_model: "", web_host: " LocalHost " }));
+  const model = page.$("set-anthropic-model");
+  assert.equal(model.value, model.options[0].value);
+  assert.doesNotMatch(text(model), /custom/);
+  assert.equal(page.$("set-lan-access").checked, false);
+}
+
+// The line below says which AI answers now. It follows what is saved, not what is typed.
+{
+  const page = await openSettings(keeper());
+  const { $ } = page;
+  const now = () => text($("set-ai-backend"));
+  assert.match(now(), /^Now using: your Claude subscription/);
+  write($("set-anthropic-key"), "made-up");
+  assert.match(now(), /^Now using: your Claude subscription/);
+  await enter(page, $("set-anthropic-key"));
+  assert.match(now(), /^Now using: the Anthropic API with your key/);
+  write($("set-local-llm-url"), "http://192.0.2.9:1");
+  await enter(page, $("set-local-llm-url"));
+  assert.match(now(), /^Now using: your own model at the address above\. It takes precedence/);
+}
+
+// What hangs on a value happens after that value was saved, and only then.
+{
+  const server = keeper();
+  const page = await openSettings(server);
+  const { $ } = page;
+  const live = () => plain(Object.values(page.api.live()));
+  assert.deepEqual(live(), [false, true, true, true, false]);
+  page.asked("/api/history");
+  const expected = live();
+  for (const [id, value, at] of [
+    ["set-personalize", false, 1], ["set-chesscom-sync", false, 2], ["set-puzzle-animations", false, 3],
+    ["set-coach-ai-auto", true, 0], ["set-puzzle-auto-advance", true, 4],
+  ]) {
+    await choose(page, $(id), value);
+    expected[at] = value;
+    assert.deepEqual(live(), expected, id);
+  }
+  assert.equal(page.asked("/api/history").length, 0);
+  for (const [id, name, names] of [["set-chesscom", "cleo", ["", "cleo"]], ["set-username", "bea", ["bea", "cleo"]], ["set-aliases", "dora", ["bea", "cleo"]]]) {
+    write($(id), name);
+    await enter(page, $(id));
+    assert.equal(page.asked("/api/history").length, 1, id);
+    assert.deepEqual([$("lichess-user").placeholder, $("chesscom-user").placeholder], names, id);
+  }
+  server.online = false;
+  write($("set-username"), "cleo");
+  await enter(page, $("set-username"));
+  assert.equal(page.asked("/api/history").length, 0);
+  assert.equal($("lichess-user").placeholder, "bea");
+
+  server.online = true;
+  page.api.navigate("games", { source: "add" });
+  await page.pass(100);
+  $("lichess-user").value = "cleo";
+  $("lichess-user").fire("input");
+  assert.equal(text($("set-as-me")), "Set as my account");
+  await page.press("tab-settings");
+  const arrive = page.hold("/api/settings");
+  await enter(page, $("set-username"));
+  await page.press("tab-games");
+  assert.equal(text($("set-as-me")), "Set as my account");
+  await arrive();
+  assert.equal(text($("set-as-me")), "✓ This is your account");
+}
+
+// It says when the values cannot be read, and tries again.
+{
+  const server = keeper();
+  server.online = false;
+  const page = await start({ "/api/settings": (url, body) => server.online ? server.answer(url, body) : never });
   const { $ } = page;
   await page.press("tab-settings");
   assert.equal(text($("settings-status")), "Could not load settings.");
   assert.equal($("settings-form").shown, false);
-  online = true;
+  server.online = true;
   const arrive = page.hold("/api/settings");
   await page.press("settings-retry");
   assert.equal($("settings-retry").shown, false);
@@ -603,20 +1190,6 @@ for (const saved of [{ pzLastMode: "1", pzSource: "safety" }, { pzLastMode: "1",
   assert.equal($("settings-retry").shown, false);
   assert.equal(text($("settings-status")), "");
   assert.equal(focused(page), "root-title");
-  online = false;
-  $("settings-form").fire("submit");
-  await page.pass(100);
-  assert.equal(text($("settings-status")), "Could not save settings.");
-  assert.ok($("settings-form").shown);
-}
-{
-  const refused = "These settings can only be changed on the computer running the app: network access";
-  const page = await start({ "/api/settings": (url, body) => body ? { error: refused } : answers["/api/settings"](url) });
-  await page.press("tab-settings");
-  page.$("settings-form").fire("submit");
-  await page.pass(100);
-  assert.equal(text(page.$("settings-status")), refused);
-  assert.ok(page.$("settings-form").shown);
 }
 {
   const page = await start({ "/api/settings": { error: "broken" } });
@@ -625,107 +1198,160 @@ for (const saved of [{ pzLastMode: "1", pzSource: "safety" }, { pzLastMode: "1",
   assert.equal(page.$("settings-form").shown, false);
 }
 
-// An answer that comes after the page was left changes nothing on the next visit.
+// An answer that comes after the page was left changes nothing on the next visit. What was still being saved is read afterwards.
 {
-  const changes = {};
-  const page = await start(changes);
+  const changes = {}, server = keeper();
+  const page = await start(Object.assign(changes, { "/api/settings": server.answer }));
   const { $ } = page;
-  const late = page.hold("/api/settings");
-  await page.press("tab-settings");
-  await page.press("tab-games");
-  await page.press("tab-settings");
-  $("set-username").value = "typed";
-  await late();
-  assert.equal($("set-username").value, "typed");
-
-  const saved = page.hold("/api/settings");
-  $("settings-form").fire("submit");
-  await page.pass(100);
-  assert.equal(text($("settings-status")), "Saving…");
-  await page.press("tab-games");
-  await page.press("tab-settings");
-  await saved();
-  await page.pass(100);
-  assert.equal(text($("settings-status")), "");
-
   const again = async () => {
     await page.press("tab-games");
     await page.press("tab-settings");
   };
-  const access = page.hold("/api/settings");
-  $("set-lan-access").checked = true;
-  $("settings-form").fire("submit");
+  const late = page.hold("/api/settings");
+  await page.press("tab-settings");
   await again();
-  await access();
-  page.asked("/api/settings");
-  $("settings-form").fire("submit");
-  await page.pass(100);
-  assert.ok(!("web_host" in page.asked("/api/settings")[0]), "the access that was just turned on is not turned off");
+  write($("set-username"), "typed");
+  $("set-aliases").value = $("set-aliases").defaultValue = "made up here";
+  await late();
+  assert.deepEqual([$("set-username").value, $("set-aliases").value], ["typed", "made up here"]);
+  await again();
+  assert.equal($("set-aliases").value, "");
 
-  for (const [button, status, url, answer] of [
+  const saved = page.hold("/api/settings");
+  $("set-username").closest("form").fire("submit");
+  turn($("set-lan-access"), true);
+  await settle();
+  await again();
+  assert.equal(text($("settings-status")), "Loading…");
+  await saved();
+  await page.pass(100);
+  assert.deepEqual([$("set-username").value, ...word($("set-username"))], ["typed", "Save", false]);
+  assert.deepEqual([$("set-lan-access").checked, server.has.web_host], [true, "0.0.0.0"]);
+
+  for (const [id, status, url, answer] of [
     ["set-check-update", "set-update-status", "/api/update-check?force=1", { latest: "9.9.9", update_available: true }],
     ["set-ollama-detect", "set-ollama-status", "/api/ollama/models", { ok: true, base_url: "http://192.0.2.9:1", models: ["made-up"] }],
     ["set-ollama-detect", "set-ollama-status", "/api/ollama/models", never],
   ]) {
     changes[url.split("?")[0]] = answer;
     const lost = page.hold(url);
-    $(button).click();
+    $(id).click();
     await again();
     await lost();
     assert.equal(text($(status)), "", url);
     assert.deepEqual([$("set-local-llm-url").value, $("set-local-llm-model").value], ["", ""]);
-    assert.equal($(button).disabled, false);
+    assert.equal($(id).disabled, false);
   }
 }
 
-// The pairing code is read on the Phone tab only, and gone from the page as soon as the tab is left.
+// Detect models fills in the address and a model. Each is then saved with its own button.
+{
+  const page = await start({ "/api/ollama/models": { ok: true, base_url: "http://192.0.2.9:1", models: ["made-up-a", "made-up-b"] } });
+  const { $ } = page;
+  await page.press("tab-settings");
+  await page.press("settings-engine");
+  assert.equal($("set-ollama-model-select").shown, false);
+  await page.press("set-ollama-detect");
+  assert.equal(text($("set-ollama-status")), "Found 2 models ✓ — pick one and Save.");
+  assert.deepEqual([$("set-local-llm-url").value, ...word($("set-local-llm-url"))], ["http://192.0.2.9:1", "Save", true]);
+  assert.deepEqual([$("set-local-llm-model").value, ...word($("set-local-llm-model"))], ["made-up-a", "Save", true]);
+  await choose(page, $("set-ollama-model-select"), "made-up-b");
+  assert.deepEqual([$("set-local-llm-model").value, ...word($("set-local-llm-model"))], ["made-up-b", "Save", true]);
+  write($("set-local-llm-url"), "http://192.0.2.9:2");
+  await page.press("set-ollama-detect");
+  assert.ok($("set-ollama-model-select").shown);
+  assert.deepEqual(["set-ollama-model-select", "set-local-llm-model", "set-local-llm-url"].map(id => $(id).value),
+    ["made-up-b", "made-up-b", "http://192.0.2.9:2"], "what was chosen and typed stays");
+  assert.deepEqual(sent(page), []);
+  await page.press("tab-games");
+  await page.press("tab-settings");
+  await page.press("settings-engine");
+  assert.equal($("set-ollama-model-select").shown, false);
+  assert.equal($("set-local-llm-model").value, "made-up-b");
+}
+{
+  const page = await start({ "/api/ollama/models": { ok: true, base_url: "http://192.0.2.9:1", models: [] } });
+  const { $ } = page;
+  await page.press("tab-settings");
+  await page.press("settings-engine");
+  await page.press("set-ollama-detect");
+  assert.equal($("set-ollama-model-select").shown, false);
+  assert.match(text($("set-ollama-status")), /^The server is running but lists no models\./);
+}
+
+// The pairing code is read in the Phone group only, and gone from the page as soon as the group is left.
 {
   const page = await start();
   const { $, document } = page;
-  const tab = name => document.querySelector(`.set-tab-btn[data-tab="${name}"]`);
   const secret = () => JSON.stringify([...$("phone-access").inside.map(el => el.attributes), text($("phone-access"))]);
   await page.press("tab-settings");
   assert.deepEqual(page.asked("/api/phone-access"), []);
-  assert.equal(tab("account").getAttribute("aria-selected"), "true");
-  await page.press(tab("phone"));
+  await page.press("settings-phone");
   assert.equal(page.asked("/api/phone-access").length, 1);
   assert.match(secret(), /made-up/);
   assert.match(text($("phone-access")), /http:\/\/192\.0\.2\.7:8765\//);
-  assert.equal(tab("phone").getAttribute("aria-selected"), "true");
-  assert.equal(tab("account").getAttribute("aria-selected"), "false");
-  assert.deepEqual(document.querySelectorAll(".set-tab-btn.active").map(text), ["Phone"]);
+  assert.doesNotMatch(text($("phone-access")), /made-up/, "the key is in the code only");
   assert.equal(document.querySelector("#phone-access img").getAttribute("alt"), "QR code for http://192.0.2.7:8765/", "without the key");
-  assert.equal(document.querySelector(".set-actions").shown, false, "there is nothing to save here");
-  assert.equal(document.activeElement, tab("phone"));
-  await page.press(tab("coaching"));
+  assert.equal(focused(page), "settings-phone");
+  await page.press("settings-phone");
+  assert.equal(page.asked("/api/phone-access").length, 0, "it is open already");
+  await page.press("settings-coaching");
   assert.equal(text($("phone-access")), "");
   assert.doesNotMatch(secret(), /made-up/);
-  assert.ok(document.querySelector(".set-actions").shown);
 
-  await page.press(tab("phone"));
+  await page.press("settings-phone");
   await page.press("tab-games");
   assert.equal($("phone-access").childElementCount, 0);
   await page.press("tab-settings");
   assert.equal($("phone-access").childElementCount, 0);
-  assert.ok(document.querySelector('[data-panel="account"]').classList.contains("active"));
+  assert.equal(openGroup(page), "accounts");
   assert.equal(page.asked("/api/phone-access").length, 1, "opening Settings again does not ask for the code");
+
+  await page.press("settings-phone");
+  await page.press("tab-games");
+  await page.back();
+  assert.equal(openGroup(page), "phone");
+  assert.match(secret(), /made-up/, "the way back to the group draws the code again");
+}
+{
+  const page = await start({}, { phone: true });
+  await page.press("tab-settings");
+  assert.deepEqual(page.asked("/api/phone-access"), []);
+  await page.press("settings-phone");
+  assert.ok(page.document.querySelector("#phone-access img"));
+  await page.press("root-back");
+  assert.equal(page.$("phone-access").childElementCount, 0);
 }
 
-// A code that arrives after the tab was left is not drawn, whichever part of it is late.
+// What it says when there is no code to show, or when it will stop.
+for (const [access, words, broken] of [
+  [never, /^Couldn't check right now\. Try again in a moment\.$/],
+  [{ active: true, enabled: true }, /^This computer doesn't seem to be on a network right now\./],
+  [{ ...answers["/api/phone-access"], enabled: false, restart_needed: true }, /Network access is switched off and stops after the next restart\./],
+  [answers["/api/phone-access"], /http:\/\/192\.0\.2\.7:8765\//, true],
+]) {
+  const page = await start({ "/api/phone-access": access });
+  if (broken) page.window.qrcode = () => { throw new Error("made up"); };
+  await page.press("tab-settings");
+  await page.press("settings-phone");
+  assert.match(text(page.$("phone-access")), words);
+  assert.equal(page.document.querySelectorAll("#phone-access img").length, access.restart_needed ? 1 : 0);
+}
+
+// A code that arrives after the group was left is not drawn, whichever part of it is late.
 {
-  const page = await start();
+  const page = await start({ "/api/phone-access/new-key": { ok: true } });
   const { $, document, window } = page;
-  const tab = name => document.querySelector(`.set-tab-btn[data-tab="${name}"]`);
   await page.press("tab-settings");
   let late = page.hold("/api/phone-access");
-  await page.press(tab("phone"));
-  await page.press(tab("about"));
+  await page.press("settings-phone");
+  await page.press("settings-about");
   await late();
   assert.equal($("phone-access").childElementCount, 0);
 
   const { qrcode } = window;
   delete window.qrcode;
-  await page.press(tab("phone"));
+  await page.press("settings-phone");
   await page.press("tab-today");
   window.qrcode = qrcode;
   document.head.querySelector("script").onload();
@@ -733,75 +1359,149 @@ for (const saved of [{ pzLastMode: "1", pzSource: "safety" }, { pzLastMode: "1",
   assert.equal($("phone-access").childElementCount, 0);
 
   await page.press("tab-settings");
-  await page.press(tab("phone"));
-  late = page.hold("/api/phone-access/new-key");
+  await page.press("settings-phone");
   await page.press("pp-new-key");
-  await page.press(tab("about"));
+  late = page.hold("/api/phone-access/new-key");
+  await page.press("pp-replace-key");
+  await page.press("settings-about");
   page.asked("/api/phone-access");
   await late();
   assert.deepEqual(page.asked("/api/phone-access"), []);
   assert.equal($("phone-access").childElementCount, 0);
 
-  await page.press(tab("phone"));
-  late = page.hold("/api/phone-access");
+  await page.press("settings-phone");
   await page.press("pp-new-key");
-  await page.press(tab("about"));
-  await page.press(tab("phone"));
+  late = page.hold("/api/phone-access");
+  await page.press("pp-replace-key");
+  await page.press("settings-about");
+  await page.press("settings-phone");
   await late();
-  assert.equal(document.activeElement, tab("phone"), "a late answer does not take the focus");
+  assert.equal(focused(page), "settings-phone", "a late answer does not take the focus");
 }
 
-// A new key replaces the code. Turning the access on is a saved setting, so the box of that setting follows.
+// Letting other devices in is a setting: the page says that the app has to restart, and draws the code when it has.
 {
-  let access = { active: false, enabled: false }, online = false;
+  let access = { active: false, enabled: false, url: "http://192.0.2.7:8765", address: "http://192.0.2.7:8765" };
+  const server = keeper();
   const page = await start({
     "/api/phone-access": () => access,
-    "/api/phone-access/new-key": () => (access = { ...access, url: access.url.replace("first", "second") }, {}),
     "/api/settings"(url, body) {
-      if (body && !online) return never;
-      if (body) access = { active: false, enabled: true };
-      return answers["/api/settings"](url, body);
+      if (body && server.online) access = { ...access, enabled: body.web_host === "0.0.0.0" };
+      return server.answer(url, body);
     },
   });
   const { $, document } = page;
-  const phone = () => page.press(document.querySelector('.set-tab-btn[data-tab="phone"]'));
+  const box = $("set-lan-access");
   await page.press("tab-settings");
-  await phone();
-  await page.press("pp-settings");
-  assert.ok(document.querySelector('[data-panel="system"]').classList.contains("active"));
-  assert.equal(focused(page), "set-lan-access");
-  await phone();
-  await page.press("pp-turn-on");
-  assert.equal(text($("pp-turn-on")), "Turn on");
-  assert.equal($("pp-turn-on").disabled, false);
-  assert.equal($("set-lan-access").checked, false, "it could not be saved");
-  online = true;
-  await page.press("pp-turn-on");
-  assert.deepEqual(plain(page.asked("/api/settings").at(-1)), { web_host: "0.0.0.0" });
+  await page.press("settings-phone");
+  assert.equal(text($("phone-access")), "Phone access is off.");
+  assert.equal(text($("set-lan-connect")), "");
+  server.online = false;
+  await choose(page, box, true);
+  assert.deepEqual([box.checked, reason(box)], [false, "Could not save settings."]);
+  assert.equal(text($("phone-access")), "Phone access is off.");
+  server.online = true;
+  await choose(page, box, true);
+  assert.deepEqual(sent(page), [{ web_host: "0.0.0.0" }, { web_host: "0.0.0.0" }]);
+  assert.equal(reason(box), "Saved. Restart the app for the network-access change to take effect.");
   assert.match(text($("phone-access")), /restart the app so your phone can connect/);
-  assert.equal(focused(page), "phone-access");
-  assert.ok($("set-lan-access").checked);
-  assert.match(text($("set-lan-connect")), /^Once restarted, .*Settings → Phone/);
-  await page.press(document.querySelector('.set-tab-btn[data-tab="account"]'));
-  $("settings-form").fire("submit");
-  await page.pass(100);
-  assert.ok(!("web_host" in page.asked("/api/settings").at(-1)), "saving something else leaves the access as it is");
+  assert.equal(text($("set-lan-connect")), "Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone " +
+    "(the board is at http://192.0.2.7:8765, but other devices must scan the code to pair first).");
+  await choose(page, box, false);
+  assert.equal(text($("phone-access")), "Phone access is off.");
+  assert.equal(text($("set-lan-connect")), "");
+  await page.press("settings-accounts");
+  page.asked("/api/phone-access");
+  await choose(page, box, true);
+  assert.deepEqual(page.asked("/api/phone-access"), [], "the code is not read for a group that is not open");
 
-  access = { active: true, enabled: true, address: "http://192.0.2.7:8765/", url: "http://192.0.2.7:8765/?key=first" };
-  await phone();
-  assert.match(document.querySelector("#phone-access img").getAttribute("src"), /first/);
-  await page.press("pp-new-key");
-  assert.match(document.querySelector("#phone-access img").getAttribute("src"), /second/);
-  assert.equal(focused(page), "pp-new-key");
+  access = { ...access, active: true, url: "http://192.0.2.7:8765/?key=made-up" };
+  await page.press("settings-phone");
+  assert.ok(document.querySelector("#phone-access img"));
+  assert.equal(text($("set-lan-connect")), "");
 }
 
-// Another device sees where to do it and never asks for the code.
+// A new key asks once more, because every phone has to scan again. Then it replaces the code.
 {
-  const page = await start({}, { address: "http://192.0.2.7:8765/" });
+  let access = { active: true, enabled: true, address: "http://192.0.2.7:8765/", url: "http://192.0.2.7:8765/?key=first" };
+  let answer = never;
+  const page = await start({
+    "/api/phone-access": () => access,
+    "/api/phone-access/new-key"() {
+      if (answer.ok) access = { ...access, url: access.url.replace("first", "second") };
+      return answer;
+    },
+  });
+  const { $, document } = page;
+  const code = () => document.querySelector("#phone-access img").getAttribute("src");
+  const asked = () => page.asked("/api/phone-access/new-key").length;
   await page.press("tab-settings");
-  await page.press(page.document.querySelector('.set-tab-btn[data-tab="phone"]'));
-  assert.equal(text(page.$("phone-access")), "Change this on your computer.");
+  await page.press("settings-phone");
+  assert.match(code(), /first/);
+  assert.equal($("pp-replace").shown, false);
+  await page.press("pp-new-key");
+  assert.equal(asked(), 0);
+  assert.match(text($("pp-replace")), /^Phones that are connected now have to scan again\./);
+  assert.deepEqual([$("pp-new-key").shown, focused(page)], [false, "pp-cancel-key"]);
+  await page.press("pp-cancel-key");
+  assert.deepEqual([$("pp-replace").shown, focused(page), asked()], [false, "pp-new-key", 0]);
+
+  for (const [given, words] of [[never, "Could not make a new key."], [{ ok: false, error: "Made-up reason." }, "Made-up reason."]]) {
+    answer = given;
+    await page.press("pp-new-key");
+    await page.press("pp-replace-key");
+    assert.equal(asked(), 1);
+    assert.equal(text($("pp-key-state")), words);
+    assert.deepEqual([text($("pp-replace-key")), $("pp-replace-key").disabled], ["New key", false]);
+    assert.match(code(), /first/);
+    const arrive = page.hold("/api/phone-access/new-key");
+    await page.press("pp-replace-key");
+    assert.equal(text($("pp-key-state")), "", "it tries again");
+    await arrive();
+    assert.equal(text($("pp-key-state")), words);
+    asked();
+    await page.press("pp-cancel-key");
+    assert.equal(text($("pp-key-state")), "");
+  }
+  answer = { ok: true };
+  await page.press("pp-new-key");
+  const arrive = page.hold("/api/phone-access/new-key");
+  await page.press("pp-replace-key");
+  assert.deepEqual([text($("pp-replace-key")), $("pp-replace-key").disabled], ["Making a new key…", true]);
+  await arrive();
+  await page.pass(100);
+  assert.match(code(), /second/);
+  assert.deepEqual([$("pp-replace").shown, focused(page)], [false, "pp-new-key"]);
+}
+
+// Another device can change everything but what only the computer may change. There it reads where to do that.
+{
+  const server = keeper({ local_llm_api_key: "made-up", web_host: "0.0.0.0" }, true);
+  const page = await openSettings(server, { ...elsewhere, phone: true });
+  const { $ } = page;
+  const there = "Change this on your computer.";
+  await page.press("settings-engine");
+  for (const id of ["set-stockfish", "set-local-llm-url", "set-local-llm-key-header"]) {
+    assert.equal($(id).shown, false, id);
+    assert.deepEqual($(id).closest(".setting").querySelectorAll(".set-elsewhere").filter(note => note.shown).map(text), [there], id);
+  }
+  assert.equal($("set-ollama-detect").shown, false);
+  assert.ok($("set-local-llm-model").shown && $("set-anthropic-key").shown && $("set-anthropic-model").shown);
+  await page.press("root-back");
+  await page.press("settings-phone");
+  assert.equal($("set-lan-access").shown, false);
+  assert.match(text($("set-lan-access").closest(".setting")), new RegExp(there));
+  assert.equal(text($("phone-access")), "", "it says so once");
   assert.deepEqual(page.asked("/api/phone-access"), []);
+  await page.press("root-back");
+  await page.press("settings-exercises");
+  await choose(page, $("set-puzzle-animations"), false);
+  assert.deepEqual(sent(page), [{ puzzle_animations: false }]);
+  assert.doesNotMatch(text($("settings-form").querySelector('[data-panel="accounts"]')), new RegExp(there));
+}
+{
+  const page = await openSettings(keeper());
+  assert.equal(page.document.querySelectorAll(".set-elsewhere").filter(note => !note.hidden).length, 0, "this is the computer");
 }
 
 // The first run asks for a name. Closing it leaves the focus on the page.

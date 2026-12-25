@@ -415,275 +415,337 @@
       </section>
 
       <section id="settings-view" aria-labelledby="root-title" hidden>
-        <form id="settings-form" hidden>
-          <div class="set-tabs" role="tablist" aria-label="Settings">
-            <button type="button" class="set-tab-btn active" data-tab="account" role="tab" aria-selected="true">Account</button>
-            <button type="button" class="set-tab-btn" data-tab="coaching" role="tab" aria-selected="false">Coaching</button>
-            <button type="button" class="set-tab-btn" data-tab="puzzles" role="tab" aria-selected="false">Puzzles</button>
-            <button type="button" class="set-tab-btn" data-tab="phone" role="tab" aria-selected="false">Phone</button>
-            <button type="button" class="set-tab-btn" data-tab="system" role="tab" aria-selected="false">Engine &amp; AI</button>
-            <button type="button" class="set-tab-btn" data-tab="about" role="tab" aria-selected="false">About</button>
-          </div>
-          <div class="set-panel active" data-panel="account">
-            <label class="set-field">
-              <span class="set-label">Lichess username <span class="set-opt">(optional)</span></span>
-              <input id="set-username" type="text" autocomplete="off" placeholder="your Lichess handle" />
-              <span class="set-hint">Lets the app auto-open your latest game, and decides which side is
-                “you”, your <b>My games</b>, and your coaching profile.</span>
-            </label>
+        <div id="settings-list">
+          <button type="button" id="settings-accounts" data-group="accounts">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--board-dark)"/>
+              <path d="M20 12.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M15 24h10q0 7 3.5 10 4 3 4 8h-25q0-5 4-8 3.5-3 3.5-10" fill="var(--action)"/>
+              <path d="M12 34h10" stroke="var(--mint)" stroke-width="1.7"/>
+              <path d="M36 12.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M31 24h10q0 7 3.5 10 4 3 4 8h-25q0-5 4-8 3.5-3 3.5-10" fill="var(--surface)"/>
+              <path d="M34 34h10" stroke="var(--board-dark)" stroke-width="1.7"/>
+            </svg>
+            <span><strong>Accounts</strong> <span class="meta">Usernames and game sync</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-coaching" data-group="coaching">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--butter)"/>
+              <path d="M22 21h19q6 0 6 6v13h-5v6l-7-6H22q-6 0-6-6v-7q0-6 6-6" fill="var(--surface)"/>
+              <path d="M15 11h18q6 0 6 6v10q0 6-6 6H22l-8 7v-7q-5 0-5-6V17q0-6 6-6Z" fill="var(--action)"/>
+              <path d="M16 19h16m-16 6h10" stroke="var(--surface)" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+            <span><strong>Coaching</strong> <span class="meta">Summaries, history and strictness</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-exercises" data-group="exercises">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--mint)"/>
+              <rect x="18" y="11" width="26" height="35" rx="4" transform="rotate(11 31 28)" fill="var(--board-dark)"/>
+              <rect x="11" y="10" width="27" height="35" rx="4" transform="rotate(-8 24 27)" fill="var(--surface)"/>
+              <g transform="translate(-3.8 7.9) scale(.45)">
+                <path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39zM48 61h32q6 0 6 6v2H42v-2q0-6 6-6" fill="var(--action-deep)"/>
+                <circle cx="56" cy="31" r="1.8" fill="var(--surface)"/>
+                <path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="var(--surface)" stroke-width="2.2" stroke-linecap="round"/>
+              </g>
+            </svg>
+            <span><strong>Exercises</strong> <span class="meta">Animations and puzzle choices</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-phone" data-group="phone">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--mint)"/>
+              <rect x="16" y="8" width="24" height="40" rx="5" fill="var(--action)"/>
+              <rect x="18.5" y="11" width="19" height="31" rx="2.5" fill="var(--surface)"/>
+              <path d="M19 17h6v6h-6zm12 0h6v6h-6zm-6 6h6v6h-6zm-6 6h6v6h-6zm12 0h6v6h-6z" fill="var(--board-dark)"/>
+              <path d="M25 45h6" stroke="var(--surface)" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span><strong>Phone</strong> <span class="meta">Connect to the board over Wi-Fi</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-engine" data-group="engine">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--butter)"/>
+              <path d="M10 20h36M10 28h36M10 36h36M20 10v36M28 10v36M36 10v36" stroke="var(--action)" stroke-width="2.7" stroke-linecap="round"/>
+              <rect x="12.6" y="12.6" width="30.8" height="30.8" rx="6.4" fill="var(--action)"/>
+              <path d="M28 17q0 11 11 11-11 0-11 11 0-11-11-11 11 0 11-11" fill="var(--butter)"/>
+            </svg>
+            <span><strong>Engine and AI</strong> <span class="meta">Stockfish, AI model and API key</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-about" data-group="about">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--board-dark)"/>
+              <path d="M14 43q0-5 5-8l1.5-10-4.5-4v-9h5v5h4v-5h6v5h4v-5h5v9l-4.5 4L37 35q5 3 5 8Z" fill="var(--action)"/>
+              <path d="M20 25h10m-12 11h12" stroke="var(--board-dark)" stroke-width="1.75"/>
+            </svg>
+            <span><strong>About</strong> <span class="meta">Version, updates and data folder</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <div id="settings-body">
+          <header id="settings-group"><h2></h2> <p></p></header>
+          <p id="settings-status" role="status"></p>
+          <button type="button" id="settings-retry" class="secondary" hidden>Retry</button>
+          <div id="settings-form" hidden>
+            <section class="set-panel" data-panel="accounts" aria-labelledby="settings-accounts" hidden>
+              <form class="setting">
+                <label for="set-chesscom">Chess.com username</label>
+                <input id="set-chesscom" data-setting="chesscom_username" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Sync new games when the app starts <small>Reviews the Chess.com games that are not reviewed yet.</small></span>
+                  <input id="set-chesscom-sync" data-setting="chesscom_sync" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <form id="chesscom-sync-max-field" class="setting" hidden>
+                <label for="set-chesscom-sync-max">How many recent games to check</label>
+                <input id="set-chesscom-sync-max" data-setting="chesscom_sync_max" type="number" min="1" max="50" step="1" required
+                  autocomplete="off" inputmode="numeric" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <hr />
+              <form class="setting">
+                <label for="set-username">Lichess username</label>
+                <input id="set-username" data-setting="username" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <form class="setting">
+                <label for="set-token">Lichess token</label>
+                <input id="set-token" data-setting="lichess_token" type="password" autocomplete="off" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-hint">Optional. A personal access token raises the Lichess limit for loading games.</p>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <hr />
+              <form class="setting">
+                <label for="set-aliases">Other names that are you</label>
+                <input id="set-aliases" data-setting="aliases" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-hint">Separate names with commas. Write “chesscom:name” if a name belongs to one site only.</p>
+                <p class="set-reason" role="status"></p>
+              </form>
+            </section>
 
-            <label class="set-field">
-              <span class="set-label">Chess.com username <span class="set-opt">(optional)</span></span>
-              <input id="set-chesscom" type="text" autocomplete="off" placeholder="ChessComUsername" />
-              <span class="set-hint">Your recent Chess.com games are recognised as yours and folded into
-                one profile. Auto-sync (below) can also analyze new ones on launch.</span>
-            </label>
+            <section class="set-panel" data-panel="coaching" aria-labelledby="settings-coaching" hidden>
+              <div class="set-strip">
+                <div class="setting">
+                  <h3 id="how-strict">How strict?</h3>
+                  <div class="switch" role="group" aria-labelledby="how-strict">
+                    <button type="button" id="set-skill-own" aria-pressed="false">Set manually</button>
+                    <button type="button" id="set-skill-auto" aria-pressed="true">By game rating</button>
+                  </div>
+                  <div id="skill-manual" hidden>
+                    <input id="set-elo" data-setting="player_elo" type="range" min="400" max="2400" step="50" value="1200" aria-labelledby="how-strict" />
+                    <p><span>More forgiving</span> <span id="set-elo-label"></span> <span>Stricter</span></p>
+                  </div>
+                  <p id="skill-auto">The coach uses the game’s rating to set how strict to be.</p>
+                  <p class="set-reason" role="status"></p>
+                </div>
+              </div>
+              <h3 id="game-reviews">Game reviews</h3>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Write the full summary for every game <small>Uses your Claude subscription for each game.</small></span>
+                  <input id="set-coach-ai-auto" data-setting="coach_ai_auto" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Use my history <small>Coach can point out the mistakes that you repeat.</small></span>
+                  <input id="set-personalize" data-setting="personalize_history" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Remember summaries <small>A game keeps its summary, so it is not written again.</small></span>
+                  <input id="set-coach-ai-persist" data-setting="coach_ai_persist" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <hr />
+              <div class="setting">
+                <label for="set-profile-mode">Coaching memory</label>
+                <select id="set-profile-mode">
+                  <option value="balanced">Recent form and all time (recommended)</option>
+                  <option value="recent">Recent games only</option>
+                  <option value="all">My whole history</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <p id="set-profile-hint" class="set-hint"></p>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div id="profile-windows" hidden>
+                <form class="setting">
+                  <label for="set-recent">Recent games</label>
+                  <input id="set-recent" data-setting="profile_recent" type="number" min="0" step="1" required autocomplete="off" inputmode="numeric" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-hint">How many of your latest games count as current form. 0 means all games.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <form class="setting">
+                  <label for="set-lifetime">All-time games</label>
+                  <input id="set-lifetime" data-setting="profile_lifetime" type="text" pattern="[Aa][Ll][Ll]|[0-9]+"
+                    title="all, 0 or a number" autocomplete="off" autocapitalize="none" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-hint">“all” for your whole history, a number for that many games, 0 for none.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+              </div>
+            </section>
 
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-chesscom-sync" type="checkbox" />
-                <span class="set-label">Auto-sync new Chess.com games on launch</span>
-              </span>
-              <span class="set-hint">On each launch, check your most recent Chess.com games and analyze any
-                not already reviewed. Off: fetch only when you press ⟳ Sync in the Games panel.</span>
-            </label>
+            <section class="set-panel" data-panel="exercises" aria-labelledby="settings-exercises" hidden>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Show animations <small>Movement when you solve or miss a puzzle. The result text always shows.</small></span>
+                  <input id="set-puzzle-animations" data-setting="puzzle_animations" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Start the next puzzle automatically <small>Only after you solve one. “Show solution” always waits.</small></span>
+                  <input id="set-puzzle-auto-advance" data-setting="puzzle_auto_advance" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Mix in positions from my games <small>About 1 in 5 Tactics puzzles comes from a game that you reviewed.</small></span>
+                  <input id="set-puzzle-interleave" data-setting="puzzle_mistake_interleave" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+            </section>
 
-            <div id="chesscom-sync-max-field" class="set-field" hidden>
-              <span class="set-label">How many recent games to check</span>
-              <input id="set-chesscom-sync-max" type="number" min="1" max="50" step="1"
-                autocomplete="off" inputmode="numeric" />
-              <span class="set-hint">Already-reviewed games are skipped — if these are all analyzed
-                already, nothing new runs.</span>
-            </div>
-
-            <label class="set-field">
-              <span class="set-label">Other accounts <span class="set-opt">(optional)</span></span>
-              <input id="set-aliases" type="text" autocomplete="off" placeholder="my_other_lichess, another_handle" />
-              <span class="set-hint">Any additional handles that are also you (comma-separated) — they
-                fold into one profile. Pin one to a site with “chesscom:handle” if a name clashes.</span>
-            </label>
-
-            <label class="set-field">
-              <span class="set-label">Lichess token <span class="set-opt">(optional)</span></span>
-              <input id="set-token" type="password" autocomplete="off" placeholder="for higher rate limits" />
-              <span class="set-hint">A personal access token raises your Lichess fetch rate limit. Leave blank for anonymous access.</span>
-            </label>
-          </div>
-
-          <div class="set-panel" data-panel="coaching">
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-coach-ai-auto" type="checkbox" />
-                <span class="set-label">Auto-generate AI coach summary <span class="set-opt">(uses your Claude subscription)</span></span>
-              </span>
-              <span class="set-hint">Auto-write the fuller summary for every game, instead of pressing the
-                button under the board. The quick side-panel summary always shows.</span>
-            </label>
-
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-personalize" type="checkbox" />
-                <span class="set-label">Personalize AI coach with my history</span>
-              </span>
-              <span class="set-hint">Include your cross-game history so Coach can point out your recurring
-                patterns. Turn off to send fewer tokens.</span>
-            </label>
-
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-coach-ai-persist" type="checkbox" />
-                <span class="set-label">Remember AI coach summaries between sessions</span>
-              </span>
-              <span class="set-hint">On (default): a generated AI coach summary is saved with the game, so
-                reopening it later shows the saved text instead of spending Claude to regenerate. Use the
-                ⟳ on the summary to re-run it anyway. Off: summaries regenerate each time you reopen.</span>
-            </label>
-
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-skill-auto" type="checkbox" />
-                <span class="set-label">Auto-scale mistake sensitivity to each game's rating</span>
-              </span>
-              <span class="set-hint">On: reads each game's Elo from the PGN to decide how strict to be.
-                Turn off to set your own level.</span>
-            </label>
-
-            <div id="skill-manual" class="set-field" hidden>
-              <span class="set-label">Mistake sensitivity
-                <span class="set-opt" id="set-elo-label"></span></span>
-              <input id="set-elo" type="range" min="400" max="2400" step="50" value="1200" />
-              <div class="set-slider-ends"><span>More forgiving</span><span>Stricter</span></div>
-              <span class="set-hint">Higher flags subtler mistakes (and searches deeper); lower flags only
-                clearer blunders.</span>
-            </div>
-
-            <label class="set-field">
-              <span class="set-label">Coaching memory</span>
-              <select id="set-profile-mode">
-                <option value="balanced">Recent form + all-time (recommended)</option>
-                <option value="recent">Recent games only</option>
-                <option value="all">My whole history (weigh all equally)</option>
-                <option value="custom">Custom — set the windows below</option>
-              </select>
-              <span id="set-profile-hint" class="set-hint"></span>
-            </label>
-
-            <label class="set-field">
-              <span class="set-label">Recent-form window <span class="set-opt">(games)</span></span>
-              <input id="set-recent" type="text" autocomplete="off" inputmode="numeric" />
-              <span class="set-hint">How many of your most recent games count as "current form" (0 = all games).</span>
-            </label>
-            <label class="set-field">
-              <span class="set-label">Lifetime window <span class="set-opt">(all, 0, or a number)</span></span>
-              <input id="set-lifetime" type="text" autocomplete="off" />
-              <span class="set-hint">All-time view layered on top: "all" = whole history, a number = last N, 0 = off.</span>
-            </label>
-          </div>
-
-          <div class="set-panel" data-panel="puzzles">
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-puzzle-animations" type="checkbox" />
-                <span class="set-label">Show solve animations</span>
-              </span>
-              <span class="set-hint">The square flash, ripple and confetti on a solve (and the shake on a
-                miss). Turn off to see just the result text. It tells you whether you solved on the
-                first try, solved after a miss or viewed the solution.</span>
-            </label>
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-puzzle-auto-advance" type="checkbox" />
-                <span class="set-label">Auto-start the next puzzle</span>
-              </span>
-              <span class="set-hint">After you solve a puzzle, load the next one automatically (after a short
-                pause so the solve animation plays out) instead of waiting for the “Next puzzle” button.
-                Only fires on a solve — “Show solution” always waits. Turn off to advance manually.</span>
-            </label>
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-puzzle-interleave" type="checkbox" />
-                <span class="set-label">Mix in positions from my games</span>
-              </span>
-              <span class="set-hint">Every so often (about 1 in 5) a tactics puzzle is replaced by a
-                position from one of your own analysed games, so training keeps surfacing your real
-                weaknesses. Turn off to see curated tactics only. (The dedicated “From your games”
-                source is always available regardless.)</span>
-            </label>
-          </div>
-
-          <div class="set-panel" data-panel="phone">
-            <div id="phone-access" tabindex="-1"></div>
-          </div>
-
-          <div class="set-panel" data-panel="system">
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-lan-access" type="checkbox" />
-                <span class="set-label">Allow other devices on my network to connect</span>
-              </span>
-              <span id="set-lan-hint" class="set-hint">Off (default): the board only answers requests
+            <section class="set-panel" data-panel="phone" aria-labelledby="settings-phone" hidden>
+              <div class="set-strip">
+                <div class="setting">
+                  <label class="set-check">
+                    <span>Allow other devices on my network to connect</span>
+                    <input id="set-lan-access" data-setting="web_host" type="checkbox" role="switch" />
+                  </label>
+                  <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                  <p class="set-reason" role="status"></p>
+                </div>
+              </div>
+              <div id="phone-access" tabindex="-1"></div>
+              <p id="set-lan-hint" class="set-hint">Off (default): the board only answers requests
                 from this computer (binds to 127.0.0.1). On: binds to 0.0.0.0 so phones, tablets and other
-                computers on your network can open the board too, after scanning the QR code under
-                <b>Phone</b> once. The connection is not encrypted, so only enable this on a network you
+                computers on your network can open the board too, after scanning the QR code once. The
+                connection is not encrypted, so only enable this on a network you
                 trust. <b>If this computer has a public IP (e.g. port forwarding, a cloud VM, or a direct
                 internet connection) the board can be reached from the entire internet</b>, not just your
                 network. Requires restarting the app to take effect.
-                <span id="set-lan-connect"></span></span>
-            </label>
+                <span id="set-lan-connect"></span></p>
+            </section>
 
-            <label class="set-field">
-              <span class="set-label">Stockfish path</span>
-              <input id="set-stockfish" type="text" autocomplete="off" />
-              <span id="set-sf-status" class="set-hint"></span>
-            </label>
-            <div class="set-field">
-              <span class="set-label">Local or custom AI model <span class="set-opt">(optional — use your own model instead of Claude)</span></span>
-              <span class="set-hint">Run the “why?” chat + AI coach on your own model instead
-                of your Claude subscription — <b>no <code>claude</code> CLI or login needed</b>. Connects
-                directly to anything with an OpenAI-compatible API: a local server (Ollama, LM Studio,
-                llama.cpp, a LiteLLM proxy) or a <b>hosted provider</b> (OpenRouter, Groq, Together,
-                Azure OpenAI, …) — for a hosted one, paste its <b>API key</b> below. <b>For a local
-                server</b> (Ollama, LM Studio, llama.cpp, LiteLLM, …) just click <b>Detect models</b>.
-                For anything else, fill in the URL (and model) by hand. Leave the URL blank to use
-                Claude.</span>
-              <div class="set-llm-row">
-                <button type="button" id="set-ollama-detect" class="linklike">Detect models</button>
-                <span id="set-ollama-status" class="set-hint"></span>
+            <section class="set-panel" data-panel="engine" aria-labelledby="settings-engine" hidden>
+              <form class="setting">
+                <label for="set-stockfish">Stockfish path</label>
+                <input id="set-stockfish" data-setting="stockfish_path" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                <p id="set-sf-status" class="set-hint"></p>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <hr />
+              <div role="group" aria-labelledby="own-model">
+                <div class="set-head">
+                  <h3 id="own-model">My own AI model</h3>
+                  <button type="button" id="set-ollama-detect" class="linklike">Detect models</button>
+                </div>
+                <p class="set-hint">Optional. Coach then answers with your own model instead of Claude: anything with an
+                  OpenAI-compatible API, on this computer (Ollama, LM Studio, llama.cpp, LiteLLM) or hosted (OpenRouter, Groq,
+                  Together, Azure OpenAI). For a server on this computer, press <b>Detect models</b>. Leave the address
+                  empty to use Claude.</p>
+                <p id="set-ollama-status" class="set-hint" role="status"></p>
+                <form class="setting">
+                  <label for="set-local-llm-url">Address</label>
+                  <input id="set-local-llm-url" data-setting="local_llm_base_url" type="text" autocomplete="off" autocapitalize="none"
+                    placeholder="http://localhost:11434" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <div id="set-ollama-pick-row" class="setting" hidden>
+                  <label for="set-ollama-model-select">Detected</label>
+                  <select id="set-ollama-model-select"></select>
+                </div>
+                <form class="setting">
+                  <label for="set-local-llm-model">Model</label>
+                  <input id="set-local-llm-model" data-setting="local_llm_model" type="text" autocomplete="off" autocapitalize="none"
+                    placeholder="e.g. qwen2.5-coder" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <form class="setting">
+                  <label for="set-local-llm-key">API key</label>
+                  <input id="set-local-llm-key" data-setting="local_llm_api_key" type="password" autocomplete="off" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-hint">Only for hosted providers. A server on this computer needs none.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <div id="set-llm-key-header-row" class="setting" hidden>
+                  <label for="set-local-llm-key-header">How the key is sent</label>
+                  <select id="set-local-llm-key-header" data-setting="local_llm_api_key_header">
+                    <option value="">Automatic (Bearer, or api-key for Azure)</option>
+                    <option value="bearer">Authorization: Bearer</option>
+                    <option value="api-key">api-key (Azure OpenAI)</option>
+                  </select>
+                  <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                  <p class="set-reason" role="status"></p>
+                </div>
               </div>
-              <label class="set-sub">
-                <span class="set-sub-label">URL</span>
-                <input id="set-local-llm-url" type="text" autocomplete="off" placeholder="http://localhost:11434" />
-              </label>
-              <label class="set-sub" id="set-ollama-pick-row" hidden>
-                <span class="set-sub-label">Detected</span>
-                <select id="set-ollama-model-select"></select>
-              </label>
-              <label class="set-sub">
-                <span class="set-sub-label">Model</span>
-                <input id="set-local-llm-model" type="text" autocomplete="off" placeholder="e.g. qwen2.5-coder" />
-              </label>
-              <label class="set-sub">
-                <span class="set-sub-label">API key</span>
-                <input id="set-local-llm-key" type="password" autocomplete="off"
-                  placeholder="only for hosted providers (a local server needs none)" />
-              </label>
-              <label class="set-sub" id="set-llm-key-header-row" hidden>
-                <span class="set-sub-label">Send as</span>
-                <select id="set-local-llm-key-header">
-                  <option value="">Automatic (Bearer, or api-key for Azure)</option>
-                  <option value="bearer">Authorization: Bearer</option>
-                  <option value="api-key">api-key (Azure OpenAI)</option>
-                </select>
-              </label>
-            </div>
-
-            <div class="set-field">
-              <span class="set-label">Claude API key <span class="set-opt">(optional — pay per token instead of using a subscription)</span></span>
-              <span class="set-hint">By default the AI coach runs on the <code>claude</code> CLI with
-                your <b>Claude subscription</b>, at no extra cost. If you'd rather use an
-                <b>Anthropic API key</b> (from <code>console.anthropic.com</code>), paste it here and
-                no CLI or login is needed. <b>This bills your Anthropic account per token</b>, so only
-                do it if you actually want that; a subscription is cheaper for normal use. The key is
-                stored on this computer only, and is never sent to devices that open the board over
-                your network.</span>
-              <label class="set-sub">
-                <span class="set-sub-label">API key</span>
-                <input id="set-anthropic-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
-              </label>
-              <label class="set-sub">
-                <span class="set-sub-label">Model</span>
-                <select id="set-anthropic-model">
-                  <option value="claude-opus-5">Claude Opus 5 — most capable ($5 / $25 per 1M tokens)</option>
-                  <option value="claude-sonnet-5">Claude Sonnet 5 — balanced ($2 / $10)</option>
-                  <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest ($1 / $5)</option>
-                </select>
-              </label>
-              <span id="set-ai-backend" class="set-hint"></span>
-            </div>
-          </div>
-
-          <div class="set-panel" data-panel="about">
-            <div class="set-field">
-              <span class="set-label">Version</span>
-              <span class="set-hint" id="set-version">Chess Coach Board</span>
-              <div class="set-llm-row">
-                <button type="button" id="set-check-update" class="linklike">Check for updates</button>
-                <span id="set-update-status" class="set-hint"></span>
+              <hr />
+              <div role="group" aria-labelledby="claude-model">
+                <h3 id="claude-model">Claude</h3>
+                <p class="set-hint">Without a key, Coach runs on the <code>claude</code> CLI with your Claude subscription, at no extra
+                  cost. With an Anthropic API key (from <code>console.anthropic.com</code>) no CLI or login is needed, but
+                  <b>it bills your Anthropic account per token</b>. The key is stored on this computer only, and is never sent to
+                  devices that open the board over your network.</p>
+                <form class="setting">
+                  <label for="set-anthropic-key">API key</label>
+                  <input id="set-anthropic-key" data-setting="anthropic_api_key" type="password" autocomplete="off" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <div class="setting">
+                  <label for="set-anthropic-model">Model</label>
+                  <select id="set-anthropic-model" data-setting="anthropic_model">
+                    <option value="claude-opus-5">Claude Opus 5 — most capable ($5 / $25 per 1M tokens)</option>
+                    <option value="claude-sonnet-5">Claude Sonnet 5 — balanced ($2 / $10)</option>
+                    <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest ($1 / $5)</option>
+                  </select>
+                  <p class="set-reason" role="status"></p>
+                </div>
               </div>
-              <span class="set-hint" id="set-update-detail"></span>
-            </div>
-            <div class="set-field">
-              <span class="set-label">Data folder</span>
-              <span class="set-hint">Your games, analysis cache, puzzle progress and this settings
-                file live here. Updates never touch it.</span>
-              <input id="set-data-dir" type="text" readonly />
-            </div>
+              <p id="set-ai-backend" class="set-hint"></p>
+            </section>
+
+            <section class="set-panel" data-panel="about" aria-labelledby="settings-about" hidden>
+              <div class="set-head">
+                <h3>Version</h3>
+                <span id="set-version">Chess Coach Board</span>
+              </div>
+              <button type="button" id="set-check-update" class="secondary">Check for updates</button>
+              <p id="set-update-status" class="set-hint" role="status"></p>
+              <p id="set-update-detail" class="set-hint"></p>
+              <hr />
+              <div class="setting">
+                <label for="set-data-dir">Data folder</label>
+                <input id="set-data-dir" type="text" readonly />
+                <p class="set-hint">Your games, analysis cache, puzzle progress and this settings file live here. Updates never touch it.</p>
+              </div>
+            </section>
           </div>
-        </form>
-        <div class="set-actions">
-          <p id="settings-status" role="status"></p>
-          <button type="button" id="settings-retry" class="secondary" hidden>Retry</button>
-          <button type="submit" id="settings-save" class="primary" form="settings-form" hidden>Save</button>
         </div>
       </section>
 

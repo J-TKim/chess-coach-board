@@ -72,7 +72,7 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1    # Windows
 ```
 
 The installer does the same as the first start above and asks for your Lichess username. Press Enter to skip it. A Chess.com
-name goes into **Settings → Account**. At the end the installer checks the installation. Repeat the check with
+name goes into **Settings → Accounts**. At the end the installer checks the installation. Repeat the check with
 `uv run python -m server.doctor`.
 
 Then open Claude Code in this folder. The file `.mcp.json` already registers the server `chess`. Paste a game as PGN and write
@@ -112,7 +112,7 @@ Python and `"args"` to `["-m", "server.mcp_server"]`.
 | **Today** | Your next exercise, the other exercises, **Storm** and your last game. At the top are your training streak and how many exercises you have finished today. Press them to open **Progress**, your last 7 training days |
 | **Games** | Open a game to review it, or press **Add games** for new ones. The button **Insights** shows your results and where you lose the most win chance |
 | **Openings** | Your results by opening position, and opening mistakes you repeat |
-| **Settings** | Accounts, coaching, puzzles, **Phone** (the app on a phone or tablet), engine, AI, version and data folder |
+| **Settings** | Accounts, coaching, exercises, **Phone** (the app on a phone or tablet), engine and AI, version and data folder |
 
 A game you open gets its own page, with the opponent's name at the top. An exercise gets its own page too. The back arrow at the
 top brings you out again. **Return to review** on **Today** leads to the game you looked at last. On a phone or in a narrow
@@ -126,7 +126,7 @@ source:
 | Source | What it does |
 | --- | --- |
 | **Lichess** | Recent games of any player. **Set as my account** makes the name yours |
-| **Chess.com** | Recent games of any player. **Sync new games** reviews the new ones among your 5 latest games (you can change the number). It needs your Chess.com name in **Settings → Account**. Chess.com can publish a finished game with a delay |
+| **Chess.com** | Recent games of any player. **Sync new games** reviews the new ones among your 5 latest games (you can change the number). It needs your Chess.com name in **Settings → Accounts**. Chess.com can publish a finished game with a delay |
 | **Paste PGN** | Paste a game or use **Upload .pgn**, then press **Analyze**. A file with many games is reviewed game by game, until you open another game. You can also drop a file anywhere on the **Games** page |
 | **Cloud (Supabase)** | Games from your own database, see [Cloud games](#cloud-games-supabase) |
 
@@ -166,8 +166,8 @@ mistake, `f` flip the board, `l` best moves, `t` threats.
 
 **What counts as a mistake.** The app turns the engine's evaluation into a win chance between 0 and 100% with the formula of
 Lichess. A move that loses 5 points is an inaccuracy (`?!`), 10 points a mistake (`?`), 15 points a blunder (`??`). These limits
-are wider for lower ratings and fast games, and narrower for higher ratings and slow games. To set the level yourself, untick
-**Auto-scale mistake sensitivity to each game's rating** in **Settings → Coaching**. Games you reviewed before keep their marks.
+are wider for lower ratings and fast games, and narrower for higher ratings and slow games. To set the level yourself, press
+**Set manually** under **How strict?** in **Settings → Coaching**. Games you reviewed before keep their marks.
 The engine searches to a set depth, so close cases can differ from Lichess.
 
 **Mistake tags.** Each mistake gets one tag from the engine's lines, for example: allowed a mate, allowed a fork, left a piece
@@ -283,17 +283,16 @@ calculate itself. Everything else works without AI.
 | Way | What you need | Where to set it up |
 | --- | --- | --- |
 | Claude subscription (default) | The `claude` command, installed and logged in, see [Questions](#questions) | Nothing to set |
-| Anthropic API key | A key from `console.anthropic.com`. Anthropic bills you per use | **Settings → Engine & AI → Claude API key** |
-| Your own model | A program with an OpenAI-compatible interface: on your computer ([Ollama](https://ollama.com), LM Studio, llama.cpp, [LiteLLM](https://github.com/BerriAI/litellm)) or a hosted service | **Settings → Engine & AI → Local or custom AI model** |
+| Anthropic API key | A key from `console.anthropic.com`. Anthropic bills you per use | **Settings → Engine and AI**, under **Claude** |
+| Your own model | A program with an OpenAI-compatible interface: on your computer ([Ollama](https://ollama.com), LM Studio, llama.cpp, [LiteLLM](https://github.com/BerriAI/litellm)) or a hosted service | **Settings → Engine and AI**, under **My own AI model** |
 
 If you set more than one, your own model wins, then the API key, then the `claude` command. **Settings** says which one is
 active, and offers the Claude models you can pick with an API key.
 
 - For a model on your computer, start its server and press **Detect models**. This looks at Ollama's usual address. For another
-  program, type its **URL** first. For a hosted service, enter **URL**, **Model** and **API key**.
-- **Personalize AI coach with my history** (**Settings → Coaching**) lets the chat use your recurring mistakes. The game summary
-  always uses them. **Auto-generate AI coach summary** writes the summary for every game you open, without a click. It is off
-  at first.
+  program, type its **Address** first. For a hosted service, enter **Address**, **Model** and **API key**.
+- **Use my history** (**Settings → Coaching**) lets the chat use your recurring mistakes. The game summary always uses them.
+  **Write the full summary for every game** does that for every game you open, without a click. It is off at first.
 
 <details>
 <summary>Your own checklist for "Check my reasoning"</summary>
@@ -314,11 +313,11 @@ detector `safe_move`, `clock_checkpoints`, `forcing_with_mate` or `free_piece_no
 
 ## Phone or tablet
 
-On your computer, open **Settings → Phone** and press **Turn on**. Restart the app, open **Settings → Phone** again and scan the
-QR code with the phone. Both devices must be in the same Wi-Fi, and the computer must stay awake with the app open. The code
-holds a private key that pairs the phone with your computer. The address alone does not work. **New pairing key** disconnects
-all paired devices. The connection is not encrypted, so use only a network you trust. **Problems connecting?** there lists the
-usual causes.
+Open **Settings → Phone** on your computer and turn on **Allow other devices on my network to connect**. Restart the app, open
+**Settings → Phone** again and scan the QR code with the phone. Both devices must be in the same Wi-Fi, and the computer must
+stay awake with the app open. The code holds a private key that pairs the phone with your computer. The address alone does not
+work. **New key** disconnects all paired devices. The connection is not encrypted, so use only a network you trust.
+**Problems connecting?** there lists the usual causes.
 
 ## Updating
 
@@ -333,11 +332,11 @@ Your games, settings and progress are outside this folder, so you keep them and 
 
 ## Settings and data
 
-**Settings** has the tabs **Account**, **Coaching**, **Puzzles**, **Phone**, **Engine & AI** and **About**. The app and Claude
-Code share these settings. Your data is in one folder, shown under **About**:
-`~/Library/Application Support/Chess Coach Board/data` on macOS, `%APPDATA%\Chess Coach Board\data` on Windows,
-`~/.local/share/chess-coach-board/data` on Linux. A data folder from before this project was renamed is moved there at the first
-start.
+**Settings** has six groups: **Accounts**, **Coaching**, **Exercises**, **Phone**, **Engine and AI** and **About**. A switch or
+a choice is saved at once, a text with the **Save** button beside it. The app and Claude Code share these settings. Your data is
+in one folder, shown under **About**: `~/Library/Application Support/Chess Coach Board/data` on macOS,
+`%APPDATA%\Chess Coach Board\data` on Windows, `~/.local/share/chess-coach-board/data` on Linux. A data folder from before this
+project was renamed is moved there at the first start.
 
 **What goes over the internet:** requests for games to Lichess, Chess.com and your Supabase project, the download of puzzles,
 positions with few pieces to the Lichess endgame tablebase (a database of solved endings), the update check, a short check with
@@ -471,7 +470,7 @@ irm https://claude.ai/install.ps1 | iex           # Windows (PowerShell)
 internet need a connection. An AI model on your own computer does not. **Line vision** needs one now and then, for new cards.
 
 **The page says that Stockfish was not found.** Download it from [stockfishchess.org](https://stockfishchess.org/download/),
-unpack it and enter the path of the program in **Settings → Engine & AI**. If you install it with Homebrew or a Linux package
+unpack it and enter the path of the program in **Settings → Engine and AI**. If you install it with Homebrew or a Linux package
 manager instead, the app finds it by itself. On Linux with an ARM processor the installer cannot download it for you.
 
 **How do I remove the app?** Delete its folder and the data folder. If you built the macOS app, delete the app and the whole

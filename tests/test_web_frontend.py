@@ -179,13 +179,15 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
 
     lookups = re.findall(r'(\$|document\s*\.querySelector(?:All)?)\(\s*"([^"]+)"\s*\)', "\n".join(startup))
     selectors = {"#" + value if method == "$" else value for method, value in lookups}
-    assert {"#root-back", "#settings-retry", ".brand", ".set-tab-btn"} <= selectors
+    assert {"#root-back", "#settings-retry", ".brand", "#settings-list button"} <= selectors
     available = set(re.findall(r"<([\w-]+)\b", index))
     available.update("#" + key for key in re.findall(r'\sid="([^"]+)"', index))
     available.update("." + cls for group in re.findall(r'\sclass="([^"]+)"', index) for cls in group.split())
     tabs = index.split('class="tabs"', 1)[1].split("</div>", 1)[0]
     if "<button " in tabs:
         available.add(".tabs button")
+    if "<button " in index.split('id="settings-list"', 1)[1].split("</div>", 1)[0]:
+        available.add("#settings-list button")
     assert not selectors - available, f"Missing startup selectors: {sorted(selectors - available)}"
 
 
@@ -466,10 +468,6 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
     # When a row below plays on the board, the line above it comes into sight with it: there stand the arrows and the way back.
     assert "scroll-margin-top: var(--sub-line);" in _declared("#board", PHONE)
-    # In Settings the bar with Save stands above the tabs, and does not cover the field that has the focus.
-    above, high = (int(re.search(rf"{name}: (?:calc\()?(\d+)px", _declared(".set-actions"))[1]) for name in ("bottom", "min-height"))
-    room = re.search(r"scroll-padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\);", _declared('html:has([data-view="settings"])'))
-    assert int(room[1]) >= above + high + 12
 
 
 def test_the_laptop_spreads_the_lines_over_the_columns_and_the_board_stays_in_sight():
@@ -767,6 +765,7 @@ def test_the_focus_ring_stands_around_words_that_have_no_box():
     around = re.search(r"\n:is\(([^{]*)\):focus-visible \{ outline-offset: 2px; \}", css)[1]
     for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button", "#mode-chesscom", "#mode-lichess", "#op-weakest"):
         assert words in around
+    assert "\n.set-check:has(input:focus-visible) { outline-offset: 2px; }" in css
 
 
 def test_start_storm_stands_before_its_text_on_a_phone():
@@ -1084,33 +1083,140 @@ def test_the_train_page_is_gone():
         assert "train-view" not in text and "tab-train" not in text, name
 
 
-def test_a_help_text_names_only_places_that_exist():
-    # The help of the Phone tab, what the AI chat knows about the app, and the page a phone gets before it is paired.
+def _settings_view() -> str:
+    return _served_js("index.html").split('id="settings-view"', 1)[1].split('id="task-header"', 1)[0]
+
+
+def _settings_groups() -> dict[str, str]:
     import re
 
-    from server import claude_bridge
+    return dict(re.findall(r'data-group="(\w+)".*?<strong>(.*?)</strong>', _settings_view(), re.S))
+
+
+def test_every_setting_has_one_control_in_its_group():
+    # Six groups instead of the one long form: none of the controls that the form had may get lost on the way.
+    import re
+
+    from server.core import settings
+
+    view = _settings_view()
+    assert _settings_groups() == {
+        "accounts": "Accounts", "coaching": "Coaching", "exercises": "Exercises", "phone": "Phone", "engine": "Engine and AI", "about": "About",
+    }
+    panels = dict(re.findall(r'<section class="set-panel" data-panel="(\w+)"(.*?)</section>', view, re.S))
+    assert {name: re.findall(r'data-setting="(\w+)"', panel) for name, panel in panels.items()} == {
+        "accounts": ["chesscom_username", "chesscom_sync", "chesscom_sync_max", "username", "lichess_token", "aliases"],
+        "coaching": ["player_elo", "coach_ai_auto", "personalize_history", "coach_ai_persist", "profile_recent", "profile_lifetime"],
+        "exercises": ["puzzle_animations", "puzzle_auto_advance", "puzzle_mistake_interleave"],
+        "phone": ["web_host"],
+        "engine": ["stockfish_path", "local_llm_base_url", "local_llm_model", "local_llm_api_key", "local_llm_api_key_header",
+                   "anthropic_api_key", "anthropic_model"],
+        "about": [],
+    }
+    assert sorted(re.findall(r'data-setting="(\w+)"', view)) == sorted(settings.KEYS)
+    assert all(f'aria-labelledby="settings-{name}"' in panel for name, panel in panels.items())
+    form = """username chesscom chesscom-sync chesscom-sync-max aliases token coach-ai-auto personalize coach-ai-persist skill-auto elo-label
+        elo profile-mode profile-hint recent lifetime puzzle-animations puzzle-auto-advance puzzle-interleave lan-access lan-hint lan-connect
+        stockfish sf-status ollama-detect ollama-status local-llm-url ollama-pick-row ollama-model-select local-llm-model local-llm-key
+        llm-key-header-row local-llm-key-header anthropic-key anthropic-model ai-backend version check-update update-status update-detail
+        data-dir"""
+    assert [name for name in form.split() if view.count(f'id="set-{name}"') != 1] == []
+
+
+def test_each_setting_says_beside_it_why_it_could_not_be_saved_and_where_it_can_be():
+    import re
+
+    from server.core import settings
+
+    rows = _settings_view().split('class="setting"')[1:]
+    keys = [re.findall(r'data-setting="(\w+)"', row) for row in rows]
+    assert all(len(found) <= 1 for found in keys)
+    for row, found in zip(rows, keys):
+        if found:
+            assert row.count('<p class="set-reason" role="status"></p>') == 1, found
+        assert ('<p class="set-elsewhere" hidden>Change this on your computer.</p>' in row) == (found[0] in settings.LOCAL_ONLY_KEYS if found else False), row
+    # A text has its own form, so that Enter saves this one value, and a Save button that starts switched off.
+    fields = [row for row in rows if re.search(r'<input [^>]*data-setting="\w+"[^>]* type="(?:text|password|number)"', row)]
+    assert len(fields) == 12
+    assert all(row.count('<button class="primary" disabled>Save</button>') == 1 for row in fields)
+    # Wrong numbers are stopped by the browser: the server would drop them without a word.
+    view = _settings_view()
+    assert 'type="number" min="1" max="50" step="1" required' in _tag(view, "set-chesscom-sync-max")
+    assert 'type="number" min="0" step="1" required' in _tag(view, "set-recent")
+    assert 'pattern="[Aa][Ll][Ll]|[0-9]+"' in _tag(view, "set-lifetime")
+
+
+def test_every_control_in_settings_has_a_name():
+    import re
+
+    view = _settings_view()
+    for control in re.findall(r"<(?:input|select)\b[^>]*>", view):
+        name = re.search(r'id="([\w-]+)"', control)[1]
+        switch = 'type="checkbox" role="switch"' in control
+        assert switch or f'<label for="{name}">' in view or 'aria-labelledby="how-strict"' in control, name
+    assert view.count('type="checkbox"') == view.count('<label class="set-check">') == 8
+
+
+def test_a_switch_is_as_large_as_a_finger():
+    # The box of the browser is 20 pixels wide.
+    rules = {selector: text for around, selector, text in _rules(_served_js("styles.css")) if not around}
+    assert "min-height: 66px" in rules[".set-check"]
+    assert "width: 52px" in rules[".set-check input"] and "height: var(--tap)" in rules[".set-check input"]
+
+
+def test_the_switch_for_the_network_names_its_risks():
+    note = " ".join(_settings_view().split('id="set-lan-hint"', 1)[1].split("</p>", 1)[0].split())
+    for risk in ("The connection is not encrypted", "only enable this on a network you trust",
+                 "If this computer has a public IP", "reached from the entire internet"):
+        assert risk in note
+
+
+def test_a_stored_key_is_never_put_into_the_page():
+    # The page keeps only whether there is one. tests/js/places.mjs looks for a stored key everywhere on the page.
+    main = _served_main_js()
+    assert 'type === "password" ? !!settings[key] || secrets_hidden.includes(key) : settings[key]' in _body(main, "function takeSettings(")
+    secrets = [_tag(_settings_view(), key) for key in ("set-token", "set-local-llm-key", "set-anthropic-key")]
+    assert all('type="password"' in tag and 'autocomplete="off"' in tag for tag in secrets)
+    assert "lsSet" not in main[main.index("// --- settings panel ---") : main.index("function openSource(")]
+
+
+def test_a_help_text_names_only_places_that_exist():
+    # The help of the Phone group, what the AI chat knows about the app, the page a phone gets before it is paired, what the
+    # Chess.com import says without a name, the README and the web page.
+    import re
+
+    from server import claude_bridge, config
+    from server.core import chesscom
     from server.web import pairing
 
-    pairing_page = Path(pairing.__file__).read_text(encoding="utf-8")
+    def source(module) -> str:
+        return Path(module.__file__).read_text(encoding="utf-8")
+
     texts = {
         "PHONE_HELP_HTML": _served_main_js().split("const PHONE_HELP_HTML =", 1)[1].split(";\n", 1)[0],
         "_APP_HELP": claude_bridge._APP_HELP,
-        "phone facts": Path(claude_bridge.__file__).read_text(encoding="utf-8").split("def _phone_access_facts(", 1)[1].split("\ndef ", 1)[0],
-        "pairing.py": pairing_page,
+        "phone facts": source(claude_bridge).split("def _phone_access_facts(", 1)[1].split("\ndef ", 1)[0],
+        "pairing.py": source(pairing),
     }
     for place, text in texts.items():
         assert not re.search(r"\bTrain\b|📱|⚙", text), place
         assert "Settings → Phone" in text, place
+    texts["chesscom.py"] = source(chesscom)
+    for name in ("README.md", "docs/index.html"):
+        texts[name] = (Path(config.PROJECT_ROOT) / name).read_text(encoding="utf-8")
+    names = tuple(_settings_groups().values())
+    for place, text in texts.items():
+        paths = re.findall(r"(?<!System )Settings → (.{20})", re.sub(r'\s+|"\s+f?"', " ", text))
+        assert paths, place
+        assert [path for path in paths if not path.startswith(names)] == [], place
 
 
-def test_the_pairing_code_is_read_only_on_the_phone_tab():
-    # Opening the page or Settings never asks for the key. The tab does, and leaving it takes the code off the page.
+def test_the_pairing_code_is_read_only_in_the_phone_group():
+    # Opening the page or Settings never asks for the key. The group does, and leaving it takes the code off the page.
     main, index = _served_main_js(), _served_js("index.html")
-    readers = [name for name in ("openPhoneAccess", "runPhoneAction") if "/api/phone-access" in _body(main, f"async function {name}(")]
-    assert readers == ["openPhoneAccess", "runPhoneAction"]
-    assert main.count('fetch("/api/phone-access")') == 2
-    assert main.count("openPhoneAccess()") == 2
-    assert 'if (name === "phone") openPhoneAccess();' in _body(main, "function activateSettingsTab(")
+    assert main.count('fetch("/api/phone-access")') == 1
+    assert 'fetch("/api/phone-access")' in _body(main, "async function openPhoneAccess(")
+    assert 'if (group === "phone") openPhoneAccess();' in _body(main, "function showSettingsGroup(")
     assert '$("phone-access").replaceChildren();' in _body(main, "function closePhoneAccess(")
     assert "closePhoneAccess();" in _body(main, "function leaveSettings(")
     assert '<div id="phone-access" tabindex="-1"></div>' in index
@@ -1153,7 +1259,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     show = _body(main_js, "function showRoute(")
     assert 'tab.dataset.root === selected' in show and 'tab.setAttribute("aria-current", "page")' in show
     assert 'tab.removeAttribute("aria-current")' in show and 'kind === "review" ? "games" : "home"' in show
-    assert '$(id).hidden = kind !== key || !!page' in show and '$("workspace").hidden = !task' in show
+    assert '$(id).hidden = id !== view' in show and '$("workspace").hidden = !task' in show
     assert 'setOpeningsMode(name === "openings", opts.report)' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
     init = _body(main_js, "function initNavigation(")
     assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in init
@@ -1622,42 +1728,35 @@ def test_from_your_games_statcard_renders_the_server_lines():
     assert 'st[mine ? "deck" : puzzleSource]' in stats and "escapeHtml(line)" in stats
 
 
-def test_the_phone_tab_names_the_interface_and_says_when_a_vpn_is_on():
+def test_the_phone_group_names_the_interface_and_says_when_a_vpn_is_on():
     # /api/phone-access reports the interface the QR address belongs to and whether a VPN tunnel is
-    # up (tests/test_phone_access.py); the Phone tab turns that into one note.
+    # up (tests/test_phone_access.py); the Phone group turns that into one note.
     main_js = _served_main_js()
     note = _body(main_js, "function phoneNetworkNote(")
     assert "new URL(st.address || st.url).hostname" in note
     assert "This computer's address is ${escapeHtml(ip)} (${escapeHtml(st.interface)})." in note
     assert 'if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");' in note
-    assert '`<div class="pp-note">${notes.join(" ")}</div>`' in note
+    assert '`<p class="pp-note">${notes.join(" ")}</p>`' in note
     # Under the QR code's address, and with "not on a network" (when only a VPN tunnel has one).
     page = _body(main_js, "async function renderPhoneAccess(")
     assert page.count("phoneNetworkNote(st) +") == 2
     qr = page[page.index("if (st.active && st.url)") : page.index("if (st.active) {")]
-    assert qr.index('<div class="pp-url">') < qr.index("phoneNetworkNote(st)")
+    assert qr.index('<p class="pp-url">') < qr.index("phoneNetworkNote(st)")
     no_address = page[page.index("if (st.active) {") : page.index("if (st.enabled)")]
     assert "phoneNetworkNote(st)" in no_address
 
 
-def test_the_phone_tab_can_make_a_new_pairing_key():
-    # The key now survives restarts (tests/test_pairing.py), so the Phone tab offers a new one on purpose,
-    # as a button in the same row style as "Turn on", next to the note that explains what it does.
+def test_the_phone_group_asks_before_it_makes_a_new_pairing_key():
+    # The key survives restarts (tests/test_pairing.py), so a new one is made on purpose. It logs every phone out, so the
+    # button first asks (tests/js/places.mjs plays it).
     main_js = _served_main_js()
     page = _body(main_js, "async function renderPhoneAccess(")
     qr = page[page.index("if (st.active && st.url)") : page.index("if (st.active) {")]
-    button = '<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>'
-    assert button in qr
-    assert qr.index("private pairing key") < qr.index(button) < qr.index("PHONE_HELP_HTML")
+    assert qr.index("private pairing key") < qr.index('id="pp-new-key"') < qr.index('id="pp-replace" hidden') < qr.index("PHONE_HELP_HTML")
+    assert qr.index('id="pp-cancel-key"') < qr.index('id="pp-replace-key"')
     assert "Paired phones stay paired when the app restarts." in qr
-    assert '$("pp-new-key").onclick = newPairingKey;' in qr
-    action = _body(main_js, "function newPairingKey(")
-    assert 'runPhoneAction($("pp-new-key"), "Making a new key…",' in action
-    assert 'fetch("/api/phone-access/new-key", { method: "POST" })' in action
-    # Same busy-button / redraw flow as "Turn on": the QR is redrawn from /api/phone-access.
-    assert "runPhoneAction(" in _body(main_js, "function turnOnPhoneAccess(")
-    runner = _body(main_js, "async function runPhoneAction(")
-    assert 'fetch("/api/phone-access")' in runner and "await renderPhoneAccess(st, gen);" in runner
+    assert main_js.count('fetch("/api/phone-access/new-key", { method: "POST" })') == 1
+    assert 'fetch("/api/phone-access/new-key", { method: "POST" })' in _body(main_js, "async function newPairingKey(")
     # Nothing on the page still says a restart changes the key.
     assert "changes the key" not in main_js and "changes the pairing key" not in main_js
 
@@ -1713,12 +1812,12 @@ def test_clicking_a_choice_selects_its_source():
 
 
 def test_a_row_that_unfolds_points_down_when_it_is_open():
-    # The rows of a puzzle, of Insights and of Progress are one kind of row.
-    rows = ":is(.reading summary, .insights-more > summary, #train-stats summary)"
+    # The rows of a puzzle, of Insights, of Progress and of Settings are one kind of row.
+    rows = ":is(.reading summary, .insights-more > summary, #train-stats summary, .pp-help summary)"
     arrow = _declared(rows + "::after")
     assert "border-width: 2px 2px 0 0;" in arrow and "transform: rotate(45deg);" in arrow
     assert "display: none;" in _declared(rows + "::-webkit-details-marker")
-    assert "transform: rotate(135deg);" in _declared(":is(.reading details, .insights-more, #train-stats)[open] > summary::after")
+    assert "transform: rotate(135deg);" in _declared(":is(.reading details, .insights-more, #train-stats, .pp-help)[open] > summary::after")
 
 
 def test_train_my_weaknesses_belongs_to_tactics():

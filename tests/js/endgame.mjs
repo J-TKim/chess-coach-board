@@ -507,11 +507,11 @@ Object.assign(ctx, {
 });
 for (const [username, url, loading, offline, empty, side] of [
   ["", "/api/chesscom/games?username=Test-Black&max=1", "Loading Test-Black's most recent chess.com game…",
-    "Could not reach Chess.com — pick a game from the Games panel.",
-    "No chess.com games found for Test-Black — pick one from the Games panel.", "black"],
+    "Could not reach Chess.com — pick a game from Games.",
+    "No chess.com games found for Test-Black — pick one from Games.", "black"],
   ["Test-White", "/api/lichess/games?username=Test-White&max=1", "Loading Test-White's most recent Lichess game…",
-    "Could not reach Lichess — pick a game from the Games panel.",
-    "No Lichess games found for Test-White — pick one from the Games panel.", "white"],
+    "Could not reach Lichess — pick a game from Games.",
+    "No Lichess games found for Test-White — pick one from Games.", "white"],
 ]) {
   ctx.appUsername = username;
   for (const [data, message, calls] of [

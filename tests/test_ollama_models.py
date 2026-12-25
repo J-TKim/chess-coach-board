@@ -1,4 +1,4 @@
-"""Model detection (Settings -> Engine & AI -> Detect models): lists what a local model server
+"""Model detection (Settings -> Engine and AI -> Detect models): lists what a local model server
 offers, for BOTH Ollama's native API and the OpenAI-compatible listing (LM Studio, llama.cpp,
 LiteLLM). All network is mocked — nothing hits a real server."""
 from __future__ import annotations
