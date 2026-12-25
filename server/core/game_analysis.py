@@ -11,6 +11,7 @@ Terminal positions (checkmate/stalemate/draw) are scored directly without the en
 from __future__ import annotations
 
 import io
+import time
 from dataclasses import dataclass
 from itertools import groupby
 from typing import Callable
@@ -34,6 +35,7 @@ from server.core.session import MoveReview, ReviewSession
 
 
 _FEW_MEN_DEPTH = 20
+_TABLEBASE_SECONDS = 10.0
 
 
 @dataclass
@@ -257,6 +259,7 @@ def analyze_game(
     all_my_moves: list[MoveReview] = []
     white_accs: list[float] = []
     black_accs: list[float] = []
+    probe_until = time.monotonic() + _TABLEBASE_SECONDS
 
     for i, (before, move) in enumerate(steps):
         mover_is_white = before.turn == chess.WHITE
@@ -268,6 +271,13 @@ def analyze_game(
         win_after = 100.0 - eval_next.win_stm
         cp_before = eval_at.cp_stm
         cp_after = -eval_next.cp_stm
+        if (
+            before.turn == my_turn
+            and win_before - win_after >= thresholds[0]
+            and time.monotonic() < probe_until
+            and tablebase.keeps_result(before.fen(), move.uci())
+        ):
+            win_after, cp_after = win_before, cp_before
         acc = move_accuracy(win_before, win_after)
 
         if mover_is_white:

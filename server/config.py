@@ -479,9 +479,9 @@ SUPABASE_TIMEOUT: float = float(os.environ.get("CHESS_SUPABASE_TIMEOUT", "20"))
 # Endgame tablebase (server.core.tablebase). For <=7-man positions the in-browser chat / AI coach
 # facts include the EXACT theoretical result (win/draw/loss + DTZ/DTM) from the public Lichess
 # tablebase API, so endgame advice is precise instead of trusting a depth-limited eval. Best-effort
-# (any network/parse failure is silently omitted) and only used by the chat/coach path — the
-# interactive board never probes. CHESS_TABLEBASE=0 disables it; the API base is overridable for
-# tests.
+# (any network/parse failure is silently omitted) and only used by the chat/coach path and by the
+# review of a game, for a marked move — the interactive board never probes. CHESS_TABLEBASE=0
+# disables it; the API base is overridable for tests.
 TABLEBASE_ENABLED: bool = os.environ.get("CHESS_TABLEBASE", "1") != "0"
 TABLEBASE_API_BASE: str = os.environ.get(
     "CHESS_TABLEBASE_API_BASE", "https://tablebase.lichess.ovh"

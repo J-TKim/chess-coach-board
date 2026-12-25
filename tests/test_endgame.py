@@ -35,6 +35,7 @@ def isolated(monkeypatch):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     monkeypatch.setattr(tablebase, "_cache", {})
     monkeypatch.setattr(tablebase, "probe", lambda fen: pytest.fail("Unexpected probe"))
+    monkeypatch.setattr(tablebase, "keeps_result", lambda fen, uci: False)  # the review of a game takes the scores as they are
     monkeypatch.setattr(endgame, "_POOL", {})
     monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
     monkeypatch.setattr(puzzle_scan, "_now", lambda: NOW)

@@ -6,8 +6,9 @@ whether a position is actually *won*. A tablebase gives the EXACT theoretical re
 those positions is precise instead of a guess. We hit the free public Lichess tablebase
 (https://tablebase.lichess.ovh) — same dependency (`httpx`) and best-effort posture as
 `lichess.py`: any failure (offline, rate limit, parse) returns None and the caller simply omits
-the fact. Only the chat / coach-summary path probes (it passes `probe_tablebase=True` to
-`engine_line`); the interactive board never does, so the hot path stays network-free.
+the fact. The chat / coach-summary path probes (it passes `probe_tablebase=True` to
+`engine_line`), and so does the review of a game for a marked move; the interactive board never
+does, so the hot path stays network-free.
 
 `CHESS_TABLEBASE=0` disables it entirely.
 """
@@ -66,6 +67,7 @@ def _normalize(data: dict, men: int) -> dict | None:
         "men": men,
         "checkmate": bool(data.get("checkmate")),
         "stalemate": bool(data.get("stalemate")),
+        "moves": {move.get("uci"): move.get("category") for move in data.get("moves", [])},
     }
 
 
@@ -112,3 +114,16 @@ def flip(result: dict | None) -> dict | None:
     out["dtz"] = -result["dtz"] if result.get("dtz") is not None else None
     out["dtm"] = -result["dtm"] if result.get("dtm") is not None else None
     return out
+
+
+def exact_result(verdict: dict | None) -> str | None:
+    category = (verdict or {}).get("category")
+    if category in ("cursed-win", "blessed-loss"):
+        return "draw"
+    return category if category in ("win", "draw", "loss") else None
+
+
+def keeps_result(fen: str, uci: str) -> bool:
+    before = probe(fen) or {}
+    after = flip({"category": before.get("moves", {}).get(uci)})
+    return exact_result(before) is not None and exact_result(before) == exact_result(after)

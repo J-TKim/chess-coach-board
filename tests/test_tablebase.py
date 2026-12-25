@@ -1,11 +1,16 @@
 """Tests for the endgame tablebase probe + its chat-fact formatting (network mocked)."""
 from __future__ import annotations
 
+import io
+import time
+
+import chess
+import chess.pgn
 import httpx
 import pytest
 
 from server import claude_bridge
-from server.core import tablebase
+from server.core import game_analysis, tablebase
 
 # KQ vs K, White to move — a textbook tablebase win.
 _FEN_KQK = "8/8/8/4k3/8/8/3Q4/4K3 w - - 0 1"
@@ -88,6 +93,106 @@ def test_flip_inverts_perspective():
     # Draw and cursed/blessed map symmetrically.
     assert tablebase.flip({"category": "draw"})["category"] == "draw"
     assert tablebase.flip({"category": "cursed-win"})["category"] == "blessed-loss"
+
+
+# --- the marks of a game review ---------------------------------------------------------------
+
+# A made-up ending. The engine sees every move lose 20 points of win chance, so each one gets a mark.
+_ENDING = '[SetUp "1"]\n[FEN "8/8/4k3/8/8/4K3/4P3/8 w - - 0 1"]\n\n1. Kd4 Kd6 2. e4 Ke6 3. e5 Ke7 *'
+
+
+def _review(monkeypatch, verdicts, player="white", pgn=_ENDING, win=60, seconds=0.0):
+    """The review, and the positions that the tables were asked about. `verdicts` has their answers in order: what the position is
+    for the side to move, and what it is for the other side after the move of the game. None is a request that fails."""
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    played = {node.parent.board().fen(): node.move.uci() for node in game.mainline()}
+    answers, asked, clock = iter(verdicts), [], [0.0]
+
+    def get(url, params=None, headers=None, timeout=None):
+        fen = params["fen"]
+        asked.append(fen)
+        clock[0] += seconds
+        verdict = next(answers)
+        if verdict is None:
+            raise httpx.ConnectError("offline")
+        others = [move.uci() for move in chess.Board(fen).legal_moves if move.uci() != played[fen]]
+        moves = [{"uci": uci, "category": "win"} for uci in others] + [{"uci": played[fen], "category": verdict[1]}]
+        return _FakeResponse({"category": verdict[0], "moves": moves})
+
+    def evaluate(board, *, depth):
+        clock[0] += 100  # the engine has its own time
+        best = next(move.uci() for move in board.legal_moves if move.uci() != played.get(board.fen()))
+        return game_analysis._PosEval(win, 55, [best], False)
+
+    monkeypatch.setattr(tablebase.config, "PLAYER_ELO", None)
+    monkeypatch.setattr(tablebase.httpx, "get", get)
+    monkeypatch.setattr(game_analysis, "_evaluate_position", evaluate)
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    return game_analysis.analyze_game(pgn, player=player), asked
+
+
+@pytest.mark.parametrize("player", ["white", "black"])
+@pytest.mark.parametrize("before, after", [
+    ("win", "loss"), ("draw", "draw"), ("loss", "win"),
+    # Under the 50-move rule these are draws.
+    ("cursed-win", "draw"), ("draw", "cursed-win"), ("blessed-loss", "blessed-loss"),
+])
+def test_a_move_that_keeps_the_exact_result_loses_nothing(monkeypatch, player, before, after):
+    session, asked = _review(monkeypatch, [(before, after)] * 3, player=player)
+    assert asked == [move.fen_before for move in session.all_moves], "one request for each own move"
+    assert session.mistakes == []
+    assert {node["classification"] for node in session.timeline if node.get("is_my_move")} == {"best"}
+    for move in session.all_moves:
+        assert (move.classification, move.win_swing, move.accuracy, move.comment) == ("best", 0, 100, "")
+        assert (move.win_after, move.eval_after) == (move.win_before, move.eval_before) == (60, 55)
+    assert getattr(session, f"accuracy_{player}") == 100
+    assert {node["win_white"] for node in session.timeline} == {60, 40}, "the graph shows what the engine saw"
+
+
+@pytest.mark.parametrize("before, after", [
+    ("win", "draw"), ("win", "win"), ("draw", "win"), ("win", "blessed-loss"), ("cursed-win", "win"),
+    # No exact result.
+    ("unknown", "unknown"), ("maybe-win", "maybe-loss"), ("win", "maybe-loss"), ("win", "never heard of"), ("win", None),
+])
+def test_any_other_move_keeps_its_mark(monkeypatch, before, after):
+    session, asked = _review(monkeypatch, [(before, after)] * 3)
+    assert len(asked) == 3
+    assert [move.classification for move in session.mistakes] == ["blunder"] * 3
+    assert all(move.win_swing == 20 and move.comment for move in session.mistakes)
+
+
+def test_without_an_answer_the_engine_has_the_last_word(monkeypatch):
+    session, asked = _review(monkeypatch, [None, ("draw", "draw"), None])
+    assert len(asked) == 3
+    assert [move.classification for move in session.all_moves] == ["blunder", "best", "blunder"]
+
+
+def test_slow_tables_hold_a_review_up_only_for_a_while(monkeypatch):
+    session, asked = _review(monkeypatch, [("draw", "draw")] * 3, seconds=6.0)
+    assert len(asked) == 2
+    assert [move.classification for move in session.all_moves] == ["best", "best", "blunder"]
+
+
+def test_the_smallest_mark_is_checked_too(monkeypatch):
+    monkeypatch.setattr(tablebase.config, "TABLEBASE_ENABLED", False)
+    assert [move.classification for move in _review(monkeypatch, [], win=52.5)[0].mistakes] == ["inaccuracy"] * 3
+    monkeypatch.setattr(tablebase.config, "TABLEBASE_ENABLED", True)
+    session, asked = _review(monkeypatch, [("draw", "draw")] * 3, win=52.5)
+    assert session.mistakes == [] and len(asked) == 3
+
+
+@pytest.mark.parametrize("change", [
+    {"win": 52},  # the engine sees a loss of 4 points: no mark
+    {"pgn": _ENDING.replace("4k3", "ppp1k3").replace("4P3", "P3P2P")},  # eight men
+], ids=["no mark", "eight men"])
+def test_the_tables_are_asked_only_about_a_marked_move_in_a_small_ending(monkeypatch, change):
+    assert _review(monkeypatch, [], **change)[1] == []
+
+
+def test_a_review_without_the_tables_asks_nobody(monkeypatch):
+    monkeypatch.setattr(tablebase.config, "TABLEBASE_ENABLED", False)
+    session, asked = _review(monkeypatch, [])
+    assert asked == [] and len(session.mistakes) == 3
 
 
 # --- formatting (claude_bridge) ---------------------------------------------------------------

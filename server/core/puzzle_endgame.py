@@ -19,13 +19,9 @@ _POOL_LOCK = threading.Condition()
 
 
 def result_class(win: float | None, verdict: dict | None = None) -> str | None:
-    category = (verdict or {}).get("category")
-    if category in CLASSES:
-        return category
-    if category in ("cursed-win", "blessed-loss"):
-        return "draw"
-    if win is None:
-        return None
+    exact = tablebase.exact_result(verdict)
+    if exact or win is None:
+        return exact
     low, high = tactic_cards.BALANCED
     return "win" if win >= high else "loss" if win <= low else "draw"
 
