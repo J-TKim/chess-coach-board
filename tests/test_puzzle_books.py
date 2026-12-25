@@ -635,14 +635,15 @@ def test_the_terminal_leaves_the_card_to_the_board(deal):
 # --- what stays as it is -------------------------------------------------------------------------
 def test_the_numbers_of_the_other_exercises_do_not_change(ask, clock, deal, move):  # noqa: F811
     write(problem("a1"), problem("a2"))
-    clock("2026-05-04T10:00")
-    puzzle_rating.update_state(lambda state: puzzle_scan._file(state, "scan", "card", {"at": "2026-05-04T09:00:00+09:00", "ok": True}))
-    day, state = ask("day", day="2026-05-04"), ask("state")
+    # Noon in UTC on a Wednesday: the same training day and week in every time zone.
+    clock("2026-05-06T21:00")
+    puzzle_rating.update_state(lambda state: puzzle_scan._file(state, "scan", "card", {"at": "2026-05-06T20:30:00+09:00", "ok": True}))
+    day, state = ask("day", day="2026-05-06"), ask("state")
     deal()
     move("a1a8")
     deal()
     move(WRONG)
-    assert ask("day", day="2026-05-04") == day
+    assert ask("day", day="2026-05-06") == day
     assert ask("state") == state
     report = {"weeks": [{"week": "2026-W19"}]}
     assert progress.with_drills(report)["weeks"][0]["drills"] == {"right": 1, "answered": 1}
