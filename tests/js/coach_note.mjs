@@ -1244,6 +1244,116 @@ for (const better of [{ best_san: null }, { best_uci: null, best_san: "Bb5" }, {
   assert.deepEqual([place(page), row(page)], ["compare", NEXT_MISTAKE]);
 }
 
+// Behind a mistake of the player, the board stands after the move. The same two rows are there, and the arrow of the better move. The move
+// of the game has its colour on the squares and needs none.
+for (const [side, line, ply, reply] of [["white", WHITE, 9, "d7d6"], ["black", BLACK, 10, "f1d3"]]) {
+  const own = game(side, line, [ply, ply + 4]), [, other] = own.session.mistakes;
+  const { move_uci, best_uci } = own.nodes[ply - 1], better = "green " + best_uci;
+  own.nodes[ply].win_white = side === "white" ? 7 : 93;
+  own.session.compare = [{ played: "They attack.", better: "You are safe." }];
+  const page = await start(serve(own));
+  await page.open();
+  const told = [rows(page), page.document.querySelectorAll("#compare .bar").map(bar)];
+  await page.press("fwd");
+  assert.deepEqual([page.board.fen, place(page), row(page)], [at(own, ply + 1), "compare", RETURN]);
+  assert.deepEqual([rows(page), page.document.querySelectorAll("#compare .bar").map(bar)], told);
+  assert.deepEqual([marks(page), chosen(page), page.$("best-toggle").checked], [[better], [], true]);
+  for (const [id, arrow] of [["compare-played", "played " + move_uci], ["compare-better", better]]) {
+    await page.press(id);
+    assert.deepEqual([marks(page), chosen(page)], [[arrow], [id]]);
+    await page.press(id);
+    assert.deepEqual([marks(page), chosen(page)], [[better], []]);
+  }
+
+  // Not behind a move of the opponent or a good one, and not in a line of one's own.
+  for (let step = 0; step < 2; step++) {
+    await page.press("fwd");
+    assert.deepEqual([place(page), marks(page), page.$("best-toggle").checked], ["verdict", [], false]);
+  }
+  for (let step = 0; step < 2; step++) await page.press("back");
+  assert.deepEqual([place(page), marks(page)], ["compare", [better]]);
+  const evaluated = page.hold("/api/evaluate");
+  await page.move(reply);
+  assert.deepEqual([place(page), marks(page), page.$("best-toggle").checked], ["verdict", [], false]);
+  await evaluated();
+  assert.deepEqual([place(page), marks(page)], ["verdict", ["red h8h1"]]);
+  await page.press("reset");
+  assert.deepEqual([place(page), marks(page)], ["compare", [better]]);
+
+  // The other mistake has them too, without being chosen.
+  for (let step = 0; step < 4; step++) await page.press("fwd");
+  assert.deepEqual([page.board.fen, place(page), row(page)], [at(own, ply + 5), "compare", RETURN]);
+  assert.deepEqual(rows(page).map(words => words.match(/^(.+?)(Mistake|Better)/)[1]), [other.move_san, other.best_move_san]);
+  assert.deepEqual(marks(page), ["green " + own.nodes[ply + 3].best_uci]);
+}
+
+// Opened behind a mistake, without a chosen one: the next one is ahead. When the move of the game was the best one there is no other to show.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.openGameAt("game-0", "white", 9);
+  await settle();
+  assert.deepEqual([page.board.fen, place(page), row(page), marks(page)], [at(white, 10), "compare", NEXT_MISTAKE, ["green c4b5"]]);
+  white.nodes[8].best_uci = white.nodes[8].move_uci;
+  await page.press("task-back");
+  await page.openGameAt("game-0", "white", 9);
+  await settle();
+  assert.deepEqual([place(page), rows(page).length, marks(page)], ["compare", 1, []]);
+}
+
+// The switch works there as at the mistake: turned off by hand, the green arrow stays away until it is turned on again. The engine is not
+// asked for the best reply of the opponent, because a green arrow for that move would look like the better move.
+{
+  const white = game("white", WHITE, [9]);
+  const page = await start(serve(white));
+  await page.open();
+  await page.press("fwd");
+  for (const turn of [() => page.turn("best-toggle"), () => page.key("l")]) {
+    await turn();
+    assert.deepEqual([page.$("best-toggle").checked, marks(page), place(page)], [false, [], "compare"]);
+    await page.press("back");
+    assert.deepEqual(marks(page), ["played h2h3"]);
+    await page.press("fwd");
+    assert.deepEqual(marks(page), []);
+    await turn();
+    await page.pass(1000);
+    assert.deepEqual([page.$("best-toggle").checked, marks(page)], [true, ["green c4b5"]]);
+    assert.equal(engine(page)[1], 0);
+  }
+  await page.press("fwd");
+  await page.pass(1000);
+  assert.ok(engine(page)[1] > 0, "the next position has its best moves");
+  await page.press("back");
+  assert.deepEqual(marks(page), ["green c4b5"]);
+  await page.press("back");
+  await page.pass(1000);
+  assert.ok(engine(page)[1] > 0, "and so has the position in front of the mistake");
+
+  // The threats are a switch of their own.
+  await page.press("fwd");
+  await page.turn("threat-toggle");
+  await page.pass(1000);
+  assert.deepEqual(marks(page), ["green c4b5", "red a1a2"]);
+  await page.turn("best-toggle");
+  await page.pass(1000);
+  assert.deepEqual(marks(page), ["red a1a2"]);
+}
+
+// A coach's note that is opened from there shows its own arrows, and leaves the better move when it is closed.
+{
+  const white = lesson();
+  const page = await start(serve(white), { still: true });
+  await page.open();
+  const note = [place(page), box(page), marks(page), page.$("best-toggle").checked];
+  await page.press("coach-close");
+  await page.press("fwd");
+  assert.deepEqual([page.board.fen, place(page), marks(page)], [at(white, 10), "compare", ["green c4b5"]]);
+  await page.press("coach-show");
+  assert.deepEqual([place(page), box(page), marks(page), page.$("best-toggle").checked], note);
+  await page.press("coach-close");
+  assert.deepEqual([page.board.fen, place(page), marks(page)], [at(white, 9), "compare", ["played h2h3", "green c4b5"]]);
+}
+
 // A move tried by hand: its word, the player's chance and the best answer. Back to the game leads to the mistake.
 {
   const white = game("white", WHITE, [9, 15]), server = serve(white);
@@ -2035,7 +2145,7 @@ for (const phone of [false, true]) {
   const page = await start(serve(white));
   const switches = () => [page.$("best-toggle").checked, page.$("threat-toggle").checked];
   await page.open();
-  await page.press("fwd");
+  for (let step = 0; step < 2; step++) await page.press("fwd");
   await page.key("l");
   await page.key("t");
   await page.pass(1000);
@@ -2045,7 +2155,7 @@ for (const phone of [false, true]) {
   Object.defineProperty(page.board, "shapes", { set(shapes) { drawn.push(...shapes); } });
   page.history.forward();
   await page.pass(100);
-  assert.deepEqual([page.board.fen, switches(), drawn], [at(white, 10), [false, false], []]);
+  assert.deepEqual([page.board.fen, switches(), drawn], [at(white, 11), [false, false], []]);
 }
 
 // Previous mistake leads back, and is off at the first one.
