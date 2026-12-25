@@ -19,7 +19,7 @@ import chess.engine
 import pytest
 
 from server import config
-from server.core import puzzle_rating
+from server.core import puzzle_flow, puzzle_rating
 
 
 @pytest.fixture
@@ -45,6 +45,13 @@ def _no_background_puzzle_download(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_tablebase(monkeypatch):
     monkeypatch.setattr(config, "TABLEBASE_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
+def _no_search_ahead(monkeypatch):
+    # A served From-your-games card starts a search in a thread of its own. It would reach the faked engine of a test in
+    # the middle of its other calls. `test_deck_ahead` puts it back.
+    monkeypatch.setattr(puzzle_flow, "search_ahead", lambda prog: None)
 
 
 @pytest.fixture(autouse=True)

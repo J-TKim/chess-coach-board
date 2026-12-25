@@ -7,6 +7,7 @@ attempts, whether hints were used, and whether it has already been failed/scored
 
 from __future__ import annotations
 
+import threading
 import time
 from typing import Optional
 
@@ -26,6 +27,8 @@ class PuzzleProgress:
         self.scored: bool = False  # guard so one puzzle moves the rating at most once
         self.finished: bool = False  # solving is over (solved, or the solution was revealed)
         self.started_at: float = time.time()
+        self.stop = threading.Event()
+        self.search: Optional[threading.Thread] = None
 
     @property
     def id(self) -> str:
@@ -39,10 +42,17 @@ class PuzzleProgress:
 _CURRENT: Optional[PuzzleProgress] = None
 
 
-def set_current(puzzle: dict) -> PuzzleProgress:
+def _change_to(prog: Optional[PuzzleProgress]) -> None:
     global _CURRENT
-    _CURRENT = PuzzleProgress(puzzle)
-    return _CURRENT
+    left, _CURRENT = _CURRENT, prog
+    if left is not None:
+        left.stop.set()
+
+
+def set_current(puzzle: dict) -> PuzzleProgress:
+    prog = PuzzleProgress(puzzle)
+    _change_to(prog)
+    return prog
 
 
 def get_current() -> Optional[PuzzleProgress]:
@@ -50,5 +60,4 @@ def get_current() -> Optional[PuzzleProgress]:
 
 
 def clear_current() -> None:
-    global _CURRENT
-    _CURRENT = None
+    _change_to(None)

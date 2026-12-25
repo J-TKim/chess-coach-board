@@ -13,6 +13,8 @@ position. All best-effort — a puzzle bug must never break the board.
 """
 from __future__ import annotations
 
+import sys
+import threading
 import time
 from typing import Optional
 
@@ -21,11 +23,14 @@ import chess.engine
 
 from .. import config
 from ..insights import explainer
+from . import engine
 from . import lines
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
 from .evaluation import MISTAKE_DROP
+
+_AHEAD_LOCK = threading.Lock()
 
 
 def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
@@ -169,7 +174,30 @@ def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
     prog.scored = True
 
 
-def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
+def _search_position(prog) -> None:
+    with _AHEAD_LOCK:
+        if engine.any_free():
+            try:
+                lines.engine_line(prog.puzzle["fen"], stop=prog.stop)
+            except engine.SearchStopped:
+                pass
+            except Exception as exc:
+                print(f"[chess-engine] could not search ahead: {exc!r}", file=sys.stderr, flush=True)
+
+
+def search_ahead(prog) -> None:
+    search = threading.Thread(target=_search_position, args=(prog,), name="chess-ahead", daemon=True)
+    try:
+        search.start()
+    except RuntimeError as exc:
+        print(f"[chess-engine] could not search ahead: {exc!r}", file=sys.stderr, flush=True)
+    else:
+        prog.search = search
+
+
+def _mistake_verdict(
+    puzzle: dict, uci: str, *, engine_ok: bool, search: Optional[threading.Thread] = None,
+) -> Optional[dict]:
     if uci == puzzle.get("best_uci"):
         return puzzle_mistakes._verdict({
             "win_swing": 0.0, "better_move_san": puzzle.get("best_san"), "is_engine_best": True,
@@ -180,6 +208,8 @@ def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dic
         return verdict
     if not engine_ok:
         return None
+    if search is not None:
+        search.join()
     move = lines.engine_line(puzzle["fen"], move=uci).get("move")
     if not move:
         return {}
@@ -285,7 +315,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         return {"correct": False, "is_complete": False, "can_retry": True,
                 "source": "your_games", "error": "Illegal or unparseable move."}
 
-    verdict = _mistake_verdict(puzzle, uci, engine_ok=engine_ok)
+    verdict = _mistake_verdict(puzzle, uci, engine_ok=engine_ok, search=prog.search)
     if verdict is None:
         return {"correct": False, "is_complete": False, "can_retry": True, "source": "your_games",
                 "needs_engine": True, "error": "This card needs the chess engine (Stockfish) to check your move."}
@@ -297,6 +327,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
 
     if solved:
         prog.finished = True
+        prog.stop.set()
         _record_attempt(prog, solved=prog.first_try, played=uci)
         return {
             "correct": True, "is_complete": True, "source": "your_games",
@@ -322,6 +353,7 @@ def reveal_mistake(prog) -> dict:
     _record_attempt(prog, solved=False, played=None)
     prog.failed = True
     prog.finished = True
+    prog.stop.set()
     best_uci = prog.puzzle.get("best_uci")
     best_san = prog.puzzle.get("best_san")
     return {

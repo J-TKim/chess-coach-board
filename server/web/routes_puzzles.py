@@ -122,10 +122,12 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
                 {"empty": "No positions left in this branch today.", "deck": puzzle_mistakes.deck_status(state)}
             )
         return _nothing_to_serve(state)
-    puzzle_session.set_current(puzzle)
+    prog = puzzle_session.set_current(puzzle)
     # Remember it so the next pick/skip serves a different position, then persist.
     puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
     puzzle_rating.save_state(state)
+    if _engine_free():
+        puzzle_flow.search_ahead(prog)
     # Play in the opponent's preceding move (when we could reconstruct it) so the solver sees the
     # move that created the position, exactly like a curated puzzle's setup move. `solve_fen` stays
     # the mistake position (the engine validates from `puzzle["fen"]`, which is unchanged).
