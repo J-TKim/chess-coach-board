@@ -1403,6 +1403,15 @@ def test_games_and_add_games_on_the_phone_and_on_the_laptop():
     subprocess.run(["node", Path(__file__).parent / "js/games.mjs"], check=True, timeout=30)
 
 
+def test_review_game_beside_the_list_is_in_sight_on_a_laptop():
+    side = _px(_of(_declared('[data-view="games"][data-source=""]', LAPTOP), "--side"))
+    head, words = _declared("#game-preview header", LAPTOP), _declared("#preview-mistake", LAPTOP)
+    # The last game ends 239px below the top of the window. The preview begins there.
+    assert 239 + _px(_of(head, "min-height")) + side + _px(_of(words, "min-height")) + 52 <= 800
+    # Two lines of words below the board do not move the button.
+    assert 2 * _px(_of(words, "padding-block")) + 2 * 22 + 4 <= _px(_of(words, "min-height"))
+
+
 def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     index = TestClient(app_module.create_app()).get("/").text
     nav = index.split('<nav aria-label="Main">', 1)[1].split("</nav>", 1)[0]

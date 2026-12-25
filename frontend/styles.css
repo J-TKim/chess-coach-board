@@ -1082,7 +1082,7 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
   #game-preview header { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 58px; color: var(--muted); font: var(--small); }
   #game-preview h2 { color: var(--ink); }
   #preview-board { width: var(--side); height: var(--side); box-shadow: 0 0 0 1px rgb(0 0 0 / 7%), 0 4px 14px rgb(0 0 0 / 8%); }
-  #preview-mistake { display: flex; flex-wrap: wrap; place-content: start space-between; align-items: baseline; gap: 4px 12px; min-height: 108px; padding-block: 28px; color: var(--muted); font: var(--small); }
+  #preview-mistake { display: flex; flex-wrap: wrap; place-content: start space-between; align-items: baseline; gap: 4px 12px; min-height: 88px; padding-block: 18px; color: var(--muted); font: var(--small); }
   #preview-mistake strong { color: var(--ink); font: var(--title); }
   #preview-mistake p + p strong { color: var(--error); }
   #preview-board[hidden] + #preview-mistake { place-content: center; height: var(--side); margin-bottom: 28px; border-radius: 10px; background: var(--wash); }
