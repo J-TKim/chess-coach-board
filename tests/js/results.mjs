@@ -456,6 +456,35 @@ for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
   await finish(page);
   assert.equal(text(page.$("pz-rating-change")), "1200 → 1190 (-10)");
 }
+// A puzzle that came back after a miss moves no rating, so nothing stands there. The day of the miss stands above the solution, at
+// the end of the card only. It is still there after a look back and after a reload.
+{
+  const note = "You missed this one on Jan 2.", unrated = { rated: false, rating_before: 1200, rating_after: 1200, delta: 0, streak: 0 };
+  const back = {
+    [done + "move"]: (url, body) => {
+      const answer = answers[done + "move"](url, body);
+      return { ...answer, ...(answer.rating && { rating: unrated }), ...(answer.is_complete && { repeat: note }) };
+    },
+    [done + "giveup"]: { ...answers[done + "giveup"], repeat: note },
+  };
+  const notes = page => ["pz-repeat", "pz-rating-change"].map(id => text(page.$(id)));
+  for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
+    for (const missed of [false, true]) {
+      const session = { chessAppSession: "1" };
+      const page = await open("lichess", back, { session });
+      if (missed) await move(page, "d5", "b4");
+      assert.doesNotMatch(text(page.document.body), /You missed this one/);
+      await finish(page);
+      assert.deepEqual(notes(page), [note, ""]);
+      await press(page, "pz-next", 1000);
+      assert.deepEqual(notes(page), ["", ""]);
+      await press(page, "pz-prev", 1000);
+      assert.deepEqual(notes(page), [note, ""]);
+      page.window.fire("pagehide");
+      assert.deepEqual(notes(await start(back, { session, entry: page.history.state })), [note, ""]);
+    }
+  }
+}
 // After a hint the card is unrated, and Explain why is told that it took one.
 for (const [help, rating, change, told] of [
   [noop, { rated: true, rating_before: 1200, rating_after: 1208, delta: 8, streak: 2 }, "1200 → 1208 (+8)", "solved_first_try"],

@@ -878,7 +878,8 @@ def test_result_starts_with_verdict_and_next_before_the_answer_and_the_rest():
     index = _served_js("index.html")
     result = index.split(_tag(index, "pz-result"), 1)[1].split('id="pz-game-source"', 1)[0]
     slots = [
-        "pz-verdict", "pz-verdict-word", "pz-verdict-line", "pz-next", "pz-story", "pz-answer", "pz-endgame-retry", "pz-endgame-show",
+        "pz-verdict", "pz-verdict-word", "pz-verdict-line", "pz-next", "pz-story", "pz-repeat", "pz-answer", "pz-endgame-retry",
+        "pz-endgame-show",
         "pz-sentences", "pz-lesson", "pz-quiz-result", "pz-rating-change", "pz-theme", "pz-explain", "pz-explain-out", "pz-chat", "pz-replay",
     ]
     positions = [result.index(f'id="{key}"') for key in slots]
