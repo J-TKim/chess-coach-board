@@ -36,7 +36,7 @@ DAILY_GOAL = 10
 # Selection: start with a tight band around the user's rating and widen until we have enough.
 _BAND = 100
 _MIN_POOL = 12
-_MIX = {"kind": {"quiet move": 4, "capture": 3, "check": 3}, "phase": {"opening": 4, "middlegame": 4, "endgame": 2}}
+_MIX = {"kind": {"quiet move": 6, "capture": 3, "check": 1}, "phase": {"opening": 4, "middlegame": 4, "endgame": 2}}
 # "Train my weaknesses" only kicks in once there's enough signal to trust — otherwise the very first
 # game or puzzle skews the whole stream (the user explicitly asked not to be biased that early).
 _MIN_HISTORY_GAMES = 5  # analysed games before game-motif weaknesses drive selection

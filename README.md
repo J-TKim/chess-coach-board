@@ -231,8 +231,8 @@ solution. The exercises from your own games need reviewed games first.
 
 **Your puzzle rating** changes only with **Tactics**. It uses Glicko-2, a rating system that also tracks how certain the rating
 is, and starts at 1500. The puzzles are about 200 points easier than your rating. The menu **Difficulty** makes the next ones
-easier or harder. **Train my weaknesses** in the same menu prefers the motifs you miss. By default, about 4 of 10 puzzles start
-with a quiet move (no check, no capture), 3 with a capture and 3 with a check. 4 of 10 are from the opening, 4 from the
+easier or harder. **Train my weaknesses** in the same menu prefers the motifs you miss. By default, about 6 of 10 puzzles start
+with a quiet move (no check, no capture), 3 with a capture and 1 with a check. 4 of 10 are from the opening, 4 from the
 middlegame and 2 from the endgame. Without this mix most of them would start with a check. About one in five puzzles is a
 position from your own games, as long as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles
 is included. The full set loads in the background after your first puzzle.

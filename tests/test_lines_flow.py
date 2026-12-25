@@ -340,7 +340,7 @@ def test_the_step_decides_the_length_and_the_rating_of_the_puzzles(monkeypatch, 
     assert ratings == list(range(rating + offset - 100, rating + offset, 5))
 
 
-def test_the_kinds_and_phases_come_in_the_shares_of_tactics(monkeypatch):
+def test_the_kinds_and_phases_come_in_their_shares(monkeypatch):
     rows = stock(630)
     set_pool(monkeypatch, *rows)
     store(*rows)
