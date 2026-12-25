@@ -10,7 +10,7 @@ const escape = read("main.js").match(/const escapeHtml = [\s\S]*?;\r?\n\r?\n/)[0
 const shortDate = read("main.js").match(/function shortGameDate\([\s\S]*?\n\}/)[0];
 const nodes = new Map();
 const element = () => ({
-  options: [{ value: "30", textContent: "Last 30 days" }], textContent: "", innerHTML: "", hidden: true,
+  options: [{ value: "30", textContent: "Last 30 days" }], children: [], textContent: "", innerHTML: "", hidden: true,
   addEventListener(event, fn) { this["on" + event] = fn; },
   querySelector: element,
   querySelectorAll: () => [],
@@ -27,7 +27,7 @@ const $ = id => {
 let navigation;
 const pending = [];
 const ui = runInNewContext([escape, shortDate, curve, insights, "initInsights();", "({loadInsights, renderProgress, ratingCurveSvg})"].join("\n"), {
-  $, window: element(), document: { createElement: element }, lsGet: () => null, lsSet: () => {},
+  $, window: element(), document: { createElement: element }, lsGet: () => null, lsSet: () => {}, closeFromOutside: () => {},
   navigate: (kind, opts) => { navigation = [kind, opts.source]; },
   fetch: url => {
     if (url.startsWith("/api/insights?")) return Promise.resolve({ json: () => ({ games: 1 }) });

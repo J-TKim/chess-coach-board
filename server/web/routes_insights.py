@@ -57,8 +57,10 @@ def _tree_node(side: str, node: dict, weak: set[str]) -> dict:
         "name": node["name"],
         "fen": node["fen"],
         "uci": node["uci"],
+        "move": node["label"].replace("...", "…").replace(". ", "."),
         "games": node["games"],
         **_results(node),
+        "few": node["not_enough_data"],
         "text": report.branch_summary(node),
         "weak": node["line"] in weak,
         **_target(node["game_id"], side, node["plies"]),
@@ -70,11 +72,14 @@ def _side(block: dict, side: str) -> dict | None:
     played = block["sides"][side]
     if played is None:
         return None
-    weak = {node["line"] for node in block["weakest_branches"][side]}
+    weakest = block["weakest_branches"][side]
+    weak = {node["line"] for node in weakest}
     return {
         "summary": report.opening_line(played) + report.scarce(played["not_enough_data"]),
         **_results(played),
+        "few": played["not_enough_data"],
         "families": report.counted(played["families"][: report.TOP]),
+        "weakest": ",".join(weakest[0]["ucis"]) if weakest else None,
         "tree": [_tree_node(side, node, weak) for node in block["tree"][side]],
     }
 

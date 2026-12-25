@@ -118,7 +118,7 @@ async function start(changes = {}, options) {
   }, ({ now }) => ({
     Chess, validateFen, AbortSignal,
     Chessground: (_, { events }) => {
-      if (!events) return {};
+      if (!events) return { state: { dom: { bounds: { clear: noop } } }, set: noop, setAutoShapes: noop };
       board.play = events.move;
       board.touch = events.select;
       return {

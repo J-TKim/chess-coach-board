@@ -309,6 +309,7 @@ def test_each_tree_node_has_its_position_last_move_and_game_count(side):
             node = next(node for node in nodes if node["move"] == san)
             move = board.push_san(san)
             assert (node["fen"], node["uci"]) == (board.fen(), move.uci())
+            assert node["ucis"] == [played.uci() for played in board.move_stack]
             assert type(node["games"]) is int
             assert node["games"] == sum(played[:ply] == line[:ply] for played in lines)
             nodes = node["children"]

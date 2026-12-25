@@ -237,6 +237,7 @@ def branches(records, depth=0):
                 "move": sample["sans"][depth],
                 "fen": sample["fens"][depth],
                 "uci": sample["ucis"][depth],
+                "ucis": sample["ucis"][: depth + 1],
                 "label": numbered(before, sample["ucis"][depth : depth + 1]),
                 "line": numbered(sample["start"], sample["ucis"][: depth + 1]),
                 "name": classify_from_fens(sample["fens"][: depth + 1])[1],

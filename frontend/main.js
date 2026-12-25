@@ -2837,7 +2837,7 @@ async function openGame(pgn, side) {
 export async function openGameAt(gameId, side, node, { practice = false } = {}) {
   const gen = ++navGen;
   const card = puzzleGen;
-  const opener = openingsMode && $("openings-body").querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+  const opener = openingsMode && $("openings-view").querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
   if (openingsMode) restoring = false;
   let games = [];
   try {

@@ -11,4 +11,4 @@ These pictures are used in the main [README](../../README.md) and on the project
 | `drill.jpg` | Phone | A **Tactic or not?** card before the answer |
 | `drill-result.jpg` | Phone | The same card after the right answer **No tactic**, with the explanation |
 | `insights.jpg` | Desktop | The **Insights** page: the results, the average accuracy, and **Share of the win chance you lost** |
-| `openings.jpg` | Desktop | The **Openings** page: the repertoire tree with the results of each line |
+| `openings.jpg` | Desktop | The **Openings** page: a position with an arrow for each move that came next, and beside the board those moves with your score, one of them marked **Weak** |
