@@ -20,7 +20,7 @@ from test_attempts_golden import _files
 from test_insights_cli import _fake_eval
 
 
-def game(day, moves, side="white", speed="rapid"):
+def game_object(day, moves, side="white", speed="rapid"):
     white, black = ("ClockRook", "FileKnight") if side == "white" else ("FileKnight", "ClockRook")
     url = f"https://www.chess.com/game/live/{1000000 + day}"
     pgn = (
@@ -28,12 +28,16 @@ def game(day, moves, side="white", speed="rapid"):
         f'[White "{white}"]\n[Black "{black}"]\n[UTCDate "2026.11.{day:02}"]\n'
         f'[TimeControl "{300 if speed == "blitz" or day == 5 else 600}"]\n\n{moves} *\n'
     )
-    return chesscom._summary_from_json({
+    return {
         "url": url, "pgn": pgn, "time_class": speed, "rated": day % 2 == 0,
         "white": {"username": white}, "black": {"username": black},
         "end_time": int(datetime(2026, 11, day, 12, tzinfo=timezone.utc).timestamp()),
         "accuracies": {"white": 80.25 + day, "black": 75.5 - day},
-    })
+    }
+
+
+def game(*args, **kwargs):
+    return chesscom._summary_from_json(game_object(*args, **kwargs))
 
 
 def assert_recorded_metadata(record, game):
@@ -60,6 +64,8 @@ def isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "HISTORY_ENABLED", True)
     monkeypatch.setattr(power, "on_battery", Mock(return_value=False))
     monkeypatch.setattr(engine, "shutdown", Mock())
+    monkeypatch.setattr(engine, "sweep", Mock())
+    monkeypatch.setattr(chesscom.httpx, "get", Mock(side_effect=AssertionError("a request to Chess.com")))
     monkeypatch.setattr(game_analysis, "_evaluate_position", _fake_eval)
     monkeypatch.setattr(jobs, "analyze", Mock(wraps=jobs.analyze))
 
@@ -157,7 +163,7 @@ def test_sync_records_only_new_games_oldest_first_and_skips_them_on_rerun(archiv
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "filled": 2,
                                "analysed": 2, "from_cache": 0, "failed": [], "stopped": None}
     assert jobs.analyze.call_args_list == [
-        call(archive[i].pgn, player=side, metadata=history.chesscom_metadata(vars(archive[i])))
+        call(archive[i].pgn, player=side, metadata=history.chesscom_metadata(vars(archive[i])), engines=2)
         for i, side in ((2, "black"), (4, "white"))
     ]
     lines = [json.loads(line) for line in Path(history._history_path()).read_text(encoding="utf-8").splitlines()]
@@ -229,22 +235,21 @@ def test_options_limit_the_fetch_window(archive, time_class, perf, indices, caps
     assert summary(capsys)["analysed"] == 2
     chesscom.fetch_user_games.assert_called_once_with("FileKnight", max=2, perf=perf)
     assert jobs.analyze.call_args_list == [
-        call(archive[i].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[i]))) for i in indices
+        call(archive[i].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[i])), engines=2)
+        for i in indices
     ]
 
 
-@pytest.mark.parametrize(("battery", "threads", "pool", "folder", "code", "message"), [
-    (True, 1, 2, "copy", "battery", "sync requires AC power"),
-    (None, 1, 2, "copy", "unknown_power", "sync requires AC power"),
-    (False, 2, 2, "copy", "engine_budget", "CHESS_ENGINE_THREADS"),
-    (False, 1, 3, "copy", "engine_budget", "CHESS_ENGINE_POOL_SIZE"),
-    (False, 1, 2, None, "missing_data_dir", "--data-dir"),
-    (False, 1, 2, "board", "board_requires_yes", "--yes"),
+@pytest.mark.parametrize(("battery", "threads", "folder", "code", "message"), [
+    (True, 1, "copy", "battery", "sync requires AC power"),
+    (None, 1, "copy", "unknown_power", "sync requires AC power"),
+    (False, 2, "copy", "engine_budget", "CHESS_ENGINE_THREADS"),
+    (False, 1, None, "missing_data_dir", "--data-dir"),
+    (False, 1, "board", "board_requires_yes", "--yes"),
 ])
-def test_refusal_precedes_fetch_and_engine(archive, tmp_path, battery, threads, pool, folder, code, message, monkeypatch, capsys):
+def test_refusal_precedes_fetch_and_engine(archive, tmp_path, battery, threads, folder, code, message, monkeypatch, capsys):
     power.on_battery.return_value = battery
     monkeypatch.setattr(config, "ENGINE_THREADS", threads)
-    monkeypatch.setattr(config, "ENGINE_POOL_SIZE", pool)
     flags = ["--data-dir", str(tmp_path / folder)] if folder else []
     before = _files(tmp_path)
     assert cli.main(["sync", *flags]) == 2
@@ -270,13 +275,22 @@ def test_allow_battery_requires_max_one(archive, flags, capsys):
     chesscom.fetch_user_games.assert_not_called()
 
 
-@pytest.mark.parametrize(("setting", "value"), [("ENGINE_THREADS", 2), ("ENGINE_POOL_SIZE", 3)])
-def test_allow_battery_enforces_engine_budget(archive, setting, value, monkeypatch, capsys):
-    power.on_battery.return_value = True
-    monkeypatch.setattr(config, setting, value)
-    assert run("--allow-battery", "--max", "1") == 2
-    assert_refusal(capsys, "engine_budget", f"CHESS_{setting}", allow_battery=True)
+@pytest.mark.parametrize("flags", [[], ["--allow-battery"]])
+def test_sync_limits_the_threads_of_an_engine_but_not_the_engines(archive, flags, monkeypatch, capsys):
+    power.on_battery.return_value = bool(flags)
+    monkeypatch.setattr(config, "ENGINE_POOL_SIZE", 8)
+    monkeypatch.setattr(config, "ENGINE_THREADS", 2)
+    assert run("--max", "1", *flags) == 2
+    refusal = json.loads(capsys.readouterr().out)
+    assert (refusal["refused"], refusal["message"]) == ("engine_budget", "error: sync requires CHESS_ENGINE_THREADS <= 1")
     chesscom.fetch_user_games.assert_not_called()
+
+    monkeypatch.setattr(config, "ENGINE_THREADS", 1)
+    assert run("--max", "1", *flags) == 0
+    assert summary(capsys)["analysed"] == 1
+    fens = [chess.STARTING_FEN, "rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b KQkq - 0 1",
+            "rnbqkbnr/pp1ppppp/8/2p5/2P5/8/PP1PPPPP/RNBQKBNR w KQkq - 0 2"]
+    engine.sweep.assert_called_once_with(fens, depth=config.SWEEP_DEPTH, engines=8)
 
 
 def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, tmp_path, monkeypatch, capsys):
@@ -293,7 +307,9 @@ def test_cache_cap_counts_only_missing_entries_before_analysis(archive, known, t
     assert run() == 0
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "filled": 2,
                                "analysed": 1, "from_cache": 1, "failed": [], "stopped": None}
-    jobs.analyze.assert_called_once_with(archive[4].pgn, player="white", metadata=history.chesscom_metadata(vars(archive[4])))
+    jobs.analyze.assert_called_once_with(
+        archive[4].pgn, player="white", metadata=history.chesscom_metadata(vars(archive[4])), engines=2,
+    )
 
 
 def test_allow_battery_enforces_cache_cap(archive, tmp_path, monkeypatch, capsys):
@@ -313,7 +329,9 @@ def test_power_loss_stops_before_second_game(archive, known, capsys):
     assert run() == 2
     assert summary(capsys) == {"time_class": "rapid", "fetched": 4, "already": 2, "filled": 2,
                                "analysed": 1, "from_cache": 0, "failed": [], "stopped": "power"}
-    jobs.analyze.assert_called_once_with(archive[2].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[2])))
+    jobs.analyze.assert_called_once_with(
+        archive[2].pgn, player="black", metadata=history.chesscom_metadata(vars(archive[2])), engines=2,
+    )
     engine.shutdown.assert_called_once_with()
 
 
@@ -355,7 +373,9 @@ def test_unrecorded_game_fails_and_is_retried_from_cache(archive, monkeypatch, c
         patch.setattr(history, "record_game", Mock(side_effect=OSError("disk full")))
         assert run("--max", "1") == 1
         assert summary(capsys) == failed
-        jobs.analyze.assert_called_once_with(newest.pgn, player="white", metadata=history.chesscom_metadata(vars(newest)))
+        jobs.analyze.assert_called_once_with(
+            newest.pgn, player="white", metadata=history.chesscom_metadata(vars(newest)), engines=2,
+        )
         jobs.analyze.reset_mock()
         assert run("--max", "1") == 1
         assert summary(capsys) == failed
@@ -1017,6 +1037,108 @@ def test_concurrent_append_refuses_fill_and_retries(archive, capsys, monkeypatch
     result = summary(capsys)
     assert (result["filled"], result["analysed"]) == (1, 0)
     assert path.read_bytes().endswith(appended)
+
+
+@pytest.fixture
+def month(monkeypatch):
+    # Not in order. The newest are two games without a PGN, a variant and a blitz game. After them comes the game
+    # with the lowest number: it ended last of those that count.
+    # "analyzed_at" is the same in every run.
+    monkeypatch.setattr(history, "_now_iso", lambda: "2026-12-01T12:00:00Z")
+    games = [
+        game_object(5, "1. c4 c5"), game_object(1, "1. e4 e5"), game_object(3, "1. Nf3 Nf6", "black"),
+        game_object(7, "1. b3 b6", speed="blitz"), game_object(2, "1. d4 d5", "black"),
+        dict(game_object(6, "1. g3 g6"), rules="chess"), dict(game_object(8, "1. a3 a6"), rules="chess960"),
+        dict(game_object(9, "1. h3 h6"), pgn=""), game_object(10, "1. f3 f6"),
+    ]
+    games[1]["end_time"], games[5]["end_time"] = games[5]["end_time"], games[1]["end_time"]
+    del games[0]["accuracies"], games[-1]["pgn"]
+    return games
+
+
+def games_file(folder, games):
+    path = folder / "found.json"
+    path.write_text(json.dumps(games), encoding="utf-8")
+    return str(path)
+
+
+@pytest.mark.parametrize("flags", [
+    [], ["--dry-run"], ["--max", "2"], ["--max", "1", "--allow-battery"], ["--time-class", "blitz"],
+    ["--time-class", "all"], ["--time-class", "bullet"], ["--user", "FileKnight"],
+])
+def test_games_from_a_file_are_synced_like_fetched_ones(month, flags, tmp_path, monkeypatch, capsys):
+    power.on_battery.return_value = "--allow-battery" in flags
+    user = "FileKnight" if "--user" in flags else "clockrook"
+    source = games_file(tmp_path, month)
+    index, archive = f"{config.CHESSCOM_API_BASE}/pub/player/{user}/games/archives", "https://archive.example/2026/11"
+    responses = {index: httpx.Response(200, json={"archives": [archive]}),
+                 archive: httpx.Response(200, json={"games": month})}
+
+    def sync(name, *options):
+        folder = tmp_path / name
+        folder.mkdir()
+        monkeypatch.setattr(config, "DATA_DIR", str(folder))
+        for known in month[:3:2]:
+            history.append_record({"game_id": known["url"], "reviewed_side": "white", "game_url": known["url"]})
+        code = run(*flags, *options)
+        result = json.loads(capsys.readouterr().out)
+        assert ("seconds" in result) is ("--dry-run" not in flags)
+        result.pop("seconds", None)
+        return code, result, sorted(_files(folder).values())
+
+    given = sync("given", "--games", source)
+    monkeypatch.setattr(chesscom.httpx, "get", lambda url, **kwargs: responses[url])
+    assert given == sync("fetched")
+    if not flags:
+        assert given[:2] == (0, {"time_class": "rapid", "fetched": 5, "already": 2, "filled": 2, "analysed": 3,
+                                 "from_cache": 0, "failed": [], "stopped": None})
+    if "--allow-battery" in flags:
+        assert given[1]["analysed"] == 1
+
+
+def test_an_empty_list_of_games_is_nothing_to_do(tmp_path, capsys):
+    assert run("--games", games_file(tmp_path, [])) == 0
+    assert summary(capsys) == {"time_class": "rapid", "fetched": 0, "already": 0, "filled": 0, "analysed": 0,
+                               "from_cache": 0, "failed": [], "stopped": None}
+
+
+NOT_GAMES = {
+    "null": None, "text": "1. e4 e5", "list": [], "empty": {},
+    **{name: dict(game_object(1, "1. e4 e5"), **change) for name, change in {
+        "no url": {"url": None}, "url": {"url": 1000001}, "no end": {"end_time": None},
+        "end": {"end_time": "2026-11-01"}, "pgn": {"pgn": ["1. e4 e5"]}, "white": {"white": None},
+        "black": {"black": "FileKnight"},
+    }.items()},
+}
+NEEDED = "--games needs a JSON list of Chess.com games: "
+BAD_FILES = {
+    "missing": (None, "No such file"), "empty": ("", "Expecting value"),
+    "cut off": ('[{"url": "https://www', "Unterminated string"),
+    "null": ("null", "got NoneType"), "one game": (json.dumps(game_object(1, "1. e4 e5")), "got dict"),
+    "milliseconds": (json.dumps([dict(game_object(1, "1. e4 e5"), end_time=1793534400000)]), NEEDED),
+    **{f"no game: {name}": (json.dumps([game_object(2, "1. d4 d5"), item]), "item 2 is no game")
+       for name, item in NOT_GAMES.items()},
+}
+
+
+@pytest.mark.parametrize(("content", "message"), BAD_FILES.values(), ids=BAD_FILES)
+def test_a_bad_games_file_is_refused_before_anything_is_written(content, message, tmp_path, capsys):
+    path = tmp_path / "found.json"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    before = _files(tmp_path)
+    for flags, fields in ([], {}), (["--dry-run"], {}), (["--max", "1", "--allow-battery"], {"allow_battery": True}):
+        assert run("--games", str(path), *flags) == 2
+        assert_refusal(capsys, "games_file", message, **fields)
+    jobs.analyze.assert_not_called()
+    assert _files(tmp_path) == before
+
+
+def test_a_games_file_that_is_no_text_is_refused(tmp_path, capsys):
+    (tmp_path / "found.json").write_bytes(b'["\xff"]')
+    for path in (str(tmp_path / "found.json"), str(tmp_path), ""):
+        assert run("--games", path) == 2
+        assert_refusal(capsys, "games_file", NEEDED)
 
 
 def test_route_submits_new_games_newest_first(archive, known, monkeypatch):

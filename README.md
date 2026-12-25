@@ -404,7 +404,7 @@ file and your colour (`white`, `black` or `auto`): `uv run python scripts/run_we
 | Command | What it does |
 | --- | --- |
 | `prepare --mode scan`, `--mode safety` | Checks positions for new **No tactic** cards (up to 40 per run) or more **Safety** cards (up to 100) |
-| `sync` | Reviews your new Chess.com games: looks at the newest 15, rapid only. Change this with `--max` and `--time-class` |
+| `sync` | Reviews your new Chess.com games: looks at the newest 15, rapid only. Change this with `--max` and `--time-class`, or give it the games in a JSON file with `--games` |
 | `build` | Writes a report on what costs you most to `insights/` in the data folder |
 | `retag` | Adds the mistake tags to games from older versions |
 | `import-review-cache <folder>` | Imports reviews saved as JSON files |
@@ -420,9 +420,10 @@ CHESS_ENGINE_THREADS=1 uv run python -m server.insights prepare --mode scan --da
 - `prepare`, `sync`, `retag` and `import-review-cache` need `--data-dir`, and `--yes` for the app's own data folder. With
   `--dry-run` they only show what would happen. `build` needs neither. It writes its report into the app's data folder, or into
   the one you give with `--data-dir`.
-- `prepare` and `sync` need mains power, `CHESS_ENGINE_THREADS=1` and at most two engines. The app can read the power state only
-  on macOS and on Linux computers that report their power supply. So `prepare` does not run on Windows, nor on a Linux PC
-  without that report. `sync --allow-battery --max 1` works anywhere.
+- `prepare` and `sync` need mains power and `CHESS_ENGINE_THREADS=1`. `prepare` takes at most two engines. `sync` splits each game
+  among all engines, so a higher `CHESS_ENGINE_POOL_SIZE` makes it faster. The app can read the power state only on macOS and on
+  Linux computers that report their power supply. So `prepare` does not run on Windows, nor on a Linux PC without that report.
+  `sync --allow-battery --max 1` works anywhere.
 - `retag` and `import-review-cache` copy the history before they change it, `sync` only before it changes old entries. The
   newest 7 copies stay.
 - `build`, `sync` and `import-review-cache` use rapid games unless you pass `--time-class`. `retag` always covers all games.
