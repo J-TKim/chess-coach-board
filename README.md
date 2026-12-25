@@ -264,11 +264,12 @@ the top of the page shows the period, at first **Last 30 days**. Press it to cho
   that you have too few games to be sure.
 
 <p align="center">
-  <img src="docs/screenshots/openings.jpg" width="800" alt="The Openings page: the chessboard with an arrow for the next move, and the repertoire tree with the results of each line, one of them marked Weak">
+  <img src="docs/screenshots/openings.jpg" width="800" alt="The Openings page: a position after three moves with a red arrow for your weak move and a grey one for the other, and beside the board both moves with your score, the first marked Weak">
 </p>
 
-**Openings** shows your results for each colour, not theory. The **Repertoire tree** lists the lines you play. A red arrow or
-**Weak** marks lines that cost you most. **Repeated leaks** are positions you got wrong in more than one game.
+**Openings** shows your results for each colour, not theory. You see one position at a time, with the moves that came next in
+your games and your score after each. Press a move to go there. A red arrow or **Weak** marks lines that cost you most, and
+**Weakest** leads to the first of them. **Repeated leaks** are positions you got wrong in more than one game.
 **Practise N positions** turns a line's mistakes into exercises. **Practise from here** opens a position with the answer hidden.
 
 ## The AI coach

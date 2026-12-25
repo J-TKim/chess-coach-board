@@ -692,6 +692,11 @@ def test_a_branch_run_from_the_openings_tree_to_its_last_card():
     subprocess.run(["node", Path(__file__).parent / "js/branch.mjs"], check=True, timeout=30)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_openings_page_leads_from_place_to_place():
+    subprocess.run(["node", Path(__file__).parent / "js/openings.mjs"], check=True, timeout=30)
+
+
 def test_coarse_pointer_confirmation_has_its_own_row_and_marks_the_chosen_answer():
     index = _served_js("index.html")
     assert index.count('id="pz-confirm"') == 1
@@ -760,7 +765,7 @@ def test_the_focus_ring_stands_around_words_that_have_no_box():
     css = _served_js("styles.css")
     assert "  outline-offset: -3px;\n}" in css
     around = re.search(r"\n:is\(([^{]*)\):focus-visible \{ outline-offset: 2px; \}", css)[1]
-    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button", "#mode-chesscom", "#mode-lichess"):
+    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button", "#mode-chesscom", "#mode-lichess", "#op-weakest"):
         assert words in around
 
 
@@ -1286,20 +1291,19 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
     picker = index[start : index.index("</select>", start)]
     assert [value for value in TIME_CLASSES if f'value="{value}"' in picker] == list(TIME_CLASSES)
     assert '<option value="rapid" selected>' in picker
-    # The period filter has no 90-day option, so the tab starts on all time with 30 days one tap away.
-    period = index[index.index('id="openings-period"') : index.index("</div>", index.index('id="openings-period"'))]
-    assert 'class="active" data-days="0"' in period and 'data-days="30"' in period
+    # The period filter has no 90-day option, so the tab starts on all time with 30 days as the other choice.
+    period = index.split('id="openings-period"', 1)[1].split("</select>", 1)[0]
+    assert re.findall(r'<option value="(\d+)"( selected)?>', period) == [("0", " selected"), ("30", "")]
     insights_js = _served_js("insights.js")
     assert 'let openingsClass = "rapid";' in insights_js and "let openingsDays = 0;" in insights_js
     init = _body(insights_js, "export function initInsights(")
     assert 'classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass' in init
-    assert 'segment("openings-period", "days"' in init and 'segment("openings-side", "side"' in init
     load = _body(insights_js, "async function loadOpenings(")
     assert "query(openingsDays, openingsClass)" in load and "/api/insights/openings?${q}" in load
     assert "if (seq !== loads.openings) return;" in load
     render = _body(insights_js, "function renderOpenings(")
     assert "scopeHtml({ ...d, summary: d.scope })" in render and "rankedHtml(d.tags.lines, [d.tags.unranked])" in render
-    assert "escapeHtml(node.text)" in _body(insights_js, "function treeNode(")
+    assert "escapeHtml(node.text)" in _body(insights_js, "function nodeDetail(")
     assert "renderMarkdown(row.text)" in _body(insights_js, "function leakCard(")
     assert "renderMarkdown(row.text)" in _body(insights_js, "function openList(")
     # Every row opens through openGameAt; "Practise from here" adds the practice option.
@@ -1309,106 +1313,97 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
         assert formatting not in insights_js, formatting
 
 
-def test_the_openings_tree_renders_its_board_before_the_move_list():
-    insights_js = _served_js("insights.js")
-    side = _body(insights_js, "function renderSide(")
-    assert 'wrapper.className = "op-board-tree";' in side
-    assert 'treeBoardElement.className = "op-board";' in insights_js
-    assert 'list.className = "op-tree";' in _body(insights_js, "function treeList(")
-    assert 'const treeBoardCaption = document.createElement("figcaption");' in insights_js
-    assert 'treeBoardCaption.className = "op-board-caption";' in insights_js
-    assert "figure.append(treeBoardElement, treeBoardCaption);" in side
-    assert "wrapper.append(figure, treeList(side.tree, null));" in side
-    assert "treeBoardCaption.append" not in insights_js
-    assert 'treeBoardCaption.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
-    assert "treeBoardCaption.textContent = leak.line;" in _body(insights_js, "function showLeak(")
-    assert "box.appendChild(wrapper);" in side
-
-
-def test_the_openings_board_draws_weak_arrows_last_and_weights_by_games():
-    select = _body(_served_js("insights.js"), "function selectTreeNode(")
-    order = "const children = [...node.children].sort((a, b) => Number(a.weak) - Number(b.weak));"
-    assert select.index(order) < select.index("treeBoard.setAutoShapes(children.map(")
-    assert 'brush: child.weak ? "red" : "paleGrey"' in select
-    assert "lineWidth: 4 + Math.floor(9 * child.games / node.games)" in select
-
-
-def test_selected_weak_row_shows_up_to_three_leaks_inline_and_clicking_one_draws_its_arrows():
-    js = _served_js("insights.js")
-    assert 'treeLeaks.className = "op-leaks";' in js
-    select = _body(js, "function selectTreeNode(")
-    assert "const { row } = treeRows.get(node);" in select
-    assert select.index("treeLeaks.remove();") < select.index("treeLeaks.replaceChildren();") < select.index("if (!node.weak) return;")
-    assert select.index("openings.leaks.filter(") < select.index("if (!matches.length) return;") < select.index("row.after(treeLeaks);")
-    assert "if (selectionChanged && node.children.length)" in select and "row.parentElement.open = true;" in select
-    assert "clickEvent?.preventDefault();" in select
-    assert 'leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))' in select
-    assert "matches.slice(0, 3)" in select and "button.textContent = leak.summary;" in select
-    assert 'button.addEventListener("click", () => showLeak(leak, button));' in select
-    assert (
-        select.index("row.after(treeLeaks);")
-        < select.index("treeLeaks.appendChild(button);")
-        < select.index('treeLeaks.scrollIntoView({ block: "nearest" });')
-    )
-    show = _body(js, "function showLeak(")
-    assert "fen: leak.fen" in show and "orientation: leak.side" in show and "lastMove: leak.last_uci ?" in show
-    assert '[[leak.played_uci, "red"], [leak.best_uci, "green"]]' in show and "treeBoard.setAutoShapes(arrows.map(" in show
-    assert 'leakWhy.textContent = leak.why.join(" → ");' in show and "button.after(leakWhy);" in show
-    assert "selectedNode =" not in show
-
-
-def test_left_from_a_leak_restores_its_node_before_normal_tree_navigation():
-    js = _served_js("insights.js")
-    navigate = _body(js, "function navigateTree(")
-    back = navigate[navigate.index("if (activeLeakButton)") : navigate.index("selectTreeNode(parent);")]
-    assert back.index('if (e.key === "ArrowLeft")') < back.index("selectTreeNode(selectedNode);") < back.index("return;")
-    assert "activeLeakButton = null;" in _body(js, "function selectTreeNode(")
-    assert 'e.key === "ArrowRight"' in navigate and "selectTreeNode(child);" in navigate
-
-
-def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles():
-    node = _body(_served_js("insights.js"), "function treeNode(")
-    click = node.split('row.addEventListener("click", (e) => {', 1)[1].split("});", 1)[0]
-    assert "const returningFromLeak = activeLeakButton && node === selectedNode;" in click
-    guard = "if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();"
-    assert click.index(guard) < click.index("selectTreeNode(node, e);")
-    assert click.count("preventDefault(") == 1
-
-
-def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
-    css = _served_js("styles.css")
+def test_the_openings_page_reads_from_the_place_to_the_replies_to_the_lists():
+    page = _served_js("index.html").split('id="openings-view"', 1)[1].split("</section>", 1)[0]
+    order = [
+        "openings-side", "openings-choice", "openings-results", "op-caption", "op-board", "op-back", "op-heading",
+        "op-replies", "op-weakest", "op-practise", "op-detail", "openings-scope", "openings-status", "openings-body",
+    ]
+    assert sorted(order, key=lambda name: page.index(f'id="{name}"')) == order
+    # The board is a picture with the words of the place, and a change of the place is read out.
+    assert 'role="img" aria-labelledby="op-caption"' in _tag(page, "op-board")
+    assert 'aria-live="polite"' in _tag(page, "op-caption")
+    # On a phone these two are pictures only.
+    assert [re.search(r'aria-label="([^"]+)"', _tag(page, name))[1] for name in ("op-start", "op-back")] == ["Back to start", "Back one move"]
     assert '<header id="root-header" class="pine">' in _served_js("index.html")
-    assert "position: sticky" not in css.split("#root-header {", 1)[1].split("}", 1)[0]
-    layout = _body(css, ".op-board-tree {")
-    assert "display: grid;" in layout and "align-items: start;" in layout and "gap: var(--gutter);" in layout
-    assert "grid-template-columns: minmax(0, var(--default-track)) minmax(0, 1fr);" in layout
-    assert ".op-board-tree { --default-track: min(60%, 600px, max(400px, 100svh - 200px)); }" in css
-    assert ".op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }" in css
-    figure = _body(css, ".op-board-tree > figure {")
-    assert "position: sticky;" in figure and "top: calc(16px + env(safe-area-inset-top));" in figure
-    assert ".op-board-tree > figure:has(" not in css
-    assert "width: 100%; height: auto; aspect-ratio: 1;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
-    assert "text-align: center;" in css.split(".op-board-caption {", 1)[1].split("}", 1)[0]
-    assert "outline: 2px solid var(--action);" in css.split(".op-row.op-selected {", 1)[1].split("}", 1)[0]
+    assert "position: sticky" not in _body(_served_js("styles.css"), "#root-header {").split("}", 1)[0]
 
 
-def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
-    css = _served_js("styles.css")
-    phone = _media(css, "(max-width: 640px), (640px < width < 960px)")
-    stack = phone.split(".op-board-tree {", 1)[1].split("}", 1)[0]
-    assert "display: block;" in stack
-    assert "--op-rows: max(var(--op-measured-rows, 0px), 3 * (var(--op-row-min-height) + 2em));" in stack
-    figure = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
-    assert "position: static;" not in figure and "top: env(safe-area-inset-top);" in figure
-    assert "width: 100%;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
-    board = phone.split(".op-board {", 1)[1].split("}", 1)[0]
-    assert "max-width: max(0px, 100svh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)" in board
-    assert "- var(--op-caption, 1lh) - 16px - var(--op-rows));" in board
-    measure = _body(_served_js("insights.js"), "function measureTree(")
-    assert "row.offsetHeight" in measure and "if (++rows === 3) break;" in measure
-    assert "treeBoardCaption.offsetHeight" in measure and 'document.querySelector(".tabs").offsetHeight' in measure
-    assert 'figure.classList.toggle("op-unpinned", limit < 120)' in measure
-    assert ".op-board-tree > figure.op-unpinned { position: static; }" in phone
+def _openings_rules(media: str) -> dict[str, str]:
+    return {name: text for around, name, text in _rules(_served_js("styles.css")) if around == media}
+
+
+def test_the_board_the_first_replies_and_practise_fill_the_first_screen_of_a_phone():
+    css, phone = _openings_rules(""), _openings_rules("@media (width < 960px)")
+    title, choice, steps = map(int, re.findall(r"minmax\((\d+)px, auto\)", css[".op-place"]))
+    heights = [
+        int(re.search(r"min-height: (\d+)px;", css[name])[1]) for name in (".op-next-head", "#op-replies button", ".op-go")
+    ]
+    nav = 60
+    rest = title + choice + steps + sum(heights) + nav
+    size = " ".join(phone['body[data-view="openings"]'].split())
+    room = f"100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - {rest}px"
+    assert f"clamp( min(80vw, 393px), {room}, min(100vw, 540px) - 2 * var(--gutter) )" in size
+    assert "padding-inline: calc((100% - var(--wrap)) / 2);" in css[".op-place"]
+    # With more replies the last row stays above the menu, but never on top of the first replies.
+    above = f"100svh - env(safe-area-inset-top) - {rest - nav}px - var(--board-size)"
+    assert "position: sticky;" in css[".op-go"]
+    assert f"bottom: min({nav}px + env(safe-area-inset-bottom), {above});" in css[".op-go"]
+    # The lowest phone has room for the smallest board and the first replies.
+    low = _openings_rules("@media (width < 960px) and (max-height: 625px)")
+    rows = sum(map(int, re.findall(r"minmax\((\d+)px, auto\)", low[".op-place"])))
+    head, reply = (int(re.search(r"min-height: (\d+)px;", low[name])[1]) for name in (".op-next-head", "#op-replies button"))
+    assert rows + 80 * 375 // 100 + head + reply + nav <= 560
+
+
+def test_the_list_of_the_openings_choices_has_room_for_a_finger():
+    root = _served_js("styles.css").split(":root {", 1)[1].split("}", 1)[0]
+    lines = {name: 16 * float(size) for name, size in re.findall(r"--(small|caption): .*?/([\d.]+)rem", root)}
+    css, laptop = _openings_rules(""), _openings_rules("@media (min-width: 960px)")
+    above, _, below = map(int, re.findall(r"-(\d+)px", css["#openings-choice::before"]))
+    assert above + below + min(lines.values()) >= 44
+    [line] = re.findall(r"/([\d.]+)rem", laptop[".op-choice"])
+    [around, _] = map(int, re.findall(r"-(\d+)px", laptop["#openings-choice::before"]))
+    assert 2 * around + 16 * float(line) >= 44
+
+
+def test_the_laptop_shows_the_openings_board_beside_its_replies_on_the_pine_of_a_task():
+    laptop = _openings_rules("@media (min-width: 960px)")
+    sizes = laptop['body[data-view="openings"]']
+    assert "--wrap: var(--measure);" in sizes and "--field: calc(var(--mast) + var(--upper));" in sizes
+    main = laptop['[data-view="openings"] main']
+    assert "/ var(--board-size) minmax(0, 1fr);" in main and "column-gap: var(--aisle);" in main
+    [pine] = re.findall(r"background: linear-gradient\(.*?;", main)
+    assert _media(_served_js("styles.css"), "(min-width: 960px)").count(pine) == 2, "the pine of a task"
+    # The table with the board stands beside all that is about the place. The lists lie below both, or beside a board without a place.
+    places = {
+        ".op-table": "1 / 1 / 5 / 2", ".op-head": "1 / 2", '[data-view="openings"] #root-header': "1 / 2",
+        '[data-view="openings"] #route-message': "2 / 2", "#op-next": "3 / 2", "#op-detail": "4 / 2",
+        ".op-report": "5 / 1 / auto / -1", "#op-next[hidden] ~ .op-report": "3 / 2 / 5 / 3",
+    }
+    assert {name: re.search(r"grid-area: ([^;]+);", laptop[name])[1] for name in places} == places
+    page = _served_js("index.html")
+    assert "desktop" in _tag(page, "op-line") and '<div class="op-above desktop">' in page
+
+
+def test_the_rings_and_the_bars_of_the_openings_page_stand_out():
+    css, laptop = _openings_rules(""), _openings_rules("@media (min-width: 960px)")
+    # The pine gives its butter ring to everything on it, also to the light list and buttons that lie there.
+    assert css["#openings-filter .group :focus-visible"].strip() == "outline-color: var(--action);"
+    assert laptop[".op-table .op-steps :focus-visible"].strip() == "outline-color: var(--action);"
+    assert css["#op-practise:focus-visible"].strip() == "outline-color: var(--surface); outline-offset: -5px;"
+    # The usual track of a bar has nearly the colour of the tile.
+    assert "background: color-mix(in srgb, var(--action) 20%, var(--wash));" in css["#op-replies .bar"]
+
+
+def test_the_openings_page_hides_what_has_nothing_to_say():
+    css, laptop = _openings_rules(""), _openings_rules("@media (min-width: 960px)")
+    empty = [css["#op-next:not(:has(.op-score)) .op-score-label"], css[".op-leaks:empty"], css[".op-leaks > :empty"], laptop["#op-line:empty"]]
+    assert {rule.strip() for rule in empty} == {"display: none;"}
+    assert css[".op-go:not(:has(> :not([hidden])))"].strip() == "visibility: hidden;"
+    assert css["#op-weakest[hidden] + #op-practise"].strip() == "flex: 1;"
+    # The arrow of the weakest line turns round when a press leads back.
+    assert css['#op-weakest[aria-pressed="true"] .icon'].strip() == "transform: rotate(180deg);"
 
 
 def test_a_leak_card_keeps_the_best_move_behind_show_best():

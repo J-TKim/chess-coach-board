@@ -106,6 +106,7 @@ export class El {
     return el;
   }
   get options() { return this.children.filter(child => child.tagName === "OPTION"); }
+  get selectedOptions() { return this.options.filter(option => option.value === this.value); }
   add(option) { this.append(option); }
   get value() {
     const option = this.tagName === "SELECT" && (this.options.find(option => option.hasAttribute("selected")) ?? this.options[0]);

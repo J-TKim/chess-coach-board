@@ -3051,6 +3051,20 @@ export function renderExercises(days, next, empty = new Set()) {
   if (focused) (next?.source === focused ? $("today-continue") : box.querySelector(`[data-source="${focused}"]`)).focus({ preventScroll: true });
 }
 
+export function closeFromOutside(menu) {
+  for (const event of ["pointerdown", "focusin"]) {
+    document.addEventListener(event, e => {
+      if (menu.open && !menu.contains(e.target)) menu.open = false;
+    });
+  }
+  menu.addEventListener("keydown", e => {
+    if (e.key !== "Escape" || !menu.open) return;
+    menu.open = false;
+    menu.querySelector("summary").focus();
+    e.preventDefault();
+  });
+}
+
 export function initTraining() {
   COARSE_MQ.addEventListener("change", e => {
     finishConfirmation();
@@ -3160,19 +3174,7 @@ export function initTraining() {
   for (const details of [menu, $("solve-stats")]) {
     details.addEventListener("toggle", () => { if (details.open) cancelAutoAdvance(); });
   }
-  for (const details of [menu, $("pz-endgame-help")]) {
-    for (const event of ["pointerdown", "focusin"]) {
-      document.addEventListener(event, e => {
-        if (details.open && !details.contains(e.target)) details.open = false;
-      });
-    }
-    details.addEventListener("keydown", e => {
-      if (e.key !== "Escape" || !details.open) return;
-      details.open = false;
-      details.querySelector("summary").focus();
-      e.preventDefault();
-    });
-  }
+  for (const details of [menu, $("pz-endgame-help")]) closeFromOutside(details);
   $("pz-easier").addEventListener("click", () => setPuzzleDifficulty("easier"));
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));
   $("pz-storm-start").addEventListener("click", startStorm);

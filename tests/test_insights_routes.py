@@ -1,12 +1,12 @@
 """The Insights routes (server/web/routes_insights.py): /api/insights moved out of routes_history and gained
 the time-class filter; /api/insights/importance returns every factor's top 5 as the shared formatter's
 text, and as numbers the share of each cause with its costliest moves, of each phase and of each time on the
-move; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged and the
-results, the score and the practice positions of every branch, the repeated leaks with each of their games,
-the costliest opening mistakes and the opening loss by mistake type, every row with the game and timeline
-node that opens its position. Both are computed once per filter, day and history content (the practice
-positions on every request), and what they and /api/insights/progress work out for one game is kept for the
-next answer.
+move; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged, the moves
+of the weakest one and the results, the score and the practice positions of every branch, the repeated leaks
+with each of their games, the costliest opening mistakes and the opening loss by mistake type, every row with
+the game and timeline node that opens its position. Both are computed once per filter, day and history
+content (the practice positions on every request), and what they and /api/insights/progress work out for one
+game is kept for the next answer.
 Engine-free: games are analysed with a fake evaluator; every name and
 game id is made up."""
 from __future__ import annotations
@@ -366,6 +366,45 @@ def test_each_tree_node_leak_game_and_mistake_opens_the_position_it_names(client
         assert chess.Board().variation_san(board.move_stack) == found_node["line"] == node["line"]
         assert (found_node["fen"], found_node["uci"]) == (board.fen(), board.peek().uci())
         assert type(found_node["games"]) is int and found_node["games"] == node["games"]
+
+
+def test_a_tree_node_names_its_move_in_the_short_form(client, monkeypatch):
+    line = ["e4", "e5", "Nf3", "Nc6", "Bb5", "a6", "O-O", "Nf6"]
+    games = [synthetic_game(number, "white", line) for number in range(3)]
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    nodes = _nodes(client.get("/api/insights/openings?time_class=rapid").json()["sides"]["white"]["tree"])
+    assert [node["move"] for node in nodes] == ["1.e4", "1…e5", "2.Nf3", "2…Nc6", "3.Bb5", "3…a6", "4.O-O", "4…Nf6"]
+
+
+def test_a_colour_names_the_line_that_cost_the_most(client, monkeypatch):
+    # The dearest line has the best results and the fewest games, so only its cost can put it first.
+    lines = [
+        ("white", "e4 e5 Nf3", 7, "loss", 8.0), ("white", "e4 c5 Nf3", 5, "win", 20.0), ("white", "d4 d5 c4", 6, "loss", 9.0),
+        ("black", "d4 Nf6 c4 e6", 5, "draw", 7.0),
+    ]
+    games = []
+    for side, line, count, outcome, lost in lines:
+        drops = {3 if side == "white" else 4: ("mistake", lost)}
+        games += [synthetic_game(len(games) + n, side, line.split(), outcome=outcome, drops=drops) for n in range(count)]
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    sides = client.get("/api/insights/openings?time_class=rapid").json()["sides"]
+    assert {side: block["weakest"] for side, block in sides.items()} == {"white": "e2e4,c7c5", "black": "d2d4,g8f6"}
+    weak = {side: {node["moves"] for node in _nodes(block["tree"]) if node["weak"]} for side, block in sides.items()}
+    assert weak == {"white": {"e2e4,c7c5", "d2d4,d7d5", "e2e4,e7e5"}, "black": {"d2d4,g8f6"}}
+
+
+def test_four_games_are_few_and_name_no_weakest_line(client, monkeypatch):
+    lines = [("white", "e4 e5", 4), ("black", "e4 e5", 5)]
+    games = [
+        synthetic_game(10 * at + n, side, line.split(), drops={1: ("mistake", 14.0), 2: ("mistake", 14.0)})
+        for at, (side, line, count) in enumerate(lines) for n in range(count)
+    ]
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    sides = client.get("/api/insights/openings?time_class=rapid").json()["sides"]
+    assert {side: block["weakest"] for side, block in sides.items()} == {"white": None, "black": "e2e4,e7e5"}
+    assert {side: [node["few"] for node in [block, *_nodes(block["tree"])]] for side, block in sides.items()} == {
+        "white": [True] * 3, "black": [False] * 3
+    }
 
 
 @pytest.mark.parametrize(("comment", "best_reply", "plies"), [

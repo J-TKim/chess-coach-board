@@ -16,7 +16,7 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function element(id = "", hidden = false, textContent = "") {
   const el = {
-    id, hidden, textContent, dataset: {}, options: [], children: [], offsetWidth: 320, scrolls: 0,
+    id, hidden, textContent, dataset: {}, options: [], selectedOptions: [{}], children: [], offsetWidth: 320, isConnected: true,
     style: { setProperty: noop }, classList: { add: noop, remove: noop, toggle: noop },
     addEventListener(type, fn) { this["on" + type] = fn; },
     setAttribute(name, value) { this[name] = value; },
@@ -27,11 +27,6 @@ function element(id = "", hidden = false, textContent = "") {
       node.parentElement = this;
       this.children.push(node);
     },
-    after(node) {
-      node.remove();
-      node.parentElement = this.parentElement;
-      this.parentElement.children.splice(this.parentElement.children.indexOf(this) + 1, 0, node);
-    },
     remove() {
       const siblings = this.parentElement?.children || [];
       if (siblings.includes(this)) siblings.splice(siblings.indexOf(this), 1);
@@ -41,8 +36,7 @@ function element(id = "", hidden = false, textContent = "") {
       for (const child of [...this.children]) child.remove();
       this.append(...nodes);
     },
-    prepend: noop, insertAdjacentHTML: noop, closest: () => null, focus: noop, scrollTo: noop,
-    scrollIntoView() { this.scrolls++; },
+    prepend: noop, insertAdjacentHTML: noop, closest: () => null, focus: noop, scrollTo: noop, scrollIntoView: noop,
     cloneNode: () => element(),
     querySelector: selector => selector === ".ins-rank" || selector === "strong" ? null : element(),
     querySelectorAll: selector => selector === "details" ? all(el).filter(node => "open" in node) : [],
@@ -77,20 +71,15 @@ const answers = {
 };
 const next = "/api/puzzle/next?source=your_games";
 
-// A white tree: a weak branch with a leak, a normal one, one without cards, and lines below them.
-const node = (line, moves, positions, extra = {}) => ({
+// A white tree with one reply to the first move.
+const node = (line, moves, positions, children = []) => ({
   label: line, line, moves, positions, uci: moves.split(",").at(-1), fen: start, name: null, games: 5, text: "", weak: false,
-  game_id: "g1", side: "white", node: 1, children: [], ...extra,
+  game_id: "g1", side: "white", node: 1, children,
 });
-const weak = node("1. e4 e5", "e2e4,e7e5", 3, { weak: true, children: [node("1. e4 e5 2. Nf3", "e2e4,e7e5,g1f3", 1)] });
-const normal = node("1. e4 c5", "e2e4,c7c5", 7, { children: [node("1. e4 c5 2. Nf3", "e2e4,c7c5,g1f3", 0)] });
-const none = node("1. e4 d5", "e2e4,d7d5", 0, { weak: true });
+const reply = node("1. e4 e5", "e2e4,e7e5", 3);
 const openings = {
-  games: 15, filter: "rapid only", summary: "", scope: "", costliest: [], tags: { lines: [], unranked: null },
-  leaks: [weak, none].map(at => ({
-    game_id: "g1", side: "white", node: 3, line: at.line, fen: start, summary: "Leak in " + at.line, text: "", best: "", games: [],
-  })),
-  sides: { white: { summary: "", tree: [node("1. e4", "e2e4", 20, { children: [weak, normal, none] })] }, black: null },
+  games: 15, filter: "rapid only", summary: "", scope: "", costliest: [], tags: { lines: [], unranked: null }, leaks: [],
+  sides: { white: { summary: "", tree: [node("1. e4", "e2e4", 20, [reply])] }, black: null },
 };
 
 // One load of the page: the three modules, wired to each other as the browser wires them.
@@ -106,7 +95,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   };
   const document = Object.assign(element(), {
     body: element(), documentElement: element(), createElement: () => element(),
-    querySelectorAll: () => [],
+    querySelectorAll: () => [], activeElement: element(),
   });
   const window = Object.assign(element(), { scrollY: 0, innerHeight: 800, scrollBy: noop });
   const stack = [entry];
@@ -127,7 +116,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     setTimeout: fn => { fn(); }, clearTimeout: noop, requestAnimationFrame: noop, sleep: async () => {},
     sessionStorage: { getItem: () => null, setItem: noop }, reducedMotion: { matches: true },
     escapeHtml: String, renderMarkdown: String, drawArrows: noop,
-    arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }),
+    arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }), shapesOn: (fen, side, shapes) => shapes,
     fetch: async (url, options) => {
       const body = options?.body && JSON.parse(options.body);
       if (url.startsWith("/api/puzzle/next?") || url === "/api/puzzle/day" || body) requests.push(body ? [url, body] : url);
@@ -135,8 +124,8 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     },
   };
   const app = {};
-  Object.assign(app, runInNewContext(insights + "\n({ setOpeningsMode, reportState })", {
-    ...shared, Chessground: () => drawn, openGameAt: noop,
+  Object.assign(app, runInNewContext(insights + "\ninitInsights();\n({ setOpeningsMode, reportState })", {
+    ...shared, Chessground: () => drawn, openGameAt: noop, closeFromOutside: noop,
     navigate: (...args) => {
       app.clicked = structuredClone(args);
       return app.navigate(...args);
@@ -169,18 +158,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     refreshDrillProgress: noop, refreshReturn: noop, startHeartbeat: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
   }));
-  const keyed = test => all($("openings-body")).filter(el => test.test(el.dataset.key));
-  return Object.assign(app, {
-    $, history,
-    // The branch of a line, and the practise buttons in the whole tree.
-    item: line => keyed(/^branch-/).find(el => el.dataset.key === "branch-" + line),
-    practise: () => keyed(/^practise-/),
-    select(line) {
-      const event = { detail: 1, prevented: false, preventDefault() { this.prevented = true; } };
-      this.item(line).children[0].onclick(event);
-      return event.prevented;
-    },
-  });
+  return Object.assign(app, { $, history });
 }
 
 const seen = ({ $ }) => ({
@@ -203,63 +181,16 @@ async function play(app, uci) {
 
 assert.match(html, /<div class="pz-deck" id="pz-deck" hidden><\/div>\s*<button type="button" id="pz-full-deck" class="secondary" hidden>Back to the full deck<\/button>/);
 
-// The Openings tab selects the first branch by itself: its button is right below its row.
+// Practise in the Openings tab starts a run of the cards of the open line in From your games.
 const app = load();
 await app.boot();
 app.navigate("openings");
 await tick();
-const parts = line => app.item(line).children.map(el => el.className);
-const [button] = app.practise();
-assert.equal(app.practise().length, 1);
-assert.equal(button.textContent, "Practise 20 positions");
-assert.deepEqual(parts("1. e4"), ["op-row", "op-practise", "op-tree"]);
-assert.equal(button.scrolls, 0);
-
-// A normal branch has it too. A click opens the branch so that the button can be seen, and scrolls to it.
-assert.equal(app.item("1. e4 c5").open, false);
-assert.equal(app.select("1. e4 c5"), true);
-assert.deepEqual(app.practise(), [button]);
-assert.equal(button.textContent, "Practise 7 positions");
-assert.equal(button.dataset.key, "practise-1. e4 c5");
-assert.deepEqual(parts("1. e4 c5"), ["op-row", "op-practise", "op-tree"]);
-assert.equal(app.item("1. e4 c5").open, true);
-assert.equal(button.scrolls, 1);
-// The next click on the same row is left to the browser, which closes the branch.
-assert.equal(app.select("1. e4 c5"), false);
-assert.equal(button.scrolls, 1);
-
-// A weak branch keeps its leaks, below the button.
-app.select("1. e4 e5");
-assert.equal(button.textContent, "Practise 3 positions");
-assert.deepEqual(parts("1. e4 e5"), ["op-row", "op-practise", "op-leaks", "op-tree"]);
-const leaks = app.item("1. e4 e5").children[2];
-assert.deepEqual(leaks.children.map(leak => leak.textContent), ["Leak in 1. e4 e5"]);
-assert.deepEqual([button.scrolls, leaks.scrolls], [2, 1]);
-
-// A last move has a button without lines below it, and a branch without cards has only its leaks.
-app.select("1. e4 e5 2. Nf3");
-assert.equal(button.textContent, "Practise 1 position");
-assert.deepEqual(parts("1. e4 e5 2. Nf3"), ["op-row", "op-practise"]);
-app.select("1. e4 d5");
-assert.deepEqual(app.practise(), []);
-assert.deepEqual(parts("1. e4 d5"), ["op-row", "op-leaks"]);
-
-// From your games needs an engine: without one there is no button, only the leaks.
-engine = false;
-const noEngine = load();
-await noEngine.boot();
-noEngine.navigate("openings");
-await tick();
-for (const line of ["1. e4", "1. e4 e5"]) {
-  noEngine.select(line);
-  assert.deepEqual(noEngine.practise(), []);
-}
-assert.deepEqual(noEngine.item("1. e4 e5").children.map(el => el.className), ["op-row", "op-leaks", "op-tree"]);
-engine = true;
-
-// The button starts a run of the selected branch in From your games.
-app.select("1. e4 e5");
-button.onclick();
+const practise = app.$("op-practise");
+assert.equal(practise.textContent, "Practise 20 positions");
+app.$("op-replies").children[0].onclick();
+assert.equal(practise.textContent, "Practise 3 positions");
+practise.onclick();
 const branch = { side: "white", moves: "e2e4,e7e5", label: "1. e4 e5", total: 3, done: 0 };
 assert.deepEqual(app.clicked, ["solve", { ...app.trainingChoice("your_games"), branch }]);
 await tick();
@@ -295,13 +226,12 @@ assert.deepEqual(app.history.state.branch, { ...branch, done: 2 });
 assert.equal(app.pillWhenSaved, "not refreshed yet");
 assert.deepEqual(seen(app), runView("2/3 done"));
 
-// Back leads to the branch in the Openings tab, with the count of now. Forward leads to the card that was left.
-weak.positions = 1;
+// Back leads to the line in the Openings tab, with the count of now. Forward leads to the card that was left.
+reply.positions = 1;
 await press(app, "task-back");
 assert.equal(app.route().kind, "openings");
 assert.equal(app.$("openings-view").hidden, false);
-assert.equal(app.item("1. e4 e5").children[1], button);
-assert.equal(button.textContent, "Practise 1 position");
+assert.equal(practise.textContent, "Practise 1 position");
 assert.deepEqual(requests, []);
 app.history.forward();
 await tick();

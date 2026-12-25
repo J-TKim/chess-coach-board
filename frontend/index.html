@@ -360,27 +360,58 @@
       </section>
 
       <section id="openings-view" class="openings-view" aria-labelledby="root-title" hidden>
-        <div class="op-filters">
-          <select id="openings-class" title="Time class" aria-label="Openings time class">
-            <option value="all">All classes</option>
-            <option value="rapid" selected>Rapid</option>
-            <option value="blitz">Blitz</option>
-            <option value="bullet">Bullet</option>
-            <option value="classical">Classical</option>
-            <option value="correspondence">Correspondence</option>
-          </select>
-          <div id="openings-period" class="seg op-seg" role="group" aria-label="Openings period">
-            <button type="button" class="active" data-days="0" aria-pressed="true">All time</button>
-            <button type="button" data-days="30" aria-pressed="false">Last 30 days</button>
+        <div class="op-place pine">
+          <div class="op-head">
+            <div id="openings-side" class="switch" role="group" aria-label="Your colour">
+              <button type="button" data-side="white" data-key="openings-side-white" aria-pressed="true">White</button>
+              <button type="button" data-side="black" data-key="openings-side-black" aria-pressed="false">Black</button>
+            </div>
+            <div class="op-choice">
+              <details id="openings-filter">
+                <summary id="openings-choice"><span>Rapid · All time</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+                <div class="group">
+                  <select id="openings-class" title="Time class" aria-label="Openings time class">
+                    <option value="all">All classes</option>
+                    <option value="rapid" selected>Rapid</option>
+                    <option value="blitz">Blitz</option>
+                    <option value="bullet">Bullet</option>
+                    <option value="classical">Classical</option>
+                    <option value="correspondence">Correspondence</option>
+                  </select>
+                  <select id="openings-period" title="Period" aria-label="Openings period">
+                    <option value="0" selected>All time</option>
+                    <option value="30">Last 30 days</option>
+                  </select>
+                </div>
+              </details>
+              <span id="openings-results"></span>
+            </div>
+            <div id="op-caption" aria-live="polite"></div>
           </div>
-          <div id="openings-side" class="seg op-seg" role="group" aria-label="Your colour">
-            <button type="button" class="active" data-side="white" aria-pressed="true">White</button>
-            <button type="button" data-side="black" aria-pressed="false">Black</button>
+          <div class="op-table">
+            <div class="op-above desktop"><span id="op-side"></span><span id="op-last"></span></div>
+            <div class="op-window"><div id="op-board" class="op-board" role="img" aria-labelledby="op-caption"></div></div>
+            <div class="op-steps">
+              <button type="button" id="op-start" aria-label="Back to start" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5v14m13-14-8 7 8 7"/></svg><span class="desktop">Start</span></button>
+              <button type="button" id="op-back" aria-label="Back one move" disabled><svg class="icon back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="desktop">Back</span></button>
+              <div id="op-line" class="desktop" role="group" aria-label="Last moves"></div>
+            </div>
           </div>
         </div>
-        <div id="openings-scope" role="status"></div>
-        <div id="openings-status" role="status" class="op-status"></div>
-        <div id="openings-body" class="op-body"></div>
+        <div id="op-next" hidden>
+          <div class="op-next-head"><h2 id="op-heading"></h2><span id="op-others"></span><span class="op-score-label">Your score</span></div>
+          <div id="op-replies"></div>
+          <div class="op-go">
+            <button type="button" id="op-weakest" aria-pressed="false"><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            <button type="button" id="op-practise" class="primary"></button>
+          </div>
+        </div>
+        <div id="op-detail" class="group" hidden></div>
+        <div class="op-report">
+          <div id="openings-scope" role="status"></div>
+          <div id="openings-status" role="status" class="op-status"></div>
+          <div id="openings-body" class="op-body"></div>
+        </div>
       </section>
 
       <section id="settings-view" aria-labelledby="root-title" hidden>
