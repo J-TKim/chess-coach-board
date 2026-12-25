@@ -128,10 +128,11 @@ def normalized_url(url: str | None) -> str:
 
 
 def select_new_games(
-    username: str, limit: int, *, perf: str | None = None,
+    username: str, limit: int, *, perf: str | None = None, games: list[chesscom.GameSummary] | None = None,
 ) -> tuple[int, list[tuple[str | tuple[str, str], chesscom.GameSummary]], list[PendingGame]]:
     name = chesscom._resolve_username(username)
-    games = chesscom.fetch_user_games(name, max=limit, perf=perf)
+    if games is None:
+        games = chesscom.fetch_user_games(name, max=limit, perf=perf)
     records = history.load_records()
     urls = {normalized_url(r.get("game_url")) for r in records}
     urls.discard("")

@@ -172,6 +172,7 @@ def analyze_game(
     elo: int | None = None,
     sensitivity: str | None = None,
     on_progress: Callable[[int, int], None] | None = None,
+    engines: int = 1,
 ) -> ReviewSession:
     """Analyse a PGN and build a ReviewSession for `player`'s mistakes.
 
@@ -232,6 +233,11 @@ def analyze_game(
             on_progress(done, total_positions)
         except Exception:  # pragma: no cover - a broken reporter must never break a review
             pass
+
+    if engines > 1:
+        positions = [before for before, _move in steps] + [final_board]
+        unfinished = [position.fen() for position in positions if position.outcome(claim_draw=True) is None]
+        engine.sweep(unfinished, depth=depth, engines=engines)
 
     for before, _move in steps:
         pos_evals.append(_evaluate_position(before, depth=depth))

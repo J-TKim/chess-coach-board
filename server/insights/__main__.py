@@ -46,6 +46,7 @@ ATTEMPT_MODES = {
     puzzle_endgame.SOURCE: puzzle_endgame.attempt_docs,
     puzzle_lines.SOURCE: puzzle_lines.attempt_docs,
 }
+GAME_FIELDS = {"url": str, "end_time": int, "white": dict, "black": dict, "pgn": (str, type(None))}
 INSIGHTS_DIR = "insights"
 LAST_DAYS = 14
 DERIVED_FIELD_HEADERS = ("TimeControl", "WhiteElo", "BlackElo", "Result", "Variant", "White", "Black", "SetUp", "FEN")
@@ -132,6 +133,7 @@ def build_parser():
     sync.add_argument("--max", type=int, default=15, metavar="N", help="newest games to check (default: %(default)s)")
     sync.add_argument("--allow-battery", action="store_true", help="allow analysis on battery or unknown power with --max 1")
     sync.add_argument("--user", default="me", metavar="NAME", help="Chess.com username (default: configured user)")
+    sync.add_argument("--games", metavar="FILE", help="a JSON list of Chess.com game objects to use instead of a fetch")
     sync.add_argument("--dry-run", action="store_true", help="list the games that would be analysed")
     add_data_dir(sync)
     explain = commands.add_parser(
@@ -668,7 +670,10 @@ def analyse_pending(pending, *, allow_battery=False):
             stopped = "power"
             break
         try:
-            cached = jobs.review_game(item.game.pgn, item.side, metadata=history.chesscom_metadata(vars(item.game)))
+            cached = jobs.review_game(
+                item.game.pgn, item.side, metadata=history.chesscom_metadata(vars(item.game)),
+                engines=config.ENGINE_POOL_SIZE,
+            )
             if not history.has_record_key(item.game_id, item.side):
                 failed.append({"url": item.game.url, "error": "not recorded"})
             elif cached:
@@ -680,11 +685,28 @@ def analyse_pending(pending, *, allow_battery=False):
     return {"analysed": analysed, "from_cache": from_cache, "failed": failed, "stopped": stopped}
 
 
+def read_games(path):
+    with open(path, encoding="utf-8") as fh:
+        games = json.load(fh)
+    if not isinstance(games, list):
+        raise ValueError(f"got {type(games).__name__}")
+    for number, game in enumerate(games, 1):
+        if not isinstance(game, dict) or not all(isinstance(game.get(name), kind) for name, kind in GAME_FIELDS.items()):
+            raise ValueError(f"item {number} is no game")
+    return games
+
+
 def sync(args):
     started = time.monotonic()
     perf = None if args.time_class == ALL else args.time_class
+    games = None
+    if args.games is not None:
+        try:
+            games = chesscom.newest_from_json(read_games(args.games), args.max, perf=perf)
+        except (OSError, ValueError) as exc:
+            return refuse(args, "games_file", f"--games needs a JSON list of Chess.com games: {exc}")
     try:
-        fetched, matched, pending = jobs.select_new_games(args.user, args.max, perf=perf)
+        fetched, matched, pending = jobs.select_new_games(args.user, args.max, perf=perf, games=games)
         pending.reverse()
         result = {"time_class": args.time_class, "fetched": fetched, "already": len(matched)}
         if args.allow_battery:
@@ -1071,9 +1093,10 @@ def write_refusal(args):
                 if battery is not False:
                     reason = "unknown_power" if battery is None else "battery"
                     return reason, f"{args.command} requires AC power"
-            if config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2:
-                message = f"{args.command} requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
-                return "engine_budget", message
+            if args.command == "sync" and config.ENGINE_THREADS > 1:
+                return "engine_budget", "sync requires CHESS_ENGINE_THREADS <= 1"
+            if args.command == "prepare" and (config.ENGINE_THREADS > 1 or config.ENGINE_POOL_SIZE > 2):
+                return "engine_budget", "prepare requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2"
     return None
 
 

@@ -136,6 +136,15 @@ def _summary_from_json(g: dict) -> GameSummary:
     )
 
 
+def _standard_games(games: list[dict]) -> list[GameSummary]:
+    return [_summary_from_json(g) for g in games if g.get("pgn") and g.get("rules", "chess") == "chess"]
+
+
+def newest_from_json(games: list[dict], limit: int, *, perf: str | None = None) -> list[GameSummary]:
+    newest_first = sorted(_standard_games(games), key=lambda g: g.end_time, reverse=True)
+    return [g for g in newest_first if perf is None or g.speed == perf][:limit]
+
+
 def _int_or_none(value) -> int | None:
     try:
         return int(value)
@@ -213,11 +222,7 @@ def _fetch_month_games(archive_url: str) -> list[GameSummary]:
             month_games = resp.json().get("games", [])
         except json.JSONDecodeError:
             return []
-        month = [
-            _summary_from_json(g)
-            for g in month_games
-            if g.get("pgn") and g.get("rules", "chess") == "chess"
-        ]
+        month = _standard_games(month_games)
     elif resp.status_code == 404 and "future" not in (getattr(resp, "text", "") or "").lower():
         # Not a "Date cannot be set in the future" phantom month — a real archive that errored.
         month = _pgn_fallback_games(archive_url)

@@ -265,14 +265,15 @@ def test_line_facts_are_searched_again_at_another_depth_or_after_an_engine_chang
 
 
 class CappedStockfish(FakeStockfish):
-    # Reports the depth it reached: `reach` when a time cap is set, the full depth otherwise.
+    # Reports the depth its last line reached: `reach` when a time cap is set, the full depth otherwise.
     reach = 12
 
     def analyse(self, board, limit, multipv=1):
         self.searches.append((board.fen(), limit.depth, limit.time))
-        move = sorted(board.legal_moves, key=lambda m: m.uci())[0]
-        depth = self.reach if limit.time is not None else limit.depth
-        return [{"score": chess.engine.PovScore(chess.engine.Cp(10), board.turn), "pv": [move], "depth": depth}]
+        moves = sorted(board.legal_moves, key=lambda m: m.uci())[:multipv]
+        depths = [limit.depth] * (multipv - 1) + [self.reach if limit.time is not None else limit.depth]
+        return [{"score": chess.engine.PovScore(chess.engine.Cp(10), board.turn), "pv": [move], "depth": depth}
+                for move, depth in zip(moves, depths)]
 
 
 @pytest.fixture
@@ -288,12 +289,13 @@ def capped(monkeypatch):
     return engines
 
 
-def test_a_time_capped_search_that_stops_short_is_neither_kept_nor_stored(capped):
+@pytest.mark.parametrize("multipv", [1, 2])
+def test_a_time_capped_search_that_stops_short_is_neither_kept_nor_stored(capped, multipv):
     pool = engine._EnginePool()
-    short = pool.analyse(FEN, depth=16, persist=True, seconds=3.0)
+    short = pool.analyse(FEN, depth=16, multipv=multipv, persist=True, seconds=3.0)
     assert short.depth == 12 and capped["spawned"][0].searches == [(FEN, 16, 3.0)]
     assert not os.path.exists(engine.store_path())
-    pool.analyse(FEN, depth=16, persist=True, seconds=3.0)
+    pool.analyse(FEN, depth=16, multipv=multipv, persist=True, seconds=3.0)
     assert len(capped["spawned"][0].searches) == 2
 
 

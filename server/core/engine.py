@@ -10,9 +10,12 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from queue import Queue
+from itertools import pairwise
+from queue import Empty, Queue
 
 import chess
 import chess.engine
@@ -24,6 +27,7 @@ from server.core.evaluation import win_percent_from_score
 # The eval cache lives for the whole (up to 24h) server session and gains an entry per position,
 # depth and multipv the board explores, so bound it. Oldest entries go first (dicts keep order).
 _CACHE_MAX = 50_000
+_TAKE_POLL_SECONDS = 1.0
 STORE_FILE = "engine-cache.jsonl"
 _STORE_KEY = ("engine", "threads", "hash_mb", "depth", "multipv", "fen")
 
@@ -74,8 +78,12 @@ class _EnginePool:
             eng = chess.engine.SimpleEngine.popen_uci(config.STOCKFISH_PATH)
         except FileNotFoundError as exc:
             raise RuntimeError(config.stockfish_install_hint()) from exc
-        eng.configure({"Threads": config.ENGINE_THREADS, "Hash": config.ENGINE_HASH_MB})
-        self._identity = (eng.id.get("name", "unknown"), config.ENGINE_THREADS, config.ENGINE_HASH_MB)
+        try:
+            eng.configure({"Threads": config.ENGINE_THREADS, "Hash": config.ENGINE_HASH_MB})
+            self._identity = (eng.id.get("name", "unknown"), config.ENGINE_THREADS, config.ENGINE_HASH_MB)
+        except BaseException:
+            _quit(eng)
+            raise
         return eng
 
     def _ensure_started(self) -> None:
@@ -84,9 +92,42 @@ class _EnginePool:
         with self._lock:
             if self._started:
                 return
-            for _ in range(max(1, config.ENGINE_POOL_SIZE)):
-                self._pool.put(self._spawn_one())
+            size = max(1, config.ENGINE_POOL_SIZE)
+            engines: list[chess.engine.SimpleEngine] = []
+            try:
+                with ThreadPoolExecutor(max_workers=size) as starters:
+                    for start in [starters.submit(lambda: engines.append(self._spawn_one())) for _ in range(size)]:
+                        start.result()
+            except BaseException:
+                for eng in engines:
+                    _quit(eng)
+                raise
+            for eng in engines:
+                self._pool.put(eng)
             self._started = True
+
+    def _take(self) -> tuple[Queue[chess.engine.SimpleEngine], chess.engine.SimpleEngine]:
+        while True:
+            self._ensure_started()
+            pool = self._pool
+            try:
+                return pool, pool.get(timeout=_TAKE_POLL_SECONDS)
+            except Empty:
+                continue
+
+    def _give_back(self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine) -> None:
+        with self._lock:
+            if pool is self._pool:
+                pool.put(eng)
+                return
+        _quit(eng)
+
+    def _replace(self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine) -> None:
+        try:
+            _quit(eng)
+            eng = self._spawn_one()
+        finally:
+            self._give_back(pool, eng)
 
     def _load_store(self) -> None:
         path = store_path()
@@ -161,6 +202,15 @@ class _EnginePool:
             for old_key in list(self._cache)[: _CACHE_MAX // 10]:
                 self._cache.pop(old_key, None)
 
+    def _known(self, key: tuple[str, int, int]) -> AnalysisResult | None:
+        result = self._cache.get(key)
+        if result is None:
+            self._ensure_started()
+            result = self._stored(*key)
+            if result is not None:
+                self._remember(key, result)
+        return result
+
     def analyse(
         self,
         fen: str,
@@ -175,12 +225,7 @@ class _EnginePool:
         # Normalise FEN for stable cache keys (en passant / move counters matter to
         # the engine, so keep the full FEN as-is).
         key = (fen, depth, multipv)
-        cached = self._cache.get(key)
-        if cached is None:
-            self._ensure_started()
-            cached = self._stored(fen, depth, multipv)
-            if cached is not None:
-                self._remember(key, cached)
+        cached = self._known(key)
         if cached is not None:
             if persist:
                 self._persist(cached, multipv)
@@ -195,7 +240,7 @@ class _EnginePool:
         # process died at once (e.g. the whole pool was killed).
         last_exc: chess.engine.EngineError | None = None
         for attempt in range(max(1, config.ENGINE_POOL_SIZE) + 1):
-            eng = self._pool.get()
+            pool, eng = self._take()
             try:
                 limit = chess.engine.Limit(depth=depth, time=seconds)
                 if threads is None:
@@ -207,36 +252,17 @@ class _EnginePool:
                         eng.configure({"Threads": config.ENGINE_THREADS})
             except chess.engine.EngineError as exc:
                 last_exc = exc
-                try:
-                    eng.quit()  # best-effort; the process is likely already gone
-                except chess.engine.EngineError:
-                    pass
-                self._pool.put(self._spawn_one())  # replace, keep the pool size constant
+                self._replace(pool, eng)
                 continue
-            except Exception:
-                self._pool.put(eng)
+            except BaseException:
+                self._give_back(pool, eng)
                 raise
             try:
-                if isinstance(infos, dict):  # multipv=1 may return a single dict
-                    infos = [infos]
-                lines: list[EngineLine] = []
-                for info in infos:
-                    pov_score = info.get("score")
-                    assert pov_score is not None
-                    score = pov_score.pov(board.turn)  # side-to-move relative
-                    lines.append(
-                        EngineLine(
-                            cp=score.score(),  # None if mate
-                            mate=score.mate(),  # None if cp
-                            pv_uci=[m.uci() for m in info.get("pv", [])],
-                        )
-                    )
-                reached = min(int(info.get("depth", depth)) for info in infos)
-                result = AnalysisResult(fen=fen, depth=depth, lines=lines)
+                result, reached = _result_from_infos(fen, depth, board.turn, infos)
             finally:
-                self._pool.put(eng)
+                self._give_back(pool, eng)
             if seconds is not None and reached < depth:
-                return AnalysisResult(fen=fen, depth=reached, lines=lines)
+                return AnalysisResult(fen=fen, depth=reached, lines=result.lines)
             self._remember(key, result)
             if persist:
                 self._persist(result, multipv)
@@ -244,15 +270,73 @@ class _EnginePool:
 
         raise RuntimeError(f"Stockfish engine failed: {last_exc}") from last_exc
 
+    def sweep(self, fens: list[str], *, depth: int, engines: int) -> None:
+        missing = [fen for fen in dict.fromkeys(fens) if self._known((fen, depth, 1)) is None]
+        pool = self._pool
+        count = min(engines, len(missing), pool.qsize())
+        if count < 1:
+            return
+        cuts = [len(missing) * i // count for i in range(count + 1)]
+        with ThreadPoolExecutor(max_workers=count) as workers:
+            blocks = [
+                workers.submit(self._sweep_block, pool, missing[start:end], depth) for start, end in pairwise(cuts)
+            ]
+        for block in blocks:
+            exc = block.exception()
+            if exc is not None:
+                print(f"[chess-engine] gave up a block of positions: {exc!r}", file=sys.stderr, flush=True)
+
+    def _sweep_block(self, pool: Queue[chess.engine.SimpleEngine], fens: list[str], depth: int) -> None:
+        eng = pool.get_nowait()
+        game = object()
+        try:
+            for fen in fens:
+                board = chess.Board(fen)
+                infos = eng.analyse(board, chess.engine.Limit(depth=depth), multipv=1, game=game)
+                result, _ = _result_from_infos(fen, depth, board.turn, infos)
+                self._remember((fen, depth, 1), result)
+        except chess.engine.EngineError:
+            self._replace(pool, eng)
+            raise
+        except BaseException:
+            self._give_back(pool, eng)
+            raise
+        self._give_back(pool, eng)
+
     def shutdown(self) -> None:
         with self._lock:
-            while not self._pool.empty():
-                eng = self._pool.get()
-                try:
-                    eng.quit()
-                except chess.engine.EngineError:
-                    pass
+            pool, self._pool = self._pool, Queue()
             self._started = False
+            while True:
+                try:
+                    eng = pool.get_nowait()
+                except Empty:
+                    return
+                _quit(eng)
+
+
+def _quit(eng: chess.engine.SimpleEngine) -> None:
+    try:
+        eng.quit()
+    except chess.engine.EngineError:
+        pass
+    except TimeoutError:
+        eng.close()
+
+
+def _result_from_infos(
+    fen: str, depth: int, turn: chess.Color, infos: chess.engine.InfoDict | list[chess.engine.InfoDict],
+) -> tuple[AnalysisResult, int]:
+    if isinstance(infos, dict):
+        infos = [infos]
+    lines: list[EngineLine] = []
+    for info in infos:
+        pov_score = info.get("score")
+        assert pov_score is not None
+        score = pov_score.pov(turn)
+        lines.append(EngineLine(cp=score.score(), mate=score.mate(), pv_uci=[m.uci() for m in info.get("pv", [])]))
+    reached = min(int(info.get("depth", depth)) for info in infos)
+    return AnalysisResult(fen=fen, depth=depth, lines=lines), reached
 
 
 def _stored_entry(raw: bytes) -> tuple[tuple, list[EngineLine]] | None:
@@ -289,6 +373,10 @@ def analyse(
 ) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
     return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds, threads=threads)
+
+
+def sweep(fens: list[str], *, depth: int, engines: int) -> None:
+    _POOL.sweep(fens, depth=depth, engines=engines)
 
 
 def store_path() -> str:

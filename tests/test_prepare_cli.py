@@ -213,7 +213,7 @@ def test_refusal_precedes_loading_searching_or_writing(mode, battery, threads, p
     assert captured.out == "" and len(captured.err.splitlines()) == 1
     assert message in captured.err
     if threads > 1 or pool > 2:
-        assert "CHESS_ENGINE_THREADS" in captured.err and "CHESS_ENGINE_POOL_SIZE" in captured.err
+        assert captured.err == "error: prepare requires CHESS_ENGINE_THREADS <= 1 and CHESS_ENGINE_POOL_SIZE <= 2\n"
     dataset.load_games.assert_not_called()
     engine.analyse.assert_not_called()
     assert _files(data_dir) == before
