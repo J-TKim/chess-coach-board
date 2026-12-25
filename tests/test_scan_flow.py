@@ -34,7 +34,7 @@ from server.insights.tactic_cards import NO_TACTIC, TACTIC
 from server.insights.tagger import condition_count
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
-from test_deck_flow import play_fourteen_days, set_engine
+from test_deck_flow import assert_preview_is_the_next_card, play_fourteen_days, preview, set_engine
 from test_insights_openings import SHUFFLE, synthetic_game
 from test_tactic_cards import QUIET, fork_game, game, refute_record
 
@@ -527,6 +527,117 @@ def test_a_quiet_move_on_a_decoy_gets_its_refutation_from_the_engine(board):
     assert res["result"]["your_move"]["san"] == "d4" and len(res["result"]["your_move"]["words"]) == 3
 
 
+# --- the line in scenes and sentences ------------------------------------------------------------
+
+def _shown(fen, ucis, sans, scenes, story):
+    return {
+        "base": fen, "ucis": ucis, "sans": sans, "story": story,
+        "scenes": [{"label": label, "plies": plies} for label, plies in scenes],
+    }
+
+
+NXE5_SHOWN = _shown(
+    DECOY["fen"], ["f3e5", "c6e5"], ["Nxe5", "Nxe5"], [("If you take on e5", 1), ("Knight lost", 2)],
+    ["If you take on e5, Black takes your knight on e5."])
+# After 1.e4 e5 2.Nf3 Nf6 3.Nc3, 3...Nxe4 loses the knight for a pawn.
+BLACK_DECOY = dict(
+    _card("scn-g-black-decoy", "rnbqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3", "b1c3", ["b8c6"],
+          expected=NO_TACTIC, tries=[dict(NXE5, uci="f6e4", san="Nxe4", refutation_uci=["c3e4", "d7d5"])]),
+    color="black", reviewed_side="black")
+
+
+def test_a_tactic_is_shown_by_its_own_moves(board):
+    client, _, _ = board
+    _serve(board, FORK)
+    shown = _call(client, FORK["id"], NO_TACTIC).json()["show"]
+    assert shown == _shown(
+        FORK["fen"], ["b5c7", "e8d7", "c7a8"], ["Nc7+", "Kd7", "Nxa8"], [("Knight to c7", 1), ("Knight takes", 3)],
+        ["Your knight goes to c7 with check.", "Black's king goes to d7 and attacks your knight.", "You take the rook on a8."])
+
+
+def test_the_line_that_was_played_is_the_line_that_is_shown(board):
+    client, _, _ = board
+    _serve(board, FORK)
+    _call(client, FORK["id"], TACTIC)
+    for uci in ("e1d2", "b5c7", "c7a8"):
+        done = _move(client, FORK["id"], uci).json()
+    shown = done["result"]["show"]
+    assert shown["sans"] == done["result"]["line"]["sans"]
+    assert [scene["label"] for scene in shown["scenes"]] == ["King to d2", "Knight to c7", "Knight takes"]
+
+
+@pytest.mark.parametrize("call", [NO_TACTIC, TACTIC])
+def test_no_tactic_shows_what_the_try_loses(board, call):
+    client, _, _ = board
+    _serve(board, DECOY)
+    result = _call(client, DECOY["id"], call).json()
+    if call == TACTIC:
+        result = _move(client, DECOY["id"], "f3e5").json()["result"]
+    assert result["show"] == NXE5_SHOWN
+
+
+def test_no_tactic_as_black_names_white(board):
+    client, _, _ = board
+    _serve(board, BLACK_DECOY)
+    shown = _call(client, BLACK_DECOY["id"], NO_TACTIC).json()["show"]
+    assert [scene["label"] for scene in shown["scenes"]] == ["If you take on e4", "Knight lost"]
+    assert shown["story"] == ["If you take on e4, White takes your knight on e4."]
+
+
+# White can give a check on a8, take the pawn on g5 or take the knight on d5.
+TRIES_FEN = "4k3/8/4p3/3n2p1/8/8/3Q4/R3K3 w - - 0 1"
+CHECK = dict(NXE5, uci="a1a8", san="Ra8+", check=True, capture=False, refutation_uci=["e8f7", "d2d5"])
+PAWN = dict(NXE5, uci="d2g5", san="Qxg5", refutation_uci=["d5f6", "g5f6"])
+KNIGHT = dict(NXE5, uci="d2d5", san="Qxd5", refutation_uci=["e6d5", "a1a5"])
+
+
+@pytest.mark.parametrize(("tries", "story"), [
+    ([CHECK, PAWN, KNIGHT], ["If you take on d5, Black takes your queen on d5."]),
+    ([CHECK, PAWN], ["If you take on g5, Black's knight goes to f6."]),
+    ([CHECK], ["If you play Ra8+, Black's king goes to f7 and escapes check."]),
+    ([dict(KNIGHT, refutation_uci=["e6d5"])], ["If you take on d5, Black takes your queen on d5."]),
+    ([], None),
+    ([dict(KNIGHT, refutation_uci=[])], None),
+], ids=["most-valuable-capture", "capture-before-check", "check", "only-the-answer-known", "nothing-to-try", "no-known-answer"])
+def test_the_most_tempting_try_is_shown(board, tries, story):
+    client, _, _ = board
+    card = dict(DECOY, id="scn-h-tries", fen=TRIES_FEN, best="e1f1", best_san="Kf1", tries=tries)
+    _serve(board, card)
+    shown = _call(client, card["id"], NO_TACTIC).json()["show"]
+    assert (shown and shown["story"]) == story
+
+
+def test_an_even_trade_is_shown_until_i_have_taken_back(board):
+    prog = puzzle_session.set_current(ps._puzzle(DECOY, ODDS))
+    ps.answer(prog, TACTIC)
+    shown = ps.apply_move(prog, "d2d4")["result"]["show"]
+    assert shown == _shown(
+        DECOY["fen"], ["d2d4", "e5d4", "f3d4"], ["d4", "exd4", "Nxd4"],
+        [("If you play d4", 1), ("Pawn takes", 2), ("Knight takes", 3)],
+        ["If you play d4, Black takes your pawn on d4.", "Then you take back on d4."])
+
+
+@pytest.mark.parametrize(("uci", "engine_ok"), [("f1b5", True), ("d2d4", False)], ids=["the-best-move", "no-engine"])
+def test_a_move_without_a_known_answer_leaves_the_place_to_the_try(board, uci, engine_ok):
+    prog = puzzle_session.set_current(ps._puzzle(DECOY, ODDS))
+    ps.answer(prog, TACTIC)
+    assert ps.apply_move(prog, uci, engine_ok=engine_ok)["result"]["show"] == NXE5_SHOWN
+
+
+def test_nothing_is_shown_before_the_card_is_finished(board, monkeypatch):
+    client, cards, _ = board
+    set_engine(monkeypatch, "free")
+    _serve(board, FORK)
+    open_answers = [_next(client), _call(client, FORK["id"], TACTIC), _move(client, FORK["id"], "b5d6"), _move(client, FORK["id"], "b5c7")]
+    cards[:] = [dict(DECOY, loss=14.0)]
+    open_answers += [_next(client), _call(client, DECOY["id"], NO_TACTIC)]
+    assert open_answers[-1].json()["phase"] == "prove"
+    for response in open_answers:
+        assert response.status_code == 200
+        for field in ('"show"', '"story"', '"scenes"'):
+            assert field not in response.text
+
+
 # --- the quiet move after a right No tactic ------------------------------------------------------
 
 # In both games there was no tactic, and the move played there cost 14 win%.
@@ -956,6 +1067,8 @@ def test_no_games_means_no_cards(board):
     assert missing.json()["empty"] == "No Tactic or not? cards yet - analyse some of your rapid games first."
     assert "error" not in missing.json()
     assert missing.json()["day"] == {"done": 0, "total": 0, "clean": 0, "text": "Today 0/0"}
+    assert puzzle_rating.load_state()[ps.QUEUE] == {}
+    assert preview(client, "scan") == {"empty": True}
 
 
 def test_the_day_counts_answers_and_ends_after_the_mix(board):
@@ -970,6 +1083,35 @@ def test_the_day_counts_answers_and_ends_after_the_mix(board):
     assert "error" not in done.json()
 
 
+def test_preview_is_the_next_card(board, tmp_path):
+    client, cards, _ = board
+    puzzle_rating.load_state()
+    served = []
+    for _ in cards:
+        card = assert_preview_is_the_next_card(client, "scan", tmp_path / "puzzles" / "state.json")
+        served.append(card["id"])
+        _play(client, card["id"])
+    assert sorted(served) == [card["id"] for card in cards]
+
+
+def test_preview_is_empty_when_the_day_is_used_up(board):
+    client, cards, _ = board
+    for _ in cards:
+        _play(client, _next(client).json()["id"])
+    assert preview(client, "scan") == {"empty": True}
+
+
+def test_preview_leaves_an_open_card_alone(board):
+    client, _, _ = board
+    card_id = client.get("/api/puzzle/next").json()["id"]
+    prog = puzzle_session.get_current()
+    assert prog is not None and prog.id == card_id
+    assert preview(client, "scan").keys() == {"fen", "last_move", "side_to_move"}
+    assert preview(client, "your_games") == {"empty": True}
+    assert puzzle_session.get_current() is prog
+    assert _move(client, card_id, prog.puzzle["moves"][1]).json()["correct"]
+
+
 def test_ten_cards_a_day(board):
     client, cards, _ = board
     cards[:] = [dict(FORK, id=f"scn-t{n:02d}") for n in range(7)] + [dict(DECOY, id=f"scn-d{n:02d}") for n in range(7)]
@@ -980,6 +1122,7 @@ def test_ten_cards_a_day(board):
         _call(client, prog.id, NO_TACTIC)
         answered += 1
     assert answered == 10
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 10}
     assert done.status_code == 200
     assert done.json()["empty"] == "Today's 10 cards are done. Today 10/10 · right first try 5/10. New cards come tomorrow."
     assert "error" not in done.json()
@@ -1373,6 +1516,18 @@ def test_each_serve_records_the_days_queue_on_the_training_day_and_the_latest_se
     monkeypatch.setattr(ps, "_now", lambda: datetime(2026, 12, 11, 3, 0).astimezone())
     _next(client)
     assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 2, "2026-12-11": 2}
+
+
+def test_a_card_dealt_as_the_day_ends_belongs_to_that_day(board, monkeypatch):
+    # The clock passes 03:00 right after the card is dealt, and the new day begins with another card.
+    client, cards, _ = board
+    _fill(cards, 5)
+    puzzle_rating.update_state(lambda state: state.update(user_seed=7))
+    clock = iter([datetime(2026, 12, 11, 2, 59, 59).astimezone()])
+    monkeypatch.setattr(ps, "_now", lambda: next(clock, datetime(2026, 12, 11, 3, 0).astimezone()))
+    dealt = _next(client).json()["id"]
+    assert puzzle_rating.load_state()[ps.QUEUE] == {"2026-12-10": 10}
+    assert _next(client).json()["id"] != dealt
 
 
 def test_the_attempts_command_prints_the_queue_and_an_old_state_without_it_still_loads(board, tmp_path, monkeypatch):

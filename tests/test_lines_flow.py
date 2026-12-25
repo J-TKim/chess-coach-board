@@ -19,7 +19,7 @@ from server.core import puzzle_safety, puzzle_scan, puzzle_session, puzzle_shard
 from server.insights.__main__ import ATTEMPT_MODES
 from server.web import jobs, routes_puzzles as routes
 from server.web.app import create_app
-from test_deck_flow import REVIEW_DAYS, play_fourteen_days
+from test_deck_flow import REVIEW_DAYS, assert_preview_is_the_next_card, play_fourteen_days, preview
 from test_english_only import HANGUL
 
 NOW = datetime(2026, 10, 15, 12).astimezone()
@@ -259,6 +259,33 @@ def test_the_card_of_each_length(client, monkeypatch, step, name, fen, side, wor
     # The step of the next cards is worked out from the one stored with each answer.
     history, = puzzle_rating.load_state()["quizzes"]["lines"][card["id"]]["history"]
     assert (history["plies"], history["step"]) == (plies, step)
+
+
+@pytest.mark.parametrize("right", [True, False], ids=["right", "wrong"])
+@pytest.mark.parametrize(("step", "name", "story"), [
+    (0, "check", ["Your bishop goes to h5 with check.", "Black's pawn goes to g6 and blocks the check.",
+                  "You take the pawn on g6 with check."]),
+    (2, "capture", ["You take the pawn on d5.", "Black takes back on d5.", "Your pawn goes to c4."]),
+    (6, "check by Black", ["Your bishop goes to h4 with check.", "White's pawn goes to g3 and blocks the check.",
+                           "You take the pawn on g3 with check."]),
+    # Four moves of Black's: exd4, c5, bxc5 and a5.
+    (8, "capture by Black", ["You take the pawn on d4.", "At the end your pawn goes to a5."]),
+])
+def test_the_result_shows_the_memorized_board_and_the_best_move(client, monkeypatch, step, name, story, right):
+    row = puzzle(1, name)
+    set_pool(monkeypatch, row)
+    store(row)
+    puzzle_rating.save_state(player(step))
+    result = answer(client, serve(client), row["moves"][1] if right else "a1a2").json()
+    plies = LADDER[step][0]
+    assert result["ok"] is right
+    assert result["show"] == {
+        **result["line"], "story": story,
+        "scenes": [
+            {"label": f"After {plies} moves", "plies": plies},
+            {"label": "Your move" if right else "Best move", "plies": plies + 1},
+        ],
+    }
 
 
 @pytest.mark.parametrize(("answers", "step"), [
@@ -788,6 +815,34 @@ def test_only_the_next_card_reads_the_puzzle_files(client, monkeypatch):
     assert answer(client, card, "e2h5").json()["ok"]
     assert client.get("/api/puzzle/day").status_code == 200
     assert calls == ["download", "files"]
+
+
+def test_preview_is_the_next_card(client, monkeypatch, tmp_path):
+    rows = stock(36)
+    set_pool(monkeypatch, *rows)
+    store(*rows)
+    puzzle_rating.save_state(player())
+    fens = set()
+    for uci in ("a1a2", "e2h5", "e3e4", "a1a2"):
+        card = assert_preview_is_the_next_card(client, "lines", tmp_path / "puzzles" / "state.json")
+        assert answer(client, card, uci).status_code == 200
+        fens.add(card["fen"])
+    assert len(fens) > 1
+
+
+def test_preview_starts_no_download(client, monkeypatch):
+    calls = []
+    monkeypatch.setattr(puzzle_shards, "ensure_all_bands", lambda: calls.append("puzzles"))
+    monkeypatch.setattr(pl, "ensure_games", lambda: calls.append("games"))
+    puzzle_rating.load_state()
+    set_pool(monkeypatch)
+    assert preview(client, "lines") == {}
+    set_pool(monkeypatch, puzzle(1, "check"))
+    store(puzzle(1, "check"))
+    assert preview(client, "lines").keys() == {"fen", "last_move", "side_to_move"}
+    assert calls == []
+    serve(client)
+    assert calls == ["puzzles", "games"]
 
 
 def test_line_vision_payloads_have_no_hangul(client, monkeypatch):

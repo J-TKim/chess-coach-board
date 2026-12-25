@@ -255,6 +255,16 @@ def apply_reply(prog, uci: str, *, engine_ok: bool) -> dict:
     return reply_result(found, step["moves"][0], step["san"])
 
 
+def _story(puzzle: dict, token: Optional[str]) -> list[str]:
+    uci = puzzles_mod.to_uci(puzzle["fen"], token or "")
+    if uci is None:
+        return []
+    board, again = chess.Board(puzzle["fen"]), None
+    if puzzle.get("setup_uci"):
+        again = explainer.take_back_square(chess.Board(puzzle["prev_fen"]), chess.Move.from_uci(puzzle["setup_uci"]))
+    return [explainer.sentence(board, chess.Move.from_uci(uci), chess.COLOR_NAMES[board.turn], again)]
+
+
 def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     """Validate one move for a 'from your games' deck card.
 
@@ -287,6 +297,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
             "correct": True, "is_complete": True, "source": "your_games",
             "win_swing": round(verdict["win_swing"], 1), "better_move_san": verdict["better_move_san"],
             "is_engine_best": verdict["is_engine_best"], "turned": puzzle.get("turned"),
+            "story": _story(puzzle, uci),
         }
 
     prog.attempts += 1
@@ -311,6 +322,7 @@ def reveal_mistake(prog) -> dict:
     return {
         "solution_uci": [best_uci] if best_uci else [], "solution_san": [best_san] if best_san else [],
         "turned": prog.puzzle.get("turned"),
+        "story": _story(prog.puzzle, best_uci),
     }
 
 

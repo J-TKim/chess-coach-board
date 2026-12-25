@@ -246,6 +246,8 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     if not ok:
         sans = lines.pv_to_san(board, shown, max_plies=explainer.LINE_PLIES)
         result["line"] = {"ucis": shown[:len(sans)], "sans": sans}
+        answer = [reply["opponent_reply_uci"]] if reply else shown[:1]
+        result["show"] = explainer.shown_line(before.fen(), [uci, *answer], puzzle["color"], first="Your move")
     if puzzle.get("slip"):
         result["game_slip"] = {"move_number": puzzle["move_number"], "san": puzzle["slip"]["san"]}
     return {**response, "result": result}

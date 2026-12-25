@@ -5,6 +5,7 @@ from __future__ import annotations
 import chess
 import pytest
 
+from server.insights import explainer
 from server.insights.explainer import MAX_PLIES, explain_line, move_tokens
 from server.insights.tagger import creates_pin, pin_victims, play
 
@@ -349,3 +350,430 @@ STOPPED = [
 def test_labelled_text_says_stops_where_the_unlabelled_text_says_rules_out(fen, moves, player, labelled, unlabelled):
     assert _sided(fen, moves, player) == labelled
     assert _texts(fen, moves) == unlabelled
+
+
+# --- one plain sentence for one move ---------------------------------------------------------------
+
+SHIELD = "4r1k1/5ppp/8/5p2/4B3/8/5PPP/4R1K1 w - - 0 20"
+SMOTHERED = "5r1k/6pp/7N/8/8/1Q6/8/6K1 w - - 0 22"
+FORK = "6k1/5ppp/8/8/3p1n2/8/5PPP/3Q2K1 w - - 0 25"
+BACK = "6k1/5ppp/8/8/8/4b3/5PPP/3R2K1 w - - 0 11"
+ATTACK = "3q2k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 14"
+CHECK_ON_F8 = "5k2/8/8/8/8/8/8/4K2R w K - 0 1"
+OPENED_FILE = "4k3/1p6/8/8/4B3/8/8/4RK2 w - - 0 1"
+BLOCKED_FILE = "4r1k1/8/8/8/8/8/4BN2/6K1 w - - 0 1"
+
+
+@pytest.mark.parametrize(("fen", "uci", "again", "said"), [
+    (BACK, "f2e3", None, "You take the bishop on e3."),
+    (BACK, "f2e3", "e3", "You take back on e3."),
+    (ATTACK, "a1d1", None, "Your rook goes to d1 and attacks the queen."),
+    (SMOTHERED, "b3g8", None, "Your queen goes to g8 with check."),
+])
+def test_a_move_in_one_plain_sentence(fen, uci, again, said):
+    assert explainer.sentence(chess.Board(fen), chess.Move.from_uci(uci), "white", again) == said
+
+
+def _both(fen, uci, recapture_square=None):
+    board = chess.Board(fen)
+    move = board.parse_uci(uci)
+    assert board.is_valid()
+    return [explainer.sentence(board, move, chess.COLOR_NAMES[side], recapture_square) for side in (board.turn, not board.turn)]
+
+
+# What the player reads when the move is their own, and when it is the opponent's.
+SENTENCES = [
+    pytest.param("4k3/8/3b4/4N3/8/8/8/4K3 b - - 0 1", "d6e5",
+                 "You take the knight on e5.", "Black takes your knight on e5.", id="capture"),
+    pytest.param("4r1k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", "e1e8",
+                 "Your rook takes the rook on e8. Checkmate.", "White's rook takes your rook on e8. Checkmate.", id="capture-mates"),
+    pytest.param("4k3/8/4b3/8/8/8/8/4RK2 w - - 0 1", "e1e6",
+                 "You take the bishop on e6 with check.", "White takes your bishop on e6 with check.", id="capture-checks"),
+    pytest.param(SMOTHERED.replace("5r1k", "6rk"), "h6f7",
+                 "Your knight goes to f7. Checkmate.", "White's knight goes to f7. Checkmate.", id="mate"),
+    pytest.param("4k2r/8/8/8/8/8/8/4K2R w Kk - 0 1", "e1g1", "You castle.", "White castles.", id="castling"),
+    pytest.param(CHECK_ON_F8, "e1g1", "You castle with check.", "White castles with check.", id="castling-checks"),
+    pytest.param("8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q",
+                 "Your pawn becomes a queen on a8.", "White's pawn becomes a queen on a8.", id="promotion"),
+    pytest.param("7k/P7/8/8/8/8/8/K7 w - - 0 1", "a7a8n",
+                 "Your pawn becomes a knight on a8.", "White's pawn becomes a knight on a8.", id="promotion-to-a-knight"),
+    pytest.param("6k1/P4ppp/8/8/8/8/8/K7 w - - 0 1", "a7a8q",
+                 "Your pawn becomes a queen on a8. Checkmate.", "White's pawn becomes a queen on a8. Checkmate.", id="promotion-mates"),
+    pytest.param("3r4/4P2k/8/8/8/8/8/K7 w - - 0 1", "e7d8q",
+                 "Your pawn takes the rook on d8 and becomes a queen.",
+                 "White's pawn takes your rook on d8 and becomes a queen.", id="promotion-takes"),
+    pytest.param("3r4/4P2k/8/8/8/8/8/K7 w - - 0 1", "e7d8n",
+                 "Your pawn takes the rook on d8 and becomes a knight.",
+                 "White's pawn takes your rook on d8 and becomes a knight.", id="promotion-takes-to-a-knight"),
+    pytest.param("7k/8/8/8/8/8/4p3/K2R4 b - - 0 1", "e2d1q",
+                 "Your pawn takes the rook on d1 and becomes a queen with check.",
+                 "Black's pawn takes your rook on d1 and becomes a queen with check.", id="promotion-takes-and-checks"),
+    pytest.param("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6",
+                 "You take the pawn on d5 en passant.", "White takes your pawn on d5 en passant.", id="en-passant"),
+    # The pawn leaves the e-file, so the rook behind it gives the check.
+    pytest.param("4k3/8/8/3pP3/8/8/8/K3R3 w - d6 0 1", "e5d6",
+                 "You take the pawn on d5 en passant with a discovered check.",
+                 "White takes your pawn on d5 en passant with a discovered check.", id="en-passant-discovers"),
+    pytest.param(OPENED_FILE, "e4d3", "Your bishop goes to d3 with a discovered check.",
+                 "White's bishop goes to d3 with a discovered check.", id="discovered-check"),
+    pytest.param(OPENED_FILE, "e4b7", "You take the pawn on b7 with a discovered check.",
+                 "White takes your pawn on b7 with a discovered check.", id="capture-discovers"),
+    pytest.param(OPENED_FILE, "e4g6", "Your bishop goes to g6 with check.",
+                 "White's bishop goes to g6 with check.", id="double-check"),
+    pytest.param("6k1/8/8/8/8/8/8/6K1 w - - 0 1", "g1h1", "Your king goes to h1.", "White's king goes to h1.", id="nothing"),
+]
+
+
+@pytest.mark.parametrize(("fen", "uci", "mine", "theirs"), SENTENCES)
+def test_every_kind_of_move_reads_as_one_sentence_from_both_sides(fen, uci, mine, theirs):
+    assert _both(fen, uci) == [mine, theirs]
+
+
+# A quiet move also tells the first thing it does, but only what the moved piece itself does or opens.
+EFFECTS = [
+    pytest.param("6k1/8/1q1p1r2/8/8/2N5/8/7K w - - 0 1", "c3d5",
+                 "Your knight goes to d5. It forks the queen and rook.",
+                 "White's knight goes to d5. It forks your queen and rook.", id="fork"),
+    pytest.param(ATTACK, "a1d1", "Your rook goes to d1 and attacks the queen.",
+                 "White's rook goes to d1 and attacks your queen.", id="attack"),
+    pytest.param("6k1/8/8/8/n6b/8/8/3R2K1 w - - 0 1", "d1d4",
+                 "Your rook goes to d4. It attacks the knight and bishop.",
+                 "White's rook goes to d4. It attacks your knight and bishop.", id="two-attacks"),
+    pytest.param("6k1/8/8/8/n6n/8/8/3R2K1 w - - 0 1", "d1d4",
+                 "Your rook goes to d4. It attacks the a4 knight and h4 knight.",
+                 "White's rook goes to d4. It attacks your a4 knight and h4 knight.", id="two-of-a-kind"),
+    # The queen attacks both rooks, and only the one on d1 has no guard.
+    pytest.param("6k1/8/8/2q5/8/8/5RP1/3R2K1 b - - 0 1", "c5c2",
+                 "Your queen goes to c2 and attacks the d1 rook.",
+                 "Black's queen goes to c2 and attacks your d1 rook.", id="one-of-two-of-a-kind"),
+    pytest.param("6k1/8/8/r7/8/8/5PPP/1R3QK1 w - - 0 1", "f1b5",
+                 "Your queen goes to b5 and attacks the rook.",
+                 "White's queen goes to b5 and attacks your rook.", id="next-to-its-own-rook"),
+    # The knight on h4 is defended, so the rook does not attack it like the queen.
+    pytest.param("6k1/8/8/6p1/1q5n/8/8/3R2K1 w - - 0 1", "d1d4",
+                 "Your rook goes to d4 and attacks the queen.",
+                 "White's rook goes to d4 and attacks your queen.", id="only-what-it-can-win"),
+    pytest.param("4k3/8/2n5/8/8/8/8/4KB2 w - - 0 1", "f1b5",
+                 "Your bishop goes to b5 and pins the knight.", "White's bishop goes to b5 and pins your knight.", id="pin"),
+    pytest.param("4k3/3q4/8/8/8/8/4K3/Q7 w - - 0 1", "a1d1",
+                 "Your queen goes to d1 and offers a queen trade.",
+                 "White's queen goes to d1 and offers a queen trade.", id="trade"),
+    pytest.param("6k1/6p1/5n2/8/8/8/8/3R2K1 w - - 0 1", "d1d6",
+                 "Your rook goes to d6 and aims at the knight.", "White's rook goes to d6 and aims at your knight.", id="aim"),
+    pytest.param("1r4k1/8/8/8/8/8/1Q6/6K1 w - - 0 1", "b2c3",
+                 "Your queen goes to c3 and escapes the attack.", "White's queen goes to c3 and escapes the attack.", id="escape"),
+    pytest.param("4r1k1/8/8/8/8/8/8/4K3 w - - 0 1", "e1d2",
+                 "Your king goes to d2 and escapes check.", "White's king goes to d2 and escapes check.", id="escape-from-check"),
+    # Black had a mate on b2 as well, but in check the king has to go anyway.
+    pytest.param("6k1/4R3/1q6/8/8/8/r7/1K6 w - - 0 1", "b1c1",
+                 "Your king goes to c1 and escapes check.", "White's king goes to c1 and escapes check.", id="escape-from-check-and-mate"),
+    pytest.param("4r1k1/8/8/8/8/8/3B4/4K3 w - - 0 1", "d2e3",
+                 "Your bishop goes to e3 and blocks the check.", "White's bishop goes to e3 and blocks the check.", id="blocks-the-check"),
+    # The queen also attacks the other queen, but it goes there because of the check.
+    pytest.param("6k1/8/1q6/8/8/8/8/3Q2K1 w - - 0 1", "d1d4",
+                 "Your queen goes to d4 and blocks the check.",
+                 "White's queen goes to d4 and blocks the check.", id="blocks-the-check-before-an-attack"),
+    pytest.param("3r2k1/8/8/8/3N4/8/2P5/6K1 w - - 0 1", "c2c3",
+                 "Your pawn goes to c3 and guards your knight on d4.",
+                 "White's pawn goes to c3 and guards the knight on d4.", id="guard"),
+    pytest.param("3r1rk1/8/8/8/3N1B2/8/4P3/6K1 w - - 0 1", "e2e3",
+                 "Your pawn goes to e3. It guards your knight on d4 and your bishop on f4.",
+                 "White's pawn goes to e3. It guards the knight on d4 and the bishop on f4.", id="two-guards"),
+    # It blocks the e-file, but a line is hard to see for the reader: only a check and a mate are named.
+    pytest.param(BLOCKED_FILE, "f2e4", "Your knight goes to e4.", "White's knight goes to e4.", id="a-blocked-line-is-left-out"),
+    # A mate in one that is gone after the move, by a guard, by a block and by a way out for the king.
+    pytest.param(COVER, "f5g3", "Your knight goes to g3 and stops the mate on h1.",
+                 "White's knight goes to g3 and stops the mate on h1.", id="mate-guarded"),
+    pytest.param(SUPPORT, "f7f5", "Your pawn goes to f5 and stops the mate on h7.",
+                 "Black's pawn goes to f5 and stops the mate on h7.", id="mate-blocked"),
+    pytest.param(BACK_RANK, "h2h3", "Your pawn goes to h3 and stops the mate on a1.",
+                 "White's pawn goes to h3 and stops the mate on a1.", id="mate-escaped"),
+    # The bishop leaves the d-file: the rook behind it attacks the queen, the bishop does not.
+    pytest.param("3q2k1/5ppp/8/8/8/3B4/5PPP/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4 and opens an attack on the queen.",
+                 "White's bishop goes to c4 and opens an attack on your queen.", id="opened-attack"),
+    pytest.param("3q2k1/5ppp/4r3/8/8/3B4/5PPP/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4 and opens an attack on the queen.",
+                 "White's bishop goes to c4 and opens an attack on your queen.", id="opened-attack-next-to-its-own"),
+    pytest.param("3r4/6k1/8/7r/8/3B4/6PP/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4 and opens an attack on the d8 rook.",
+                 "White's bishop goes to c4 and opens an attack on your d8 rook.", id="opened-attack-on-one-of-two"),
+    pytest.param("3rr1k1/5ppp/8/8/8/3B4/5PPP/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4.", "White's bishop goes to c4.", id="opened-line-to-a-defended-rook"),
+    pytest.param("3n3k/6pp/4q3/8/8/3B4/5PPP/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4 and attacks the queen.",
+                 "White's bishop goes to c4 and attacks your queen.", id="its-own-attack-next-to-an-opened-one"),
+    pytest.param("3qk3/8/8/6N1/8/8/3P4/2B1K3 w - - 0 1", "d2d3",
+                 "Your pawn goes to d3.", "White's pawn goes to d3.", id="opened-guard"),
+    pytest.param("2rqk3/8/8/6N1/2N5/8/3P4/2B1K3 w - - 0 1", "d2d3",
+                 "Your pawn goes to d3 and guards your knight on c4.",
+                 "White's pawn goes to d3 and guards the knight on c4.", id="its-own-guard-next-to-an-opened-one"),
+    # A king cannot take a defended bishop, so it does not aim at it.
+    pytest.param("5r1k/8/8/8/8/8/5b2/7K w - - 0 1", "h1g2",
+                 "Your king goes to g2.", "White's king goes to g2.", id="a-king-does-not-aim"),
+    pytest.param("7k/8/2p5/3r1N2/8/5K2/8/8 w - - 0 1", "f3e4",
+                 "Your king goes to e4 and guards your knight on f5.",
+                 "White's king goes to e4 and guards the knight on f5.", id="the-next-purpose-of-a-king"),
+    # Safe on f3, but the other rook still attacks the knight.
+    pytest.param("3r1rk1/8/8/8/3N4/8/6P1/6K1 w - - 0 1", "d4f3",
+                 "Your knight goes to f3.", "White's knight goes to f3.", id="attacked-again"),
+    pytest.param(GUARDS, "d2f3", "Your knight goes to f3 and stops the mate on h2.",
+                 "White's knight goes to f3 and stops the mate on h2.", id="mate-before-an-attack"),
+]
+
+
+@pytest.mark.parametrize(("fen", "uci", "mine", "theirs"), EFFECTS)
+def test_a_quiet_move_tells_what_it_does(fen, uci, mine, theirs):
+    assert _both(fen, uci) == [mine, theirs]
+
+
+@pytest.mark.parametrize(("fen", "uci", "said"), [
+    (BACK, "f2e3", "White takes the bishop on e3."),
+    (ATTACK, "a1d1", "White's rook goes to d1 and attacks the queen."),
+    ("3r2k1/8/8/8/3N4/8/2P5/6K1 w - - 0 1", "c2c3", "White's pawn goes to c3 and guards the knight on d4."),
+])
+def test_without_a_player_both_sides_go_by_their_colour(fen, uci, said):
+    assert explainer.sentence(chess.Board(fen), chess.Move.from_uci(uci), None) == said
+
+
+def test_taking_back_names_the_square_and_a_mate_names_the_piece():
+    assert _both(BACK, "f2e3", "e3") == ["You take back on e3.", "White takes back on e3."]
+    assert _both(BACK, "f2e3", "d4") == ["You take the bishop on e3.", "White takes your bishop on e3."]
+    assert _both("4k3/8/4b3/8/8/8/8/4RK2 w - - 0 1", "e1e6", "e6")[0] == "You take back on e6 with check."
+    assert _both("4r1k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1", "e1e8", "e8")[0] == "Your rook takes the rook on e8. Checkmate."
+
+
+# --- the opponent's answer -------------------------------------------------------------------------
+
+def test_a_quiet_answer_is_only_named():
+    board = chess.Board()
+    board.push_san("e4")
+    assert explainer.answer_text(board, chess.Move.from_uci("e7e5"), "white") == "Black's best answer is 1…e5."
+    board.push_san("e5")
+    assert explainer.answer_text(board, chess.Move.from_uci("g1f3"), "black") == "White's best answer is 2.Nf3."
+    assert explainer.answer_text(board, chess.Move.from_uci("g1f3"), "white") == "Your best answer is 2.Nf3."
+    assert explainer.answer_text(chess.Board(BLOCKED_FILE), chess.Move.from_uci("f2e4"), "black") == "White's best answer is 1.Ne4."
+
+
+@pytest.mark.parametrize(("fen", "uci", "again", "said"), [
+    (BACK, "f2e3", None, "White takes your bishop on e3."),
+    (BACK, "f2e3", "e3", "White takes back on e3."),
+    (ATTACK, "a1d1", None, "White's rook goes to d1 and attacks your queen."),
+    (SMOTHERED, "b3g8", None, "White's queen goes to g8 with check."),
+    (SMOTHERED.replace("5r1k", "6rk"), "h6f7", None, "White's knight goes to f7. Checkmate."),
+    ("4k2r/8/8/8/8/8/8/4K2R w Kk - 0 1", "e1g1", None, "White castles."),
+    ("8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q", None, "White's pawn becomes a queen on a8."),
+], ids=["capture", "recapture", "effect", "check", "mate", "castling", "promotion"])
+def test_an_answer_that_does_something_is_told_like_any_move(fen, uci, again, said):
+    assert explainer.answer_text(chess.Board(fen), chess.Move.from_uci(uci), "black", again) == said
+
+
+# --- a line in scenes and sentences ----------------------------------------------------------------
+
+def test_a_winning_line_shows_my_moves():
+    shown = explainer.shown_line(SMOTHERED, ["b3g8", "f8g8", "h6f7"], "white")
+    assert shown["scenes"] == [{"label": "Queen to g8", "plies": 1}, {"label": "Checkmate", "plies": 3}]
+    assert shown["story"] == [
+        "Your queen goes to g8 with check.", "Black takes your queen on g8.", "Your knight goes to f7. Checkmate.",
+    ]
+
+
+def test_a_punishment_shows_their_moves():
+    shown = explainer.shown_line(FORK, ["d1d4", "f4e2", "g1h1", "e2d4"], "white", first="Qxd4", lost=True)
+    assert shown["scenes"] == [
+        {"label": "Qxd4", "plies": 1}, {"label": "Knight to e2", "plies": 2}, {"label": "Queen lost", "plies": 4},
+    ]
+    assert shown["story"] == [
+        "If you take on d4, Black's knight goes to e2 with check.", "Then Black takes your queen on d4.",
+    ]
+
+
+def test_the_piece_that_held_the_line_is_named_first():
+    shown = explainer.shown_line(SHIELD, ["e4f5", "e8e1"], "white", first="If you take on f5", lost=True)
+    assert shown["scenes"] == [{"label": "If you take on f5", "plies": 1}, {"label": "Checkmate", "plies": 2}]
+    assert shown["story"] == [
+        "Your bishop on e4 shields your rook.",
+        "If you take on f5, Black's rook takes your rook on e1. Checkmate.",
+    ]
+
+
+def _told(fen, moves, player="white", **options):
+    shown = explainer.shown_line(fen, moves.split(), player, **options)
+    assert chess.Board(fen).is_valid() and shown["ucis"] == moves.split() and len(shown["sans"]) == len(shown["ucis"])
+    return shown
+
+
+def test_a_shown_line_starts_at_its_board_and_stops_before_a_move_that_cannot_be_played():
+    shown = explainer.shown_line(SMOTHERED, ["b3g8", "f8g8", "a1a2", "h6f7"], "white")
+    assert shown == {
+        "base": SMOTHERED, "ucis": ["b3g8", "f8g8"], "sans": ["Qg8+", "Rxg8"], "scenes": [{"label": "Queen to g8", "plies": 1}],
+        "story": ["Your queen goes to g8 with check.", "Black takes your queen on g8."],
+    }
+
+
+LADDER = "8/8/8/4k3/7R/8/6R1/1K6 w - - 0 1"
+LADDER_AFTER_ONE = "8/8/3k4/6R1/7R/8/8/1K6 w - - 0 1"
+
+
+def test_a_line_of_three_own_moves_has_three_scenes_and_one_sentence_for_each():
+    shown = _told(LADDER_AFTER_ONE, "h4h6 d6d7 g5g7 d7d8 h6h8")
+    assert shown["scenes"] == [
+        {"label": "Rook to h6", "plies": 1}, {"label": "Rook to g7", "plies": 3}, {"label": "Checkmate", "plies": 5},
+    ]
+    assert shown["story"] == [
+        "Your rook goes to h6 with check.", "Your rook goes to g7 with check.", "Your rook goes to h8. Checkmate.",
+    ]
+
+
+def test_a_longer_line_has_no_scenes_and_tells_only_its_first_and_last_move():
+    shown = _told(LADDER, "g2g5 e5d6 h4h6 d6d7 g5g7 d7d8 h6h8")
+    assert shown["scenes"] is None
+    assert shown["story"] == ["Your rook goes to g5 with check.", "At the end your rook goes to h8. Checkmate."]
+    theirs = _told(LADDER, "g2g5 e5d6 h4h6 d6d7 g5g7 d7d8 h6h8", "black")
+    assert theirs["story"] == ["White's rook goes to g5 with check.", "At the end White's rook goes to h8. Checkmate."]
+
+
+EXCHANGE = "6k1/8/5n2/3p4/8/2N5/8/3R2K1 w - - 0 1"
+
+
+def test_taking_back_is_only_said_after_a_told_capture_that_was_a_fair_trade():
+    # The knight took a pawn, so losing it is no trade. The knights are one.
+    assert _told(EXCHANGE, "c3d5 f6d5 d1d5")["story"] == [
+        "You take the pawn on d5.", "Black takes your knight on d5.", "You take back on d5.",
+    ]
+    # In a longer line their capture is not told, so nobody can take back.
+    assert _told(EXCHANGE, "c3d5 f6d5 d1d5 g8f8 d5d8")["story"] == [
+        "You take the pawn on d5.", "You take the knight on d5.", "Your rook goes to d8 with check.",
+    ]
+    assert _told("r3r1k1/5ppp/8/8/8/8/4R3/4R1K1 w - - 0 1", "e2e8 a8e8 e1e8")["story"] == [
+        "You take the rook on e8 with check.", "Black takes back on e8.", "Your rook takes the rook on e8. Checkmate.",
+    ]
+
+
+@pytest.mark.parametrize(("fen", "line", "labels"), [
+    ("4k2r/8/8/8/8/8/8/4K2R w Kk - 0 1", "e1g1", ["Castles"]),
+    ("8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q", ["Pawn promotes"]),
+    ("3r4/4P2k/8/8/8/8/8/K7 w - - 0 1", "e7d8q", ["Pawn promotes"]),
+    (EXCHANGE, "c3d5 f6d5 d1d5", ["Knight takes", "Rook takes"]),
+    ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6", ["Pawn takes"]),
+], ids=["castling", "promotion", "promotion-takes", "captures", "en-passant"])
+def test_a_scene_has_a_few_plain_words(fen, line, labels):
+    assert [scene["label"] for scene in _told(fen, line)["scenes"]] == labels
+
+
+def test_a_punishment_against_black_names_white():
+    shown = _told("3q2k1/5ppp/8/3P1N2/8/8/5PPP/6K1 b - - 0 1", "d8d5 f5e7 g8h8 e7d5", "black", first="Qxd5", lost=True)
+    assert [scene["label"] for scene in shown["scenes"]] == ["Qxd5", "Knight to e7", "Queen lost"]
+    assert shown["story"] == [
+        "If you take on d5, White's knight goes to e7 with check.", "Then White takes your queen on d5.",
+    ]
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_a_move_without_an_answer_is_one_scene_and_no_story(lost):
+    shown = _told(FORK, "d1d4", first="Qxd4", lost=lost)
+    assert (shown["scenes"], shown["story"]) == ([{"label": "Qxd4", "plies": 1}], [])
+
+
+@pytest.mark.parametrize(("fen", "line", "story"), [
+    (FORK, "d1d4 g8f8", "If you take on d4, Black's king goes to f8."),
+    (FORK, "d1d2 g8f8", "If you play Qd2, Black's king goes to f8."),
+    ("4k2r/8/8/8/8/8/8/4K2R w Kk - 0 1", "e1g1 e8e7", "If you castle, Black's king goes to e7."),
+    ("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1", "e5d6 e8d7", "If you take en passant, Black's king goes to d7."),
+    ("3r4/4P2k/8/8/8/8/8/K7 w - - 0 1", "e7e8q d8e8", "If you play e8=Q, Black takes your queen on e8."),
+], ids=["capture", "quiet", "castling", "en-passant", "promotion"])
+def test_the_story_of_an_asked_move_starts_with_the_move(fen, line, story):
+    assert _told(fen, line, first="Your move")["story"] == [story]
+
+
+def test_taking_back_is_not_said_twice_in_a_row():
+    line = "d4e5 c6e5 e1e5"
+    shown = _told("6k1/8/2n5/4p3/3P4/8/8/3QR1K1 w - - 0 1", line, first="dxe5")
+    assert shown["story"] == ["If you take on e5, Black takes back on e5.", "Then you take the knight on e5."]
+
+
+def test_the_last_scene_of_a_loss_names_the_piece_that_is_lost():
+    # The queen takes a pawn, the knight takes the queen, the rook takes back.
+    fen, line = "6k1/8/2n5/8/3p4/8/3Q4/3R2K1 w - - 0 1", "d2d4 c6d4 d1d4"
+    lost = _told(fen, line, first="Qxd4", lost=True)
+    assert [scene["label"] for scene in lost["scenes"]] == ["Qxd4", "Queen lost"]
+    kept = _told(fen, line, first="Qxd4")
+    assert [scene["label"] for scene in kept["scenes"]] == ["Qxd4", "Knight takes", "Rook takes"]
+    assert lost["story"] == kept["story"] == [
+        "If you take on d4, Black takes your queen on d4.", "Then you take back on d4.",
+    ]
+
+
+@pytest.mark.parametrize(("fen", "line", "labels"), [
+    (FORK, "d1d4 f4e2", ["Your move", "Knight to e2"]),
+    ("4k3/8/8/8/3p4/8/4P3/4K3 w - - 0 1", "e2e4 d4e3", ["Your move", "Pawn lost"]),
+], ids=["takes-nothing", "en-passant"])
+def test_a_loss_is_named_by_what_the_last_move_takes(fen, line, labels):
+    assert [scene["label"] for scene in _told(fen, line, first="Your move", lost=True)["scenes"]] == labels
+
+
+@pytest.mark.parametrize("first", [None, "Your move"])
+def test_a_line_that_cannot_be_played_shows_nothing(first):
+    shown = explainer.shown_line(FORK, ["d1d9"], "white", first=first)
+    assert shown == {"base": FORK, "ucis": [], "sans": [], "scenes": [], "story": []}
+
+
+DOUBLED = "r5k1/4bpp1/7p/8/8/8/3R4/3R2K1 w - - 0 1"
+
+
+def test_a_capture_on_their_square_is_told_after_an_asked_move():
+    even = _told(DOUBLED, "d2d8 a8d8 d1d8", first="Rd8+")
+    # The line ends on my move here, so that move is a scene too.
+    assert even["scenes"] == [
+        {"label": "Rd8+", "plies": 1}, {"label": "Rook takes", "plies": 2}, {"label": "Rook takes", "plies": 3},
+    ]
+    assert even["story"] == ["If you play Rd8+, Black takes your rook on d8.", "Then you take back on d8 with check."]
+    lost = _told(DOUBLED, "d2d8 a8d8 d1d8 e7d8", first="Rd8+", lost=True)
+    assert [scene["label"] for scene in lost["scenes"]] == ["Rd8+", "Rook takes", "Rook lost"]
+    assert lost["story"][1:] == ["Then you take back on d8 with check.", "Then Black takes your rook on d8."]
+
+
+@pytest.mark.parametrize(("fen", "line", "labels"), [
+    (DOUBLED, "d2d8 a8d8 d1d8 e7d8", ["Your move", "Rook takes", "Bishop takes"]),
+    (FORK, "d1d4 f4e2 g1h1", ["Your move", "Knight to e2"]),
+], ids=["taking-back-before-the-end", "taking-nothing-at-the-end"])
+def test_my_other_moves_are_no_scenes_after_an_asked_move(fen, line, labels):
+    assert [scene["label"] for scene in _told(fen, line, first="Your move")["scenes"]] == labels
+
+
+def test_more_than_three_answers_have_no_scenes_and_tell_the_first_and_the_last():
+    shown = _told("8/8/8/8/5k1R/8/6R1/1K6 b - - 0 1", "f4e5 g2g5 e5d6 h4h6 d6d7 g5g7 d7d8 h6h8", "black", first="Ke5", lost=True)
+    assert shown["scenes"] is None
+    assert shown["story"] == [
+        "If you play Ke5, White's rook goes to g5 with check.", "At the end White's rook goes to h8. Checkmate.",
+    ]
+
+
+@pytest.mark.parametrize(("fen", "line", "story"), [
+    pytest.param("4r1k1/5ppp/8/8/4R3/8/5PPP/4R1K1 w - - 0 1", "e4a4 e8e1", [
+        "Your rook on e4 shields your e1 rook.", "If you play Ra4, Black's rook takes your rook on e1. Checkmate.",
+    ], id="two-rooks"),
+    # The line is open, but their rook takes nothing on it.
+    pytest.param("4r1k1/5ppp/8/8/4B3/8/5PPP/6K1 w - - 0 1", "e4b7 e8e1", [
+        "If you play Bb7, Black's rook goes to e1. Checkmate.",
+    ], id="nothing-behind"),
+    # The rook on e1 is taken by a knight, not along the line that the bishop left.
+    pytest.param("4r1k1/5ppp/8/8/4B3/3n4/5PPP/4R1K1 w - - 0 1", "e4b7 d3e1", [
+        "If you play Bb7, Black takes your rook on e1.",
+    ], id="another-way"),
+    pytest.param("4r1k1/5ppp/8/8/8/8/4BPPP/4R1K1 w - - 0 1", "e2d3 e8e1", [
+        "Your bishop on e2 shields your rook.", "If you play Bd3, Black takes your rook on e1 with check.",
+    ], id="next-to-it"),
+    # Their pawn on d5 stood in the way too, and it leaves the line with mine.
+    pytest.param("6k1/8/8/R2pP2r/8/8/8/6K1 w - d6 0 1", "e5d6 h5a5", [
+        "If you take en passant, Black takes your rook on a5.",
+    ], id="not-alone-in-between"),
+])
+def test_only_a_piece_that_stood_between_their_piece_and_ours_shields_it(fen, line, story):
+    assert _told(fen, line, first="Your move")["story"] == story
+
+
+def test_a_solution_tells_only_moves():
+    assert _told(SHIELD, "e4f5 e8e1")["story"] == [
+        "You take the pawn on f5.", "Black's rook takes your rook on e1. Checkmate.",
+    ]

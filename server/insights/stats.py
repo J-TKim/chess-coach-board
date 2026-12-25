@@ -1,4 +1,5 @@
 import functools
+import math
 import operator
 import random
 from array import array
@@ -52,6 +53,10 @@ def interval(values, digits=1):
 
 def weighted(weights, values):
     return sum(map(operator.mul, values, weights))
+
+
+def half_up(value):
+    return math.floor(value + 0.5)
 
 
 def mean_of(rows, key):

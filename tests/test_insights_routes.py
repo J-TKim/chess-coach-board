@@ -1,10 +1,12 @@
 """The Insights routes (server/web/routes_insights.py): /api/insights moved out of routes_history and gained
 the time-class filter; /api/insights/importance returns every factor's top 5 as the shared formatter's
-text; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged and the
-practice positions of every branch, the repeated leaks with each of their games, the costliest opening
-mistakes and the opening loss by mistake type, every row with the game and timeline node that opens its
-position. Both are computed once per filter, day and history content (the practice positions on every
-request), and what they and /api/insights/progress work out for one game is kept for the next answer.
+text, and as numbers the share of each cause with its costliest moves, of each phase and of each time on the
+move; /api/insights/openings returns the repertoire tree per colour with its weakest nodes flagged and the
+results, the score and the practice positions of every branch, the repeated leaks with each of their games,
+the costliest opening mistakes and the opening loss by mistake type, every row with the game and timeline
+node that opens its position. Both are computed once per filter, day and history content (the practice
+positions on every request), and what they and /api/insights/progress work out for one game is kept for the
+next answer.
 Engine-free: games are analysed with a fake evaluator; every name and
 game id is made up."""
 from __future__ import annotations
@@ -32,6 +34,7 @@ from test_deck_flow import _mistake, _record
 from test_insights_cli import _fake_eval
 from test_insights_openings import synthetic_game
 from test_insights_principles import _entry, _write
+from test_tactic_cards import LOOSE_KNIGHT, fen_after, game
 
 PREFIX = ["e2e4", "e7e5", "g1f3", "b8c6"]
 TRANSPOSED = ["g1f3", "b8c6", "e2e4", "e7e5"]
@@ -177,7 +180,129 @@ def test_the_period_and_time_class_choose_the_games(client):
     assert recent["games"] == 2 and recent["filter"].startswith("every time class, last 3 days (")
     empty = client.get("/api/insights/importance?time_class=bullet").json()
     assert (empty["games"], empty["factors"], empty["summary"]) == (0, [], None)
+    assert (empty["causes"], empty["phases"], empty["times"]) == ([], [], [])
     assert client.get("/api/insights/importance?time_class=nope").status_code == 400
+
+
+# After 3.Ng5 Black's queen can take the knight; Black plays 3...a6 instead.
+KNIGHT_ON_G5 = ["Nc3", "e5", "Ne4", "d6", "Ng5", "a6"]
+MIDDLEGAME = "r4rk1/ppp2ppp/2npbn2/2b1p3/2B1P3/2NPBN2/PPP2PPP/R4RK1 w - - 0 20"
+ENDGAME = "8/5k2/8/8/8/8/4PK2/8 w - - 0 60"
+
+
+def _loose_knight(number: int, loss: float, slip: float = 0.0):
+    # 3.c3 leaves the loose knight on d4 and loses `loss`. The first move loses `slip`, too little for a flag.
+    drops = {1: ("good", slip), 5: ("mistake", loss)}
+    return game(number, LOOSE_KNIGHT, best={5: "Nxd4"}, lines={5: ["f3d4"]}, drops=drops)
+
+
+def _costs(client, monkeypatch, games: list) -> dict:
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    return client.get("/api/insights/importance?time_class=rapid").json()
+
+
+def test_causes_are_numbers_biggest_first(client, monkeypatch):
+    # The ranking puts the small slips first, because it has too few of the other moves to rank them.
+    games = [_loose_knight(number, 14.5, slip=3.6) for number in range(10)]
+    games.append(game(10, LOOSE_KNIGHT, drops={3: ("blunder", 19.0)}))
+    causes = _costs(client, monkeypatch, games)["causes"]
+    # 72.5% and 9.5% round up, so the shares add up to 101.
+    assert [(cause["key"], cause["share"], cause["moves"], cause["games"], cause["few"]) for cause in causes] == [
+        ("missed_tactic", 73, 10, 10, True), ("small_slips", 18, None, None, False), ("opening_inaccuracy", 10, 1, 1, True),
+    ]
+    assert causes[1] == {"key": "small_slips", "share": 18, "moves": None, "games": None, "few": False, "examples": []}
+    assert {type(cause["share"]) for cause in causes} == {int}
+
+
+@pytest.mark.parametrize("enough, few", [(10, False), (11, True), (31, True)])
+def test_few_follows_the_rule_of_the_ranking_but_never_marks_the_small_slips(client, monkeypatch, enough, few):
+    # Ten missed knights and thirty other moves.
+    monkeypatch.setattr(stats, "MIN_MOVES", enough)
+    causes = _costs(client, monkeypatch, [_loose_knight(number, 14.5) for number in range(10)])["causes"]
+    assert [(cause["key"], cause["few"]) for cause in causes] == [("missed_tactic", few), ("small_slips", False)]
+
+
+def test_a_cause_shows_its_eight_most_expensive_moves(client, monkeypatch):
+    losses = [13.0, 21.0, 15.0, 20.0, 12.0, 19.0, 14.0, 18.0, 16.0, 17.0]
+    cause, _ = _costs(client, monkeypatch, [_loose_knight(*played) for played in enumerate(losses)])["causes"]
+    assert [example["loss"] for example in cause["examples"]] == [21, 20, 19, 18, 17, 16, 15, 14]
+
+
+def test_an_example_shows_the_board_after_the_move_and_who_it_was_against(client, monkeypatch):
+    white = _loose_knight(0, 12.5)
+    white.session.headers.update(White="test-rook", Black="test-bishop")
+    black = game(1, KNIGHT_ON_G5, best={6: "Qxg5"}, lines={6: ["d8g5"]}, drops={6: ("blunder", 40.5)}, side="black")
+    black.session.headers.update(White="test-rival", Black="test-rook")
+    unnamed = _loose_knight(2, 12.4)
+    cause, _ = _costs(client, monkeypatch, [white, black, unnamed])["causes"]
+    after = {"fen": fen_after(LOOSE_KNIGHT[:5]), "uci": "c2c3", "san": "c3"}
+    assert cause["examples"] == [
+        {"game_id": "g1", "side": "black", "node": 5, "fen": fen_after(KNIGHT_ON_G5), "uci": "a7a6", "san": "a6",
+         "opponent": "test-rival", "day": "2026-11-02", "loss": 41},
+        {"game_id": "g0", "side": "white", "node": 4, **after, "opponent": "test-bishop", "day": "2026-11-01", "loss": 13},
+        {"game_id": "g2", "side": "white", "node": 4, **after, "opponent": "?", "day": "2026-11-03", "loss": 12},
+    ]
+    assert {type(example["loss"]) for example in cause["examples"]} == {int}
+
+
+def test_two_games_with_the_same_moves_keep_their_own_opponents(client, monkeypatch):
+    # A game's id is made from its moves, so a game as White and a game as Black can share one.
+    white = _loose_knight(0, 14.5)
+    white.session.headers.update(White="test-rook", Black="test-bishop")
+    black = game(0, LOOSE_KNIGHT, drops={4: ("blunder", 20.0)}, side="black")
+    black.session.headers.update(White="test-rival", Black="test-rook")
+    for games in ([white, black], [black, white]):
+        causes = _costs(client, monkeypatch, games)["causes"]
+        routes_insights._REPORTS.clear()
+        examples = [example for cause in causes for example in cause["examples"]]
+        assert [(example["side"], example["san"], example["opponent"]) for example in examples] == [
+            ("black", "Nd4", "test-rival"), ("white", "c3", "test-bishop"),
+        ]
+
+
+def test_an_example_leads_to_its_move(client):
+    causes = client.get("/api/insights/importance?time_class=all&days=0").json()["causes"]
+    examples = [example for cause in causes for example in cause["examples"]]
+    assert {(example["side"], example["opponent"]) for example in examples} == {("white", "bob"), ("black", "alice")}
+    for example in examples:
+        after = chess.Board(_opened(example))
+        after.push_san(example["san"])
+        assert (example["fen"], example["uci"]) == (after.fen(), after.peek().uci())
+
+
+def test_phases_and_times_come_in_their_own_order(client, monkeypatch):
+    # The later the phase and the longer the thought, the more it costs here. The last loss has no clock.
+    quick = game(0, LOOSE_KNIGHT, drops={1: ("good", 1.0)})
+    middle = game(1, ["a3", "a6", "h3", "h6"], drops={1: ("good", 1.1), 3: ("good", 1.3)}, fen=MIDDLEGAME)
+    late = game(2, ["e4", "Ke6", "Ke3", "Ke5"], drops={1: ("good", 2.3), 3: ("good", 2.3)}, fen=ENDGAME)
+    for played, seconds in [(quick, [4.9]), (middle, [5.0, 10.0]), (late, [30.0])]:
+        for review, spent in zip(played.session.all_moves, seconds):
+            review.seconds_spent = spent
+    found = _costs(client, monkeypatch, [quick, middle, late])
+    # 12.5% and 57.5% of the 8 win% round up.
+    assert found["phases"] == [
+        {"key": "opening", "share": 13}, {"key": "middlegame", "share": 30}, {"key": "endgame", "share": 58},
+    ]
+    assert found["times"] == [
+        {"key": "<5s", "share": 13}, {"key": "5-10s", "share": 14}, {"key": "10-30s", "share": 16}, {"key": "30s+", "share": 29},
+    ]
+    assert {type(level["share"]) for level in found["phases"] + found["times"]} == {int}
+
+
+def test_a_share_is_rounded_once(client, monkeypatch):
+    # 15 of 33 win% is 45.45%: 45, and not 46 by way of 45.5.
+    played = _loose_knight(0, 15.0, slip=18.0)
+    slip, _, miss, _ = played.session.all_moves
+    slip.seconds_spent, miss.seconds_spent = 4.0, 40.0
+    found = _costs(client, monkeypatch, [played])
+    assert [(cause["key"], cause["share"]) for cause in found["causes"]] == [("small_slips", 55), ("missed_tactic", 45)]
+    assert found["times"] == [{"key": "<5s", "share": 55}, {"key": "30s+", "share": 45}]
+
+
+def test_games_without_a_loss_have_no_share(client, monkeypatch):
+    found = _costs(client, monkeypatch, [game(0, LOOSE_KNIGHT)])
+    assert [(cause["key"], cause["share"]) for cause in found["causes"]] == [("small_slips", 0)]
+    assert (found["phases"], found["times"]) == ([{"key": "opening", "share": 0}], [])
 
 
 # --- /api/insights/openings ----------------------------------------------------------------------
@@ -288,6 +413,25 @@ def test_openings_returns_leak_without_why_when_its_move_review_is_missing(clien
     leak, = response.json()["leaks"]
     assert (leak["game_id"], leak["fen"]) == (games[-1].game_id, missing.fen_before)
     assert leak["why"] == []
+
+
+@pytest.mark.parametrize("side", ["white", "black"])
+@pytest.mark.parametrize("wins, draws, losses, score", [
+    (1, 1, 1, 50), (0, 3, 0, 50), (3, 0, 0, 100), (0, 0, 3, 0),
+    # 12.5% rounds up, and 45.45% is 45 and not 46 by way of 45.5.
+    (1, 0, 7, 13), (5, 0, 6, 45),
+])
+def test_an_opening_line_counts_a_draw_as_half(client, monkeypatch, side, wins, draws, losses, score):
+    outcomes = ["win"] * wins + ["draw"] * draws + ["loss"] * losses
+    games = [synthetic_game(number, side, ["e4", "e5", "Nf3"], outcome=outcome) for number, outcome in enumerate(outcomes)]
+    monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))
+    played = client.get("/api/insights/openings?time_class=rapid").json()["sides"][side]
+    expected = {"wins": wins, "draws": draws, "losses": losses, "score": score}
+    lines = [played, *_nodes(played["tree"])]
+    assert len(lines) == 4
+    for line in lines:
+        assert {key: line[key] for key in expected} == expected
+        assert type(line["score"]) is int
 
 
 def test_the_opening_loss_by_mistake_type_uses_the_shared_formatter(client):

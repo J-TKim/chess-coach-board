@@ -1,7 +1,7 @@
 import math
 import shutil
 import subprocess
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from itertools import accumulate
 from pathlib import Path
 
@@ -14,8 +14,8 @@ from server.insights import dataset, progress
 from server.web import app, routes_insights
 from test_insights_openings import SHUFFLE, synthetic_game
 from test_insights_principles import _entry, _write
-from test_safety_flow import italian_game, scholar_game
-from test_tactic_cards import LOOSE_KNIGHT_TAKEN, game, missed_knight
+from test_safety_flow import ITALIAN, italian_game, scholar_game
+from test_tactic_cards import LOOSE_KNIGHT_TAKEN, fen_after, game, missed_knight
 
 WHEN = datetime(2026, 12, 9, 20)
 
@@ -86,6 +86,11 @@ def test_skip_threshold_is_strict_and_draws_can_move_either_way():
     assert band == {"sigma": 10, "changes": 10, "band": 20, "verdict": None}
 
 
+def test_a_game_that_changed_nothing_counts_in_the_noise():
+    found = progress.noise_band(_series([8, -8] * 4 + [0, 0]), 1, None)
+    assert (found["changes"], found["band"]) == (10, 14)
+
+
 def test_day_uses_the_previous_rated_game_of_the_same_class_and_training_boundary(monkeypatch):
     monkeypatch.setattr(config, "DAY_START_HOUR", 5)
     records = [
@@ -148,6 +153,139 @@ def test_lichess_uses_rated_pgn_and_only_the_latest_review_of_a_game(client):
     history.append_record(_record(WHEN + timedelta(days=3), 999, speed="blitz", rated=False, platform="lichess", pgn=pgn))
     day = client.get("/api/history").json()["day"]
     assert (day["start"], day["end"], day["change"], day["changes"]) == (901, 908, 7, 1)
+
+
+def _ratings(client, query=""):
+    rows = client.get(f"/api/history{query}").json()["games"]
+    return [(row["rating"]["before"], row["rating"]["after"]) for row in rows]
+
+
+def test_each_game_row_has_its_rating_change(client):
+    # Won 1208, lost 1201, won 1190: a game is missing before the last win. The newest game is not rated.
+    played = [(1200, "win"), (1208, "win"), (1201, "loss"), (1190, "win"), (1198, "win")]
+    for day, (elo, result) in enumerate(played):
+        history.append_record(_record(WHEN + timedelta(days=day), elo, result, rated=day < 4))
+    rows = client.get("/api/history").json()["games"]
+    assert [row["rating"] for row in rows] == [
+        {"before": None, "after": None}, {"before": None, "after": 1190}, {"before": 1208, "after": 1201},
+        {"before": 1200, "after": 1208}, {"before": None, "after": 1200},
+    ]
+
+
+@pytest.mark.parametrize("result, after, before", [
+    ("win", 1208, 1200), ("win", 1200, 1200), ("win", 1192, None),
+    ("loss", 1192, 1200), ("loss", 1200, 1200), ("loss", 1208, None),
+    ("draw", 1192, 1200), ("draw", 1200, 1200), ("draw", 1208, 1200),
+])
+def test_a_change_that_does_not_fit_the_result_has_no_before(client, result, after, before):
+    history.append_record(_record(WHEN, 1200))
+    history.append_record(_record(WHEN + timedelta(minutes=30), after, result))
+    assert _ratings(client) == [(before, after), (None, 1200)]
+
+
+def test_a_blitz_game_between_two_rapid_games_changes_nothing(client):
+    for minute, elo, speed in [(0, 1200, "rapid"), (30, 1204, "blitz"), (60, 1208, "rapid")]:
+        history.append_record(_record(WHEN + timedelta(minutes=minute), elo, speed=speed))
+    # Chess.com's own class of a game counts, not the one worked out from its clock.
+    history.append_record(_record(WHEN + timedelta(minutes=90), 1212, speed="rapid", time_class="blitz"))
+    for query in ("", "?time_class=rapid", "?time_class=blitz", "?time_class=bullet"):
+        assert _ratings(client, query) == [(1204, 1212), (1200, 1208), (None, 1204), (None, 1200)], query
+
+
+def _changes(client):
+    return [before and after - before for before, after in reversed(_ratings(client))]
+
+
+def test_a_jump_over_four_times_the_usual_change_has_no_before(client):
+    for record in _series([8, 8, -8, 8, -8, 8, 8, 32, -32, 33, -33, 8]):
+        history.append_record(record)
+    assert _changes(client) == [None, 8, 8, -8, 8, -8, 8, 8, 32, -32, None, None, 8]
+
+
+def test_the_usual_change_is_that_of_the_last_hundred_games(client):
+    # Half of them changed 8 points and half 40, so four times the median is 96.
+    for record in _series([96, 97, 8, *[8] * 50, *[40] * 50]):
+        history.append_record(record)
+    assert _changes(client) == [None, 96, None, 8, *[8] * 50, *[40] * 50]
+
+
+def test_unrated_and_lichess_games_have_no_rating_and_are_skipped(client):
+    pgn = '[Event "Rated rapid game"]\n[TimeControl "600"]\n'
+    history.append_record(_record(WHEN, 1200))
+    history.append_record(_record(WHEN + timedelta(minutes=10), 1202, rated=False))
+    history.append_record(_record(WHEN + timedelta(minutes=20), 1203, rated=None))
+    history.append_record(_record(WHEN + timedelta(minutes=30), 1204, rated=None, platform="lichess", pgn=pgn))
+    history.append_record(_record(WHEN + timedelta(minutes=40), 1208))
+    assert _ratings(client) == [(1200, 1208), (None, None), (None, None), (None, None), (None, 1200)]
+
+
+def test_the_game_before_is_the_one_played_before(client):
+    # Four games of one evening, analysed in another order and the last of them twice. The third has no end
+    # time of its own, only the one in its PGN.
+    first, second, third, fourth = [
+        _record(WHEN + timedelta(minutes=30 * i), 1200 + 8 * i, game_id=f"game-{i}") for i in range(4)
+    ]
+    ended = datetime.fromtimestamp(third["end_time"], timezone.utc)
+    third |= {"end_time": None, "pgn": f'[EndDate "{ended:%Y.%m.%d}"]\n[EndTime "{ended:%H:%M:%S}"]\n',
+              "analyzed_at": (WHEN + timedelta(days=1)).isoformat()}
+    again = {**fourth, "analyzed_at": (WHEN + timedelta(days=2)).isoformat()}
+    for record in (fourth, second, third, first, again):
+        history.append_record(record)
+    rows = client.get("/api/history").json()["games"]
+    assert {row["game_id"]: row["rating"]["before"] for row in rows} == {
+        "game-0": None, "game-1": 1200, "game-2": 1208, "game-3": 1216,
+    }
+
+
+def test_every_player_has_a_rating_of_their_own(client, monkeypatch):
+    # My two accounts take turns, and one of the games is reviewed from the opponent's side too.
+    monkeypatch.setattr(config, "USERNAME", "test-rook")
+    second_account, rival = {"player_name": "test-bishop"}, {"player_id": "test-rival", "reviewed_side": "black"}
+    for minute, elo, player in [
+        (0, 1200, {}), (30, 1204, second_account), (60, 1208, {}), (60, 1206, rival), (90, 1212, second_account), (120, 1216, {}),
+    ]:
+        history.append_record(_record(WHEN + timedelta(minutes=minute), elo, **player))
+    assert _ratings(client) == [(1208, 1216), (1204, 1212), (1200, 1208), (None, 1206), (None, 1204), (None, 1200)]
+
+
+def test_two_games_with_the_same_moves_keep_their_own_ratings(client):
+    # A game's id is made from its moves, so a mate I gave as White and the same mate against me share one.
+    history.append_record(_record(WHEN, 1200, game_id="mate"))
+    history.append_record(_record(WHEN + timedelta(minutes=30), 1192, "loss", game_id="mate", reviewed_side="black"))
+    history.append_record(_record(WHEN + timedelta(minutes=60), 1200))
+    assert _ratings(client) == [(1192, 1200), (1200, 1192), (None, 1200)]
+
+
+def test_a_record_without_its_game_or_side_does_not_empty_the_list(client):
+    broken = _record(WHEN, 1200)
+    del broken["game_id"], broken["reviewed_side"]
+    history.append_record(broken)
+    history.append_record(_record(WHEN + timedelta(minutes=30), 1208))
+    assert _ratings(client) == [(1200, 1208), (None, 1200)]
+
+
+def test_the_worst_move_is_the_one_that_cost_most(client):
+    drops = {7: ("inaccuracy", 6.0), 13: ("blunder", 30.5), 17: ("mistake", 12.0)}
+    _store(game(1, ITALIAN, drops=drops, lines={13: ["b1d2", "c5f2"]}), WHEN, 799)
+    row, = client.get("/api/history").json()["games"]
+    assert row["worst"] == {
+        "ply": 13, "move_number": 7, "san": "h3", "uci": "h2h3", "best_uci": "b1d2", "fen": fen_after(ITALIAN[:12]),
+        "classification": "blunder", "win_before": 55.0, "win_after": 24.5,
+    }
+
+
+def test_a_mistake_without_a_known_cost_is_never_the_worst(client):
+    mistakes = [{"ply": 3, "win_drop": None}, {"ply": 5}, {"ply": 7, "win_drop": 6.0}, {"ply": 9, "win_drop": None}]
+    history.append_record(_record(WHEN, 799, mistakes=mistakes))
+    row, = client.get("/api/history").json()["games"]
+    assert row["worst"]["ply"] == 7
+
+
+@pytest.mark.parametrize("fields", [{}, {"mistakes": []}, {"mistakes": None}])
+def test_a_game_without_mistakes_has_no_worst_move(client, fields):
+    history.append_record(_record(WHEN, 799, **fields))
+    row, = client.get("/api/history").json()["games"]
+    assert row["worst"] is None
 
 
 def test_insights_summary_does_not_build_progress(client, monkeypatch):
@@ -234,6 +372,19 @@ def test_empty_review_keeps_the_rating_without_move_statistics(client, monkeypat
         assert week[metric] == {"n": 0, "count": 0, "rate": None, "ci": None}
 
 
+def test_the_week_carries_the_loss_per_game(client):
+    # The first week lost 36 and 80 win%, the second 15 and 30: 22.5 a game rounds up. The game of the last week
+    # has no analysis.
+    _store(italian_game(), WHEN, 799)
+    _store(scholar_game(), WHEN + timedelta(minutes=30), 807)
+    _store(missed_knight(), WHEN + timedelta(weeks=1), 815)
+    _store(game(4, ITALIAN[:14], drops={13: ("blunder", 30.0)}), WHEN + timedelta(weeks=1, minutes=30), 807)
+    history.append_record(_record(WHEN + timedelta(weeks=2), 823))
+    weeks = client.get("/api/insights/progress").json()["weeks"]
+    assert [(week["games"], week["loss_per_game"]) for week in weeks] == [(2, 58), (2, 23), (0, None)]
+    assert [type(week["loss_per_game"]) for week in weeks] == [int, int, type(None)]
+
+
 def test_weekly_rates_and_habits_resample_whole_games(client, tmp_path):
     _store(italian_game(), WHEN, 799)
     _store(scholar_game(), WHEN + timedelta(minutes=30), 807)
@@ -248,7 +399,7 @@ def test_weekly_rates_and_habits_resample_whole_games(client, tmp_path):
     found = client.get("/api/insights/progress").json()
     assert found["day"]["habits"] == [{"label": "Moves without a hung piece", "kept": 11, "n": 12, "rate": 91.7}]
     assert found["weeks"] == [{
-        "week": "2026-W50", "rating": 807, "games": 2, "moves": 12,
+        "week": "2026-W50", "rating": 807, "games": 2, "moves": 12, "loss_per_game": 58,
         "errors": {"count": 3, "rate": 25, "n": 12, "ci": [22.2, 33.3]},
         "hung_mate": {"count": 2, "rate": 16.7, "n": 12, "ci": [11.1, 33.3]},
         "drills": {"right": 0, "answered": 0},

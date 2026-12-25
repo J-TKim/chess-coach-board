@@ -277,6 +277,7 @@ def _puzzle(card: dict, odds: list) -> dict:
         "call_secs": None,
         "steps": [],
         "your_move": None,
+        "your_line": [],
         "proof_note": None,
     }
 
@@ -290,10 +291,8 @@ def serving_order(state: dict, cards: list[dict], today: datetime.date) -> list[
 def next_card(state: dict, today: Optional[datetime.date] = None) -> Optional[dict]:
     today = today or config.training_day(_now())
     attempts = histories(state, SOURCE)
-    mix = today_cards(state, today)
-    for card in serving_order(state, mix, today):
+    for card in serving_order(state, today_cards(state, today), today):
         if card["setup"] and not tactic_cards.answered_on(card, attempts, today, None):
-            puzzle_rating.update_state(lambda fresh: _queue(fresh, QUEUE, today, len(mix)))
             return _puzzle(card, pool()["odds"])
     return None
 
@@ -474,6 +473,7 @@ def _false_alarm(prog, uci: str, engine_ok: bool) -> dict:
     if tried:
         words["why"] = try_reason(tried, words["why"])
     puzzle["your_move"] = {**words, "best": uci == puzzle["best"]}
+    puzzle["your_line"] = [uci, *reply]
     _record(prog, uci, False, FALSE_ALARM)
     puzzle["steps"].append({"uci": uci, "ok": False, "verdict": FALSE_ALARM})
     return {"correct": False, "is_complete": True, "false_alarm": True, "verdict": FALSE_ALARM, "result": finish(prog)}
@@ -724,6 +724,24 @@ def _tries(puzzle: dict) -> dict:
     }
 
 
+def _show(puzzle: dict) -> Optional[dict]:
+    from . import puzzle_safety
+
+    fen, color = puzzle["solve_fen"], puzzle["color"]
+    if puzzle["expected"] == TACTIC:
+        return explainer.shown_line(fen, puzzle["moves"][1:], color)
+    board = chess.Board(fen)
+    refuted = puzzle["your_line"]
+    tried = tactic_cards.tempting_try(board, puzzle["tries"])
+    if len(refuted) < 2 and tried:
+        refuted = [tried["uci"], *tried["refutation_uci"]]
+    if len(refuted) < 2:
+        return None
+    ucis, lost = puzzle_safety.punished(board, refuted)
+    first = explainer.if_text(board, chess.Move.from_uci(ucis[0]))
+    return explainer.shown_line(fen, ucis, color, first=first, lost=lost)
+
+
 def _credit(attempt: dict) -> Optional[dict]:
     if attempt["expected"] != TACTIC:
         return None
@@ -764,6 +782,7 @@ def result(prog) -> dict:
         "motif": MOTIF_LABELS[puzzle["motif"]] if puzzle["motif"] else None,
         "free": _free_text(puzzle) if tactic else None,
         "line": _line_block(puzzle) if tactic else None,
+        "show": _show(puzzle),
         **({"tries": [], "tries_shown": TRIES_SHOWN, "tries_more": None, "tries_note": None} if tactic else _tries(puzzle)),
         "your_move": puzzle["your_move"],
         "note": puzzle["note"],

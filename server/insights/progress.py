@@ -49,16 +49,37 @@ def rated_games(records, time_class=ALL, today=None):
     return games
 
 
-def noise_band(games, n, change):
+def _one_game_changes(games):
     changes = [
         (game["player_elo"] - previous["player_elo"], game.get("player_result"))
-        for previous, game in pairwise(games[-101:])
+        for previous, game in pairwise(games)
     ]
-    limit = 4 * statistics.median(abs(delta) for delta, _ in changes) if changes else 0
-    valid = [
-        delta for delta, result in changes
-        if abs(delta) <= limit and not (result == "win" and delta < 0 or result == "loss" and delta > 0)
+    limit = 4 * statistics.median(abs(delta) for delta, _ in changes[-100:]) if changes else 0
+    return [
+        delta if abs(delta) <= limit and not (result == "win" and delta < 0 or result == "loss" and delta > 0) else None
+        for delta, result in changes
     ]
+
+
+def game_ratings(records):
+    pools = defaultdict(list)
+    for record in records:
+        if record.get("platform") != "lichess":
+            player = record.get("player_name") or record.get("player_id")
+            game_and_side = record.get("game_id"), record.get("reviewed_side")
+            pools[player, record.get("time_class") or record.get("speed")].append(dict(record, game_id=game_and_side))
+    ratings = {}
+    for (_, speed), pool in pools.items():
+        games = rated_games(pool, speed)
+        for game, change in zip(games, [None, *_one_game_changes(games)]):
+            after = game["player_elo"]
+            before = None if change is None else after - change
+            ratings[game["game_id"]] = {"before": before, "after": after}
+    return ratings
+
+
+def noise_band(games, n, change):
+    valid = [delta for delta in _one_game_changes(games[-101:]) if delta is not None]
     sigma = band = verdict = None
     if len(valid) >= 10:
         sigma = math.sqrt(statistics.mean(delta ** 2 for delta in valid))
@@ -176,6 +197,7 @@ def _week(week, rating, rows, verdicts):
     judgment_samples = [stats.weighted(weights, judged) for weights in draws] if any(judged) else []
     return {
         "week": week, "rating": rating, "games": window["games"], "moves": window["moves"],
+        "loss_per_game": stats.half_up(window["total_loss"] / window["games"]) if window["games"] else None,
         "errors": _rate(window["flagged"], window["moves"], flagged, draws, move_samples),
         "hung_mate": _rate(sum(hung_mate), window["moves"], hung_mate, draws, move_samples),
         "adherence": _rate(sum(kept), sum(judged), kept, draws, judgment_samples),

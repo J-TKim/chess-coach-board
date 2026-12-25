@@ -118,3 +118,78 @@ def test_session_route_degrades_to_no_explanations_on_an_unreadable_session():
     finally:
         session_mod.clear_session()
     assert summary["explain"] == [] and len(summary["mistakes"]) == 1
+
+
+# --- what their answer did, and what the better move does ----------------------------------------
+
+def _served(sess) -> dict:
+    session_mod.set_session(sess)
+    try:
+        return TestClient(app_module.create_app()).get("/api/session").json()
+    finally:
+        session_mod.clear_session()
+
+
+@pytest.mark.parametrize(("args", "compared"), [
+    ((), {"played": "White's knight goes to c7 with check.", "better": "Your king goes to d7."}),
+    ((BEST_WHITE, REPLY_WHITE, FORK_DEFENDER_WHITE, "h2h3", "white"),
+     {"played": "Black's knight goes to c2 with check.", "better": "Your king goes to d2."}),
+], ids=["black", "white"])
+def test_a_mistake_says_what_they_did_and_what_the_better_move_does(args, compared):
+    assert _served(_session(*args))["compare"] == [compared]
+
+
+def test_a_quiet_answer_to_a_mistake_is_named():
+    served = _served(_session(reply=["g1f2"]))
+    assert served["compare"][0]["played"] == "White's best answer is 2.Kf2."
+
+
+def test_a_mistake_says_only_what_is_known():
+    assert _served(_session(best=[]))["compare"] == [{"played": "White's knight goes to c7 with check.", "better": None}]
+    sess = _session()
+    sess.mistakes[0].comment, sess.timeline[1]["best_uci"] = "", None
+    assert _served(sess)["compare"] == [{"played": None, "better": "Your king goes to d7."}]
+
+
+def _session_after(fen, theirs, best, played, reply) -> ReviewSession:
+    """A mistake right after their move `theirs`."""
+    board = chess.Board(fen)
+    assert board.is_valid()
+    board.push_uci(theirs)
+    sess = _session([best], [reply], board.fen(), played, chess.COLOR_NAMES[board.turn])
+    sess.timeline.insert(0, {"node": 0, "fen": fen, "mate_white": None, "move_uci": theirs, "best_uci": theirs})
+    sess.mistakes[0].ply = 2
+    return sess
+
+
+@pytest.mark.parametrize(("fen", "theirs", "best", "played", "reply", "compared"), [
+    pytest.param("4r1k1/5ppp/8/8/4R3/3P4/5PPP/6K1 b - - 0 20", "e8e4", "d3e4", "h2h3", "e4e1",
+                 {"played": "Black's rook goes to e1 with check.", "better": "You take back on e4."}, id="rook-for-rook"),
+    # A queen for a pawn is no trade, so the sentence names the queen.
+    pytest.param("3qk3/8/8/8/3P4/2P5/8/4K3 b - - 0 20", "d8d4", "c3d4", "e1e2", "d4c3",
+                 {"played": "Black takes your pawn on c3.", "better": "You take the queen on d4."}, id="queen-for-a-pawn"),
+    pytest.param("4r1k1/5ppp/8/8/4R3/3P4/5PPP/6K1 b - - 0 20", "e8e4", "g2g3", "d3e4", "g8f8",
+                 {"played": "Black's best answer is 21…Kf8.", "better": "Your pawn goes to g3 and stops the mate on e1."},
+                 id="another-square"),
+    pytest.param("4r1k1/5ppp/8/8/4R3/3P4/5PPP/6K1 b - - 0 20", "h7h6", "e4e8", "e4d4", "e8e1",
+                 {"played": "Black's rook goes to e1. Checkmate.", "better": "You take the rook on e8 with check."},
+                 id="nothing-was-taken"),
+])
+def test_the_better_move_takes_back_only_after_a_fair_trade(fen, theirs, best, played, reply, compared):
+    assert _served(_session_after(fen, theirs, best, played, reply))["compare"] == [compared]
+
+
+@pytest.mark.parametrize("broken", [0, 1])
+def test_a_mistake_that_cannot_be_read_leaves_the_others(broken):
+    sess = _session()
+    known = {"played": "White's knight goes to c7 with check.", "better": "Your king goes to d7."}
+    sess.mistakes.insert(broken, sess.mistakes[0].model_copy(update={"ply": 9}))
+    served = _served(sess)
+    assert len(served["mistakes"]) == 2 and served["explain"] == []
+    assert served["compare"] == ([{"played": None, "better": None}, known] if broken == 0 else [known, {"played": None, "better": None}])
+
+
+def test_a_game_without_mistakes_has_nothing_to_compare():
+    sess = _session()
+    sess.mistakes = []
+    assert _served(sess)["compare"] == []

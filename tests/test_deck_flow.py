@@ -86,6 +86,25 @@ def set_engine(monkeypatch, state):
     monkeypatch.setattr(rp.jobs, "prepare_status", lambda: {"status": "pending" if state == "prepare" else "idle"})
 
 
+def preview(client, source):
+    return client.get("/api/puzzle/preview", params={"source": source}).json()
+
+
+def assert_preview_is_the_next_card(client, source, state_file):
+    """The preview shows the card that is served right after it and changes nothing itself. Returns that card."""
+    before, current = state_file.read_bytes(), puzzle_session.get_current()
+    shown = preview(client, source)
+    assert state_file.read_bytes() == before
+    assert puzzle_session.get_current() is current
+    card = client.get("/api/puzzle/next", params={"source": source}).json()
+    assert shown == {
+        "fen": card.get("solve_fen") or card["fen"],
+        "last_move": card.get("setup_move"),
+        "side_to_move": card["side_to_move"],
+    }
+    return card
+
+
 def test_position_and_merge_keys_keep_castling_rights_and_en_passant():
     fen = "r3k2r/8/8/3pP3/8/8/8/R3K2R w KQkq - 0 12"
     for other in (fen.replace("KQkq", "KQk"), fen.replace(" - ", " d6 ")):
@@ -1148,9 +1167,7 @@ NEXT_FIELDS = {
     "game_url", "played_uci", "played_san", "game_id", "reviewed_side", "ply", "win_drop", "games", "dates",
     "deck", "badge",
 }
-CURRENT_FIELDS = NEXT_FIELDS - {"solve_fen", "setup_move", "setup_san", "deck"} | {
-    "active", "finished", "failed", "hinted",
-}
+CURRENT_FIELDS = NEXT_FIELDS - {"solve_fen", "deck"} | {"active", "finished", "failed", "hinted"}
 TOOL_FIELDS = {
     "id", "source", "fen", "side_to_move", "motifs", "your_rating", "unrated", "games", "deck", "from_game", "note",
 }
@@ -1174,9 +1191,65 @@ def test_what_had_just_turned_comes_after_the_answer_and_never_before(board, mon
     solved = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"}).json()
     shown = client.post("/api/puzzle/giveup", json={"id": _next(client).json()["id"]}).json()
     assert solved.keys() == {"correct", "is_complete", "source", "win_swing", "better_move_san", "is_engine_best",
-                             "turned"}
-    assert shown.keys() == {"solution_uci", "solution_san", "turned"}
+                             "turned", "story"}
+    assert shown.keys() == {"solution_uci", "solution_san", "turned", "story"}
     assert solved["turned"] == shown["turned"] == "The game just turned: their last move gave you +20."
+
+
+def _own_card(client, monkeypatch, moves, best, pgn=True):
+    """The id of the card for the move after `moves`, where the player missed `best`."""
+    position = chess.Board()
+    for san in moves.split():
+        position.push_san(san)
+    side = chess.COLOR_NAMES[position.turn]
+    mistake = {
+        **_mistake(position.ply() + 1, next(iter(position.legal_moves)).uci(), fen=position.fen()), "color": side,
+        "best_uci": best and position.parse_san(best).uci(), "best_san": best,
+    }
+    _history(monkeypatch, {**_record("g1", [mistake]), "reviewed_side": side, "pgn": f"{moves} *" if pgn else None})
+    return _next(client).json()["id"], position
+
+
+@pytest.mark.parametrize(("moves", "best", "pgn", "story"), [
+    pytest.param("e4 e5", "Nf3", True, "Your knight goes to f3.", id="quiet"),
+    pytest.param("e4 d5", "exd5", True, "You take the pawn on d5.", id="takes"),
+    pytest.param("e4 e5 Nf3 d6 d4 exd4", "Nxd4", True, "You take back on d4.", id="takes-back"),
+    pytest.param("e4 d5 exd5", "Qxd5", True, "You take back on d5.", id="takes-back-with-black"),
+    pytest.param("e4 e5 Nf3 d6 d4 exd4", "Nxd4", False, "You take the pawn on d4.", id="their-move-is-not-known"),
+    pytest.param("e4 e5 Nf3 d6 d4 exd4", "Bc4", True, "Your bishop goes to c4.", id="on-another-square"),
+    # A queen for a pawn is no trade, so the sentence names the queen.
+    pytest.param("d4 e5 dxe5 d6 exd6 Qxd6", "Qxd6", True, "You take the queen on d6.", id="their-queen-took-a-pawn"),
+])
+def test_an_answered_own_card_says_what_the_move_does(board, monkeypatch, moves, best, pgn, story):
+    client, _ = board
+    card_id, position = _own_card(client, monkeypatch, moves, best, pgn)
+    shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
+    assert shown["solution_san"] == [best] and shown["story"] == [story]
+    puzzle_rating.save_state({**puzzle_rating.load_state(), "practiced": {}})
+    card_id, _ = _own_card(client, monkeypatch, moves, best, pgn)
+    uci = position.parse_san(best).uci()
+    _verdict(uci, drop=2.0, fen=position.fen())
+    solved = _move(client, card_id, uci).json()
+    assert solved["is_complete"] and solved["story"] == [story]
+
+
+def test_another_good_move_gets_its_own_sentence(board, monkeypatch):
+    client, _ = board
+    card_id, position = _own_card(client, monkeypatch, "e4 e5 Nf3 d6 d4 exd4", "Nxd4")
+    _verdict("f1c4", drop=2.0, fen=position.fen())
+    _verdict("d1d4", "b8c6", "Nc6", fen=position.fen())
+    assert "story" not in _move(client, card_id, "d1d4").json()
+    solved = _move(client, card_id, "f1c4").json()
+    assert solved["is_complete"] and solved["story"] == ["Your bishop goes to c4."]
+
+
+@pytest.mark.parametrize("best_uci", [None, "e4e5"], ids=["unknown", "not-legal"])
+def test_a_card_without_a_playable_best_move_has_no_sentence(board, monkeypatch, best_uci):
+    client, _ = board
+    card_id, _ = _own_card(client, monkeypatch, "e4 e5", None)
+    puzzle_session.get_current().puzzle["best_uci"] = best_uci
+    shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
+    assert shown == {"solution_uci": [best_uci] if best_uci else [], "solution_san": [], "turned": None, "story": []}
 
 
 # --- the reply that punishes a wrong try ---------------------------------------------------------
@@ -1362,7 +1435,7 @@ def test_after_the_step_the_tries_go_on_as_before(board, monkeypatch, reply):
     assert _move(client, card_id, "d2d4").json() == TAKEN
     assert _move(client, card_id, "e2e4").json() == {
         "correct": True, "is_complete": True, "source": "your_games", "win_swing": 2.0, "better_move_san": "e4",
-        "is_engine_best": True, "turned": None}
+        "is_engine_best": True, "turned": None, "story": ["Your pawn goes to e4."]}
     assert _practiced(card_id) == stored and len(stored) == 1 and stored[0]["ok"] is False
     # A missed card comes back tomorrow, so the step comes at most once a day.
     assert _next(client).json()["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
@@ -1381,7 +1454,8 @@ def test_a_move_that_is_no_reply_closes_the_step_and_is_judged_as_before(board, 
     assert client.get("/api/puzzle/current").json()["fen"] == AFTER_F3
     if how == "solution":
         shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
-        assert shown == {"solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None}
+        assert shown == {
+            "solution_uci": ["e2e4"], "solution_san": ["e4"], "turned": None, "story": ["Your pawn goes to e4."]}
     else:
         answer = mcp_server.solve_puzzle("e4") if how == "tool" else _move(client, card_id, "e2e4" if correct else "g2g4").json()
         assert answer["correct"] is correct and "phase" not in answer
@@ -1417,9 +1491,9 @@ INSIDE = "1. e4 e5 2. Nf3 d6 3. d4"
 OUTSIDE = "1. e4 e5 2. Nf3 Nc6 3. d4"
 
 
-def _opened(game_id, line, uci, *, ply=5, side="white", speed="rapid", date="2026.11.20", drop=30.0):
+def _opened(game_id, line, uci, *, ply=5, side="white", speed="rapid", date="2026.11.20", drop=30.0, fen=START):
     # A made-up game that opens with `line`; `uci` tells its one mistake apart from the other games'.
-    record = _record(game_id, [{**_mistake(ply, uci, drop=drop), "color": side}], date)
+    record = _record(game_id, [{**_mistake(ply, uci, fen, drop), "color": side}], date)
     return {**record, "reviewed_side": side, "speed": speed, "pgn": line and f"{line} *"}
 
 
@@ -1600,6 +1674,69 @@ def test_without_moves_the_deck_serves_the_cards_it_always_did(board, monkeypatc
         ("g3:white:5", 2, 3), ("g1:white:5", 1, 3), ("g5:black:6", 0, 3), ("g4:white:31", 0, 2), ("g2:white:5", 0, 1),
     ]
     assert card["empty"] == "Nothing is due today. The next card comes back on 2026-12-11."
+
+
+# --- the next card on the Today page --------------------------------------------------------------
+
+AFTER_NF3 = "rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2"
+
+
+def _three_cards(monkeypatch):
+    # In the order they are served. The moves of the third game are not stored, so its last move is unknown.
+    _history(monkeypatch,
+             _opened("white", "1. f3 e5 2. h4", "h2h4", ply=3, fen=AFTER_F3, date="2026.11.22"),
+             _opened("black", "1. e4 c5 2. Nf3 a6", "a7a6", ply=4, side="black", fen=AFTER_NF3, date="2026.11.21"),
+             _opened("no_moves", None, "a2a3", date="2026.11.20"))
+
+
+def test_preview_is_the_next_card(board, monkeypatch, tmp_path):
+    client, _ = board
+    _three_cards(monkeypatch)
+    puzzle_rating.load_state()
+    served = []
+    for _ in range(3):
+        card = assert_preview_is_the_next_card(client, "your_games", tmp_path / "puzzles" / "state.json")
+        served.append((card["id"], card["setup_move"]))
+        assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).status_code == 200
+    assert served == [("white:white:3", "e7e5"), ("black:black:4", "g1f3"), ("no_moves:white:5", None)]
+    assert preview(client, "your_games") == {"empty": True}
+
+
+def test_preview_of_an_open_own_game_card_is_that_card(board, monkeypatch, tmp_path):
+    client, _ = board
+    _verdict("a2a3", "b8c6", "Nc6")
+    _three_cards(monkeypatch)
+    card = _next(client).json()
+    here = {"fen": AFTER_F3, "last_move": "e7e5", "side_to_move": "white"}
+    assert preview(client, "your_games") == here
+    assert _move(client, card["id"], "a2a3").json()["can_retry"]
+    assert preview(client, "your_games") == here
+    assert _move(client, card["id"], "e2e4").json()["is_complete"]
+    following = assert_preview_is_the_next_card(client, "your_games", tmp_path / "puzzles" / "state.json")
+    assert following["id"] == "black:black:4"
+
+
+@pytest.mark.parametrize(("line", "start", "last_move"), [
+    pytest.param(
+        "1. f3 e5 2. h4", "rnbqkbnr/pppppppp/8/8/8/5P2/PPPPP1PP/RNBQKBNR b KQkq - 0 1", ("e7e5", "e5"), id="known"),
+    pytest.param(None, AFTER_F3, (None, None), id="unknown"),
+])
+def test_a_resumed_own_game_card_has_the_last_move(board, monkeypatch, line, start, last_move):
+    client, _ = board
+    _history(monkeypatch, _opened("g1", line, "h2h4", ply=3, fen=AFTER_F3))
+    served, resumed = _next(client).json(), client.get("/api/puzzle/current").json()
+    assert served["fen"] == start
+    assert resumed["fen"] == served["solve_fen"] == AFTER_F3
+    for card in (served, resumed):
+        assert (card["setup_move"], card["setup_san"]) == last_move
+
+
+@pytest.mark.parametrize("missing", ["prev_fen", "setup_uci"])
+def test_the_last_move_is_known_only_together_with_the_position_before_it(missing):
+    puzzle = {"prev_fen": START, "setup_uci": "e2e4", "setup_san": "e4"}
+    assert rp._setup(puzzle) == {"setup_move": "e2e4", "setup_san": "e4"}
+    del puzzle[missing]
+    assert rp._setup(puzzle) == {"setup_move": None, "setup_san": None}
 
 
 def _tries(*marks):

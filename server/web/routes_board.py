@@ -165,7 +165,15 @@ def get_session() -> dict:
         summary["explain"] = explainer.mistake_lines(sess)
     except Exception:
         summary["explain"] = []
+    summary["compare"] = [_compared(sess, review) for review in sess.mistakes]
     return summary
+
+
+def _compared(sess: session_mod.ReviewSession, review: session_mod.MoveReview) -> dict:
+    try:
+        return explainer.compared(sess, review)
+    except Exception:
+        return {"played": None, "better": None}
 
 
 @router.get("/timeline")
@@ -292,13 +300,22 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
     if info.get("move"):
         sess = session_mod.get_session()
         threshold = dataset.thresholds_of(sess)[1] if sess is not None else DEFAULT_THRESHOLDS[1]
+        player = sess.player if sess is not None else None
         try:
-            info["facts"] = explainer.engine_facts(body.fen, info, threshold, sess.player if sess is not None else None)
+            info["facts"] = explainer.engine_facts(body.fen, info, threshold, player)
         except Exception:
             info["facts"] = None
         if info["facts"] is not None and body.played:
             info["facts"]["game_move"] = _game_move(body.fen, body.played, info)
+        info["answer"] = _answer(body.fen, info["move"], player)
     return JSONResponse(info)
+
+
+def _answer(fen: str, move: dict, player: str | None) -> str | None:
+    try:
+        return explainer.reply_text(chess.Board(fen), chess.Move.from_uci(move["move_uci"]), move["refutation_line_uci"], player)
+    except Exception:
+        return None
 
 
 def _game_move(fen: str, played: str, info: dict) -> dict | None:

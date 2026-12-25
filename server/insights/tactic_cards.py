@@ -60,7 +60,7 @@ def chip_conditions(board):
     return conditions_on(board, not board.turn, TACTIC_CONDITIONS)
 
 
-def hidden_refutation(board, tries):
+def tempting_try(board, tries):
     best_value = -1
     best_try = None
     for tried in tries:
@@ -68,6 +68,11 @@ def hidden_refutation(board, tries):
         value = captured_value(board, move)
         if value > best_value and (value or tried.get("check")):
             best_value, best_try = value, tried
+    return best_try
+
+
+def hidden_refutation(board, tries):
+    best_try = tempting_try(board, tries)
     if not best_try or not best_try.get("refutation_uci"):
         return False
     reply = chess.Move.from_uci(best_try["refutation_uci"][0])

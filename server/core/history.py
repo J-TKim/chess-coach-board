@@ -988,6 +988,23 @@ def my_handles(data_dir: Optional[str] = None) -> set[str]:
     return handles
 
 
+def _worst_move(record: dict) -> Optional[dict]:
+    worst = max(record.get("mistakes") or [], key=lambda m: float(m.get("win_drop") or 0.0), default=None)
+    if worst is None:
+        return None
+    return {
+        "ply": worst.get("ply"),
+        "move_number": worst.get("move_number"),
+        "san": worst.get("san"),
+        "uci": worst.get("uci"),
+        "best_uci": worst.get("best_uci"),
+        "fen": worst.get("fen_before"),
+        "classification": worst.get("classification"),
+        "win_before": worst.get("win_before"),
+        "win_after": worst.get("win_after"),
+    }
+
+
 def history_rows(
     player_id: Optional[str] = None, data_dir: Optional[str] = None, *, records: list[dict] | None = None
 ) -> list[dict]:
@@ -1028,6 +1045,7 @@ def history_rows(
                 "opening": r.get("opening") or r.get("eco"),
                 "date": r.get("date"),
                 "counts": r.get("counts") or {},
+                "worst": _worst_move(r),
                 "game_url": r.get("game_url"),
                 "has_pgn": bool(pgn),
                 "pgn": pgn,
