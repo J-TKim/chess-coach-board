@@ -19,7 +19,6 @@ import {
   motifThemes,
   navigate,
   openGameAt,
-  updateTrainingRoute,
   orient,
   personalizeHistory,
   reducedMotion,
@@ -113,6 +112,7 @@ let puzzleChatBusy = false;
 let scanPhase = null;
 let answerPhase = null;
 let pendingAnswer = null;
+const OUTCOMES = { ok: "solved_first_try", part: "solved_with_hints", bad: "failed" };
 const ENDGAME_TIPS = {
   pawns: [
     "Pawns only",
@@ -403,7 +403,6 @@ export function trainingSnapshot() {
   if (puzzleDone && !stormShown) capturePrevPuzzle();
   const result = puzzleDone && !stormShown ? prevPuzzleSnapshot : null;
   prevPuzzleSnapshot = previous;
-  updatePrevPuzzleButton();
   return { id: puzzleData?.id, result, previous };
 }
 
@@ -543,6 +542,7 @@ async function resumeCurrentPuzzle(expectedId) {
   } catch (_) {
     if (myGen !== puzzleGen) return true;
     if (expectedId != null) return false;
+    lockCardInput(false);
     pzStatus("Could not check your puzzle. Retry to resume.");
     $("pz-retry").onclick = async () => {
       const retry = setPuzzleMode(true, { kind: "solve", source: puzzleSource, resume: true, branch: branchRun });
@@ -579,13 +579,6 @@ async function resumeCurrentPuzzle(expectedId) {
     played_uci: cur.played_uci,
     played_san: cur.played_san,
   };
-  const requested = puzzleSource;
-  puzzleSource = puzzleData.source;
-  if (requested !== puzzleSource) {
-    lsSet(PZ_SOURCE_KEY, puzzleSource);
-    updateTrainingRoute(puzzleSource);
-    syncSourceUI();
-  }
   puzzleDone = false;
   puzzleFailed = !!cur.failed;
   puzzleHinted = !!cur.hinted;
@@ -630,7 +623,7 @@ async function loadNextPuzzle() {
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
   if (puzzleDone || (puzzleData && !isQuizSource())) window.scrollTo(0, 0);
   if (puzzleDone) capturePrevPuzzle();
-  else clearPrevPuzzle();
+  else if (puzzleData) clearPrevPuzzle();
   clearCard();
   if (isQuizSource() || puzzleSource === "endgame") renderQuizDay(null);
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
@@ -805,7 +798,8 @@ function isScan(p = puzzleData) {
 }
 
 function refutationShapes(ucis) {
-  return (ucis || []).slice(0, 3).map((uci) => arrowShape(uci, "red"));
+  const theirs = (ucis || []).slice(0, 3).filter((_, i) => i % 2 === 0);
+  return theirs.map((uci) => arrowShape(uci, "red"));
 }
 
 async function playLine(ucis, myGen) {
@@ -958,7 +952,7 @@ function goOn() {
 
 function showOutcome(kind, line, word = kind === "bad" ? "Wrong" : "Right") {
   puzzleDone = true;
-  for (const id of ["pz-prompt", "pz-ghosts", "pz-scan", "pz-safety", "pz-lines", "pz-endgame-help",
+  for (const id of ["pz-prompt", "pz-ghosts", "pz-scan", "pz-safety", "pz-lines", "pz-endgame-help", "pz-retry",
     "pz-endgame-retry", "pz-endgame-show", "pz-quiz-result", "pz-replay", "pz-explain"]) $(id).hidden = true;
   $("pz-theme").textContent = "";
   $("pz-verdict").className = "pz-verdict " + kind;
@@ -967,6 +961,7 @@ function showOutcome(kind, line, word = kind === "bad" ? "Wrong" : "Right") {
   $("pz-result").hidden = false;
   renderNextCard();
   refreshDrillSource();
+  updatePrevPuzzleButton();
 }
 
 function tellAnswer(heading, story = []) {
@@ -1064,7 +1059,8 @@ async function scanMoveResult(res, dest, myGen) {
   if (res.correct && !res.is_complete) {
     await sleep(280);
     if (myGen !== puzzleGen) return;
-    playReply(res.opponent_reply_uci);
+    const move = playReply(res.opponent_reply_uci);
+    renderLastMove(move?.san);
     renderPuzzleBoard(true);
     pzStatus(res.verdict === "keeps" ? "That works too. Keep going." : "");
     puzzleBusy = false;
@@ -1075,14 +1071,14 @@ async function scanMoveResult(res, dest, myGen) {
     blinkSquare(dest, kind);
     renderPuzzleBoard(false);
     puzzleBusy = false;
-    finishScan(res.result);
+    finishScan(res.result, { found: true });
     return;
   }
   blinkSquare(dest, "bad");
   shakeBoard();
   await sleep(440);
   if (myGen !== puzzleGen) return;
-  chess.undo();
+  const { san } = chess.undo();
   puzzleLastMove = null;
   if (res.can_retry) {
     puzzleShapes = refutationShapes(res.refutation_uci);
@@ -1101,7 +1097,8 @@ async function scanMoveResult(res, dest, myGen) {
     if (myGen !== puzzleGen) return;
   }
   puzzleBusy = false;
-  finishScan(res.result, { headline: res.headline, refutation: res.refutation });
+  const tried = res.verdict === "slower" ? "You played " + san : "Two wrong tries";
+  finishScan(res.result, { headline: res.headline, refutation: res.refutation, tried });
 }
 
 function chipShapes(chip) {
@@ -1202,11 +1199,12 @@ function finishScan(result, extra = {}) {
   scanPhase = "done";
   pzStatus("");
   const tactic = result.expected === "tactic";
-  const kind = result.ok ? "ok" : result.outcome === "hit" ? "part" : "bad";
+  const kind = result.ok ? "ok" : extra.found ? "part" : "bad";
+  const failure = result.outcome === "hit" ? extra.tried : tactic ? "You chose No tactic" : "You chose Tactic";
   puzzleData._scanResult = result;
-  puzzleData._outcome = { ok: "solved_first_try", part: "solved_with_hints", bad: "failed" }[kind];
+  puzzleData._outcome = OUTCOMES[kind];
   puzzleData._yourMove = null;
-  showOutcome(kind, { ok: firstTry(result.day), part: "after a miss", bad: tactic ? "You chose No tactic" : "You chose Tactic" }[kind]);
+  showOutcome(kind, { ok: firstTry(result.day), part: "after a miss", bad: failure }[kind]);
   tellAnswer(!tactic ? "No tactic" : result.motif ? "Tactic · " + result.motif : "Tactic", result.show?.story);
   renderScanResult(result, { ...extra, missed: kind === "part" });
   $("pz-replay").hidden = !puzzleData.game_id;
@@ -1394,7 +1392,9 @@ function renderAnswerResult(result, missed) {
 }
 
 function chosenAnswer(result) {
-  if (!isLines()) return result.outcome === "missed" ? "You chose Safe" : "You chose Unsafe";
+  if (!isLines()) {
+    return { missed: "You chose Safe", wrong_piece: "You tapped " + result.answer }[result.outcome] ?? "You chose Unsafe";
+  }
   const board = new Chess(puzzleData.fen);
   for (const uci of result.line.ucis.slice(0, puzzleData.words.length)) board.move(uciMove(uci));
   const move = board.moves({ verbose: true }).find(({ lan }) => lan.startsWith(result.answer));
@@ -1403,11 +1403,10 @@ function chosenAnswer(result) {
 
 function finishAnswer(result, tried) {
   answerPhase = "done";
+  const kind = result.found ? "part" : result.ok ? "ok" : "bad";
   puzzleData._answerResult = result;
-  puzzleData._outcome = result.ok ? "solved_first_try" : "failed";
+  puzzleData._outcome = OUTCOMES[kind];
   puzzleData._yourMove = null;
-  const grade = result.ok ? "ok" : result.outcome === "wrong_piece" ? "part" : "bad";
-  const kind = result.found ? "part" : result.found === false ? "bad" : grade;
   showOutcome(kind, kind === "ok" ? firstTry(result.day) : kind === "part" ? "after a miss" : tried ?? chosenAnswer(result));
   const story = result.show?.story?.length || isLines() ? result.show?.story : [result.explain];
   tellAnswer(isLines() ? "Best move: " + result.line.sans[puzzleData.words.length]
@@ -1721,13 +1720,10 @@ export async function onPuzzleMove(orig, dest) {
 
   if (res.is_complete) {
     pzStatus("");
-    // Celebratory green for a clean solve, calmer amber when it took a miss — matches the verdict
-    // colour so the board and the text tell the same story, and a little confetti off the piece.
-    const kind = puzzleFailed ? "part" : "ok";
+    const kind = puzzleFailed || puzzleHinted ? "part" : "ok";
     blinkSquare(dest, kind);
     puzzleDone = true;
     renderPuzzleBoard(false);
-    const outcome = puzzleFailed || puzzleHinted ? "solved_with_hints" : "solved_first_try";
     const revealedLine = puzzleData.source === "your_games" ? {
       base: puzzleData.solve_fen,
       ucis: [uci],
@@ -1735,7 +1731,7 @@ export async function onPuzzleMove(orig, dest) {
       turned: res.turned,
       story: res.story,
     } : null;
-    finishPuzzle(outcome, res.rating, null, revealedLine);
+    finishPuzzle(kind, res.rating, null, revealedLine);
     puzzleBusy = false;
     return;
   }
@@ -2291,6 +2287,12 @@ export function solutionStep(delta) {
   solutionGotoStep(solutionPlay.idx + delta);
 }
 
+function showAnswerLine() {
+  ++solutionGen;
+  solutionPlay = puzzleData._play;
+  solutionGotoStep(solutionPlay.rest);
+}
+
 function renderScenes() {
   $("pz-scenes").innerHTML = (puzzleData?._play?.scenes ?? []).map(({ label, plies }) =>
     `<button type="button" data-plies="${plies}" aria-pressed="false">${escapeHtml(label)}</button>`).join("");
@@ -2299,10 +2301,12 @@ function renderScenes() {
 function updateSolutionNav(target) {
   const p = solutionPlay;
   const scenes = p && puzzleData._play?.scenes;
-  $("pz-scenes").hidden = !scenes;
-  $("pz-review-nav").hidden = !p || !!scenes;
+  const aside = !!scenes && p !== puzzleData._play;
+  $("pz-scenes").hidden = !scenes || aside;
+  $("pz-review-nav").hidden = !p || !$("pz-scenes").hidden;
+  $("pz-review-close").hidden = !aside;
   if (!p) return;
-  const open = scenes && p === puzzleData._play ? scenes.findLast(({ plies }) => plies <= target) : null;
+  const open = scenes?.findLast(({ plies }) => plies <= target);
   for (const tab of $("pz-scenes").children) {
     tab.setAttribute("aria-pressed", String(Number(tab.dataset.plies) === open?.plies));
   }
@@ -2397,19 +2401,19 @@ function opponentOf({ reviewed_side, badge }) {
 
 export function refreshDrillSource() {
   const p = puzzleData;
-  if (!p) return;
+  const own = !isQuizSource();
+  if (!p || (own && !puzzleDone)) return;
   const el = $("pz-game-source");
   const badge = p.badge || {};
   const side = p.reviewed_side;
   const opponent = opponentOf(p);
   const speed = badge.speed && badge.speed !== "unknown" ? badge.speed : "";
   const time = p.game_id && side ? historyTimeControl(p.game_id, side) : "";
-  const own = !isQuizSource();
   const meta = [speed && speed[0].toUpperCase() + speed.slice(1), time,
     side === "white" ? "White" : side === "black" ? "Black" : "", own && badge.date, own && p.move_number && `move ${p.move_number}`,
     own && p.win_drop >= 1 && `cost −${Math.round(p.win_drop)}% win chance`,
     own && p.games >= 2 && `same mistake in ${p.games} games` + (p.dates?.length ? ": " + p.dates.join(", ") : "")].filter(Boolean);
-  el.hidden = (own && !puzzleDone) || (!p.game_id && !opponent);
+  el.hidden = !p.game_id && !opponent;
   el.replaceChildren();
   if (el.hidden) return;
   const title = document.createElement("span");
@@ -2460,10 +2464,9 @@ function cancelAutoAdvance() {
   }
 }
 
-// Show/hide the "‹ Previous" ghost button (only meaningful while a restorable snapshot exists).
 function updatePrevPuzzleButton() {
   const btn = $("pz-prev");
-  if (btn) btn.hidden = !prevPuzzleSnapshot;
+  if (btn) btn.hidden = !prevPuzzleSnapshot || puzzleDone;
 }
 
 function clearPrevPuzzle() {
@@ -2503,7 +2506,6 @@ function capturePrevPuzzle() {
     quizResultHTML: $("pz-quiz-result").innerHTML,
     quizResultHidden: $("pz-quiz-result").hidden,
   };
-  updatePrevPuzzleButton();
 }
 
 // Bring back the last finished puzzle in review mode: the board (locked) + its result card, so the
@@ -2525,6 +2527,7 @@ function restorePrevPuzzle() {
   if (!isQuizSource()) {
     renderSolveControls(puzzleData);
     renderDeckStatus(deckStatus);
+    renderPuzzleBadge(puzzleData);
   }
   puzzleShapes = s.shapes;
   puzzleFailed = s.failed;
@@ -2556,12 +2559,10 @@ function restorePrevPuzzle() {
 
   if (puzzleData._play) {
     renderScenes();
-    solutionPlay = puzzleData._play;
-    solutionGotoStep(solutionPlay.rest);
+    showAnswerLine();
   } else renderPuzzleBoard(false);
   pzStatus(isQuizSource() ? "Reviewing your previous card." :
     "Reviewing your previous puzzle — press Explain or ask below, then Next to continue.");
-  updatePrevPuzzleButton();
   presentResult();
 }
 
@@ -2606,7 +2607,11 @@ function presentResult() {
   });
 }
 
-function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
+function focusNextAfterPointer(event) {
+  if (event.detail) $("pz-next").focus({ preventScroll: true });
+}
+
+function finishPuzzle(kind, ratingSummary, yourMove, revealedLine) {
   pzStatus("");
   $("solve-difficulty").open = false;
   if (branchRun) {
@@ -2615,12 +2620,11 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   }
   if (puzzleData.source === "your_games") refreshDeckStatus();
 
-  const solved = outcome !== "failed";
-  const clean = solved && !puzzleFailed; // green only when solved with no wrong move
+  const solved = kind !== "bad";
   const isMine = puzzleData.source === "your_games";
   const ratingChange = $("pz-rating-change");
   ratingChange.textContent = "";
-  showOutcome(!solved ? "bad" : clean ? "ok" : "part", !solved ? "Solution shown" : clean ? firstTry() : "after a miss");
+  showOutcome(kind, { ok: firstTry(), part: puzzleFailed ? "after a miss" : "with a hint", bad: "Solution shown" }[kind]);
   refreshQuizDay();
   if (!isMine) {
     // The rating may have been applied on the FIRST wrong move (Lichess-style), so the completion
@@ -2644,7 +2648,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   }
 
   // Session pips track curated-tactic outcomes only (mistake puzzles are unrated practice).
-  if (!isMine) recordPuzzleResult(clean);
+  if (!isMine) recordPuzzleResult(solved && !puzzleFailed);
 
   if (isMine) {
     $("pz-theme").innerHTML = escapeHtml(revealedLine?.turned || "");
@@ -2657,7 +2661,7 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
   }
 
   // Stash for the Explain call.
-  puzzleData._outcome = outcome;
+  puzzleData._outcome = OUTCOMES[kind];
   puzzleData._yourMove = yourMove || null;
   $("pz-explain").hidden = !(puzzleConfigCache && puzzleConfigCache.has_llm);
   loadPuzzleStatCard();
@@ -2829,7 +2833,7 @@ async function puzzleShowSolution() {
   if (myGen !== puzzleGen) return;
   puzzleBusy = false;
   if (isScan()) {
-    finishScan(res.result, { headline: res.headline });
+    finishScan(res.result, { headline: res.headline, tried: "Solution shown" });
     return;
   }
   if (isSafety()) {
@@ -2847,7 +2851,7 @@ async function puzzleShowSolution() {
     puzzleData.source === "your_games" && line.length
       ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], turned: res.turned, story: res.story }
       : null;
-  finishPuzzle("failed", null, null, revealedLine);
+  finishPuzzle("bad", null, null, revealedLine);
 }
 
 async function puzzleExplain() {
@@ -3000,7 +3004,6 @@ async function setPuzzleSource(src, opts) {
     prevPuzzleSnapshot = snapshot.result;
     restorePrevPuzzle();
     prevPuzzleSnapshot = snapshot.previous;
-    updatePrevPuzzleButton();
     return;
   }
   await loadNextPuzzle();
@@ -3080,7 +3083,6 @@ export function initTraining() {
     $("pz-prompt").hidden = $("pz-ghosts").hidden = false;
     $("pz-endgame-help").hidden = !puzzleData.tip;
     renderPuzzleBadge(puzzleData);
-    refreshDrillSource();
     renderQuizDay(puzzleData.day);
     renderNextCard();
     pzStatus("Try again from here. This try doesn't count.");
@@ -3097,9 +3099,9 @@ export function initTraining() {
     const tab = e.target.closest("button");
     if (!tab) return;
     cancelAutoAdvance();
-    solutionPlay = puzzleData._play;
     const plies = Number(tab.dataset.plies);
     playSolution(plies, plies);
+    focusNextAfterPointer(e);
   });
   $("pz-replay").addEventListener("click", (e) => { e.preventDefault(); replayMistake(puzzleData); });
   $("pz-skip").addEventListener("click", skipCard);
@@ -3132,6 +3134,8 @@ export function initTraining() {
     });
   }
   $("pz-quiz-result").addEventListener("click", (e) => {
+    cancelAutoAdvance();
+    if (e.target.closest("[data-scan-chip], [data-scan-play], [data-answer-play]")) focusNextAfterPointer(e);
     const chip = e.target.closest("[data-scan-chip]");
     if (chip) return showScanChip(chip.dataset.scanChip);
     const play = e.target.closest("[data-scan-play]");
@@ -3173,8 +3177,17 @@ export function initTraining() {
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));
   $("pz-storm-start").addEventListener("click", startStorm);
   $("pz-storm-summary-btn").addEventListener("click", summarizeStormRun);
-  $("pz-review-prev").addEventListener("click", () => solutionStep(-1));
-  $("pz-review-next").addEventListener("click", () => solutionStep(1));
+  for (const [id, delta] of [["pz-review-prev", -1], ["pz-review-next", 1]]) {
+    $(id).addEventListener("click", (e) => {
+      solutionStep(delta);
+      focusNextAfterPointer(e);
+    });
+  }
+  $("pz-review-close").addEventListener("click", (e) => {
+    showAnswerLine();
+    const tab = $("pz-scenes").querySelector('[aria-pressed="true"]');
+    (e.detail ? $("pz-next") : tab).focus({ preventScroll: true });
+  });
   window.addEventListener("pagehide", saveResult);
 }
 

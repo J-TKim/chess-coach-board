@@ -221,8 +221,10 @@ def test_a_long_title_ends_in_dots_and_a_short_one_keeps_every_letter():
     assert "margin-inline: -6px;" in back and "padding: 0 6px 0 0;" in back
     assert "white-space: nowrap;" in _declared("#insights-scope"), "the period stays on one line beside the title"
     assert "max-width: 100%;" in re.search(r"\n#game-meta \{ (.*?) \}", css)[1]
-    # A long count of the day beside a title on the phone never touches it.
-    assert "column-gap: 8px;" in _declared(".task-header > .top-line", PHONE)
+    # A long count of the day beside a title on the phone never touches it: its column is as wide as its words.
+    line = _declared(".task-header > .top-line", PHONE)
+    assert "column-gap: 8px;" in line
+    assert "grid-template-columns: minmax(76px, 1fr) minmax(0, auto) minmax(max-content, 1fr);" in line
 
 
 def test_the_line_about_the_game_shows_only_in_the_review_and_never_moves():
@@ -465,6 +467,8 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     assert "display: none;" in _declared('[data-view="review"] #task-back span', PHONE)
     # A task has no tabs at the bottom, so what the page scrolls to may stand closer to the lower edge.
     assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
+    # When a row below plays on the board, the line above it comes into sight with it: there stand the arrows and the way back.
+    assert "scroll-margin-top: var(--sub-line);" in _declared("#board", PHONE)
     # In Settings the bar with Save stands above the tabs, and does not cover the field that has the focus.
     above, high = (int(re.search(rf"{name}: (?:calc\()?(\d+)px", _declared(".set-actions"))[1]) for name in ("bottom", "min-height"))
     room = re.search(r"scroll-padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\);", _declared('html:has([data-view="settings"])'))
@@ -544,7 +548,7 @@ def test_the_review_stands_in_the_order_of_use():
     transport = index.split('class="transport"', 1)[1].split("</section>", 1)[0]
     assert transport.index('id="back"') < transport.index('id="fwd"') < transport.index('id="next-mistake"')
     js = _served_main_js()
-    assert "selectMistake(currentMistake + 1)" in _body(js, "function init(")
+    assert "selectMistake(nextMistake())" in _body(js, "function init(")
     assert "selectMistake(i)" in _body(js, "function renderMistakeList(")
     assert 'setCoachAI("ready", session.coach_ai_text)' in _body(js, "function prepareCoachAI(")
 
@@ -662,6 +666,15 @@ def test_a_low_phone_draws_the_question_smaller_but_never_the_buttons_under_the_
     assert "#pz-ask :is(.pz-call button, #pz-confirm) { min-height: var(--tap); padding-block: 8px; }" in low
 
 
+def test_a_low_phone_keeps_the_question_when_the_user_answers_for_the_opponent():
+    # Where Hint is offered a message takes the place of the question. "You are the opponent now: punish it." has to stay.
+    low = _media(_served_js("styles.css"), "(width < 960px) and (max-height: 625px)")
+    helped = "  .pz-ghosts:not([hidden]):has(#pz-hint:not([hidden])) ~ .question"
+    assert f"{helped}:has(#pz-status:not(:empty)) #pz-prompt-line {{ display: none; }}\n" in low
+    assert f"{helped} #pz-status {{ grid-area: 1 / 1; }}\n" in low
+    assert low.count("#pz-prompt-line { display: none; }") == low.count("grid-area: 1 / 1;") == 1
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_one_tap_answers_and_coarse_pointer_confirmation():
     subprocess.run(["node", Path(__file__).parent / "js/confirm.mjs"], check=True, timeout=30)
@@ -723,6 +736,43 @@ def test_the_verdict_and_next_stand_right_below_the_board():
     assert "\n.puzzle-mode .puzzle-rail:has(#pz-result:not([hidden])) { padding-top: 0; }" in css
 
 
+def test_on_a_laptop_the_mouse_reaches_the_graph_and_next_below_the_title():
+    # Title, graph and verdict share one field. A title as high as the field would lie over both, because it is positioned.
+    css = _media(_served_js("styles.css"), "(min-width: 960px)")
+    assert "  .task-header > .top-line { position: relative; grid-area: 1 / 2 / 3 / 3; align-self: start; }\n" in css
+    assert "grid-area: 1 / 2 / 3 / 3; align-self: end;" in _declared(".reading > #review-graph", LAPTOP)
+
+
+def test_difficulty_beside_the_title_leaves_the_cells_of_the_day_where_every_exercise_has_them():
+    # In a line of its own it pushed them into the verdict, which stands at the same height in every exercise.
+    laptop = _media(_served_js("styles.css"), "(min-width: 960px)")
+    assert "  .task-name { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }\n" in laptop
+    assert "  .task-name > :not(h1, .difficulty) { grid-column: 1 / -1; }\n" in laptop
+    assert "  .difficulty .group { right: -10px; left: auto; transform: none; }\n" in laptop
+
+
+def test_an_own_game_inside_tactics_has_one_name_in_the_header_of_a_phone():
+    # The corner says "From your games". Opponent and date have no room beside it and stand below the answer.
+    css = _served_js("styles.css")
+    hidden = '[data-source="lichess"] #pz-source-badge { display: none; }'
+    assert hidden in _media(css, "(width < 960px)") and css.count(hidden) == 1
+
+
+def test_the_focus_ring_stands_around_words_that_have_no_box():
+    # Drawn inside like on a button, it would lie over the first and the last letter.
+    css = _served_js("styles.css")
+    assert "  outline-offset: -3px;\n}" in css
+    around = re.search(r"\n:is\(([^{]*)\):focus-visible \{ outline-offset: 2px; \}", css)[1]
+    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button"):
+        assert words in around
+
+
+def test_start_storm_stands_before_its_text_on_a_phone():
+    css = _served_js("styles.css")
+    first = ".pz-storm-line, #pz-storm-start { order: -1; }"
+    assert first in _media(css, "(width < 960px)") and css.count(first) == 1
+
+
 def test_verdict_shows_one_mark_and_next_never_breaks():
     css = _served_js("styles.css")
     phone, laptop = _media(css, "(width < 960px)"), _media(css, "(min-width: 960px)")
@@ -746,6 +796,10 @@ def test_header_after_the_answer_has_the_positions_and_the_way_to_more_cards():
     assert line.index('id="pz-position"') < line.index('id="pz-scenes"') < line.index('id="pz-review-nav"') < line.index('id="pz-storm-info"')
     for key in ("pz-scenes", "pz-review-nav"):
         assert 'role="group" aria-label="Compare positions"' in _tag(index, key)
+    # The way back from another line is the last button beside its counter.
+    counter = line.split('id="pz-review-nav"', 1)[1].split("</div>", 1)[0]
+    assert re.findall(r'<button type="button" id="([\w-]+)"', counter) == ["pz-review-prev", "pz-review-next", "pz-review-close"]
+    assert 'aria-label="Back to the answer" title="Back to the answer" hidden' in _tag(index, "pz-review-close")
     # Three long names do not fit into one line of a phone: they break between words, and the row keeps its height.
     names = css.split("\n#pz-scenes button {", 1)[1].split("}", 1)[0]
     assert "\n#pz-scenes { display: flex; flex: 1; }" in css and "nowrap" not in names
@@ -1718,9 +1772,9 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     retry = moves.split("if (res.can_retry) {", 1)[1].split("\n  }", 1)[0]
     assert 'pzStatus(scanMissText(res) + " One more try.");' in retry
     assert "await playLine(res.solution_uci || [], myGen);" in moves
-    assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation });" in moves
+    assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation, tried });" in moves
     shown = _body(training_js, "async function puzzleShowSolution(")
-    assert "await playLine(line, myGen);" in shown and "finishScan(res.result, { headline: res.headline });" in shown
+    assert "await playLine(line, myGen);" in shown and 'finishScan(res.result, { headline: res.headline, tried: "Solution shown" });' in shown
 
 
 def test_the_scan_result_and_stats_show_only_server_text():
@@ -1849,7 +1903,7 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     training_js = _served_js("training.js")
     finish = _body(training_js, "function finishAnswer(")
     assert "start: answerShapes(result.marks)" in finish and "renderAnswerResult(result," in finish
-    assert 'result.ok ? "ok" : result.outcome === "wrong_piece" ? "part" : "bad"' in finish
+    assert 'result.found ? "part" : result.ok ? "ok" : "bad"' in finish
     assert '"pz-safety"' in _body(training_js, "function showOutcome(")
     render = _body(training_js, "function renderAnswerResult(")
     for text in ("result.title", "result.explain", "result.steps_lead", "result.note", "result.times.text"):

@@ -567,6 +567,21 @@ FORKS_AND_PINS = [
     pytest.param("3rk3/5r2/8/1n6/8/3B4/8/3R2K1 w - - 0 1", "d3c4",
                  "Your bishop goes to c4. It forks the f7 rook and knight.", id="fork-next-to-an-opened-line-that-aims"),
     pytest.param(KNIGHT_ON_F5, "f5e7", "Your knight goes to e7 with check.", id="fork-with-check"),
+    # The forking piece can be taken, and nothing takes back.
+    pytest.param("6k1/8/3N4/8/8/4n3/3r4/7K w - - 0 1", "d6c4",
+                 "Your knight goes to c4. It attacks the rook and knight.", id="no-fork-the-knight-takes"),
+    pytest.param("6k1/8/3N4/8/8/1P2n3/3r4/7K w - - 0 1", "d6c4",
+                 "Your knight goes to c4. It forks the rook and knight.", id="fork-with-a-pawn-that-takes-back"),
+    pytest.param("8/4k3/3N4/8/8/4n3/3r4/4R1K1 w - - 0 1", "d6c4",
+                 "Your knight goes to c4. It forks the rook and knight.", id="fork-of-a-pinned-knight"),
+    pytest.param("6k1/8/1N1K4/8/8/3Pn3/3r4/8 w - - 0 1", "b6c4",
+                 "Your knight goes to c4. It attacks the rook and knight.", id="no-fork-with-a-pinned-pawn-behind"),
+    pytest.param("5k2/1b2b3/1q1p1r2/8/8/2N5/7K/8 w - - 0 1", "c3d5",
+                 "Your knight goes to d5. It attacks the queen and rook.", id="no-fork-another-piece-takes"),
+    pytest.param("6k1/8/8/n1n5/2p5/8/1P6/6K1 w - - 0 1", "b2b4",
+                 "Your pawn goes to b4. It attacks the a5 knight and c5 knight.", id="no-fork-taken-en-passant"),
+    pytest.param("6k1/8/8/n1n5/2p5/8/PP6/6K1 w - - 0 1", "b2b4",
+                 "Your pawn goes to b4. It forks the a5 knight and c5 knight.", id="fork-taken-back-after-en-passant"),
     # Their queen behind the bishop is guarded, so the bishop can move. The move attacks nothing new.
     pytest.param(FREE_TO_MOVE, "c6d5", "Your queen goes to d5 and aims at the bishop.", id="no-pin-to-a-guarded-queen"),
     pytest.param("6k1/1r1b2bp/6p1/qP1PQ1N1/p3P1n1/P1r5/1P2B1P1/K4R1R w - - 0 1", "e5e7",
@@ -586,6 +601,9 @@ FORKS_AND_PINS = [
                  "Your rook goes to d3 and aims at the knight.", id="no-pin-to-a-rook-guarded-twice"),
     pytest.param("3rk3/8/4p3/3n4/8/7R/8/3B2K1 w - - 0 1", "h3d3",
                  "Your rook goes to d3 and aims at the knight.", id="no-pin-with-a-bishop-behind-the-rook"),
+    # The knight on c3 attacked d5 before the move as well, and it does not reach d8.
+    pytest.param("3rk3/8/4p3/3n4/8/2N4R/8/6K1 w - - 0 1", "h3d3",
+                 "Your rook goes to d3 and aims at the knight.", id="no-pin-next-to-a-knight-that-attacked-before"),
     pytest.param("6kr/4p3/5n2/8/8/2B5/8/3Q2K1 w - - 0 1", "d1d4",
                  "Your queen goes to d4 and pins the knight.", id="pin-with-a-bishop-behind-the-queen"),
     pytest.param("6kr/4p3/5n2/8/8/2P5/8/3Q2K1 w - - 0 1", "d1d4",
@@ -768,6 +786,18 @@ def test_a_scene_has_a_few_plain_words(fen, line, labels):
     assert [scene["label"] for scene in _told(fen, line)["scenes"]] == labels
 
 
+@pytest.mark.parametrize(("fen", "line", "first", "labels"), [
+    ("6k1/8/5n2/3p4/5N2/2N5/8/6K1 w - - 0 1", "c3d5 f6d5 f4d5", None, ["Knight takes", "Takes back"]),
+    ("6k1/8/8/p3p3/8/8/8/4R1K1 w - - 0 1", "e1e5 g8f7 e5a5", None, ["Rook takes", "Rook takes a5"]),
+    ("6k1/5p2/8/4p3/3P4/8/8/6K1 w - - 0 1", "d4e5 f7f5 e5f6", None, ["Pawn takes", "Pawn takes f6"]),
+    ("1r4k1/8/8/8/8/P7/PP6/6K1 w - - 0 1", "g1f1 b8b2 f1e1 b2a2", "Kf1", ["Kf1", "Rook takes", "Rook takes a2"]),
+    ("6k1/p7/8/p3p3/8/8/8/4R1K1 w - - 0 1", "e1e5 g8f7 e5a5 f7f6 a5a7", None, ["Rook takes", "Rook takes a5", "Rook takes a7"]),
+    ("6k1/8/5n2/3p4/1p3N2/2N5/8/6K1 w - - 0 1", "c3d5 f6d5 f4d5 g8f7 d5b4", None, ["Knight takes", "Takes back", "Knight takes b4"]),
+], ids=["taking-back", "elsewhere", "en-passant", "their-captures", "three-captures", "after-taking-back"])
+def test_two_scenes_side_by_side_have_different_names(fen, line, first, labels):
+    assert [scene["label"] for scene in _told(fen, line, first=first)["scenes"]] == labels
+
+
 def test_a_punishment_against_black_names_white():
     shown = _told("3q2k1/5ppp/8/3P1N2/8/8/5PPP/6K1 b - - 0 1", "d8d5 f5e7 g8h8 e7d5", "black", first="Qxd5", lost=True)
     assert [scene["label"] for scene in shown["scenes"]] == ["Qxd5", "Knight to e7", "Queen lost"]
@@ -832,7 +862,7 @@ def test_a_capture_on_their_square_is_told_after_an_asked_move():
     even = _told(DOUBLED, "d2d8 a8d8 d1d8", first="Rd8+")
     # The line ends on my move here, so that move is a scene too.
     assert even["scenes"] == [
-        {"label": "Rd8+", "plies": 1}, {"label": "Rook takes", "plies": 2}, {"label": "Rook takes", "plies": 3},
+        {"label": "Rd8+", "plies": 1}, {"label": "Rook takes", "plies": 2}, {"label": "Takes back", "plies": 3},
     ]
     assert even["story"] == ["If you play Rd8+, Black takes your rook on d8.", "Then you take back on d8 with check."]
     lost = _told(DOUBLED, "d2d8 a8d8 d1d8 e7d8", first="Rd8+", lost=True)

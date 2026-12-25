@@ -499,7 +499,7 @@ _APP_HELP = (
     "- Move arrows: at a mistake, red outline = the move actually played, green = the better move. Under Review "
     "tools, \"Show best moves\" draws the engine's best moves in green, \"Show threats\" what the side "
     "that just moved wants to play next in red. After a move you try on the board, a red arrow shows "
-    "the opponent's best reply; \"Back to the game\" returns to the mistake.\n"
+    "the opponent's best reply; \"Back to the game\" returns to where you left it.\n"
     "- \"Mistakes\" lists every flagged move with its cost; the button \"Generate AI coach "
     "summary\" under Full summary writes an end-of-game summary.\n"
     "- Move notes: \"My note\" below the graph takes the reason for any of the user's own moves "

@@ -49,7 +49,7 @@ def _session(best=BEST, reply=REPLY, fen=FORK_DEFENDER, played="h7h6", side="bla
         all_moves=[review], mistakes=[review], thresholds=[5.0, 10.0, 15.0],
         timeline=[
             {"node": 0, "fen": fen, "mate_white": None, "move_uci": played, "best_uci": best[0] if best else None},
-            {"node": 1, "fen": after.fen(), "mate_white": None, "move_uci": None, "best_uci": reply[0]},
+            {"node": 1, "fen": after.fen(), "mate_white": None, "move_uci": None, "best_uci": reply[0] if reply else None},
         ],
     )
 
@@ -142,6 +142,14 @@ def test_a_mistake_says_what_they_did_and_what_the_better_move_does(args, compar
 def test_a_quiet_answer_to_a_mistake_is_named():
     served = _served(_session(reply=["g1f2"]))
     assert served["compare"][0]["played"] == "White's best answer is 2.Kf2."
+
+
+def test_a_mistake_that_is_stalemate_says_that_the_game_is_a_draw():
+    served = _served(_session(["g1g7"], [], "7k/8/5K2/8/8/8/8/6Q1 w - - 0 60", "g1g6", "white"))
+    assert served["compare"] == [{
+        "played": "Stalemate: Black has no move left, so the game is a draw.", "better": "Your queen goes to g7. Checkmate.",
+    }]
+    assert served["explain"][0]["why"] == "Qg6 is stalemate"
 
 
 def test_a_mistake_says_only_what_is_known():

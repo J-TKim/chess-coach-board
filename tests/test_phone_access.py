@@ -142,6 +142,11 @@ def test_the_app_help_only_names_controls_the_page_has():
     assert sorted(label for label in labels if label not in page) == []
 
 
+def test_the_app_help_knows_where_back_to_the_game_leads():
+    # To the move where the trying began, which need not be a mistake (tests/js/coach_note.mjs).
+    assert '"Back to the game" returns to where you left it.' in claude_bridge._APP_HELP
+
+
 def test_pure_chess_question_gets_no_phone_facts(net):
     assert "PHONE ACCESS" not in _prompt("why is this move bad?")
 

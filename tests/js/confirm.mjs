@@ -98,7 +98,7 @@ const ctx = {
   setOrient: side => { ctx.orient = side; }, reducedMotion: { matches: true },
   setTimeout: fn => fn(), sleep: noop, requestAnimationFrame: fn => frames.push(fn),
   isPhone: () => true, drawnShape: shape => shape,
-  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop, updateTrainingRoute: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: String, clearBoardShapes: noop,
   async fetch(url, options) {
     if (url.startsWith("/api/puzzle/next?")) {
       return { ok: !card.error, status: card.error ? 404 : 200, json: () => ({ ...card }) };

@@ -154,9 +154,9 @@ assert.equal(board.orientation, "black");
 assert.equal(board.movable.color, undefined);
 assert.equal(context.chess.isCheckmate(), true);
 
-// "Show it" ends the step with the whole explanation and the colour of the first answer. The marks stand on the position of the card.
+// "Show it" ends the step with the whole explanation. Nobody found the reply, so the card is wrong. The marks stand on its position.
 const { found, expected_san, expected_uci, ...shown } = reveal;
-for (const [call, outcome, colour] of [["safe", "missed", "bad"], ["unsafe", "wrong_piece", "part"]]) {
+for (const [call, outcome] of [["safe", "missed"], ["unsafe", "wrong_piece"]]) {
   await startProof(call);
   for (reply of [() => { throw new Error("offline"); }, () => ({ error: "Stale card" })]) {
     await api.puzzleShowSolution();
@@ -180,9 +180,9 @@ for (const [call, outcome, colour] of [["safe", "missed", "bad"], ["unsafe", "wr
   assert.equal($("pz-last").textContent, "3.Qh5");
   assert.equal($("pz-status").textContent, "");
   assert.equal($("pz-result").hidden, false);
-  assert.equal(told(), (colour === "bad" ? "Wrong / Solution shown" : "Right / after a miss") + " / Unsafe: Nf6");
-  assert.equal($("pz-verdict").className, "pz-verdict " + colour);
-  assert.equal($("pz-quiz-result").innerHTML.includes("This move was unsafe."), colour === "part");
+  assert.equal(told(), "Wrong / Solution shown / Unsafe: Nf6");
+  assert.equal($("pz-verdict").className, "pz-verdict bad");
+  assert.doesNotMatch($("pz-quiz-result").innerHTML, /This move was unsafe\./);
   assert.deepEqual(structuredClone([...api.shapes()]), [
     { orig: "g8", dest: "f6", brush: "blue" }, { orig: "h5", dest: "f7", brush: "red" }, { orig: "e8", brush: "red" },
   ]);

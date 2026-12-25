@@ -2,7 +2,7 @@
 // a small browser, with a server that has made-up numbers.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { load, settle } from "./dom.mjs";
+import { Failure, load, settle } from "./dom.mjs";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
@@ -134,7 +134,7 @@ const tiles = page => shown(page, "#today-train .tile").map(el => [text(el.query
 const chips = page => shown(page, "#today-train .finished button").map(text);
 // What the green area says: the exercise, its numbers, the button with its full name, and the count in the header.
 function next({ $ }) {
-  assert.ok($("today-invitation").shown && $("today-next-board").shown);
+  assert.ok($("today-invitation").shown && $("today-next-board").shown && $("today-done-count").shown);
   assert.ok(!$("today-complete").shown && !$("today-training-retry").shown);
   const button = $("today-continue");
   assert.ok(button.shown && !button.disabled);
@@ -593,8 +593,8 @@ for (const missing of [{ has_pgn: false }, { pgn: "" }]) {
   const page = await start({ ...review(last, "black"), "/api/history": { games: [{ ...last, ...missing }] } });
   assert.deepEqual([text(page.$("today-opponent")), page.$("today-review").shown, page.$("today-return").shown], ["Ann", false, true]);
 }
-{
-  const page = await start({ "/api/history": offline });
+for (const answer of [offline, new Failure({ games: [last] })]) {
+  const page = await start({ "/api/history": answer });
   const { $ } = page;
   assert.deepEqual([text($("recent-status")), $("today-game").shown, $("today-review").shown, $("today-import").shown], ["Could not load games.", false, false, false]);
   page.changes["/api/history"] = { games: [] };

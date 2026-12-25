@@ -294,6 +294,45 @@ def test_a_move_that_ends_the_game_has_no_answer(fake_engine, monkeypatch):
     assert _evaluate(fen, "a1a8")["answer"] is None
 
 
+# The engine speaks for the side that answers: 3 is a mate against the side that moved, -2 one that it gives.
+@pytest.mark.parametrize(("theirs", "mate_after"), [(3, -3), (-2, 2), (None, None)])
+@pytest.mark.parametrize(("fen", "move"), [(GAME2, "e1f1"), (_after(GAME2, "e1f1"), "a5b6")], ids=["white", "black"])
+def test_a_tried_move_knows_in_how_many_moves_it_is_mate(monkeypatch, fen, move, theirs, mate_after):
+    def analyse(position, *, depth=config.DEFAULT_DEPTH, multipv=1, persist=False):
+        mate = theirs if position == _after(fen, move) else None
+        return engine.AnalysisResult(fen=position, depth=depth, lines=[engine.EngineLine(cp=None if mate else 0, mate=mate, pv_uci=[])])
+
+    monkeypatch.setattr(engine, "analyse", analyse)
+    assert _evaluate(fen, move)["move"]["mate_after"] == mate_after
+
+
+@pytest.mark.parametrize(("fen", "move"), [
+    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 20", "a1a8"), ("7k/8/5K2/8/8/8/8/6Q1 w - - 0 60", "g1g6"),
+], ids=["mate", "stalemate"])
+def test_after_a_move_that_ends_the_game_no_mate_is_to_come(fake_engine, fen, move):
+    assert chess.Board(_after(fen, move)).is_game_over()
+    assert _evaluate(fen, move)["move"]["mate_after"] is None
+
+
+# No check, and the side to move has no move: the queen comes too close, for White and for Black, and a king takes the last free pawn.
+STALEMATES = [
+    ("7k/8/5K2/8/8/8/8/6Q1 w - - 0 60", "g1g6", "Black", "Qg6 is stalemate"),
+    ("6q1/8/8/8/8/5k2/8/7K b - - 0 60", "g8g3", "White", "…Qg3 is stalemate"),
+    ("k7/P7/1pK5/8/8/8/8/8 w - - 0 60", "c6b6", "Black", "Kxb6 is stalemate"),
+]
+
+
+@pytest.mark.parametrize("player", ["white", "black", None])
+@pytest.mark.parametrize(("fen", "move", "stuck", "why"), STALEMATES, ids=["queen", "black-queen", "king-takes"])
+def test_a_move_that_leaves_no_move_says_that_the_game_is_a_draw(fake_engine, fen, move, stuck, why, player):
+    assert chess.Board(fen).is_valid() and chess.Board(_after(fen, move)).is_stalemate()
+    if player:
+        session_mod.set_session(ReviewSession(pgn="", player=player))
+    res = _evaluate(fen, move)
+    assert res["answer"] == f"Stalemate: {stuck} has no move left, so the game is a draw."
+    assert res["facts"]["why"] == why
+
+
 @pytest.mark.parametrize(("broken", "lost", "kept"), [("engine_facts", "facts", "answer"), ("reply_text", "answer", "facts")])
 def test_facts_and_answer_do_not_need_each_other(fake_engine, monkeypatch, broken, lost, kept):
     def fail(*args):
@@ -433,6 +472,29 @@ def test_move_facts_require_a_quiet_position_for_material(fen, uci, reply, delta
     facts = explainer.move_facts(flagged, "mistake", delta, "white")
     assert [step["uci"] for step in facts["played_line"]] == [uci, *reply]
     assert facts["why"] == why
+
+
+@pytest.mark.parametrize(("fen", "line", "why"), [
+    # The move itself ends the game. Its threat of mate, the pawn it wins or the kind of the mistake is no reason any more.
+    ("7k/8/5K2/8/8/8/8/6Q1 w - - 0 60", "g1g6", "Qg6 is stalemate"),
+    ("k7/P7/1pK5/8/8/8/8/8 w - - 0 60", "c6b6", "Kxb6 is stalemate"),
+    ("8/8/8/8/8/2k5/p7/K7 b - - 0 60", "c3b3", "…Kb3 is stalemate"),
+    # The other side gives its queen, and taking it is stalemate.
+    ("k7/8/8/8/6q1/2Q5/7P/7K w - - 0 60", "c3c7 g4g1 h1g1", "Kxg1 is stalemate"),
+], ids=["threat", "pawn", "kind", "their-queen"])
+def test_a_flagged_move_that_leads_to_stalemate_has_that_as_its_reason(fen, line, why):
+    board = chess.Board(fen)
+    assert board.is_valid()
+    move, *reply = line.split()
+    flagged = explainer.FlaggedMove(
+        fen_before=fen, move_uci=move, best_line=(), reply_line=tuple(reply), reply_mate=None, best_mate=None,
+        win_before=99, win_after=50, mistake_threshold=10, move_number=60, recapture_square=None,
+    )
+    for uci in line.split():
+        board.push_uci(uci)
+    assert board.is_stalemate()
+    delta = lines.material_balance(board, chess.WHITE) - lines.material_balance(chess.Board(fen), chess.WHITE)
+    assert explainer.move_facts(flagged, "blunder", delta, "white")["why"] == why
 
 
 def test_a_mate_threat_comes_before_material_and_a_lost_move_falls_back_to_its_tag():

@@ -196,6 +196,7 @@ def engine_line(
         # perspective (the after-position has the opponent to move, so we flip it). None for a
         # terminal/over-7-men position or when probing is off.
         move_tablebase: dict | None = None
+        mate_after: int | None = None
         after_board = board.copy(stack=False)
         after_board.push(mv)
 
@@ -218,6 +219,7 @@ def engine_line(
             refutation_uci = after.pv_uci[:12]
             refutation_san = pv_to_san(after_board, after.pv_uci)
             after_eval_cp = -round(_signed_cp(after.cp, after.mate))
+            mate_after = None if after.mate is None else -after.mate
             # Walk the refutation line to a QUIESCENT leaf (resolving any trade left hanging at
             # the engine's horizon), then count material from the mover's side.
             if settle_material:
@@ -254,6 +256,7 @@ def engine_line(
                 else None
             ),
             "tablebase": move_tablebase,
+            "mate_after": mate_after,
         }
 
     return result

@@ -19,7 +19,7 @@ function element(id) {
     id, dataset: {}, style: {}, parentElement: { addEventListener: noop }, hidden: true, textContent: "", children: [],
     classList: { add: noop, remove: noop, toggle: noop },
     scrollIntoView: noop, append: noop, focus: noop,
-    addEventListener(event, fn) { this["on" + event] = fn; },
+    addEventListener(event, fn) { this["on" + event] = (e = {}) => fn(e); },
     setAttribute(key, value) { this[key] = value; },
     removeAttribute(key) { delete this[key]; },
     replaceChildren(child) { this.child = child; },
@@ -225,7 +225,9 @@ assert.equal($("pz-prompt-line").textContent, "Win it");
 assert.equal($("pz-prev").hidden, false);
 assert.equal(help.hidden, false);
 assert.equal(help.open, false);
-for (const failure of [null, { error: "Busy" }, { ...reply, move_index: 4 }, { ...reply, opponent_reply_uci: "a1a8" }]) {
+// The move goes back when the server is away or busy, and when its answer does not fit: a wrong number, an illegal reply, a result with two moves.
+for (const failure of [null, { error: "Busy" }, { ...reply, move_index: 4 }, { ...reply, opponent_reply_uci: "a1a8" },
+  { correct: true, is_complete: true, result: { ok: true, counted: true, goal: "win", moves: [{ secs: 3 }, { secs: 3 }], median_secs: 3 } }]) {
   const request = await submit("h7h6", 3);
   if (failure) request.resolve(json(failure));
   else request.reject(new Error("offline"));
