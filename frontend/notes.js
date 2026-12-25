@@ -21,6 +21,7 @@ import {
   playerChance,
   renderMarkdown,
   reviewKey,
+  reviewedMoveNode,
   setChatSession,
   squareXY,
   syncQuickSummary,
@@ -78,11 +79,12 @@ function renderRow(id, { uci, san }, word, chance, before, sentence) {
 }
 
 export function renderCompare() {
-  const { move_uci: uci, move_san: san, classification, mistake_index } = timeline[cur];
-  const before = playerChance(timeline[cur]);
+  const node = reviewedMoveNode();
+  const { move_uci: uci, move_san: san, classification, mistake_index } = timeline[node];
+  const before = playerChance(timeline[node]);
   const better = betterMove();
   const { compare } = mistakes[mistake_index];
-  renderRow("compare-played", { uci, san }, capitalize(classification), playerChance(timeline[cur + 1]), before, compare?.played);
+  renderRow("compare-played", { uci, san }, capitalize(classification), playerChance(timeline[node + 1]), before, compare?.played);
   $("compare-better").hidden = !better;
   if (better) renderRow("compare-better", better, "Better", before, before, compare?.better);
 }
