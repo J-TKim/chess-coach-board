@@ -347,6 +347,25 @@ def test_once_the_later_search_saw_a_draw_a_move_that_keeps_it_is_right(play):
     assert second["correct"] and not second["is_complete"] and second["class_after"] == "draw"
 
 
+@pytest.mark.parametrize("goal, opening_cp, low_cp, high_cp, low, high", [
+    ("win", 500, 0, -500, "draw", "win"), ("draw", 0, 600, 0, "loss", "draw"), ("draw", 0, 600, -500, "loss", "win"),
+])
+@pytest.mark.parametrize("second", ["b2b3", "c2c3"], ids=["best-move", "another-move"])
+def test_a_later_search_that_sees_the_goal_again_raises_what_is_measured(
+    play, goal, opening_cp, low_cp, high_cp, low, high, second,
+):
+    client, cards, _, lines, _ = play
+    cards.append(_card(goal=goal))
+    _next(client)
+    lines.extend([("a2a3", opening_cp), ("h7h6 b2b3", low_cp), ("g7g6 g1g2", high_cp), ("f7f6", low_cp)])
+    assert _move(client, "a2a3").json()["class_after"] == low
+    again = _move(client, second).json()
+    assert again["correct"] and again["class_after"] == high
+    third = _move(client, "g1h1").json()
+    assert third["is_complete"] and not third["correct"] and third["class_after"] == low
+    assert third["result"]["slip"]["better_uci"] == "g1g2"
+
+
 def test_a_won_position_does_not_raise_the_goal_of_a_draw(play):
     client, cards, _, lines, _ = play
     cards.append(_card(goal="draw"))

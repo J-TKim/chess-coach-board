@@ -218,10 +218,11 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         return {"error": error, "conflict": True}
     response = {"correct": ok, "is_complete": continuation is None, "class_after": after, **reply}
     if continuation is not None:
+        reached = min(goal, after, key=CLASSES.index)
         puzzle.update(
             board=board, steps=moves, baseline=100 - continuation.win_percent,
             best_uci=continuation.pv_uci[1] if len(continuation.pv_uci) > 1 else None,
-            held=held if within_margin else min(held, after, key=CLASSES.index),
+            held=max(held, reached, key=CLASSES.index) if within_margin else reached,
         )
         return {**response, "move_index": len(moves) + 1}
 
