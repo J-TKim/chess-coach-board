@@ -12,13 +12,14 @@ from __future__ import annotations
 
 import io
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Callable
 
 import chess
 import chess.pgn
 
 from server import config
-from server.core import engine, history
+from server.core import engine, history, tablebase
 from server.core.evaluation import (
     aggregate_accuracy,
     classify,
@@ -30,6 +31,9 @@ from server.core.evaluation import (
     win_percent_from_score,
 )
 from server.core.session import MoveReview, ReviewSession
+
+
+_FEW_MEN_DEPTH = 20
 
 
 @dataclass
@@ -61,7 +65,7 @@ def _evaluate_position(board: chess.Board, *, depth: int) -> _PosEval:
         cp = float(config.MATE_SCORE_CP) if side_to_move_won else float(-config.MATE_SCORE_CP)
         return _PosEval(win_stm=win, cp_stm=cp, best_pv_uci=[], is_terminal=True)
 
-    res = engine.analyse(board.fen(), depth=depth, multipv=1)
+    res = engine.analyse(board.fen(), depth=_depth_at(board, depth), multipv=1)
     best = res.best
     return _PosEval(
         win_stm=win_percent_from_score(best.cp, best.mate),
@@ -150,6 +154,10 @@ def _depth_for_elo(elo: float | None) -> int:
     return base
 
 
+def _depth_at(board: chess.Board, depth: int) -> int:
+    return max(depth, _FEW_MEN_DEPTH) if tablebase.count_men(board) <= tablebase.PIECE_LIMIT else depth
+
+
 def move_clocks(
     index: int, clocks: list[float | None], base: float | None, increment: float,
 ) -> tuple[float | None, float | None, float | None]:
@@ -236,8 +244,9 @@ def analyze_game(
 
     if engines > 1:
         positions = [before for before, _move in steps] + [final_board]
-        unfinished = [position.fen() for position in positions if position.outcome(claim_draw=True) is None]
-        engine.sweep(unfinished, depth=depth, engines=engines)
+        unfinished = [position for position in positions if position.outcome(claim_draw=True) is None]
+        for block_depth, block in groupby(unfinished, key=lambda position: _depth_at(position, depth)):
+            engine.sweep([position.fen() for position in block], depth=block_depth, engines=engines)
 
     for before, _move in steps:
         pos_evals.append(_evaluate_position(before, depth=depth))

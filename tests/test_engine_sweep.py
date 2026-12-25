@@ -37,6 +37,10 @@ MATE = "1. f3 e5 2. g4 Qh4# 0-1"
 STALEMATE = '[SetUp "1"]\n[FEN "k7/8/8/1K6/8/8/8/2Q5 w - - 0 1"]\n\n1. Kb6 Kb8 2. Qc3 Ka8 3. Qc7 1/2-1/2'
 BACK_AND_FORTH = "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 1/2-1/2"
 ELSEWHERE = "4k3/8/8/8/8/8/4P3/4K3 w - - 0 1"
+ENDING = (
+    '[SetUp "1"]\n[FEN "4k3/2p2p2/8/8/3p4/4P3/P1P2P2/4K3 w - - 0 1"]\n\n'
+    "1. Kd2 Ke7 2. exd4 Kd6 3. c4 c5 4. dxc5+ Kxc5 *"
+)
 
 
 def answer(board):
@@ -183,6 +187,25 @@ def test_one_engine_is_asked_as_before(engines, monkeypatch, options):
     turns = [number for number, _ in asked]
     assert sorted(turns[:8]) == list(range(8)) and turns[8:] == turns[:-8]  # the engines of the pool in turn
     assert {search[1:] for stand_in in engines for search in stand_in.searches} == {(DEPTH, 1, None)}
+
+
+def depths_asked(engines):
+    return {fen: {depth for stand_in in engines for asked, depth, *_ in stand_in.searches if asked == fen} for fen in engines.asked()}
+
+
+@pytest.mark.parametrize("count", [1, 3, 8])
+def test_positions_with_at_most_seven_men_are_searched_deeper(engines, count):
+    session = analyse(ENDING, engines=count)
+    men = [chess.popcount(chess.Board(fen).occupied) for fen in fens_of(session)]
+    assert men == [9, 9, 9, 8, 8, 8, 8, 7, 6]
+    expected = {fen: {DEPTH if left > 7 else 20} for fen, left in zip(fens_of(session), men)}
+    assert depths_asked(engines) == expected
+    assert sorted(engines.asked()) == sorted(fens_of(session))  # each one once
+
+
+def test_a_review_that_is_deeper_anyway_keeps_its_depth_in_an_ending(engines):
+    game_analysis.analyze_game(ENDING, player="white", depth=21, engines=3)
+    assert set().union(*depths_asked(engines).values()) == {21}
 
 
 def test_the_blocks_run_at_the_same_time(engines):
