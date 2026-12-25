@@ -121,6 +121,9 @@ class _EnginePool:
                 continue
         raise SearchStopped
 
+    def any_free(self) -> bool:
+        return not self._started or not self._pool.empty()
+
     def _give_back(self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine) -> None:
         with self._lock:
             if pool is self._pool:
@@ -399,6 +402,10 @@ def analyse(
 
 def sweep(fens: list[str], *, depth: int, engines: int) -> None:
     _POOL.sweep(fens, depth=depth, engines=engines)
+
+
+def any_free() -> bool:
+    return _POOL.any_free()
 
 
 def store_path() -> str:
