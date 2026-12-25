@@ -757,8 +757,8 @@
             <details class="difficulty status" id="solve-difficulty" hidden>
               <summary>Difficulty <span id="solve-level"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></summary>
               <div class="group">
-                <button type="button" id="pz-easier" aria-pressed="false">◂ Easier</button>
-                <button type="button" id="pz-harder" aria-pressed="false">Harder ▸</button>
+                <button type="button" id="pz-easier" aria-pressed="false">Easier</button>
+                <button type="button" id="pz-harder" aria-pressed="false">Harder</button>
                 <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
                   <input type="checkbox" id="pz-weakness" /> Train my weaknesses
                 </label>
@@ -951,10 +951,10 @@
             <form id="pz-chat-form" class="chat-form">
               <input id="pz-chat-input" type="text" autocomplete="off"
                 placeholder="Ask a follow-up…" aria-label="Ask a follow-up question" />
-              <button type="submit" id="pz-chat-send" aria-label="Send" title="Send">→</button>
+              <button type="submit" id="pz-chat-send" aria-label="Send" title="Send"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </form>
           </div>
-          <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
+          <a href="#" id="pz-replay" class="pz-replay" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11.5a6 6 0 0 1 0 12H10"/></svg>Replay in full game</a>
         </div>
 
         <div class="source" id="pz-game-source" hidden></div>
@@ -966,10 +966,9 @@
               <summary>
                 Stats
                 <span id="pz-rating" hidden>Puzzle rating <b></b></span>
-                <span class="chevron" aria-hidden="true">›</span>
               </summary>
               <div class="pz-stats">
-                <span class="pz-daily" id="pz-daily" hidden></span>
+                <span class="pz-daily" id="pz-daily" hidden><svg class="icon flame" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M11.5 2c1 5-4.7 6.6-3.1 11.1-1.6-.6-2.7-2.1-2.9-3.9C1.2 15.6 5.6 22 12 22c5.1 0 8.4-3.6 8.4-8.1 0-3-1.5-5.6-3.2-7.1.1 1.6-.2 2.9-1.1 3.9C16.8 7.1 14.4 3.8 11.5 2Z"/></svg><span id="pz-daily-days"></span></span>
                 <span class="pz-streak" id="pz-streak"></span>
               </div>
               <div class="muted" id="solve-stats-status" role="status" hidden></div>
@@ -1076,7 +1075,7 @@
           </details>
           <details id="review-moves" data-tab="moves">
             <summary>Move list</summary>
-            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+            <button id="movelist-expand" type="button" class="movelist-expand" aria-expanded="false">Show all</button>
             <ol id="movelist" class="movelist compact"></ol>
           </details>
           <details data-tab="moves">
@@ -1105,7 +1104,7 @@
               <form id="chat-form" class="chat-form">
                 <input id="chat-input" type="text" autocomplete="off"
                   placeholder="e.g. why is this bad? · what should I do here?" />
-                <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
+                <button type="submit" id="chat-send" aria-label="Send" title="Send"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
               </form>
             </div>
           </details>

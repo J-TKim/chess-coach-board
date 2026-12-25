@@ -358,7 +358,7 @@ for (const [total_games, end, words, watched] of [
   const preview = () => [text($("preview-title")), text($("preview-result")), $("preview-board").shown, text($("preview-mistake"))];
   assert.equal(latest(page), null);
   assert.deepEqual(names(page), ["Rival 1", "Dora", "Rival 3", "Rival 4", "Rival 5", "Ann vs Rival 6"]);
-  assert.deepEqual([pressed(page), rows(page)[0].querySelector(".chevron")?.getAttribute("aria-hidden")], [["Rival 1"], "true"]);
+  assert.deepEqual([pressed(page), rows(page)[0].querySelector(".past-game > .icon")?.getAttribute("aria-hidden")], [["Rival 1"], "true"]);
   assert.deepEqual(preview(), ["Rival 1", "White · Win", true, "Move 2 · BlunderWin chance 52% → 7%"]);
   const drawn = () => page.board("preview-board").drawn;
   assert.deepEqual([drawn().fen, drawn().orientation, drawn().viewOnly, drawn().coordinates, drawn().animation], [worst.fen, "white", true, false, { enabled: false }]);
@@ -709,7 +709,7 @@ for (const source of ["add", "lichess", "chesscom", "paste", "supabase"]) {
     time_control: "900+10", played_at: "2026-01-05T10:00:00Z", has_session: true, accuracy: 71.25, counts: { blunder: 2 }, ...changes });
   const page = await start({ "/api/supabase/games": { games: [cloud(1), cloud(2, { has_session: false, accuracy: null, counts: null })], total: 30 } }, phone);
   await open(page, "supabase");
-  assert.deepEqual(rows(page, "source-list").map(text).map(words => words.replace("›", "").trim()), [
+  assert.deepEqual(rows(page, "source-list").map(text), [
     `Cloud 1 Black · 15+10 · ${day("2026-01-05")} Loss 71.3% accuracy 2 blunders`, `Cloud 2 Black · 15+10 · ${day("2026-01-05")} Loss Not analysed yet`,
     "Show more (28)"]);
   await page.press(rows(page, "source-list").at(-1));

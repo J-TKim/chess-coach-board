@@ -785,7 +785,7 @@ function openButton(row) {
   button.type = "button";
   button.className = "op-open";
   button.dataset.key = "open-" + row.game_id + "-" + row.side + "-" + row.node;
-  button.textContent = "Open ›";
+  button.textContent = "Open";
   button.setAttribute("aria-label", "Open game at " + row.line);
   button.addEventListener("click", () => openRow(row));
   return button;
