@@ -1,18 +1,25 @@
 """Board API routes.
 
 Handlers are plain `def` (not `async def`) on purpose: the engine calls are blocking, so
-Starlette runs these in its threadpool and they don't stall the event loop. They read/write
-the same singleton ReviewSession + engine pool the MCP tools use.
+Starlette runs these in its threadpool and they don't stall the event loop. Only `/best-moves`
+and `/threats` are `async def`: they send their search to the threadpool themselves and stop it
+when the client has gone. All read/write the same singleton ReviewSession + engine pool the MCP
+tools use.
 """
 from __future__ import annotations
 
+import asyncio
+import threading
+
 import chess
 from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
 from server import config
 from server.core import app_liveness
+from server.core import engine
 from server.core import lines
 from server.core import local_llm
 from server.core import history as history_mod
@@ -205,7 +212,7 @@ def best_move(body: FenBody) -> JSONResponse:
 
 
 @router.post("/best-moves")
-def best_moves(body: BestMovesBody) -> JSONResponse:
+async def best_moves(body: BestMovesBody, request: Request) -> JSONResponse:
     """Top-N engine moves (multipv) for a position, for the live best-move arrows.
 
     Called repeatedly at increasing depth by the board so the arrows refine over time.
@@ -216,7 +223,10 @@ def best_moves(body: BestMovesBody) -> JSONResponse:
         return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
 
     depth, multipv = _search_args(body)
-    info = lines.engine_line(body.fen, depth=depth, multipv=multipv)
+    try:
+        info = await _line_while_connected(request, body.fen, depth, multipv)
+    except engine.SearchStopped:
+        return JSONResponse({"moves": []})
     src = info.get("lines") or [
         {
             "line_uci": info["line_uci"],
@@ -239,7 +249,7 @@ def best_moves(body: BestMovesBody) -> JSONResponse:
 
 
 @router.post("/threats")
-def threats(body: BestMovesBody) -> JSONResponse:
+async def threats(body: BestMovesBody, request: Request) -> JSONResponse:
     """Top-N threats in a position: the moves the side NOT to move is threatening to play.
 
     Implemented as a null-move search (the standard "threat" analysis): pass the turn to the
@@ -256,7 +266,22 @@ def threats(body: BestMovesBody) -> JSONResponse:
     if null_fen is None:
         return JSONResponse({"moves": []})
 
-    return best_moves(body.model_copy(update={"fen": null_fen}))
+    return await best_moves(body.model_copy(update={"fen": null_fen}), request)
+
+
+async def _line_while_connected(request: Request, fen: str, depth: int, multipv: int) -> dict:
+    stop = threading.Event()
+    watch = asyncio.create_task(_stop_when_gone(request, stop))
+    try:
+        return await run_in_threadpool(lines.engine_line, fen, depth=depth, multipv=multipv, stop=stop)
+    finally:
+        watch.cancel()
+
+
+async def _stop_when_gone(request: Request, stop: threading.Event) -> None:
+    while (await request.receive())["type"] != "http.disconnect":
+        pass
+    stop.set()
 
 
 @router.get("/position/{index}")

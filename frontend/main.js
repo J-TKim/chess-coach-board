@@ -88,6 +88,7 @@ let threatArrowOn = false;
 let threatArrows = [];
 const THREAT_DEPTH = 16; // one fixed-depth probe is enough for "what's the threat?"
 let searchGen = 0; // bumped on every position change to invalidate in-flight searches
+let searches = new AbortController();
 const SEARCH_DEPTHS = [14, 18, 22]; // escalating precision; arrows update after each
 const SEARCH_MAX_MS = 5000; // stop deepening after this, even if more depth is available
 const SEARCH_DEBOUNCE_MS = 120; // coalesce rapid navigation before hitting the engine
@@ -327,11 +328,17 @@ function movesToArrows(moves, brush = "green", boldWidth = 13) {
   return out;
 }
 
+function stopSearches() {
+  searchGen += 1;
+  searches.abort();
+  searches = new AbortController();
+}
+
 // Refresh the engine-driven arrows (best moves + threats) for the current position. Bumps
 // searchGen so any in-flight search for a previous position cancels itself; each enabled
 // arrow kind then fetches independently.
 function refreshBestMoves() {
-  searchGen += 1; // cancel any in-flight search
+  stopSearches();
   bestArrows = [];
   threatArrows = [];
   drawArrows();
@@ -356,6 +363,7 @@ async function deepenBestMoves(fen, myGen) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ fen, depth, multipv: 3 }),
+        signal: searches.signal,
       }).then((r) => r.json());
     } catch (_) {
       return;
@@ -380,6 +388,7 @@ async function fetchThreats(fen, myGen) {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ fen, depth: THREAT_DEPTH, multipv: 3 }),
+      signal: searches.signal,
     }).then((r) => r.json());
   } catch (_) {
     return;
@@ -1597,7 +1606,7 @@ export function navigate(kind, opts = {}) {
   if (!withinHome) {
     chatGen++;
     coachAiToken++;
-    searchGen++;
+    stopSearches();
     positionGen++;
     reviewReady = false;
     invalidateNotes();

@@ -161,10 +161,10 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     initNavigation();
     ({ boot, navigate, descriptor, setRoute, route: () => structuredClone(route) })
   `, {
-    ...shared, ...app, structuredClone, chatGen: 0, coachAiToken: 0, searchGen: 0, CSS: { escape: String },
+    ...shared, ...app, structuredClone, chatGen: 0, coachAiToken: 0, CSS: { escape: String },
     get puzzleMode() { return app.puzzleMode(); },
     reviewKey: noop, restoreInsights: noop, loadTodayCauses: noop, renderReview: noop, isLocalPage: () => true,
-    captureOffsets: noop, closeModal: noop, invalidateNotes: noop, modal: () => null,
+    captureOffsets: noop, closeModal: noop, invalidateNotes: noop, stopSearches: noop, modal: () => null,
     finishEntry: noop, scheduleDayHint: noop, refreshDayIfStale: noop, setTodayDate: noop,
     refreshDrillProgress: noop, refreshReturn: noop, startHeartbeat: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,

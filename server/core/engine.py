@@ -28,6 +28,7 @@ from server.core.evaluation import win_percent_from_score
 # depth and multipv the board explores, so bound it. Oldest entries go first (dicts keep order).
 _CACHE_MAX = 50_000
 _TAKE_POLL_SECONDS = 1.0
+_STOPPABLE_POLL_SECONDS = 0.02
 STORE_FILE = "engine-cache.jsonl"
 _STORE_KEY = ("engine", "threads", "hash_mb", "depth", "multipv", "fen")
 
@@ -56,6 +57,10 @@ class AnalysisResult:
     @property
     def best(self) -> EngineLine:
         return self.lines[0]
+
+
+class SearchStopped(Exception):
+    pass
 
 
 class _EnginePool:
@@ -106,14 +111,15 @@ class _EnginePool:
                 self._pool.put(eng)
             self._started = True
 
-    def _take(self) -> tuple[Queue[chess.engine.SimpleEngine], chess.engine.SimpleEngine]:
-        while True:
+    def _take(self, stop: threading.Event | None) -> tuple[Queue[chess.engine.SimpleEngine], chess.engine.SimpleEngine]:
+        while stop is None or not stop.is_set():
             self._ensure_started()
             pool = self._pool
             try:
-                return pool, pool.get(timeout=_TAKE_POLL_SECONDS)
+                return pool, pool.get(timeout=_TAKE_POLL_SECONDS if stop is None else _STOPPABLE_POLL_SECONDS)
             except Empty:
                 continue
+        raise SearchStopped
 
     def _give_back(self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine) -> None:
         with self._lock:
@@ -220,6 +226,7 @@ class _EnginePool:
         persist: bool = False,
         seconds: float | None = None,
         threads: int | None = None,
+        stop: threading.Event | None = None,
     ) -> AnalysisResult:
         multipv = max(1, multipv)
         # Normalise FEN for stable cache keys (en passant / move counters matter to
@@ -240,14 +247,14 @@ class _EnginePool:
         # process died at once (e.g. the whole pool was killed).
         last_exc: chess.engine.EngineError | None = None
         for attempt in range(max(1, config.ENGINE_POOL_SIZE) + 1):
-            pool, eng = self._take()
+            pool, eng = self._take(stop)
             try:
                 limit = chess.engine.Limit(depth=depth, time=seconds)
                 if threads is None:
-                    infos = eng.analyse(board, limit, multipv=multipv)
+                    infos = _search(eng, stop, board, limit, multipv=multipv)
                 else:
                     try:
-                        infos = eng.analyse(board, limit, multipv=multipv, options={"Threads": threads})
+                        infos = _search(eng, stop, board, limit, multipv=multipv, options={"Threads": threads})
                     finally:
                         eng.configure({"Threads": config.ENGINE_THREADS})
             except chess.engine.EngineError as exc:
@@ -315,6 +322,20 @@ class _EnginePool:
                 _quit(eng)
 
 
+def _search(
+    eng: chess.engine.SimpleEngine, stop: threading.Event | None, board: chess.Board, limit: chess.engine.Limit, **options,
+) -> chess.engine.InfoDict | list[chess.engine.InfoDict]:
+    if stop is None:
+        return eng.analyse(board, limit, **options)
+    with eng.analysis(board, limit, **options) as running:
+        while not stop.is_set():
+            if running.would_block():
+                stop.wait(_STOPPABLE_POLL_SECONDS)
+            elif running.next() is None:
+                return running.multipv
+    raise SearchStopped
+
+
 def _quit(eng: chess.engine.SimpleEngine) -> None:
     try:
         eng.quit()
@@ -370,9 +391,10 @@ def analyse(
     persist: bool = False,
     seconds: float | None = None,
     threads: int | None = None,
+    stop: threading.Event | None = None,
 ) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
-    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds, threads=threads)
+    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds, threads=threads, stop=stop)
 
 
 def sweep(fens: list[str], *, depth: int, engines: int) -> None:

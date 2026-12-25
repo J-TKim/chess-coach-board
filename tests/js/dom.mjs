@@ -266,13 +266,24 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
   const stop = timer => { timers = timers.filter(one => one !== timer); };
   const clock = { now: () => now };
 
-  const requests = [], held = new Map();
+  const requests = [], aborted = [], held = new Map();
   const fetch = (url, options) => new Promise((resolve, reject) => {
-    const body = options?.body && JSON.parse(options.body);
-    requests.push(body ? [url, body] : [url]);
+    const body = options?.body && JSON.parse(options.body), signal = options?.signal;
+    const request = body ? [url, body] : [url];
+    const abort = () => {
+      aborted.push(request);
+      reject(signal.reason);
+    };
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort);
+    requests.push(request);
     const sent = server(url, body), ok = !(sent instanceof Failure);
     const answer = structuredClone(ok ? sent : sent.body);
-    const arrive = () => answer instanceof Error ? reject(answer) : resolve({ ok, json: async () => answer });
+    const arrive = () => {
+      signal?.removeEventListener("abort", abort);
+      if (answer instanceof Error) reject(answer);
+      else resolve({ ok, json: async () => answer });
+    };
     const keep = held.get(url);
     held.delete(url);
     if (keep) keep(arrive);
@@ -289,10 +300,15 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
     };
   };
   const arrive = late && hold(late);
+  const sinceLastLook = list => url => {
+    const found = list.filter(([asked]) => asked === url);
+    for (const request of found) list.splice(list.indexOf(request), 1);
+    return found.map(([, body]) => body);
+  };
 
   const storage = kept => ({ getItem: key => kept[key] ?? null, setItem(key, value) { kept[key] = value; }, removeItem(key) { delete kept[key]; } });
   const api = runInNewContext(code, {
-    document, window, history, fetch, URL, URLSearchParams, location: new URL(address),
+    document, window, history, fetch, URL, URLSearchParams, AbortController, location: new URL(address),
     localStorage: storage(saved), sessionStorage: storage(session), CSS: { escape: String },
     setTimeout: later, clearTimeout: stop, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: stop,
     requestAnimationFrame: fn => later(fn, 16), performance: clock, ResizeObserver: class { observe() {} },
@@ -314,12 +330,9 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
       }
       now = end;
     },
-    // What was asked of one address since the last look.
-    asked(url) {
-      const found = requests.filter(([asked]) => asked === url);
-      for (const request of found) requests.splice(requests.indexOf(request), 1);
-      return found.map(([, body]) => body);
-    },
+    // What was asked of one address since the last look, and what the page gave up before the answer came.
+    asked: sinceLastLook(requests),
+    aborted: sinceLastLook(aborted),
     async press(target) {
       const el = typeof target === "string" ? $(target) : target;
       assert.ok(el?.shown && !el.disabled, `${el?.id || target} can be pressed`);
