@@ -704,6 +704,7 @@ class ExplainBody(BaseModel):
     id: str
     outcome: str  # solved_first_try | solved_with_hints | failed
     your_move: str | None = None
+    ply_index: int | None = None
 
 
 @router.post("/puzzle/explain")
@@ -717,15 +718,18 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
     tried = current.tried if current is not None else None
+    # The position the follow-up chat should ground on: the solve position (mistake puzzles have
+    # no forced line, so `fen` is it). `session_id` lets the chat thread onto this explanation.
+    chat_fen = puzzle.get("solve_fen") or puzzle.get("fen")
+    if body.outcome == "failed" and body.your_move and body.ply_index:
+        tried = puzzles_mod.tried_moves(puzzle, body.ply_index, body.your_move)
+        chat_fen = puzzles_mod.position_fen(puzzle, body.ply_index)
     try:
         result = claude_bridge.explain_puzzle(
             puzzle, body.outcome, your_move=body.your_move, tried=tried
         )
     except claude_bridge.ChatError as exc:
         return JSONResponse({"error": str(exc)}, status_code=503)
-    # The position the follow-up chat should ground on: the solve position (mistake puzzles have
-    # no forced line, so `fen` is it). `session_id` lets the chat thread onto this explanation.
-    chat_fen = puzzle.get("solve_fen") or puzzle.get("fen")
     return JSONResponse({
         "answer": result.get("answer", ""),
         "session_id": result.get("session_id"),

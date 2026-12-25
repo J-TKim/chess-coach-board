@@ -1310,7 +1310,7 @@ for (const [source, changes, finish, onward] of [
 
 // --- the review of one Storm puzzle ---
 {
-  const log = [{ id: "storm-1", fen: fork, solved: false, your_move: "d5b4", side_to_move: "white", themes: ["fork"], rating: 800 }];
+  const log = [{ id: "storm-1", fen: fork, solved: false, your_move: "d5b4", ply_index: 1, side_to_move: "white", themes: ["fork"], rating: 800 }];
   const view = { active: true, remaining: 0, score: 0, combo: 0, results: [], puzzle: { fen: fork, side_to_move: "white" } };
   const page = await open("your_games", {
     [done + "storm/start"]: view, [done + "storm/next"]: { ended: true, score: 0, misses: 1, best_combo: 0, log },

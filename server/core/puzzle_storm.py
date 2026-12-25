@@ -72,7 +72,7 @@ def _now(now: Optional[float]) -> float:
     return time.time() if now is None else now
 
 
-def _log_entry(puzzle: dict, *, solved: bool, your_move: Optional[str]) -> dict:
+def _log_entry(puzzle: dict, *, solved: bool, your_move: Optional[str], ply_index: int) -> dict:
     """A compact, solution-free record of one resolved storm puzzle for the post-run AI review."""
     themes = [t for t in (puzzle.get("themes") or []) if t]
     return {
@@ -84,6 +84,7 @@ def _log_entry(puzzle: dict, *, solved: bool, your_move: Optional[str]) -> dict:
         "rating": int(round(float(puzzle.get("rating", 1500) or 1500))),
         "solved": bool(solved),
         "your_move": your_move,  # the solver's move (the wrong one on a miss) — grounds the coach
+        "ply_index": ply_index,
     }
 
 
@@ -95,6 +96,8 @@ def start(state: dict, *, now: Optional[float] = None) -> dict:
     """Begin a fresh storm run and serve the first puzzle. Counts as a day of practice."""
     global _RUN
     t = _now(now)
+    if _RUN is not None and not _RUN.ended:
+        _finish(_RUN, state, now=t)
     seed = (int(state.get("user_seed", 0)) ^ int(t)) & 0x7FFFFFFF
     _RUN = StormRun(
         state.get("rating", 1500.0), seed, t, config.PUZZLE_STORM_DURATION,
@@ -170,7 +173,7 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
         run.combo = 0
         run.misses += 1
         run.results.append(False)
-        run.log.append(_log_entry(prog.puzzle, solved=False, your_move=uci))
+        run.log.append(_log_entry(prog.puzzle, solved=False, your_move=uci, ply_index=prog.ply_index))
         run.deadline -= _WRONG_PENALTY  # a wrong move costs time
         prog.finished = True
         out = {"correct": False, "puzzle_done": True, "solved": False}
@@ -184,7 +187,7 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
         run.combo += 1
         run.best_combo = max(run.best_combo, run.combo)
         run.results.append(True)
-        run.log.append(_log_entry(prog.puzzle, solved=True, your_move=uci))
+        run.log.append(_log_entry(prog.puzzle, solved=True, your_move=uci, ply_index=prog.ply_index))
         bonus = 0.0
         if run.combo % _COMBO_BONUS_EVERY == 0:
             bonus = _COMBO_TIME_BONUS

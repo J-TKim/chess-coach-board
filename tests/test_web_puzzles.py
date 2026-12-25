@@ -11,7 +11,7 @@ import chess
 import pytest
 from fastapi.testclient import TestClient
 
-from server import config, mcp_server
+from server import claude_bridge, config, mcp_server
 from server.core import puzzle_endgame, puzzle_rating, puzzle_safety, puzzle_scan, puzzle_session, puzzle_storm
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
@@ -626,6 +626,64 @@ def test_storm_review_logs_a_solved_puzzle(client):
             break
     log = client.get("/api/puzzle/storm/review").json()["log"]
     assert log and log[-1]["solved"] is True
+
+
+_FORK = {
+    "id": "fork", "fen": "r4k2/8/8/3N4/8/8/8/6K1 b - - 0 1", "moves": ["f8e8", "d5c7", "e8d7", "c7a8"],
+    "rating": 1350, "rd": 50, "themes": ["fork", "endgame"],
+}
+_FORK_START, _FORK_AFTER_THE_CHECK = "r3k3/8/8/3N4/8/8/8/6K1 w - - 1 2", "r7/2Nk4/8/8/8/8/8/6K1 w - - 3 3"
+
+
+@pytest.mark.parametrize("line, tried, chat_fen", [
+    (["d5b4"], [("d5b4", _FORK_START, False, 1)], _FORK_START),
+    (["d5c7", "c7b5"], [("d5c7", _FORK_START, True, 1), ("c7b5", _FORK_AFTER_THE_CHECK, False, 3)], _FORK_AFTER_THE_CHECK),
+], ids=["first move", "later move"])
+def test_the_coach_sees_a_storm_miss_in_the_position_it_was_played_in(client, monkeypatch, line, tried, chat_fen):
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [_FORK])
+    explained = []
+    monkeypatch.setattr(claude_bridge, "explain_puzzle", lambda puzzle, outcome, **facts: (
+        explained.append((puzzle["id"], outcome, facts["tried"])) or {"answer": "The knight leaves the fork.", "session_id": "one"}
+    ))
+    client.post("/api/puzzle/storm/start")
+    for uci in line:
+        client.post("/api/puzzle/storm/move", json={"uci": uci})
+    [missed] = client.post("/api/puzzle/storm/end").json()["log"]
+    asked = {"id": missed["id"], "outcome": "failed", "your_move": missed["your_move"], "ply_index": missed["ply_index"]}
+    assert client.post("/api/puzzle/explain", json=asked).json() == {
+        "answer": "The knight leaves the fork.", "session_id": "one", "chat_fen": chat_fen,
+    }
+    assert explained == [("fork", "failed", [dict(zip(("uci", "fen_before", "correct", "ply_index"), move)) for move in tried])]
+
+
+@pytest.mark.parametrize("asked", [
+    {"outcome": "solved_first_try", "your_move": "c7a8", "ply_index": 3}, {"outcome": "failed", "ply_index": 3},
+    {"outcome": "failed", "your_move": "c7b5"},
+], ids=["solved", "no move", "no place"])
+def test_without_a_miss_and_its_place_the_coach_starts_from_the_puzzle(client, monkeypatch, asked):
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [_FORK])
+    monkeypatch.setattr(claude_bridge, "explain_puzzle", lambda puzzle, outcome, *, your_move, tried: {"answer": [your_move, tried]})
+    answer = client.post("/api/puzzle/explain", json={"id": "fork", **asked}).json()
+    assert (answer["answer"], answer["chat_fen"]) == ([asked.get("your_move"), None], _FORK_START)
+
+
+def test_a_miss_with_its_place_is_not_the_try_of_an_exercise_with_the_same_puzzle(client, monkeypatch):
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [_FORK])
+    puzzle_session.set_current(_FORK)
+    client.post("/api/puzzle/move", json={"id": "fork", "uci": "d5b4"})
+    monkeypatch.setattr(claude_bridge, "explain_puzzle", lambda puzzle, outcome, *, your_move, tried: {"answer": [move["uci"] for move in tried]})
+    asked = {"id": "fork", "outcome": "failed", "your_move": "d5b4"}
+    assert client.post("/api/puzzle/explain", json=asked).json()["answer"] == ["d5b4"]
+    of_the_run = client.post("/api/puzzle/explain", json={**asked, "your_move": "c7b5", "ply_index": 3}).json()
+    assert (of_the_run["answer"], of_the_run["chat_fen"]) == (["d5c7", "c7b5"], _FORK_AFTER_THE_CHECK)
+
+
+def test_the_coach_can_be_asked_about_a_puzzle_without_a_line(client, monkeypatch):
+    damaged = {"id": "damaged", "fen": _FORK_START, "moves": [], "rating": 1350, "rd": 50, "themes": []}
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [damaged])
+    monkeypatch.setattr(claude_bridge, "explain_puzzle", lambda puzzle, outcome, *, your_move, tried: {"answer": [your_move, tried]})
+    answer = client.post("/api/puzzle/explain", json={"id": "damaged", "outcome": "failed", "your_move": "d5b4", "ply_index": 1}).json()
+    assert (answer["answer"], answer["chat_fen"]) == (["d5b4", []], _FORK_START)
 
 
 def test_puzzle_solution_reveals_the_line_for_review(client):
