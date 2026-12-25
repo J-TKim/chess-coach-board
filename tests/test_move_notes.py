@@ -351,8 +351,128 @@ def test_the_note_names_at_most_two_extra_moves_for_the_engine(claude, engine_ca
     prompt = claude["cmds"][0][2]
     # O-O is already in the facts (the best line); Bc4 and Qh7 take the two engine lines; a4 is left out.
     assert "- Bc4: " in prompt and "- Qh7: " in prompt and "- a4: " not in prompt
-    assert "- Qxf7: not a legal move here or after Kf1." in prompt
+    assert "- Qxf7: not a legal move here, after Kf1, after Kf1 Qb6 or after Kf1 with Black's move left out." in prompt
     assert set(engine_calls) == {GAME2, _after(GAME2, "b3c4"), _after(GAME2, "h8h7")}
+
+
+def _facts_of(monkeypatch, moves: str, reply: str | None, note: str) -> str:
+    """The facts for White's note on the last of `moves`, a made-up opening, when the engine's answer to it is `reply`."""
+    sess = _opening_game("white", moves)
+    after = chess.Board(sess.timeline[-1]["fen"])
+    if reply:
+        monkeypatch.setitem(ENGINE, after.fen(), (0, [after.parse_san(reply).uci()]))
+    return cb._note_facts(sess, len(sess.timeline) - 1, note, [])
+
+
+def test_a_plan_for_the_next_move_is_judged_after_the_best_reply(engine_calls, monkeypatch):
+    # The knight reaches d5 only from c3, so the plan is a move for the position after Black's answer.
+    answered = _after(chess.STARTING_FEN, "b1c3", "a7a6")
+    monkeypatch.setitem(ENGINE, answered, (40, ["e2e4", "e7e5"]))
+    monkeypatch.setitem(ENGINE, _after(answered, "c3d5"), (90, ["e7e6"]))
+    facts = _facts_of(monkeypatch, "Nc3", "a6", "Nc3, and then Nd5 was the plan.")
+    (verdict,) = [line for line in facts.splitlines() if line.startswith("- Nd5")]
+    assert verdict.startswith("- Nd5 (after Nc3 a6): ") and "the engine prefers e4" in verdict
+    assert "- The line after Nd5 (after Nc3 a6), with the mover's material after each move: Nd5 (+0) e6 (+0)." in facts
+    assert "not a legal move" not in facts
+
+
+def test_a_plan_after_a_stored_mistake_uses_the_reply_of_the_review(engine_calls):
+    # The review knows Qb6 already: only the plan itself takes the engine, before and after it.
+    facts = cb._note_facts(session_mod.get_session(), 1, "Then Kg1 and the king is safe.", [])
+    assert "- Kg1 (after Kf1 Qb6): " in facts
+    answered = _after(GAME2, "e1f1", "a5b6")
+    assert set(engine_calls) == {answered, _after(answered, "f1g1")}
+
+
+@pytest.mark.parametrize("moves, reply, plan", [
+    ("Nf3 e6 Ng5", "Qxg5", "Nxf7"),  # the reply takes the piece
+    ("d4 e6 Bf4", "Bb4+", "Bxc7"),  # the reply gives check
+    ("f3 e5 g4", "Qh4#", "Bg2"),  # the reply ends the game
+])
+def test_a_plan_the_best_reply_stops_is_possible_but_stopped(engine_calls, monkeypatch, moves, reply, plan):
+    _facts_of(monkeypatch, moves, reply, "No plan.")
+    without_plan = set(engine_calls)
+    facts = _facts_of(monkeypatch, moves, reply, f"I wanted {plan} next.")
+    played = moves.split()[-1]
+    assert f"- {plan}: a possible next move after {played}, but the best reply {reply} stops it." in facts
+    # There is no position to judge it in, so it takes no engine line.
+    assert set(engine_calls) == without_plan
+
+
+def test_a_plan_is_only_called_possible_when_no_reply_is_known(engine_calls, monkeypatch):
+    assert "- Nd5: a possible next move after Nc3.\n" in _facts_of(monkeypatch, "Nc3", None, "Then Nd5.") + "\n"
+
+
+def test_a_check_is_not_passed_over_to_try_a_plan(engine_calls, monkeypatch):
+    # With Black's answer to the check left out, the queen could take the king.
+    facts = _facts_of(monkeypatch, "e4 f6 Qh5+", "g6", "Qxe8 was the idea.")
+    assert "- Qxe8: not a legal move here, after Qh5+ or after Qh5+ g6." in facts
+
+
+@pytest.mark.parametrize("fen, played, plan", [
+    ("7k/8/5K2/8/8/8/8/6Q1 w - - 0 1", "Qg6", "Qh7#"),  # stalemate
+    ("6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1", "Ra8#", "Rb8"),  # mate
+])
+def test_no_plan_follows_a_move_that_ends_the_game(engine_calls, fen, played, plan):
+    board = chess.Board(fen)
+    line = [{"san": played, "uci": board.parse_san(played).uci()}]
+    assert cb._named_move_facts(board, line, f"Then {plan}.", (set(), set()), 5.0) == [
+        f"- {plan}: not a legal move here or after {played}."
+    ]
+
+
+def test_a_move_two_pieces_can_make_is_judged_for_both(engine_calls, monkeypatch):
+    # Both knights reach d2, so "Nd2" alone is no move for the board, but it is not impossible either.
+    facts = _facts_of(monkeypatch, "d4 a6 Nf3 h6 e3", "h5", "Nd2 was the other plan.")
+    assert "- Nbd2: " in facts and "- Nfd2: " in facts
+    assert "not a legal move" not in facts
+
+
+def test_a_plan_two_pieces_can_make_is_judged_for_both(engine_calls, monkeypatch):
+    facts = _facts_of(monkeypatch, "Nf3 a6 d3", "h6", "Then Nd2+.")
+    assert "- Nbd2 (after d3 h6): " in facts and "- Nfd2 (after d3 h6): " in facts
+
+
+def test_two_readings_of_one_move_take_both_engine_lines(engine_calls, monkeypatch):
+    facts = _facts_of(monkeypatch, "d4 a6 Nf3 h6 e3", "h5", "Nd2, or Bd2, or Qd2.")
+    assert "- Nbd2: " in facts and "- Nfd2: " in facts and "- Bd2: " not in facts and "- Qd2: " not in facts
+
+
+def test_the_check_tells_coach_that_a_named_move_can_be_a_plan(claude, engine_calls):
+    claude["answers"] = ["Kf1 let Qb6 hit f2."]
+    client = _client()
+    client.post("/api/note", json={"ply": 1, "note": NOTE})
+    _check(client)
+    (rule,) = [line for line in claude["cmds"][0][2].splitlines() if "a plan for the player's next move" in line]
+    assert rule.startswith("- ") and "never say more than that" in rule
+
+
+def test_squares_whose_guards_change_get_their_facts_after_the_move_too(engine_calls, monkeypatch):
+    # The note plans in squares: the bishop looks at b5 only once the pawn has left e2.
+    facts = _facts_of(monkeypatch, "e4", "e5", "The bishop wants b5, and a3 stays quiet.").splitlines()
+    before = facts.index("Squares the note names, in the position before the move:")
+    after = facts.index("The same squares after e4, where that changes something:")
+    assert facts[before + 1] == "- b5 (empty): White pieces that reach it: none; Black pieces that reach it: none."
+    assert facts[after + 1:] == ["- b5 (empty): White pieces that reach it: bishop f1; Black pieces that reach it: none."]
+
+
+def test_a_square_no_pawn_can_go_to_is_not_called_an_illegal_move(engine_calls, monkeypatch):
+    facts = _facts_of(monkeypatch, "e4 e5 Nf3", "Nc6", "No piece of mine looks at e6.")
+    assert "- e6 (empty): " in facts and "not a legal move" not in facts
+
+
+def test_squares_the_move_does_not_change_are_named_once(engine_calls, monkeypatch):
+    facts = _facts_of(monkeypatch, "e4", "e5", "a3 stays quiet.")
+    assert "The same squares after" not in facts
+
+
+@pytest.mark.parametrize("moves, note, fact", [
+    ("e4 e5 Nf3", "I expected Nc6.", "- Nc6 (after Nf3): "),
+    # White could play a5 next as well, but the note's a5 is read as Black's answer, as before.
+    ("a4", "It stops a5.", "- a5 (after a4): "),
+])
+def test_a_move_of_the_opponent_keeps_its_own_answer(engine_calls, monkeypatch, moves, note, fact):
+    assert fact in _facts_of(monkeypatch, moves, "d5", note)
 
 
 @pytest.mark.parametrize("text, squares", [
@@ -386,12 +506,12 @@ def test_only_the_first_eight_squares_of_a_note_get_facts():
 
 def test_a_square_the_facts_hold_already_takes_no_engine_line(engine_calls):
     board = chess.Board(GAME2)
-    after = chess.Board(_after(GAME2, "e1f1"))
+    line = [{"san": "Kf1", "uci": "e1f1"}]
     note = "a4 was the other plan."
-    named = cb._named_move_facts(board, after, note, (set(), set()), 5.0, "Kf1")
+    named = cb._named_move_facts(board, line, note, (set(), set()), 5.0)
     assert named and engine_calls
     engine_calls.clear()
-    assert cb._named_move_facts(board, after, note, (set(), {"a4"}), 5.0, "Kf1") == []
+    assert cb._named_move_facts(board, line, note, (set(), {"a4"}), 5.0) == []
     assert engine_calls == []
 
 
@@ -475,14 +595,14 @@ def analysed():
     analysis_cache.store(session_mod.get_session())
 
 
-def _opening_game(player: str) -> ReviewSession:
-    """A made-up game from the first move on: 1.e4 a6 2.e5 d5."""
+def _opening_game(player: str, moves: str = "e4 a6 e5 d5") -> ReviewSession:
+    """A made-up game from the first move on."""
     board, timeline = chess.Board(), []
-    for ply, uci in enumerate(("e2e4", "a7a6", "e4e5", "d7d5"), start=1):
-        move = chess.Move.from_uci(uci)
+    for ply, san in enumerate(moves.split(), start=1):
+        move = board.parse_san(san)
         timeline.append({
             "node": ply - 1, "ply": ply, "fen": board.fen(), "color": "white" if board.turn == chess.WHITE else "black",
-            "move_san": board.san(move), "move_uci": uci,
+            "move_number": board.fullmove_number, "move_san": board.san(move), "move_uci": move.uci(),
         })
         board.push(move)
     timeline.append({"node": len(timeline), "fen": board.fen(), "color": "white"})
