@@ -84,7 +84,6 @@ def _practiced(key):
 def set_engine(monkeypatch, state):
     monkeypatch.setattr(rp, "_has_engine", lambda: state != "missing")
     monkeypatch.setattr(rp.jobs, "status", lambda: {"status": "pending" if state == "analysis" else "idle"})
-    monkeypatch.setattr(rp.jobs, "prepare_status", lambda: {"status": "pending" if state == "prepare" else "idle"})
 
 
 def preview(client, source):
@@ -216,27 +215,11 @@ def test_a_cached_wrong_move_returns_its_stored_refutation(board, monkeypatch):
     assert second["refutation_uci"] == ["e7e5"] and second["win_swing"] == 40.0
 
 
-def test_a_complete_entry_rejects_an_unlisted_move_without_the_engine(board, monkeypatch):
-    client, _ = board
-    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
-    card = _next(client).json()
-    state = puzzle_rating.load_state()
-    pm.remember_verdict(state, {"fen": START, "accept_swing": 5.0}, "d2d4",
-                        {"win_swing": 0.0, "better_move_san": "e4", "is_engine_best": False})
-    state["accepts"][pm.position_key(START)]["complete"] = True
-    puzzle_rating.save_state(state)
-    monkeypatch.setattr(puzzle_flow.lines, "engine_line", lambda *a, **k: pytest.fail("the engine was asked"))
-    res = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "h2h3"}).json()
-    assert res["correct"] is False and res["can_retry"] and res["refutation_uci"] == []
-    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"}).json()["is_complete"]
-
-
 def test_a_changed_threshold_invalidates_the_stored_verdicts(board, monkeypatch):
     client, calls = board
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     state = puzzle_rating.load_state()
     pm.remember_verdict(state, {"fen": START, "accept_swing": 9.0}, "d2d4", {"win_swing": 2.0})
-    state["accepts"][pm.position_key(START)]["complete"] = True
     puzzle_rating.save_state(state)
     card = _next(client).json()
     client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"})
@@ -285,7 +268,6 @@ def test_deck_and_theme_consumers_leave_cached_objects_unchanged(board, monkeypa
     pm.mark_mistake_served(state, "g1:white:1")
     assert pm.next_mistake_puzzle(state)["id"] == "g2:white:1"
     assert pm.attempt_docs(state)["records"].keys() == cards.keys()
-    assert pm.prepare_targets(state) == [cards["g1:white:1"]]
     assert client.get("/api/puzzle/config").json()["themes_available"] == themes
     assert mcp_server.next_puzzle(source="your_games")["id"] == "g1:white:1"
     assert puzzles.next_puzzle(1500, themes=themes)
@@ -466,7 +448,7 @@ def test_an_external_file_in_the_folder_changes_nothing(board, monkeypatch, tmp_
     def shown():
         state = puzzle_rating.load_state()
         return (
-            pm.build_deck(state), pm.deck_status(state), pm.deck_attempts(state), pm.prepare_targets(state),
+            pm.build_deck(state), pm.deck_status(state), pm.deck_attempts(state),
             _deck_day(client), client.get("/api/puzzle/state").json()["deck"],
         )
 
@@ -1285,16 +1267,13 @@ def test_a_card_without_a_playable_best_move_has_no_sentence(board, monkeypatch,
 # --- the better move of the card -----------------------------------------------------------------
 
 # The review names the better move. A check of the same move is another search and may rate it lower.
-@pytest.mark.parametrize("check", ["refused-it-before", "never-listed-it", "would-refuse-it", "has-no-engine"])
+@pytest.mark.parametrize("check", ["refused-it-before", "would-refuse-it", "has-no-engine"])
 def test_the_better_move_a_card_shows_is_right_whatever_a_check_says(board, monkeypatch, check):
     client, calls = board
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     card_id = _next(client).json()["id"]
     if check == "refused-it-before":
         _verdict("e2e4", drop=9.2, fen=START)
-    elif check == "never-listed-it":
-        _verdict("d2d4", drop=0.0, fen=START)
-        puzzle_rating.update_state(lambda state: state["accepts"][pm.position_key(START)].update(complete=True))
     elif check == "would-refuse-it":
         monkeypatch.setattr(puzzle_flow.lines, "engine_line", lambda fen, move: {"move": {
             "win_swing": 9.2, "better_move_san": "d4", "is_engine_best": False,
@@ -1415,7 +1394,7 @@ def test_only_the_first_wrong_try_on_an_own_card_asks_for_their_reply(board, mon
         assert _move(client, card_id, "a2a3").json()["refutation_uci"] == ["b8c6"]
     elif how == "no-stored-reply":
         state = puzzle_rating.load_state()
-        state["accepts"][pm.position_key(AFTER_F3)].update(complete=True, moves={})
+        state["accepts"][pm.position_key(AFTER_F3)]["moves"]["d2d4"]["refutation_uci"] = []
         puzzle_rating.save_state(state)
     elif how == "after-the-solution":
         client.post("/api/puzzle/giveup", json={"id": card_id})
@@ -1425,7 +1404,7 @@ def test_only_the_first_wrong_try_on_an_own_card_asks_for_their_reply(board, mon
     assert ("found" in _practiced(card_id)[0]) is asked
 
 
-@pytest.mark.parametrize("engine", ["free", "missing", "analysis", "prepare"])
+@pytest.mark.parametrize("engine", ["free", "missing", "analysis"])
 def test_a_wrong_try_asks_for_their_reply_only_while_the_engine_is_free(board, monkeypatch, engine):
     client, _ = board
     _verdict()
@@ -1496,7 +1475,7 @@ def test_a_reply_is_judged_once_and_stored_on_the_attempt_of_the_wrong_try(board
 
 
 @pytest.mark.parametrize(("engine", "error"), [
-    ("missing", None), ("analysis", None), ("prepare", None),
+    ("missing", None), ("analysis", None),
     ("free", OSError), ("free", RuntimeError), ("free", chess.engine.EngineError),
 ])
 def test_a_reply_that_the_engine_cannot_judge_is_not_found(board, monkeypatch, engine, error):

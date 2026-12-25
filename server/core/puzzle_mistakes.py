@@ -32,7 +32,6 @@ from server.insights.openings import LINE_PLIES
 from server.insights.tactic_cards import position_key
 
 from . import analysis_cache
-from . import engine
 from . import history
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
@@ -56,7 +55,6 @@ _GAVE_MIN = 15.0
 _COST_MIN = 20.0
 DECK = "deck"
 QUEUE = "deck_queue"
-_PREPARE_WIDTH = 8
 _DECK_CARDS: dict = {}
 _OPENING_MOVES: dict = {}
 _DECK_LOCK = threading.Lock()
@@ -496,13 +494,7 @@ def cached_verdict(state: dict, card: dict, uci: str) -> Optional[dict]:
     entry = (state.get("accepts") or {}).get(position_key(card["fen"]))
     if not entry or entry.get("swing") != card["accept_swing"]:
         return None
-    found = entry["moves"].get(uci)
-    if found is not None:
-        return found
-    if entry.get("complete"):
-        return {"win_swing": None, "better_move_san": None, "is_engine_best": False,
-                "refutation_san": [], "refutation_uci": []}
-    return None
+    return entry["moves"].get(uci)
 
 
 def _accept_entry(state: dict, card: dict) -> dict:
@@ -510,7 +502,7 @@ def _accept_entry(state: dict, card: dict) -> dict:
     accepts = state.setdefault("accepts", {})
     entry = accepts.get(key)
     if not entry or entry.get("swing") != swing:
-        entry = accepts[key] = {"swing": swing, "complete": False, "moves": {}}
+        entry = accepts[key] = {"swing": swing, "moves": {}}
     return entry
 
 
@@ -518,36 +510,8 @@ def remember_verdict(state: dict, card: dict, uci: str, move: dict) -> None:
     _accept_entry(state, card)["moves"][uci] = _verdict(move)
 
 
-def needs_prepare(state: dict, card: dict) -> bool:
-    entry = (state.get("accepts") or {}).get(position_key(card["fen"]))
-    return not (entry and entry.get("swing") == card["accept_swing"] and entry.get("complete"))
-
-
-def prepare_card(state: dict, card: dict, *, depth: int = config.DEFAULT_DEPTH) -> None:
-    board = chess.Board(card["fen"])
-    legal = board.legal_moves.count()
-    for width in dict.fromkeys((min(_PREPARE_WIDTH, legal), legal)):
-        result = engine.analyse(card["fen"], depth=depth, multipv=width, persist=True)
-        if not result.lines:
-            return
-        best = result.lines[0]
-        best_san = board.san(chess.Move.from_uci(best.pv_uci[0])) if best.pv_uci else None
-        outside = False
-        for index, line in enumerate(result.lines):
-            drop = best.win_percent - line.win_percent
-            if drop >= card["accept_swing"]:
-                outside = True
-            elif line.pv_uci:
-                remember_verdict(state, card, line.pv_uci[0], {
-                    "win_swing": drop, "better_move_san": best_san, "is_engine_best": index == 0,
-                })
-        if outside or width >= legal:
-            _accept_entry(state, card)["complete"] = True
-            return
-
-
 def is_solved(card: dict, verdict: dict) -> bool:
-    return verdict["win_swing"] is not None and verdict["win_swing"] < card["accept_swing"]
+    return verdict["win_swing"] < card["accept_swing"]
 
 
 def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:
@@ -566,15 +530,6 @@ def build_deck(state: dict, data_dir: Optional[str] = None, today: Optional[str]
         "plan": plan,
         "states": {c["key"]: deck_state(histories.get(c["key"], [])) for c in ordered},
     }
-
-
-def prepare_targets(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> list[dict]:
-    deck = build_deck(state, data_dir, today)
-    targets: dict[tuple[str, float], dict] = {}
-    for key, card in deck["cards"].items():
-        if not deck["states"][key]["retired"] and needs_prepare(state, card):
-            targets.setdefault((position_key(card["fen"]), card["accept_swing"]), card)
-    return list(targets.values())
 
 
 def deck_status(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> dict:

@@ -21,7 +21,6 @@ from server import claude_bridge
 from server.core import anthropic_api
 from server.core import local_llm
 from server.core import note_store
-from server.core import power
 from server.core import puzzle_endgame
 from server.core import puzzle_flow
 from server.core import puzzle_lines
@@ -55,7 +54,7 @@ def _has_engine() -> bool:
 
 
 def _engine_free() -> bool:
-    return _has_engine() and jobs.status()["status"] != "pending" and jobs.prepare_status()["status"] != "pending"
+    return _has_engine() and jobs.status()["status"] != "pending"
 
 
 def _has_llm() -> bool:
@@ -327,50 +326,6 @@ def puzzle_preview(source: str = "lichess") -> dict:
         return _preview_response(source, puzzle_rating.load_state(read_only=True))
     except Exception:
         return {}
-
-
-def _prepare_response() -> dict:
-    battery = power.on_battery()
-    return {
-        **jobs.prepare_status(),
-        **jobs.prepare_plan(puzzle_rating.load_state()),
-        "power": "unknown" if battery is None else "battery" if battery else "ac",
-    }
-
-
-@router.get("/puzzle/prepare")
-def puzzle_prepare_status() -> dict:
-    return _prepare_response()
-
-
-@router.post("/puzzle/prepare")
-def puzzle_prepare_start() -> JSONResponse:
-    if not config.PUZZLES_ENABLED:
-        return _disabled()
-    if not _has_engine():
-        return JSONResponse({"error": "Prepare needs the chess engine (Stockfish)."}, status_code=409)
-    if power.on_battery():
-        return JSONResponse(
-            {"error": "Prepare does not run on battery power. Plug in the charger and try again.",
-             "power": "battery"},
-            status_code=409,
-        )
-    if jobs.status()["status"] == "pending":
-        return JSONResponse({"error": _ANALYSIS_BUSY}, status_code=409)
-    if jobs.prepare_status()["status"] == "pending":
-        return JSONResponse(_prepare_response())
-    state = puzzle_rating.load_state()
-    cards = puzzle_mistakes.prepare_targets(state)
-    puzzle_rating.save_state(state)
-    if cards:
-        jobs.start_prepare(cards)
-    return JSONResponse(_prepare_response())
-
-
-@router.delete("/puzzle/prepare")
-def puzzle_prepare_cancel() -> dict:
-    jobs.cancel_prepare()
-    return _prepare_response()
 
 
 class MoveBody(BaseModel):

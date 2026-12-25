@@ -310,7 +310,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     _record_attempt(prog, solved=False, played=uci)
     return {
         "correct": False, "is_complete": False, "can_retry": True, "source": "your_games",
-        "win_swing": None if verdict["win_swing"] is None else round(verdict["win_swing"], 1),
+        "win_swing": round(verdict["win_swing"], 1),
         "refutation_san": verdict["refutation_san"],
         "refutation_uci": verdict["refutation_uci"],
         "repeat": puzzle_mistakes.repeat_note(puzzle_rating.load_state(), puzzle, uci),

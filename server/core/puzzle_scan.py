@@ -486,8 +486,6 @@ def _proof_note(puzzle: dict, uci: str, verdict: dict, found: bool) -> str:
         return f"{san} is the engine's move."
     if found:
         text = f"{san} keeps {max(0, round(puzzle['win_before'] - max(0.0, swing)))}% win chance"
-    elif swing is None:
-        text = f"{san} loses too much"
     else:
         reply = f" after {verdict['refutation_san'][0]}" if verdict["refutation_san"] else ""
         text = f"{san} loses {round(swing)}% win chance{reply}"
