@@ -24,6 +24,7 @@ export class El {
   get children() { return this.childNodes.filter(node => node instanceof El); }
   get childElementCount() { return this.children.length; }
   get firstElementChild() { return this.children[0] ?? null; }
+  get lastElementChild() { return this.children.at(-1) ?? null; }
   get inside() { return this.children.flatMap(child => [child, ...child.inside]); }
   get root() { return this.parentElement ? this.parentElement.root : this; }
   get isConnected() { return this.root.tagName === "#DOCUMENT"; }
@@ -71,6 +72,7 @@ export class El {
   getAttribute(name) { return this.attributes[name] ?? null; }
   hasAttribute(name) { return name in this.attributes; }
   removeAttribute(name) { delete this.attributes[name]; }
+  toggleAttribute(name, on = !this.hasAttribute(name)) { on ? this.setAttribute(name, "") : this.removeAttribute(name); }
   get classList() {
     const names = () => new Set(this.className.split(/\s+/).filter(Boolean));
     const list = {

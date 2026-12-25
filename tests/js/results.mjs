@@ -127,7 +127,10 @@ async function start(changes = {}, options) {
           if (config.fen && config.fen !== board.fen) board.drawn.push([now(), config.fen]);
           Object.assign(board, config);
         },
-        setAutoShapes(shapes) { board.arrows = JSON.parse(JSON.stringify(shapes)); },
+        setAutoShapes(shapes) {
+          board.arrows = JSON.parse(JSON.stringify(shapes)).map(({ customSvg, ...shape }) =>
+            ({ ...shape, brush: customSvg.html.match(/(?:arrow|ring) (?!edge)(\w+)"/)[1] }));
+        },
         setShapes: noop, cancelMove: noop, stop: noop, redrawAll: noop,
       };
     },
@@ -407,7 +410,7 @@ for (const solution of [new Error("offline"), { solve_fen: fork, solution_uci: [
     fen: after(opened, "f3g5"), arrows: [arrow("f3g5", "green")],
   });
   await press(page, tab(page, "Your game move"));
-  assert.deepEqual([page.board.fen, page.board.arrows], [after(opened, "d2d4"), [arrow("d2d4", "grey")]]);
+  assert.deepEqual([page.board.fen, page.board.arrows], [after(opened, "d2d4"), [arrow("d2d4", "played")]]);
   page.board.drawn = [];
   await press(page, tab(page, "Before"));
   await press(page, tab(page, "Better move"), playedOut);

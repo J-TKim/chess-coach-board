@@ -209,13 +209,6 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
   assert.deepEqual(place(page), today);
   assert.equal(page.document.activeElement, pick(page, "safety"));
   assert.equal(page.window.scrollY, 240);
-  await page.forward();
-  assert.deepEqual(place(page), today, "a card of a drill is not served twice");
-  assert.equal(text(page.$("route-message")), inactive);
-  assert.deepEqual([page.window.scrollY, focused(page)], [0, "root-title"], "the message is at the top");
-  await page.back();
-  assert.deepEqual(place(page), today);
-  assert.equal(text(page.$("route-message")), "", "the lost card is not on the way back");
 
   await page.press(pick(page, "lichess"));
   assert.deepEqual(place(page), tactics);
@@ -228,6 +221,39 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
   assert.deepEqual(place(page), ["workspace", "Storm", "Today"]);
   await page.press("task-back");
   assert.equal(focused(page), "pz-mode-storm");
+}
+
+// The server gives a card of a drill and an ending again until it is answered, so back and forward open the exercise again.
+for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["workspace", "Endgames", "Today"], "solve"]]) {
+  const served = "/api/puzzle/next?source=" + source;
+  const page = await start();
+  await page.press(pick(page, source));
+  assert.deepEqual([place(page), page.asked(served).length], [open, 1]);
+  for (const leave of ["tab-settings", "tab-games"]) {
+    await page.press(leave);
+    await page.back();
+    assert.deepEqual([place(page), page.asked(served).length, text(page.$("route-message"))], [open, 1, ""], leave);
+    assert.deepEqual([page.history.state.kind, page.history.state.source], [kind, source]);
+  }
+  await page.press("task-back");
+  assert.deepEqual(place(page), today);
+  await page.forward();
+  assert.deepEqual([place(page), page.asked(served).length, text(page.$("route-message"))], [open, 1, ""]);
+  assert.equal(page.asked("/api/puzzle/current").length, 0);
+}
+
+// A puzzle that the server no longer has is lost. The message about it stands at the top of Today, and not on the way back.
+{
+  const changes = {};
+  const page = await start(changes);
+  await page.press(pick(page, "lichess"));
+  await page.press("task-back");
+  changes["/api/puzzle/current"] = { active: false };
+  await page.forward();
+  assert.deepEqual([place(page), text(page.$("route-message"))], [today, inactive]);
+  assert.deepEqual([page.window.scrollY, focused(page)], [0, "root-title"]);
+  await page.back();
+  assert.deepEqual([place(page), text(page.$("route-message"))], [today, ""]);
 }
 
 // A new best of Storm is on its button when the player is back on Today.
@@ -434,7 +460,6 @@ for (const [state, open] of [[{ kind: "drill", source: "safety" }, safety], [{ k
   await page.back();
   assert.deepEqual(place(page), today);
   assert.equal(text(page.$("route-message")), "");
-  if (open === safety) continue;
   await page.forward();
   assert.deepEqual(place(page), open);
   await page.forward();

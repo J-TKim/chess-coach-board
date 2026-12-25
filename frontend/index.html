@@ -25,8 +25,8 @@
     <nav aria-label="Main">
       <button class="brand"><svg class="icon rook" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h3v3h3V3h4v3h3V3h3v6l-3 2v6l3 2v2H4v-2l3-2v-6L4 9Zm3 8h10M7 17h10"/></svg>Chess Coach Board</button>
       <div class="tabs">
-        <button id="tab-today" data-root="home" aria-current="page"><svg class="icon calendar" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 2.5v4m9-4v4"/><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M5 4h14a3.5 3.5 0 0 1 3.5 3.5v11A3.5 3.5 0 0 1 19 22H5a3.5 3.5 0 0 1-3.5-3.5v-11A3.5 3.5 0 0 1 5 4Zm-1 4.5V10h16V8.5Zm3 4.3a.8.8 0 0 0-.8.8v2.6a.8.8 0 0 0 .8.8h2.6a.8.8 0 0 0 .8-.8v-2.6a.8.8 0 0 0-.8-.8Z"/></svg>Today</button>
-        <button id="tab-games" data-root="games"><svg class="icon sheets" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7.5" width="13.5" height="14" rx="2.5"/><path d="M8 4V3.8c0-.8.7-1.3 1.6-1.3h9A2.4 2.4 0 0 1 21 5v10a1.5 1.5 0 0 1-1.5 1.5M7 12h5.5M7 16h3"/></svg>Games</button>
+        <button id="tab-today" data-root="home" aria-current="page"><svg class="icon calendar" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 2.5v4m9-4v4"/><path fill="currentColor" fill-rule="evenodd" stroke="none" d="M5 4h14a3.5 3.5 0 0 1 3.5 3.5v11A3.5 3.5 0 0 1 19 22H5a3.5 3.5 0 0 1-3.5-3.5v-11A3.5 3.5 0 0 1 5 4Zm-1 4.5V10h16V8.5Zm3 4.3a.8.8 0 0 0-.8.8v2.6a.8.8 0 0 0 .8.8h2.6a.8.8 0 0 0 .8-.8v-2.6a.8.8 0 0 0-.8-.8Z"/><g><path d="M3 10h18"/><rect x="2.5" y="5" width="19" height="16" rx="3"/><rect x="7" y="13" width="4" height="4" rx=".8" stroke="none" fill="currentColor"/></g></svg>Today</button>
+        <button id="tab-games" data-root="games"><svg class="icon sheets" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7.5" width="13.5" height="14" rx="2.5"/><path d="M8 4V3.8c0-.8.7-1.3 1.6-1.3h9A2.4 2.4 0 0 1 21 5v10a1.5 1.5 0 0 1-1.5 1.5"/><path d="M7 12h5.5M7 16h3"/></svg>Games</button>
         <button id="mode-openings" data-root="openings"><svg class="icon branch" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 7.5v9M6 15c0-5.5 12-1.5 12-7.5"/><circle cx="6" cy="5" r="2.5"/><circle cx="6" cy="19" r="2.5"/><circle cx="18" cy="5" r="2.5"/></svg>Openings</button>
         <button id="tab-settings" data-root="settings"><svg class="icon gear" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.6 4.1.6-2.1h3.6l.6 2.1 2.1.9 2-.98 2.48 2.5-.98 2.03.88 2.06L23 11v2l-2.12.39L20 15.5l.98 2-2.48 2.48-2-.98-2.1.9-.6 2.1h-3.6l-.6-2.1-2.1-.9-2 .98-2.48-2.48.98-2-.88-2.11L1 13v-2l2.12-.39L4 8.55l-.98-2.03 2.48-2.5 2 .98Z"/><circle cx="12" cy="12" r="3.5"/></svg>Settings</button>
       </div>
@@ -85,7 +85,7 @@
           <button type="button" id="today-review-retry" hidden>Could not check for a review. Retry</button>
         </section>
         <button type="button" id="today-insights">
-          <strong>Insights</strong><span class="period">Last 30 days<svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></span>
+          <strong>Insights</strong><span class="period"><span>Last 30 days</span><svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></span>
           <span class="share">Share of the win chance you lost</span>
           <span id="today-causes"></span>
         </button>
@@ -276,7 +276,7 @@
             <div id="insights-times-body"></div>
           </section>
           <details id="insights-progress" class="insights-more">
-            <summary id="insights-progress-title">Today's progress</summary>
+            <summary id="insights-progress-title">Last session</summary>
             <div id="insights-progress-body" aria-live="polite"></div>
           </details>
           <details id="insights-costs" class="insights-more" hidden>
@@ -606,6 +606,7 @@
             </details>
             <div class="status" id="pz-source-badge" hidden></div>
             <div id="game-meta" role="status"></div>
+            <button type="button" id="coach-show" hidden><span>Coach: <span id="coach-title"></span></span> <b>Show</b></button>
           </div>
           <div class="task-side">
             <button type="button" id="pz-prev" aria-label="Previous card" title="Go back to the card you just finished" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -635,14 +636,10 @@
             <h2 id="pz-storm-side" aria-live="polite" hidden></h2>
             <div class="pz-storm-results" id="pz-storm-results"></div>
           </div>
-          <div class="review-place"><span id="review-meta"></span><span id="flag-index" role="status"></span></div>
+          <div class="review-place"><span id="coach-mark" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18H6a3.5 3.5 0 0 1-3.5-3.5v-8A3.5 3.5 0 0 1 6 3h12a3.5 3.5 0 0 1 3.5 3.5v8A3.5 3.5 0 0 1 18 18h-5l-5.5 3.5V18ZM7.5 8.5h9m-9 4h5"/></svg>Coach · </span><span id="review-meta"></span><span id="flag-index" role="status"></span></div>
           <div id="win-chance"></div>
         </div>
       </header>
-      <div id="analysis-progress" role="status" hidden>
-        <div id="analysis-progress-label">Analyzing…</div>
-        <div id="analysis-progress-track"><div id="analysis-progress-fill"></div></div>
-      </div>
       <div id="workspace" class="exercise" role="region" aria-labelledby="task-title" hidden>
       <section class="board-col position">
         <div class="board-wrap">
@@ -654,20 +651,6 @@
           <!-- Phone layout only (display:none on desktop): a classification badge (?? / ? / ?! / ✓)
                on the square a move landed on, so the verdict is readable on the board itself. -->
           <div id="move-badge-layer" class="move-badge-layer" aria-hidden="true"></div>
-        </div>
-
-        <div class="transport" role="group" aria-label="Review moves">
-          <div class="group move-steps" id="move-steps">
-            <button id="back" aria-label="Previous move" title="Previous move (←)">‹ <span>Previous</span></button>
-            <button id="fwd" aria-label="Next move" title="Next move (→ or Space)"><span>Next</span> ›</button>
-          </div>
-          <button class="primary" id="next-mistake" title="Next mistake (n)">Next mistake <span aria-hidden="true">›</span></button>
-          <button class="primary" id="reset" hidden>↩ Return</button>
-          <div class="group move-steps" id="coach-steps" hidden>
-            <button id="coach-back" aria-label="Previous step" title="Previous step (←)">‹</button>
-            <span id="coach-count"></span>
-          </div>
-          <button class="primary" id="coach-next" hidden>Next <span aria-hidden="true">›</span></button>
         </div>
       </section>
 
@@ -808,79 +791,111 @@
       </aside>
 
       <aside class="side-col reading" aria-label="Game review">
-        <section class="coach" id="coach-excerpt" hidden>
-          <h2>
-            Coach<span id="coach-heading"></span>
-            <button type="button" id="coach-show" class="linklike" hidden>Show</button>
-          </h2>
-          <div id="coach-opening"></div>
-        </section>
-        <div class="analysis">
-          <button type="button" id="show-answer" class="primary" hidden>Show answer</button>
-          <section id="comment" class="comment" aria-live="polite"></section>
-          <section id="note" class="note" hidden>
-            <label id="note-label" class="note-label" for="note-text">My note</label>
-            <textarea id="note-text" rows="2" maxlength="2000" placeholder="Why did you play this?"></textarea>
-            <div class="note-actions">
-              <button type="button" id="note-save">Save note</button>
-              <button type="button" id="note-check" class="note-check"
-                title="Coach checks your reason against the engine facts (uses your Claude subscription)">
-                Check my reasoning
-              </button>
-              <span id="note-status" class="note-status" role="status"></span>
-            </div>
-            <div id="note-feedback" class="note-feedback" aria-live="polite" hidden></div>
+        <div class="review-now" id="review-now">
+          <div id="compare" role="group" aria-label="Compare moves" hidden>
+            <button type="button" id="compare-played" aria-pressed="false"></button>
+            <button type="button" id="compare-better" aria-pressed="false" hidden></button>
+          </div>
+          <section id="coach-excerpt" aria-labelledby="coach-heading" hidden>
+            <h2 id="coach-heading"></h2>
+            <button type="button" id="coach-close" aria-label="Close the coach's note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
+            <p id="coach-opening" aria-live="polite"></p>
           </section>
-          <div id="verdict" class="verdict" role="status"></div>
-          <details id="review-lines" hidden>
-            <summary>Line facts</summary>
-            <div id="explanations"></div>
-            <div id="note-facts" class="note-facts"></div>
-          </details>
+          <div id="practice" hidden>
+            <p>You played <b id="practice-played"></b> here.</p>
+            <h2>Find a better move.</h2>
+          </div>
+          <div id="verdict" role="status" hidden></div>
+          <div id="analysis-progress" role="status" hidden>
+            <h2 id="analysis-progress-label">Analyzing…</h2>
+            <div class="bar"><span id="analysis-progress-fill"></span></div>
+            <p>You can already step through the game.</p>
+          </div>
+          <div id="analysis-error" role="status" hidden>
+            <h2 id="analysis-error-text"></h2>
+            <p>You can still step through the moves.</p>
+          </div>
+          <div id="no-mistakes" hidden>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11.5" fill="currentColor" stroke="none"/><path d="m6.7 12 3.6 3.7 7.2-7.4"/></svg>
+            <h2>No mistakes</h2>
+            <p>Step through the game at your own pace.</p>
+          </div>
         </div>
+
+        <div class="transport" role="group" aria-label="Review moves">
+          <button type="button" class="secondary" id="back" aria-label="Previous move" title="Previous move (←)"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span>Previous</span></button>
+          <button type="button" class="secondary" id="fwd" aria-label="Next move" title="Next move (→ or Space)"><span>Next</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          <button type="button" class="secondary" id="coach-back" aria-label="Previous step" title="Previous step (←)" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+          <span id="coach-count" hidden></span>
+          <button type="button" class="primary" id="next-mistake" title="Next mistake (n)">Next mistake<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          <button type="button" class="primary" id="reset" hidden></button>
+          <button type="button" class="primary" id="coach-next" hidden><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          <button type="button" class="primary" id="show-answer" hidden>Show answer</button>
+          <button type="button" class="primary" id="review-retry" hidden>Retry</button>
+        </div>
+
+        <figure id="review-graph">
+          <figcaption><h2>Your win chance</h2><span id="graph-move"></span></figcaption>
+          <div id="graph-wrap"><svg id="graph" role="img" aria-label="Win chance by move"></svg></div>
+          <div class="graph-legend"><span><span class="dot inaccuracy"></span>Inaccuracy</span><span><span class="dot mistake"></span>Mistake</span><span><span class="dot blunder"></span>Blunder</span></div>
+        </figure>
+
+        <button type="button" id="coach-lesson" hidden><span>Coach's lesson</span><span id="coach-lesson-title"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+
+        <section id="note" class="note" hidden>
+          <div class="note-head">
+            <label id="note-label" for="note-text">My note</label>
+            <span id="note-status" role="status"></span>
+            <button type="button" id="note-save">Save note</button>
+          </div>
+          <textarea id="note-text" rows="2" maxlength="2000" placeholder="Why did you play this?"></textarea>
+          <button type="button" id="note-check" class="secondary"
+            title="Coach checks your reason against the engine facts (uses your Claude subscription)">Check my reasoning</button>
+          <div id="note-feedback" class="note-feedback" aria-live="polite" hidden></div>
+        </section>
+
+        <details id="review-lines" hidden>
+          <summary>Line facts</summary>
+          <div id="tried-facts"></div>
+          <div id="explanations"></div>
+          <div id="note-facts" class="note-facts"></div>
+        </details>
+
         <div class="more" id="review-more">
-          <details id="review-moves">
-            <summary>Move list</summary>
-            <section id="movelist-panel" class="movelist-panel">
-              <div class="movelist-head">
-                <h2>Moves</h2>
-                <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
-              </div>
-              <ol id="movelist" class="movelist compact"></ol>
-            </section>
-          </details>
-          <details id="review-graph">
-            <summary>Win chance graph</summary>
-            <div id="graph-wrap">
-              <svg id="graph" preserveAspectRatio="none" aria-label="Win chance by move"></svg>
-            </div>
-          </details>
-          <details>
-            <summary>Timing</summary>
-            <section id="time-usage" aria-label="Time" hidden></section>
-          </details>
-          <details>
+          <div id="review-tabs" role="group" aria-label="More about this game">
+            <button type="button" data-tab="mistakes" aria-pressed="true">Mistakes</button>
+            <button type="button" data-tab="moves" aria-pressed="false">All moves</button>
+            <button type="button" data-tab="coach" aria-pressed="false">Coach</button>
+            <button type="button" data-tab="tools" aria-pressed="false">Tools</button>
+          </div>
+          <details data-tab="mistakes">
             <summary>Mistakes</summary>
             <ol id="mistakes" class="mistakes"></ol>
           </details>
-          <details>
+          <details id="review-moves" data-tab="moves">
+            <summary>Move list</summary>
+            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+            <ol id="movelist" class="movelist compact"></ol>
+          </details>
+          <details data-tab="moves">
+            <summary>Time used</summary>
+            <section id="time-usage" aria-label="Time" hidden></section>
+          </details>
+          <details data-tab="coach">
             <summary>Full summary</summary>
             <!-- Templated "quick" summary. Once the fuller AI coach summary is on screen it's
                  collapsed behind this toggle, expandable on demand (syncQuickSummary in main.js). -->
             <button id="coach-toggle" class="coach-toggle" type="button" hidden></button>
             <div id="coach" hidden></div>
-            <div class="coach-ai-wrap">
-              <button id="coach-ai-btn" class="coach-ai-btn" hidden
-                title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
-                ✨ Generate AI coach summary
-              </button>
-              <div id="coach-ai" class="coach-ai" hidden></div>
-            </div>
+            <button id="coach-ai-btn" class="coach-ai-btn" hidden
+              title="Have Coach write a fuller coaching summary of this game (uses your Claude subscription)">
+              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18H6a3.5 3.5 0 0 1-3.5-3.5v-8A3.5 3.5 0 0 1 6 3h12a3.5 3.5 0 0 1 3.5 3.5v8A3.5 3.5 0 0 1 18 18h-5l-5.5 3.5V18ZM7.5 8.5h9m-9 4h5"/></svg>Generate AI coach summary
+            </button>
+            <div id="coach-ai" class="coach-ai" hidden></div>
           </details>
-          <details>
+          <details data-tab="coach">
             <summary>Chat</summary>
             <div class="chat-panel">
-              <h2>Ask your AI coach</h2>
               <p class="muted chat-hint">
                 Ask Coach about the current board position (uses your Claude subscription).
               </p>
@@ -892,20 +907,20 @@
               </form>
             </div>
           </details>
-          <details id="review-tools">
+          <details id="review-tools" data-tab="tools">
             <summary>Review tools</summary>
-            <div id="status" class="status"></div>
             <div class="controls">
-              <button id="prev-mistake" title="Previous mistake (p)">‹ Previous mistake</button>
+              <button id="prev-mistake" title="Previous mistake (p)">Previous mistake</button>
               <button id="flip-board" title="Flip board (f)">Flip board</button>
-              <label class="toggle" title="Toggle best-move arrows (l)">
-                <input type="checkbox" id="best-toggle" /> Show best moves
-              </label>
-              <label class="toggle" title="Toggle threat arrows (t)">
-                <input type="checkbox" id="threat-toggle" /> Show threats
-              </label>
               <button id="flip-review" type="button" hidden
                 title="Re-analyse this game from the other player's perspective">Review other side</button>
+              <label class="toggle" title="Toggle best-move arrows (l)">
+                Show best moves <input type="checkbox" id="best-toggle" />
+              </label>
+              <label class="toggle" title="Toggle threat arrows (t)">
+                Show threats <input type="checkbox" id="threat-toggle" />
+              </label>
+              <a id="game-link" target="_blank" rel="noopener noreferrer" hidden></a>
             </div>
             <div id="evaluation"></div>
             <div id="scoreboard" class="scoreboard" hidden></div>

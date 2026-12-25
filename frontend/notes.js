@@ -2,13 +2,13 @@ import { Chess } from "/vendor/chess.min.js";
 import {
   $,
   analyzing,
-  anchorNode,
-  atMistakeAnchor,
+  betterMove,
+  boardChance,
+  capitalize,
   chess,
-  classGlyph,
+  chosenRow,
   coachNoteOpen,
   cur,
-  currentPrompt,
   escapeHtml,
   exploreLine,
   exploreVerdict,
@@ -16,11 +16,11 @@ import {
   finishPractice,
   isPhone,
   mistakes,
+  moveDirection,
   orient,
+  playerChance,
   renderMarkdown,
-  returnToReview,
   reviewKey,
-  reviewedMoveNode,
   setChatSession,
   squareXY,
   syncQuickSummary,
@@ -29,24 +29,61 @@ import {
 import { puzzleMode } from "/training.js";
 
 // --- verdict / status ----------------------------------------------------
-export function renderVerdict(payload, line) {
-  delete $("verdict").dataset.cls; // colour key for the phone verdict card (unused by desktop CSS)
-  if (!payload) return void ($("verdict").innerHTML = "");
-  if (payload.error) return void ($("verdict").innerHTML = `<span class="line">${escapeHtml(payload.error)}</span>`);
-  const m = payload.move;
-  const refute = m.refutation_line_san.slice(0, 6).join(" ");
-  const better = m.is_engine_best ? "Engine's top choice." : `Best was <b>${m.better_move_san}</b>.`;
-  // "best" classification = within BEST_EPS of the top move. If it's NOT literally the engine's
-  // top choice, show it as "good" so the badge doesn't contradict the "Best was …" text.
-  const label = m.classification === "best" && !m.is_engine_best ? "good" : m.classification;
-  $("verdict").dataset.cls = label;
+function moveOnBoard() {
+  if (!exploring) {
+    const played = timeline[cur - 1];
+    return played && { uci: played.move_uci, san: played.move_san, grade: played.classification || "" };
+  }
+  const last = chess.history({ verbose: true }).pop();
+  if (!last) return null;
+  const { classification = "", is_engine_best } = exploreVerdict || {};
+  const grade = classification === "best" && !is_engine_best ? "good" : classification;
+  return { uci: last.lan, san: last.san, grade: exploreVerdict === "pending" ? "pending" : grade };
+}
+
+const moveIcon = (uci) =>
+  `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">` +
+  `<path d="M10 22V10H6.5L12 2l5.5 8H14v12Z" transform="rotate(${moveDirection(uci).turn} 12 12)"/></svg>`;
+
+export function chanceBar(chance, before = chance) {
+  return `<span class="bar" style="--before: ${before.percent}%"><span style="width: ${chance.percent}%"></span></span>`;
+}
+
+const chanceText = (chance) => `<strong class="${chance.mate ? "mate" : ""}">${chance.text}</strong>`;
+
+export function renderVerdict() {
+  const verdict = exploring ? exploreVerdict : null;
+  if (verdict?.error) {
+    $("verdict").innerHTML = `<p>${escapeHtml(verdict.error)}</p>`;
+    return;
+  }
+  const { uci, san, grade } = moveOnBoard() || { san: "Start", grade: "" };
+  const reply = verdict?.refutation_line_san?.[0];
+  const answer = verdict?.answer || "";
   $("verdict").innerHTML =
-    `<span class="tag ${label}">${label}</span>` +
-    `<b>${m.move_san}</b> — win ${m.win_before}% → ${m.win_after}% ` +
-    `(swing ${m.win_swing}, eval ${m.eval_after}). ${better}` +
-    (refute ? `<div class="line">Reply: ${refute}</div>` : "") +
-    (payload.facts && line ? gameMoveLine(payload.facts) + factsHtml(payload.facts, line, true) : "");
-  if (payload.facts && line) wireSteps($("verdict"), payload.facts, line);
+    `<div class="move-line">${uci ? moveIcon(uci) : ""}<b>${escapeHtml(san)}</b>` +
+    `<span class="grade ${grade}">${grade === "pending" ? "Evaluating…" : capitalize(grade)}</span></div>` +
+    (boardChance ? `<div class="chance-line"><span>Win chance</span>${chanceBar(boardChance)}${chanceText(boardChance)}</div>` : "") +
+    (reply ? `<p>${answer.includes(reply) ? "" : `<b>Best reply ${escapeHtml(reply)}</b> `}${escapeHtml(answer)}</p>` : "");
+}
+
+function renderRow(id, { uci, san }, word, chance, before, sentence) {
+  const row = $(id);
+  row.setAttribute("aria-pressed", String(chosenRow === id));
+  row.innerHTML =
+    `${moveIcon(uci)}<b>${escapeHtml(san)}</b><span class="word">${word}</span>` +
+    chanceBar(chance, before) + chanceText(chance) +
+    (sentence ? `<span class="sentence">${escapeHtml(sentence)}</span>` : "");
+}
+
+export function renderCompare() {
+  const { move_uci: uci, move_san: san, classification, mistake_index } = timeline[cur];
+  const before = playerChance(timeline[cur]);
+  const better = betterMove();
+  const { compare } = mistakes[mistake_index];
+  renderRow("compare-played", { uci, san }, capitalize(classification), playerChance(timeline[cur + 1]), before, compare?.played);
+  $("compare-better").hidden = !better;
+  if (better) renderRow("compare-better", better, "Better", before, before, compare?.better);
 }
 
 function nodeLabel(i) {
@@ -56,43 +93,16 @@ function nodeLabel(i) {
   return `${prev.move_number}${prev.color === "white" ? "." : "…"} ${prev.move_san}`;
 }
 
-// Compact verdict for the move just tried in explore mode, shown inline in the status banner.
-// Wrapped in .ev so the phone layout can hide it there (its verdict card shows the same thing).
-function exploreVerdictHtml() {
-  if (exploreVerdict === "pending") return `<span class="ev"> <span class="line">evaluating…</span></span>`;
-  if (!exploreVerdict) return "";
-  if (exploreVerdict.error) return `<span class="ev"> <span class="line">couldn't evaluate that move</span></span>`;
-  const m = exploreVerdict;
-  // Mirror renderVerdict: a "best" that isn't literally the engine's #1 reads as "good".
-  const label = m.classification === "best" && !m.is_engine_best ? "good" : m.classification;
-  return (
-    `<span class="ev"> <span class="tag ${label}">${label}</span>` +
-    `<b>${escapeHtml(m.move_san)}</b> — win ${m.win_before}% → ${m.win_after}%` +
-    (m.is_engine_best ? "" : ` · best was <b>${escapeHtml(m.better_move_san || "")}</b>`) +
-    `</span>`
-  );
+export function renderTriedFacts(facts, line) {
+  const el = $("tried-facts");
+  el.innerHTML = facts ? gameMoveLine(facts) + factsHtml(facts, line, true) : "";
+  if (!facts) return;
+  wireSteps(el, facts, line);
+  $("review-lines").hidden = false;
 }
 
 export function updateStatus() {
-  const el = $("status");
-  if (exploring) {
-    el.className = "status away";
-    el.innerHTML =
-      `🔍 Exploring a variation.${exploreVerdictHtml()} ` +
-      `<button id="ret">Back to review move</button>`;
-    $("ret").onclick = returnToReview;
-  } else if (cur !== anchorNode) {
-    el.className = "status away";
-    el.innerHTML = `Viewing ${nodeLabel(cur)} — not the review move. <button id="ret">Back to review move</button>`;
-    $("ret").onclick = returnToReview;
-  } else {
-    el.className = "status";
-    // Grade the move under review (the mistake's own move at an anchor, else the last move played).
-    const mv = reviewedMoveNode();
-    const g = mv >= 0 && timeline[mv] ? classGlyph(timeline[mv].classification) : "";
-    el.innerHTML = g + escapeHtml(currentPrompt || nodeLabel(cur));
-  }
-  $("comment").hidden = hiddenAnswerNode >= 0 || !atMistakeAnchor();
+  renderVerdict();
   renderMoveBadge();
   renderNote();
 }
@@ -106,48 +116,22 @@ export function renderMoveBadge() {
   const layer = $("move-badge-layer");
   if (!layer) return;
   layer.innerHTML = "";
-  if (!isPhone() || puzzleMode || hiddenAnswerNode >= 0 || !timeline.length) return;
-  let square = null;
-  let cls = null;
-  if (exploring) {
-    const last = chess.history({ verbose: true }).pop();
-    if (!last) return;
-    square = last.to;
-    if (exploreVerdict === "pending") cls = "pending";
-    else if (exploreVerdict && !exploreVerdict.error) {
-      const m = exploreVerdict;
-      cls = m.classification === "best" && !m.is_engine_best ? "good" : m.classification;
-    }
-  } else if (!atMistakeAnchor() && cur > 0 && timeline[cur - 1] && timeline[cur - 1].move_uci) {
-    square = timeline[cur - 1].move_uci.slice(2, 4);
-    cls = timeline[cur - 1].classification;
-  }
-  if (!square || !MOVE_BADGES[cls]) return;
-  const xy = squareXY(square, orient);
+  if (!isPhone() || puzzleMode || hiddenAnswerNode >= 0) return;
+  const { uci, grade } = moveOnBoard() || {};
+  if (!MOVE_BADGES[grade]) return;
+  const xy = squareXY(uci.slice(2, 4), orient);
   const badge = document.createElement("div");
-  badge.className = `move-badge ${cls}`;
+  badge.className = `move-badge ${grade}`;
   badge.style.left = xy.left;
   badge.style.top = xy.top;
-  badge.innerHTML = `<span><b>${MOVE_BADGES[cls]}</b></span>`;
+  badge.innerHTML = `<span><b>${MOVE_BADGES[grade]}</b></span>`;
   layer.appendChild(badge);
 }
 
-export function renderComment(mistake) {
-  commented = mistake;
+export function renderExplanations(mistake) {
+  explained = mistake;
   if (noteNode >= 0) renderNoteFacts(noteNode);
-  const el = $("comment");
-  el.replaceChildren();
-  $("explanations").replaceChildren();
-  if (!mistake) return;
-  const explain = mistake.explain || {};
-  const best = mistake.best_move_san || timeline[mistake.node_index]?.best_san;
-  const san = mistake.move_number + (mistake.color === "white" ? "." : "…") + mistake.move_san;
-  const grade = ["inaccuracy", "mistake", "blunder"].includes(mistake.classification) ? mistake.classification : "flagged";
-  const comment = escapeHtml(mistake.comment || "").replace(/\. (?=\D)/g, ".<br>");
-  el.innerHTML =
-    `<h2>${escapeHtml(san)}<span class="grade ${grade}">${grade[0].toUpperCase() + grade.slice(1)}</span>` +
-    (best ? `<span class="best">Best <b>${escapeHtml(best)}</b></span>` : "") +
-    `</h2><p>${best ? comment.replace(escapeHtml(best), "<b>" + escapeHtml(best) + "</b>") : comment}</p>`;
+  const explain = mistake?.explain || {};
   $("explanations").innerHTML =
     explainLines("Better line", explain.best) +
     explainLines("Played line", explain.played);
@@ -168,7 +152,7 @@ let notesGen = 0;
 let noteVersion = 0;
 let noteNode = -1;
 export let hiddenAnswerNode = -1;
-let commented = null;
+let explained = null;
 const drafts = new Map();
 const triedLines = new Map();
 const playedFacts = new Map();
@@ -211,7 +195,7 @@ export async function loadNotes() {
   for (const note of (res && res.notes) || []) {
     if (!notes.has(note.ply)) notes.set(note.ply, note);
   }
-  coachNotes = ((res && res.coach) || []).map((note) => ({ ...note, step: 0 }));
+  coachNotes = (res && res.coach) || [];
 }
 
 export function initNotes() {
@@ -229,6 +213,7 @@ export function initNotes() {
 
 export function hideAnswerAt(node) {
   hiddenAnswerNode = node;
+  $("practice-played").textContent = timeline[node].move_san;
   syncAnswer();
 }
 
@@ -241,16 +226,14 @@ export function revealAnswer() {
 
 function syncAnswer() {
   const hidden = hiddenAnswerNode >= 0;
-  $("comment").hidden = hidden;
   $("note-facts").hidden = hidden;
+  $("review-graph").hidden = hidden;
   $("review-more").hidden = hidden;
   $("win-chance").hidden = hidden;
   if (hidden) {
-    $("coach-excerpt").hidden = true;
     $("note").hidden = true;
     $("review-lines").hidden = true;
   }
-  $("show-answer").hidden = !hidden;
   syncQuickSummary();
 }
 
@@ -272,18 +255,16 @@ export function laterCoachNote(note) {
 }
 
 export function renderCoachNote(note) {
-  const open = coachNoteOpen();
-  $("coach-heading").textContent = note.title;
-  $("coach-show").textContent = open ? "Close" : "Show";
-  $("coach-opening").replaceChildren();
-  if (!open) return;
-  const text = document.createElement("p");
-  text.textContent = note.steps[note.step].text;
-  $("coach-opening").append(text);
+  for (const id of ["coach-heading", "coach-title", "coach-lesson-title"]) $(id).textContent = note.title;
+  if (!coachNoteOpen()) return;
+  const { text } = note.steps[note.step];
+  $("coach-opening").textContent = text;
+  $("coach-excerpt").classList.toggle("long", text.length > 102 || note.title.length > 28);
   $("coach-count").textContent = `${note.step + 1} of ${note.steps.length}`;
   $("coach-back").disabled = !note.step;
-  const next = note.step < note.steps.length - 1 ? "Next" : laterCoachNote(note) ? "Next note" : "";
-  $("coach-next").innerHTML = next ? `${next} <span aria-hidden="true">›</span>` : "Done";
+  const more = note.step < note.steps.length - 1 ? "Next" : laterCoachNote(note) && "Next note";
+  $("coach-next").firstElementChild.textContent = more || "Done";
+  $("coach-next").lastElementChild.toggleAttribute("hidden", !more);
 }
 
 function renderNote() {
@@ -311,10 +292,10 @@ function renderNoteFacts(node) {
   const nd = timeline[node];
   const line = { node, prefix: [], color: nd.color };
   const flagged = nd.mistake_index != null ? mistakes[nd.mistake_index] : null;
-  $("explanations").hidden = !flagged || flagged !== commented;
+  $("explanations").hidden = !flagged || flagged !== explained;
   const facts = flagged ? flagged.explain : playedFacts.get(nd.ply);
   if (facts && facts.played_line) {
-    el.innerHTML = factsHtml(facts, line, !flagged || flagged !== commented);
+    el.innerHTML = factsHtml(facts, line, !flagged || flagged !== explained);
     wireSteps(el, facts, line);
     return;
   }
@@ -472,8 +453,11 @@ function renderFeedback(note, message = "", fresh = false) {
   el.hidden = !parts.length;
 }
 
+const SAVED = "✓ Saved";
+
 function setNoteBusy(busy, status) {
   $("note-save").disabled = busy;
+  $("note-save").hidden = status === SAVED;
   $("note-check").disabled = busy;
   $("note-status").textContent = status;
 }
@@ -501,7 +485,7 @@ async function saveNote() {
   try {
     const saved = await storeNote(node, version);
     if (version !== noteVersion) return;
-    status = saved && saved.note ? "Saved." : "Note cleared.";
+    status = saved && saved.note ? SAVED : "Note cleared.";
     renderFeedback(saved);
   } catch (err) {
     status = `Couldn't save the note: ${err.message}`;

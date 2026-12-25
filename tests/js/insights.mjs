@@ -451,6 +451,7 @@ const weekly = (...losses) => ({ "/api/insights/progress": { day: rating, weeks:
   assert.ok(dots[2] > 30 && dots[2] < 31);
   assert.deepEqual([line, latest], ["MML", 3], "the line has a gap at the week without a number");
   assert.match(text($("insights-weeks")), /Win chance lost per game, adding up each drop in percentage points\. Lower is better\./);
+  assert.ok($("insights-times").shown);
   assert.deepEqual($("insights-times").querySelectorAll("li").map(text),
     ["Under 5 s25%", "5–10 s40%", "10–30 s29%", "Over 30 s6%"]);
   assert.deepEqual($("insights-times").querySelectorAll("li").map(share), ["25", "40", "29", "6"]);
@@ -466,6 +467,7 @@ for (const [losses, line, latest, dots, why] of [
   const page = await open(weekly(...losses));
   const drawn = picture(page);
   assert.deepEqual([drawn.line, drawn.latest], [line, latest], why);
+  assert.deepEqual(drawn.weeks.map(words => words.split(": ")[1]), losses.map(loss => String(loss ?? "—")), why);
   dots.forEach((y, i) => assert.ok(y === drawn.dots[i] || Math.abs(y - drawn.dots[i]) < .01, `${why}: ${drawn.dots}`));
 }
 {
@@ -481,11 +483,11 @@ for (const [losses, line, latest, dots, why] of [
   assert.deepEqual(picture(page).weeks, ["Week of <i>soon</i>: 7"]);
 }
 
-// Today's progress stays folded, with everything it had. More ways has the sentences of the server for what is not drawn above.
+// The last session stays folded, with everything it had. More ways has the sentences of the server for what is not drawn above.
 {
   const page = await open();
   const { $ } = page;
-  assert.equal(text($("insights-progress-title")), "Today's progress");
+  assert.equal(text($("insights-progress-title")), "Last session");
   assert.ok(!$("insights-progress").open);
   assert.match(text($("insights-progress-body")), /2 rapid games.*900 → 912 \(\+12\).*Within the noise.*2027-W01/);
   assert.equal(text($("insights-costs-title")), "More ways to look at it");
@@ -633,7 +635,8 @@ for (const [size, other] of [["mobile", "desktop"], ["desktop", "mobile"]]) {
   assert.equal(page.window.scrollY, 700);
 }
 
-// A ranking that does not come leaves the games, says so and asks again. Today's sentences stand in for it.
+// A ranking that does not come leaves the games and says so. The sentences of before stand in for it. One press asks for all
+// that is missing, and for nothing that is there or on its way.
 {
   let ranked = never, progress = never;
   const page = await open({ "/api/insights/importance": () => ranked, "/api/insights/progress": () => progress });
@@ -646,18 +649,23 @@ for (const [size, other] of [["mobile", "desktop"], ["desktop", "mobile"]]) {
   for (const id of ["insights-weeks-body", "insights-progress-body"]) assert.match(text($(id)), /^Could not load progress\./);
   assert.ok($("insights-weeks").shown);
   $("insights-progress").open = true;
-  progress = answers["/api/insights/progress"];
-  await page.press(retry("insights-progress-body"));
-  assert.match(text($("insights-progress-body")), /900 → 912/);
-  assert.equal($("insights-weeks-body").querySelectorAll("li").length, 4);
+  const asked = () => ["", "/importance", "/progress"].map(kind => page.asked(url(kind)).length);
+  asked();
   ranked = { games: 0, error: "The review of a game is broken." };
   const arrive = page.hold(url("/importance"));
-  await page.press(retry("insights-causes"));
+  await page.press(retry("insights-progress-body"));
+  assert.deepEqual(asked(), [0, 1, 1]);
   assert.match(text($("insights-causes")), /Ranking every game…/, "a second try is told like the first");
+  progress = answers["/api/insights/progress"];
+  await page.press(retry("insights-weeks-body"));
+  assert.deepEqual(asked(), [0, 0, 1]);
+  assert.match(text($("insights-progress-body")), /900 → 912/);
+  assert.equal($("insights-weeks-body").querySelectorAll("li").length, 4);
   await arrive();
   assert.match(text($("insights-causes")), /The review of a game is broken\./);
   ranked = null;
   await page.press(retry("insights-causes"));
+  assert.deepEqual(asked(), [0, 1, 0]);
   assert.match(text($("insights-causes")), /No data\./);
   ranked = ranking;
   await page.press(retry("insights-causes"));
@@ -674,6 +682,17 @@ for (const [size, other] of [["mobile", "desktop"], ["desktop", "mobile"]]) {
   games = summary;
   await page.press($("insights-record").querySelector("button"));
   assert.match(text($("insights-record")), /^18 games/);
+}
+{
+  let games = never;
+  const page = await start({ "/api/insights/openings": () => games });
+  const { $ } = page;
+  await page.press("mode-openings");
+  assert.equal(text($("openings-status")), "Could not load your openings.");
+  games = { games: 0, filter: "rapid only" };
+  await page.press($("openings-body").querySelector("button"));
+  assert.deepEqual([text($("openings-status")), text($("openings-scope"))], ["", "No games match: rapid only."]);
+  assert.equal($("openings-body").querySelector("button"), null);
 }
 
 {
