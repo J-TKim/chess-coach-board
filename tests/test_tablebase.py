@@ -143,6 +143,18 @@ def test_requests_that_follow_one_another_share_one_connection(monkeypatch):
     assert len(connections) == 1
 
 
+def test_a_position_with_an_answer_is_not_asked_again(monkeypatch):
+    questions = []
+
+    def fake_get(url, params, **kwargs):
+        questions.append(params["fen"])
+        return _FakeResponse({"category": "win"})
+
+    _ask(monkeypatch, fake_get)
+    assert [tablebase.probe(_FEN_KQK)["category"] for _ in range(2)] == ["win", "win"]
+    assert questions == [_FEN_KQK]
+
+
 def test_flip_inverts_perspective():
     res = {"category": "win", "dtz": 10, "dtm": 8, "men": 4}
     flipped = tablebase.flip(res)
