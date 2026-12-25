@@ -202,7 +202,7 @@ assert.equal($("pz-status").textContent, "Try again from here. This try doesn't 
 const corrected = await submit("f7f6", 2, 1);
 assert.equal(app.shapes().length, 0);
 corrected.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: false, goal: "draw", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip, day,
+  ok: true, counted: false, goal: "draw", outcome: "win", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip, day,
 } }));
 await corrected.done;
 assert.equal($("pz-quiz-day").textContent, day.text);
@@ -245,7 +245,7 @@ assert.equal(board.movable.color, "black");
 assert.equal($("board").inert, false);
 const last = await submit("h7h6", 5);
 last.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: true, goal: "win", moves: [{ secs: 5 }], median_secs: 5, game_slip,
+  ok: true, counted: true, goal: "win", outcome: "win", moves: [{ secs: 5 }], median_secs: 5, game_slip,
 } }));
 await last.done;
 assert.equal($("pz-quiz-day").hidden, true);
@@ -265,7 +265,7 @@ for (const [index, uci] of users.entries()) {
   const request = await submit(uci, index + 1);
   request.resolve(json(index === 4 ? {
     correct: true, is_complete: true,
-    result: { ok: true, counted: true, goal: "draw", moves: users.map((_, i) => ({ secs: i + 1 })), median_secs: 3 },
+    result: { ok: true, counted: true, goal: "draw", outcome: "draw", moves: users.map((_, i) => ({ secs: i + 1 })), median_secs: 3 },
   } : { ...reply, move_index: index + 2, opponent_reply_uci: replies[index], opponent_reply_san: replies[index].slice(2) }));
   await request.done;
 }
@@ -304,7 +304,7 @@ for (const counted of [true, false]) {
 }
 const mate = await submit("g6g7", 3);
 mate.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: false, goal: "win", moves: [{ secs: 3 }], median_secs: 3,
+  ok: true, counted: false, goal: "win", outcome: "win", moves: [{ secs: 3 }], median_secs: 3,
   game_slip: { move_number: 41, san: "Qf7" },
 } }));
 await mate.done;

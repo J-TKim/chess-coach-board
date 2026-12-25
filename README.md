@@ -192,7 +192,7 @@ quiet move that makes a threat. A half-move is one move by one side.
 | **Safety** | Is the marked move **Safe** or **Unsafe**? After **Unsafe**, tap the piece you lose, or your king if it is mate | Your reviewed rapid games: moves that lost a piece or allowed mate, and safe moves from the same games | The right answer and the right piece |
 | **Tactics** | Find the best moves | [Lichess puzzle database](https://database.lichess.org/#puzzles) | Every move, without a wrong try or a hint |
 | **From your games** | Find a better move than you played | Mistakes and blunders from all your reviewed games | Any move that loses less win chance than an inaccuracy |
-| **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | The result still stands after five moves, at the first try |
+| **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | None of your moves gives the win or the draw away, at the first try |
 | **Line vision** | Read the next 3 to 7 half-moves of a game without seeing them on the board, then show the first move of the tactic that follows | Lichess puzzle database and the games its puzzles come from | The right start and target square |
 | **Storm** | Solve as many puzzles as you can in three minutes | Lichess puzzle database | See below |
 

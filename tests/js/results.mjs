@@ -79,10 +79,10 @@ const lines = changes => ({
   show: show(spanish, [["After 4 moves", 4], ["Your move", 5]], "Your bishop goes to b5.", "Black attacks it."),
   marks: { move: "f1b5", squares: [] }, day: day(4, 10, 3), ...changes,
 });
-const slip = { ok: false, goal: "draw", moves: [{ uci: "e2e7", san: "Re7", secs: 2.5 }], median_secs: 2.5, counted: true, phase: "rook", outcome: "lost",
+const slip = { ok: false, goal: "draw", moves: [{ uci: "e2e7", san: "Re7", secs: 2.5 }], median_secs: 2.5, counted: true, phase: "rook", outcome: "loss",
   slip: { move_number: 40, san: "Re7", better_san: "Rxe8+", better_uci: "e2e8" }, day: day(1, 3, 0),
   line: { ucis: ["e8e7"], sans: ["Rxe7"] }, show: show(retaken, [["Your move", 1], ["Rook takes", 2]], "If you play Re7, Black takes your rook on e7.") };
-const held = { ok: true, goal: "draw", moves: [{ uci: "e2e8", san: "Rxe8+", secs: 3 }], median_secs: 3, counted: true, phase: "rook", outcome: "kept", day: day(1, 3) };
+const held = { ok: true, goal: "draw", moves: [{ uci: "e2e8", san: "Rxe8+", secs: 3 }], median_secs: 3, counted: true, phase: "rook", outcome: "draw", day: day(1, 3) };
 const days = {
   day: "2026-01-05", daily_streak: 3, best_daily_streak: 5, goals: { lines: 10, endgame: 3 },
   scan: { done: 4, total: 10, clean: 3, text: "Today 4/10" }, safety: day(10, 10), tactics: day(4, 10, 3), your_games: day(2, 6, 1),
@@ -595,8 +595,16 @@ for (const [card, line] of [
   assert.match(text(page.$("pz-quiz-result")), /Your moves: 3s/);
   assert.equal(page.$("pz-endgame-retry").shown || page.$("pz-endgame-show").shown, false);
 }
-// A second try that does not count.
+// A second try that does not count, and a run without a slip in which the engine still sees less at the end than at the start.
 for (const [result, verdict, answer, told] of [
+  [{ ...held, outcome: "win" }, ["Right", "First try 1/1"], "Held the draw for 1 move.", []],
+  [{ ...held, outcome: "loss" }, ["Right", "First try 1/1"], "No mistake in 1 move.",
+    ["The engine now sees a lost position here, but none of your moves gave the draw away."]],
+  [{ ...held, goal: "win", outcome: "win" }, ["Right", "First try 1/1"], "Kept the win for 1 move.", []],
+  [{ ...held, goal: "win", outcome: "draw" }, ["Right", "First try 1/1"], "No mistake in 1 move.",
+    ["The engine now sees a draw here, but none of your moves gave the win away."]],
+  [{ ...held, goal: "win", outcome: "draw", counted: false }, ["Right", "after a miss"], "No mistake this time.",
+    ["The engine now sees a draw here, but none of your moves gave the win away.", "Your first try still counts as a miss."]],
   [{ ...held, counted: false }, ["Right", "after a miss"], "Held the draw this time.", ["Your first try still counts as a miss."]],
   [{ ...slip, counted: false }, ["Wrong", "Unscored"], "Move 40: Re7 lost the draw.", ["If you play Re7, Black takes your rook on e7."]],
 ]) {
