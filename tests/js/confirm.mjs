@@ -118,8 +118,11 @@ runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "")
 ctx.renderDailyStreak(1);
 assert.equal($("today-streak").hidden, false);
 assert.equal($("today-streak").querySelector("strong").textContent, "1-day streak");
+assert.deepEqual([$("pz-daily").hidden, $("pz-daily-days").innerHTML], [false, "<b>1</b>\u00a0day"]);
+ctx.renderDailyStreak(2);
+assert.equal($("pz-daily-days").innerHTML, "<b>2</b>\u00a0days");
 ctx.renderDailyStreak(0);
-assert.equal($("today-streak").hidden, true);
+assert.deepEqual([$("today-streak").hidden, $("pz-daily").hidden], [true, true]);
 
 const confirm = $("pz-confirm");
 const move = "/api/puzzle/move", answer = "/api/puzzle/answer";

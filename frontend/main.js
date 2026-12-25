@@ -1018,7 +1018,8 @@ function toggleMoveList() {
   if (!ol) return;
   const expanded = ol.classList.toggle("expanded");
   ol.classList.toggle("compact", !expanded);
-  $("movelist-expand").textContent = expanded ? "Collapse ▴" : "Show all ▾";
+  $("movelist-expand").textContent = expanded ? "Collapse" : "Show all";
+  $("movelist-expand").setAttribute("aria-expanded", expanded);
   highlightCurrentMove();
 }
 
@@ -1272,7 +1273,8 @@ export function syncQuickSummary() {
   // AI summary present: default to collapsed, expandable on demand.
   toggle.hidden = false;
   el.hidden = !quickSummaryUserExpanded;
-  toggle.textContent = quickSummaryUserExpanded ? "▾ Hide quick summary" : "▸ Show quick summary";
+  toggle.textContent = quickSummaryUserExpanded ? "Hide quick summary" : "Show quick summary";
+  toggle.setAttribute("aria-expanded", quickSummaryUserExpanded);
 }
 
 // Claude-written summary (board column, bottom). The card shows its state; the button offers
@@ -1300,12 +1302,12 @@ function setCoachAI(state, text) {
   } else {
     el.hidden = false;
     el.className = "coach-ai";
-    // Render bold / italics / lists / paragraphs (same safe markdown as the chat answers). The ⟳
+    // Render bold / italics / lists / paragraphs (same safe markdown as the chat answers). The
     // button re-runs the summary on demand (spends Claude) — handy if it's a stale saved one.
     el.innerHTML =
       `<span class="coach-ai-tag">AI coach` +
       `<button id="coach-ai-refresh" class="coach-ai-refresh" type="button" ` +
-      `title="Regenerate this summary (uses your Claude subscription)" aria-label="Regenerate summary">⟳</button>` +
+      `title="Regenerate this summary (uses your Claude subscription)" aria-label="Regenerate summary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg></button>` +
       `</span>${renderMarkdown(text)}`;
     const rb = $("coach-ai-refresh");
     if (rb) rb.addEventListener("click", () => fetchCoachAI(true));
@@ -2268,7 +2270,7 @@ function showBanner(banner, lead, more, { err = false, open = !isPhone(), action
   banner.innerHTML =
     `<details class="sb-msg"${open ? " open" : ""}><summary><b>${lead}</b><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></summary>` +
     `<div class="sb-more">${more}</div></details>${action}` +
-    `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>`;
+    `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>`;
   banner.querySelector(".sb-x").addEventListener("click", () => {
     banner.hidden = true;
     if (onDismiss) onDismiss();
@@ -3503,7 +3505,7 @@ function historyRow(g, mode, who) {
     const open = () => cloud ? openSupabaseGame(g.game_id, row) : openGame(g.pgn, side);
     if (local && !isPhone()) {
       row.setAttribute("aria-pressed", "false");
-      row.insertAdjacentHTML("beforeend", '<span class="chevron" aria-hidden="true">›</span>');
+      row.insertAdjacentHTML("beforeend", '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>');
       row.addEventListener("click", () => row.getAttribute("aria-pressed") === "true" ? open() : selectGame(row.dataset.key));
       row.addEventListener("keydown", (e) => {
         if (e.key !== "Enter") return;
@@ -4587,7 +4589,7 @@ function init() {
       return;
     }
     if (solutionPlay) {
-      // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).
+      // Scrub the solution with the arrow keys, mirroring the step buttons (Storm review + Solve).
       if (e.key === "ArrowLeft") { e.preventDefault(); solutionStep(-1); return; }
       if (e.key === "ArrowRight") { e.preventDefault(); solutionStep(1); return; }
     }

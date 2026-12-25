@@ -629,7 +629,7 @@ for (const failure of [new Error("offline"), { error: "Could not read the games.
 {
   const page = await start();
   const open = page.$("op-detail").querySelector("button");
-  assert.deepEqual([text(open), open.getAttribute("aria-label")], ["Open ›", "Open game at 1. d4"]);
+  assert.deepEqual([text(open), open.getAttribute("aria-label")], ["Open", "Open game at 1. d4"]);
   await page.press(open);
   assert.match(text(page.$("openings-status")), /^Could not open that game here/);
   page.answers["/api/history"] = { games: [{ game_id: "game-1", reviewed_side: "white", has_pgn: true, pgn: "1. d4 d5" }] };

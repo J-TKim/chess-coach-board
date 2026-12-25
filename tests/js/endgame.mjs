@@ -361,7 +361,7 @@ async function slip(moves, { line, ...answer }) {
   await request.done;
   await tick();
 }
-const moves = (...sans) => `<button type="button" class="pz-ghost" data-answer-play>▶ Play line</button><p>Moves: ${sans.join(" ")}</p>`;
+const moves = (...sans) => `<button type="button" class="pz-ghost" data-answer-play>Play line</button><p>Moves: ${sans.join(" ")}</p>`;
 const keys = ["pz-endgame-retry", "pz-endgame-show"];
 const better = (fen, number, san, bar, times, details) => ({
   fen, move: "", movable: "", arrows: "green f7f6", bar, keys: keys.slice(0, 1),
@@ -453,25 +453,21 @@ for (const [id, bodyClass, key] of [
   ["pz-quiz-stats", "pz-scan-stats-body", "pzQuizStatsOpen"],
   ["pz-statcard", "pz-statcard-body", "pzWorkOnOpen"],
 ]) {
-  const card = $(id), button = element(), caret = element(), body = element();
-  card.querySelector = selector => ({
-    ".pz-statcard-toggle": button, ".pz-statcard-caret": caret, ["." + bodyClass]: body,
-  })[selector];
-  button.querySelector = selector => selector === ".pz-statcard-caret" ? caret : null;
+  const card = $(id), button = element(), body = element();
+  card.querySelector = selector => ({ ".pz-statcard-toggle": button, ["." + bodyClass]: body })[selector];
   button.nextElementSibling = body;
-  button.closest = caret.closest = selector => selector === ".pz-statcard-toggle" ? button : null;
+  button.closest = selector => selector === ".pz-statcard-toggle" ? button : null;
   body.closest = () => null;
   await app.loadPuzzleStatCard();
   assert.equal(card.hidden, false);
-  assert.match(card.innerHTML, /aria-expanded="false".*▸/);
+  assert.match(card.innerHTML, /aria-expanded="false"/);
   assert.ok(card.innerHTML.includes(`<div class="${bodyClass}" hidden>`));
-  for (const [target, open] of [[caret, true], [button, false]]) {
-    button.onclick?.({ target });
-    card.onclick?.({ target });
+  for (const open of [true, false]) {
+    button.onclick?.({ target: button });
+    card.onclick?.({ target: button });
     card.onclick?.({ target: body });
     assert.equal(body.hidden, !open);
     assert.equal(button["aria-expanded"], String(open));
-    assert.equal(caret.textContent, open ? "▾" : "▸");
     assert.deepEqual(writes.splice(0), [[key, open ? "1" : "0"]]);
   }
 }

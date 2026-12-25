@@ -287,9 +287,9 @@ export function renderDailyStreak(streak, best) {
   const el = $("pz-daily");
   if (!el) return;
   const n = puzzleDailyStreak || 0;
-  if (n < 1) { el.hidden = true; el.textContent = ""; return; }
+  if (n < 1) { el.hidden = true; return; }
   el.classList.toggle("hot", n >= 2);
-  el.innerHTML = `🔥 <b>${n}</b> day${n === 1 ? "" : "s"}`;
+  $("pz-daily-days").innerHTML = `<b>${n}</b> day${n === 1 ? "" : "s"}`;
   el.title = `Practised ${n} day${n === 1 ? "" : "s"} in a row` +
     (puzzleBestDaily > n ? ` · best ${puzzleBestDaily}` : "");
   el.hidden = false;
@@ -333,8 +333,7 @@ function renderRatingCurve(history) {
   el.classList.toggle("open", ratingCurveExpanded);
   el.innerHTML =
     `<button type="button" class="pz-progress-head" aria-expanded="${ratingCurveExpanded}">` +
-    `<span class="pz-progress-title">Rating <b>${current}</b></span>` +
-    `<span class="pz-progress-caret">▸</span></button>` +
+    `<span class="pz-progress-title">Rating <b>${current}</b></span></button>` +
     `<div class="pz-progress-body">` +
     `<div class="pz-progress-sub"><span class="pz-progress-net ${netCls}">${netStr} · last ${win.length}</span></div>` +
     ratingCurveSvg(win) +
@@ -974,7 +973,7 @@ function tellAnswer(heading, story = []) {
 }
 
 function lineParts(sans) {
-  return [`<button type="button" class="pz-ghost" data-answer-play>▶ Play line</button>`, `<p>Moves: ${escapeHtml(sans.join(" "))}</p>`];
+  return [`<button type="button" class="pz-ghost" data-answer-play>Play line</button>`, `<p>Moves: ${escapeHtml(sans.join(" "))}</p>`];
 }
 
 function renderRest(parts) {
@@ -1182,7 +1181,7 @@ function renderScanResult(result, extra) {
   if (result.note) parts.push(`<p>${escapeHtml(result.note)}</p>`);
   if (result.line) {
     parts.push(`<div class="pz-scan-h">The tactic</div>` + wordsList(result.line.words) +
-      `<button type="button" class="pz-ghost" data-scan-play="line">▶ Play line</button>`);
+      `<button type="button" class="pz-ghost" data-scan-play="line">Play line</button>`);
   }
   if (result.tries.length || result.tries_note) {
     const row = (t, i) => `<button type="button" class="pz-scan-try" data-scan-play="${i}"><b>${escapeHtml(t.text)}</b>${wordsList(t.words)}</button>`;
@@ -1234,7 +1233,7 @@ function renderQuizStats(st) {
   const lines = block.lines.concat(block.motifs ? [block.motifs] : []);
   card.innerHTML =
     `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
-      `${escapeHtml(kind === "drill" ? title + " stats" : title)} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
+      `${escapeHtml(kind === "drill" ? title + " stats" : title)}</button>` +
     `<div class="pz-scan-stats-body"${open ? "" : " hidden"}>` +
       lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
     `</div>`;
@@ -1386,7 +1385,7 @@ function renderAnswerResult(result, missed) {
     if (result.steps.length) parts.push(`<div class="pz-scan-h">${escapeHtml(result.steps_lead)}</div>` + wordsList(result.steps));
     if (result.why.length) {
       parts.push(`<button type="button" class="pz-statcard-toggle" data-answer-why aria-expanded="false">` +
-        `Explain why <span class="pz-statcard-caret">▸</span></button><div hidden>${wordsList(result.why)}</div>`);
+        `Explain why</button><div hidden>${wordsList(result.why)}</div>`);
     }
   }
   parts.push(...lineParts(result.line.sans));
@@ -2799,7 +2798,7 @@ async function loadPuzzleStatCard(catalogue = false) {
   const open = lsGet("pzWorkOnOpen") === "1";
   card.innerHTML =
     `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
-      `Work on <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
+      `Work on</button>` +
     `<div class="pz-statcard-body"${open ? "" : " hidden"}>` +
       weak
         .map((x) => `<span class="pz-weak-theme">${escapeHtml(themeName(x.theme))} <b>${Math.round(x.rate * 100)}%</b></span>`)
@@ -3159,7 +3158,6 @@ export function initTraining() {
       const body = button.nextElementSibling;
       const nowOpen = body.hidden;
       body.hidden = !nowOpen;
-      button.querySelector(".pz-statcard-caret").textContent = nowOpen ? "▾" : "▸";
       button.setAttribute("aria-expanded", String(nowOpen));
       lsSet(key, nowOpen ? "1" : "0");
     });
@@ -3176,7 +3174,6 @@ export function initTraining() {
     if (why) {
       const open = why.getAttribute("aria-expanded") !== "true";
       why.setAttribute("aria-expanded", String(open));
-      why.querySelector(".pz-statcard-caret").textContent = open ? "▾" : "▸";
       why.nextElementSibling.hidden = !open;
       return;
     }

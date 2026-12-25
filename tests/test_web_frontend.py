@@ -1667,7 +1667,7 @@ def test_the_openings_page_hides_what_has_nothing_to_say():
 
 def test_a_leak_card_keeps_the_best_move_behind_show_best():
     # The card said "you played 5. Nf3 ×4; best 5. d4" right above "Practise from here". The server sends
-    # the best move apart, and the card shows it only once "Show best ▾" is tapped.
+    # the best move apart, and the card shows it only once "Show best" is tapped.
     insights_js = _served_js("insights.js")
     card = _body(insights_js, "function leakCard(")
     assert "text.innerHTML = renderMarkdown(row.text);" in card
@@ -1678,8 +1678,6 @@ def test_a_leak_card_keeps_the_best_move_behind_show_best():
     assert 'document.createElement("details")' in box and 'document.createElement("summary")' in box
     assert ".open" not in box, "the best move starts hidden"
     css = _served_js("styles.css")
-    assert '.op-games > summary::after, .op-best > summary::after { content: " ▾"; white-space: pre; }' in css
-    assert '.op-games[open] > summary::after, .op-best[open] > summary::after { content: " ▴"; }' in css
 
 
 def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
@@ -1965,12 +1963,21 @@ def test_clicking_a_choice_selects_its_source():
 
 
 def test_a_row_that_unfolds_points_down_when_it_is_open():
-    # The rows of a puzzle, of Insights, of Progress and of Settings are one kind of row.
-    rows = ":is(.reading summary, .insights-more > summary, #train-stats summary, .pp-help summary)"
-    arrow = _declared(rows + "::after")
+    # One drawn arrow for all of them: rows of a page, and buttons that show more below themselves.
+    rows = ".reading summary, .insights-more > summary, #train-stats summary, .pp-help summary, .stats summary, .op-games > summary, .op-best > summary"
+    buttons = ".pz-progress-head, .pz-statcard-toggle, .coach-toggle, .movelist-expand"
+    arrow = _declared(f":is({rows}, {buttons})::after")
     assert "border-width: 2px 2px 0 0;" in arrow and "transform: rotate(45deg);" in arrow
-    assert "display: none;" in _declared(rows + "::-webkit-details-marker")
-    assert "transform: rotate(135deg);" in _declared(":is(.reading details, .insights-more, #train-stats, .pp-help)[open] > summary::after")
+    assert "display: none;" in _declared(f":is({rows})::-webkit-details-marker")
+    # In one :is() with the id, or the rule above would win over an open button.
+    opened = ":is(.reading details, .insights-more, #train-stats, .pp-help, .stats, .op-games, .op-best)[open] > summary"
+    assert "transform: rotate(135deg);" in _declared(f':is({opened}, :is({buttons})[aria-expanded="true"])::after')
+
+
+def test_the_pages_draw_their_signs():
+    # Typed, some of these characters are coloured pictures on a phone, and none of them has the line of the icons.
+    for name in ("index.html", "main.js", "training.js", "insights.js", "notes.js", "styles.css"):
+        assert not set("▶◀▸◂▾▴▲▼›↩⟳×🔥") & set(_served_js(name)), name
 
 
 def test_train_my_weaknesses_belongs_to_tactics():

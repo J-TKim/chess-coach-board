@@ -270,6 +270,20 @@ function folded(page, game, ply, buttons, line) {
   await page.press("reset");
   assert.equal(page.board.fen, at(plain, 15));
   assert.deepEqual(engine(page), [0, 0, 0, 1]);
+
+  // Two buttons unfold something and fold it again. With the AI summary there the quick one is folded.
+  const { $ } = page, folds = id => [text($(id)), $(id).getAttribute("aria-expanded")];
+  assert.deepEqual(folds("movelist-expand"), ["Show all", "false"]);
+  for (const [id, words, open] of [
+    ["movelist-expand", ["Show all", "Collapse"], () => $("movelist").classList.contains("expanded")],
+    ["coach-toggle", ["Show quick summary", "Hide quick summary"], () => !$("coach").hidden],
+  ]) {
+    const [folded, unfolded] = words;
+    for (const now of [false, true, false]) {
+      assert.deepEqual([...folds(id), open()], [now ? unfolded : folded, String(now), now], id);
+      $(id).click();
+    }
+  }
 }
 
 // A game with notes starts at the first one: one request for the notes, one move of the board, none for the evaluation.
