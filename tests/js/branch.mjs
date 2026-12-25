@@ -64,9 +64,9 @@ const step = {
 const dayText = "Today 5/30 · right first try 4/5";
 const answers = {
   "/api/puzzle/config": () => ({ enabled: true, has_engine: engine, deck }),
-  "/api/puzzle/day": () => ({ your_games: { text: dayText } }),
-  "/api/puzzle/next": () => empty || {
-    id: "card-" + ++served, source: "your_games", fen: start, solve_fen: start, side_to_move: "white", deck,
+  "/api/puzzle/day": () => ({ your_games: { done: 5, goal: 30, clean: 4, text: dayText } }),
+  "/api/puzzle/next": (_, url) => empty || {
+    id: "card-" + ++served, source: url.startsWith(next) ? "your_games" : "lichess", fen: start, solve_fen: start, side_to_move: "white", deck,
   },
   "/api/puzzle/current": () => current,
   "/api/puzzle/move": ({ uci, reply }) => reply ? { found: true, headline: "Found it." } : uci === "g2g4" ? step : uci === "e2e4" ?
@@ -130,7 +130,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     fetch: async (url, options) => {
       const body = options?.body && JSON.parse(options.body);
       if (url.startsWith("/api/puzzle/next?") || url === "/api/puzzle/day" || body) requests.push(body ? [url, body] : url);
-      return { ok: true, json: () => structuredClone(answers[url.split("?")[0]]?.(body) ?? {}) };
+      return { ok: true, json: () => structuredClone(answers[url.split("?")[0]]?.(body, url) ?? {}) };
     },
   };
   const app = {};
@@ -149,8 +149,8 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   `, {
     ...shared, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
     COARSE_MQ: element(), isCoarsePointer: () => false, isPhone: () => false, isPromotion: () => false,
-    computeDests: () => new Map(), squareXY: () => [0, 0], turnColor: () => chess.turn() === "w" ? "white" : "black",
-    updateTrainingRoute: source => app.updateTrainingRoute(source),
+    computeDests: () => new Map(), squareXY: () => [0, 0], shortGameDate: () => "", turnColor: () => chess.turn() === "w" ? "white" : "black",
+    updateTrainingRoute: source => app.updateTrainingRoute(source), navigate: (...args) => app.navigate(...args),
     setRoute(changes) {
       app.pillWhenSaved = $("pz-quiz-day").textContent;
       app.setRoute(changes);
@@ -184,11 +184,12 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
 
 const seen = ({ $ }) => ({
   status: $("pz-status").textContent, pill: $("pz-quiz-day").hidden ? null : $("pz-quiz-day").textContent,
+  branch: $("pz-source-badge").hidden ? null : $("pz-source-badge").textContent,
   line: $("pz-source").hidden || $("pz-deck").hidden ? null : $("pz-deck").textContent,
   back: !$("pz-source").hidden && !$("pz-full-deck").hidden, retry: !$("pz-retry").hidden, home: !$("pz-home").hidden,
 });
-const normalView = { status: "", pill: dayText, line: "4 due · 10 new", back: false, retry: false, home: false };
-const runView = pill => ({ status: "", pill, line: "Branch: 1. e4 e5", back: true, retry: false, home: false });
+const normalView = { status: "", pill: "Card 6/30", branch: null, line: "4 due · 10 new", back: false, retry: false, home: false };
+const runView = pill => ({ status: "", pill, branch: "1. e4 e5", line: null, back: true, retry: false, home: false });
 const finishedView = pill => ({ ...runView(pill), status: "This run is finished." });
 async function press(app, id) {
   app.$(id).onclick();
@@ -265,24 +266,25 @@ assert.deepEqual([app.route().kind, app.route().source, app.route().root], ["sol
 assert.deepEqual(app.history.state.branch, branch);
 const query = next + "&side=white&moves=e2e4%2Ce7e5";
 assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(app), runView("1 of 3"));
+assert.deepEqual(seen(app), runView("Card 1/3"));
 
 // A skipped card does not count.
 await press(app, "pz-skip");
 assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(app), runView("1 of 3"));
+assert.deepEqual(seen(app), runView("Card 1/3"));
 assert.deepEqual(app.history.state.branch, branch);
 
 // A solved card counts once, whatever was tried before it, and the page asks for no day count.
 await play(app, "a2a3");
 assert.deepEqual(app.history.state.branch, branch);
+assert.equal(seen(app).pill, "Card 1/3");
 await play(app, "e2e4");
 assert.deepEqual(requests.splice(0), ["a2a3", "e2e4"].map(uci => ["/api/puzzle/move", { id: "card-2", uci }]));
 assert.deepEqual(app.history.state.branch, { ...branch, done: 1 });
-assert.deepEqual(seen(app), runView("1 of 3"));
+assert.deepEqual(seen(app), runView("1/3 done"));
 await press(app, "pz-next");
 assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(app), runView("2 of 3"));
+assert.deepEqual(seen(app), runView("Card 2/3"));
 
 // So does a card whose solution was shown. Its count is saved before the pill changes.
 app.$("pz-quiz-day").textContent = "not refreshed yet";
@@ -290,7 +292,7 @@ await press(app, "pz-solution");
 assert.deepEqual(requests.splice(0), [["/api/puzzle/giveup", { id: "card-3" }]]);
 assert.deepEqual(app.history.state.branch, { ...branch, done: 2 });
 assert.equal(app.pillWhenSaved, "not refreshed yet");
-assert.deepEqual(seen(app), runView("2 of 3"));
+assert.deepEqual(seen(app), runView("2/3 done"));
 
 // Back leads to the branch in the Openings tab, with the count of now. Forward leads to the card that was left.
 weak.positions = 1;
@@ -304,16 +306,16 @@ app.history.forward();
 await tick();
 assert.deepEqual(requests, []);
 assert.deepEqual(app.route().branch, { ...branch, done: 2 });
-assert.deepEqual({ ...seen(app), status: "" }, runView("2 of 3"));
+assert.deepEqual({ ...seen(app), status: "" }, runView("2/3 done"));
 
 // The card before it can be looked at again without changing the count.
 await press(app, "pz-next");
-assert.deepEqual(seen(app), runView("3 of 3"));
+assert.deepEqual(seen(app), runView("Card 3/3"));
 await press(app, "pz-prev");
-assert.equal(seen(app).pill, "2 of 3");
+assert.equal(seen(app).pill, "2/3 done");
 assert.deepEqual(app.history.state.branch, { ...branch, done: 2 });
 await press(app, "pz-next");
-assert.deepEqual(seen(app), runView("3 of 3"));
+assert.deepEqual(seen(app), runView("Card 3/3"));
 
 // A reload keeps the run: the open card if the server still has it, else the next one.
 current = { active: true, id: "card-5", source: "your_games", fen: start, side_to_move: "white" };
@@ -322,13 +324,13 @@ const reloaded = load(app.history.state);
 await reloaded.boot();
 await tick();
 assert.deepEqual(requests, []);
-assert.deepEqual(seen(reloaded), { ...runView("3 of 3"), status: "Resumed your puzzle." });
+assert.deepEqual(seen(reloaded), { ...runView("Card 3/3"), status: "Resumed your puzzle." });
 current = { active: false };
 const afterReload = load({ ...app.history.state, branch: { ...branch, total: 20, done: 3 } });
 await afterReload.boot();
 await tick();
 assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(afterReload), runView("4 of 20"));
+assert.deepEqual(seen(afterReload), runView("Card 4/20"));
 
 // So does Retry when the check for the open card failed.
 current = null;
@@ -340,27 +342,32 @@ assert.deepEqual(requests.splice(0), []);
 current = { active: false };
 await press(failed, "pz-retry");
 assert.deepEqual(requests.splice(0), [query]);
-assert.deepEqual(seen(failed), runView("3 of 3"));
+assert.deepEqual(seen(failed), runView("Card 3/3"));
 
-// The last card ends the run: no request, no button but "Back to the full deck", and a reload shows the same.
+// The last card ends the run: the big button leads back to Openings. After a reload there is no button but "Back to the full deck".
+assert.equal(app.$("pz-next-label").textContent, "Next card");
 await play(app, "e2e4");
 requests.length = 0;
-assert.deepEqual(seen(app), runView("3 of 3"));
+assert.deepEqual(seen(app), runView("3/3 done"));
+assert.equal(app.$("pz-next-label").textContent, "Openings");
 await press(app, "pz-next");
+assert.equal(app.route().kind, "openings");
 assert.deepEqual(requests, []);
-assert.deepEqual(seen(app), finishedView("3 of 3"));
+app.history.back();
+await tick();
+assert.deepEqual([seen(app).pill, app.$("pz-next-label").textContent], ["3/3 done", "Openings"]);
 assert.deepEqual(app.history.state.branch, { ...branch, done: 3 });
 const ended = load(app.history.state);
 await ended.boot();
 await tick();
 assert.deepEqual(requests, []);
 assert.deepEqual(seen(ended), finishedView("3 of 3"));
-// A card opened in another window does not make it "4 of 3".
+// A card opened in another window does not make it "4/3".
 current = { active: true, id: "elsewhere", source: "your_games", fen: start, side_to_move: "white" };
 const over = load(app.history.state);
 await over.boot();
 await tick();
-assert.equal(seen(over).pill, "3 of 3");
+assert.equal(seen(over).pill, "Card 4");
 current = { active: false };
 
 // A branch can run out of cards early: the server says so, and it looks like the end of a run.
@@ -403,7 +410,7 @@ for (const from of [usual, app]) {
   await play(from, "e2e4");
   assert.equal(from.history.state.branch, undefined);
   assert.deepEqual(requests.splice(0), [["/api/puzzle/move", { id: "card-" + served, uci: "e2e4" }], "/api/puzzle/day"]);
-  assert.deepEqual(seen(from), normalView);
+  assert.deepEqual(seen(from), { ...normalView, pill: "5/30 done" });
 }
 
 // The first wrong try on a card of a run asks for their reply. A reply and Show it end the step, and the card does not count yet.
@@ -416,11 +423,11 @@ for (const [end, sent, lead] of [
 ]) {
   requests.length = 0;
   await play(asked, "g2g4");
-  assert.equal(asked.$("pz-prompt-sub").textContent, step.prompt);
-  assert.deepEqual(seen(asked), { ...runView("1 of 3"), status: step.repeat });
+  assert.equal(asked.$("pz-prompt-line").textContent, step.prompt);
+  assert.deepEqual(seen(asked), { ...runView("Card 1/3"), status: step.repeat });
   await end();
-  assert.equal(asked.$("pz-prompt-sub").textContent, "Find a better move than you played");
-  assert.deepEqual(seen(asked), { ...runView("1 of 3"), status: lead + " Try another move." });
+  assert.equal(asked.$("pz-prompt-line").textContent, "Find a better move than you played");
+  assert.deepEqual(seen(asked), { ...runView("Card 1/3"), status: lead + " Try another move." });
   assert.deepEqual(asked.history.state.branch, branch);
   assert.deepEqual(requests, [{ uci: "g2g4" }, ...sent].map(fields => ["/api/puzzle/move", { id: "card-" + served, ...fields }]));
   await press(asked, "pz-skip");

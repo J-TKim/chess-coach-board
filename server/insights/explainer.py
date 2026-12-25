@@ -13,6 +13,7 @@ from server.insights.tagger import (
     NET_LOSS_MIN,
     FlaggedMove,
     captured_value,
+    first_piece_beyond,
     hanging_targets,
     legal_prefix,
     pin_victims,
@@ -394,7 +395,22 @@ def capture_text(board, move, player, recapture_square, mates):
     return f"{who} {'take' if who == YOU else 'takes'} {taken}"
 
 
-def hit_text(after, move, verb, squares, player):
+def in_danger(after, move, square):
+    man = after.piece_at(square)
+    return history._val(man) > history._val(after.piece_at(move.to_square)) or not after.attackers(man.color, square)
+
+
+def pin_holds(after, move, front):
+    behind = first_piece_beyond(after, move.to_square, front)
+    if in_danger(after, move, behind):
+        return True
+    without = after.copy(stack=False)
+    without.remove_piece_at(move.to_square)
+    second = without.attackers(not after.turn, front) - after.attackers(not after.turn, front)
+    return bool(second) and len(after.attackers(after.turn, behind)) == 1
+
+
+def hit_text(after, move, verb, squares, player, others=()):
     theirs = chess.SquareSet(after.occupied_co[after.turn])
     seen = after.attacks(move.to_square) & theirs
     ranked = by_value(after, squares)
@@ -402,8 +418,26 @@ def hit_text(after, move, verb, squares, player):
     if verb == AIMS and (not direct or after.piece_type_at(move.to_square) == chess.KING):
         return None
     told = [square for square in ranked if (square in seen) == direct]
-    labels = piece_labels(after, seen if direct else theirs)
+    labels = piece_labels(after, seen | others if direct else theirs)
     return f"{verb if direct else OPENS} {article(after.turn, player)} {listed([labels[square] for square in told])}"
+
+
+def fork_text(board, after, move, winning, pressing, player):
+    forked = [target for target in fork_targets(board, move) if in_danger(after, move, target)]
+    if len(forked) > 1:
+        return hit_text(after, move, "forks", forked, player, winning + pressing)
+    return hit_text(after, move, "attacks", {*winning, *forked}, player)
+
+
+def pin_text(after, move, winning, pressing, player):
+    fronts = pin_victims(after, move.to_square)
+    pinned = [front for front in fronts if pin_holds(after, move, front)]
+    endangered = [front for front in fronts if front not in pinned and in_danger(after, move, front)]
+    if endangered:
+        return hit_text(after, move, "attacks", {*winning, *endangered}, player)
+    if pinned:
+        return hit_text(after, move, "pins", pinned, player, pressing)
+    return None if trade_offers(after, move) else hit_text(after, move, AIMS, fronts, player)
 
 
 def guard_text(after, move, squares, player):
@@ -424,10 +458,12 @@ def effect_text(board, after, move, player):
         return CHECK_BLOCKED
     winning, pressing = new_attacks(board, after, move)
     for kind, text, _ in purpose_tags(board, move):
-        if kind in ("fork", "pin"):
-            effect = text.replace("the", article(after.turn, player))
+        if kind == "fork":
+            effect = fork_text(board, after, move, winning, pressing, player)
         elif kind == "attack":
             effect = hit_text(after, move, "attacks", winning, player)
+        elif kind == "pin":
+            effect = pin_text(after, move, winning, pressing, player)
         elif kind == "aim":
             effect = hit_text(after, move, AIMS, pressing, player)
         elif kind == "guard":

@@ -18,7 +18,7 @@ function $(id) {
       id, hidden: true, style: {}, classList: { toggle: noop, remove: noop }, parentElement: { addEventListener: noop },
       addEventListener(event, fn) { this[event] = fn; },
       replaceChildren(...children) { this.children = children; },
-      setAttribute: noop, querySelector: () => ({}),
+      setAttribute: noop, removeAttribute: noop, scrollIntoView: noop, querySelector: () => ({ classList: { toggle: noop } }), children: [],
     });
   }
   return elements.get(id);
@@ -35,8 +35,8 @@ let context = {
   $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
   COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
-    querySelector: () => ({}), querySelectorAll: () => [] },
-  window: { scrollTo: noop }, requestAnimationFrame: noop,
+    querySelector: () => ({ append: noop }), querySelectorAll: () => [] },
+  window: { scrollTo: noop, addEventListener: noop }, requestAnimationFrame: noop,
   lsGet: noop, lsSet: noop, escapeHtml: s => s, addChatMsg: noop, clearBoardShapes: noop,
   setOrient: side => { context.orient = side; },
   ground: {
@@ -102,16 +102,18 @@ const positions = line => {
   const board = new Chess(line.base);
   return [line.base, ...line.sans.map(san => { board.move(san); return board.fen(); })];
 };
-// The board rests on this step of the line, with the arrow of the best move or of the move just played.
-const rests = ({ line, marks }, step, brush) => {
-  const uci = brush === "blue" ? marks.move : line.ucis[step - 1];
+// The board rests on this step of the line, with the arrow of the move just played.
+const rests = ({ line }, step) => {
+  const uci = line.ucis[step - 1];
   assert.equal(chess.fen(), positions(line)[step]);
   assert.equal(board.fen, chess.fen());
-  assert.deepEqual(board.shapes, [{ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }]);
-  assert.equal($("pz-review-label").textContent, `Move ${step} / ${line.sans.length}: ${line.sans[step - 1]}`);
+  assert.deepEqual(board.shapes, [{ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush: "green" }]);
+  assert.equal($("pz-review-label").textContent, `Move ${step} of ${line.sans.length}`);
 };
 const playButton = { closest: selector => selector === "[data-answer-play]" };
-const playLine = () => $("pz-quiz-result").click({ target: playButton });
+const replayed = async () => { for (let i = 0; i < 30; i++) await tick(); };
+const playLine = () => { $("pz-quiz-result").click({ target: playButton }); return replayed(); };
+const outcome = () => ["pz-verdict-word", "pz-verdict-line", "pz-answer"].map(id => $(id).textContent).join(" / ");
 // The page doesn't say that the moves are from a game, and no button opens it.
 const noGame = () => {
   for (const id of ["pz-source", "pz-source-badge", "pz-game-source", "pz-replay"]) assert.equal($(id).hidden, true, id);
@@ -149,7 +151,7 @@ await hung;
 assert.equal($("pz-status").textContent, "Couldn't load a puzzle.");
 assert.equal($("pz-retry").hidden, false);
 const retried = $("pz-retry").onclick();
-await respond({ ...card, day: { text: "Today 9/10 · right first try 7/9" } });
+await respond({ ...card, day: { done: 9, goal: 10, clean: 7, text: "Today 9/10 · right first try 7/9" } });
 await retried;
 ready();
 assert.equal(snapshot().id, card.id);
@@ -161,20 +163,23 @@ assert.equal(board.drawable.enabled, false);
 assert.equal(board.blockTouchScroll, true);
 assert.equal(board.animation.enabled, false);
 assert.equal($("pz-quiz-day").hidden, false);
-assert.equal($("pz-quiz-day").textContent, "Today 9/10 · right first try 7/9");
+assert.equal($("pz-quiz-day").textContent, "Card 10/10");
 noGame();
-assert.match($("pz-lines").innerHTML, /<li>You: Nf3<\/li><li>They: d5<\/li><li>You: Ne5<\/li><li>They: Bf5<\/li>/);
-assert.equal($("pz-prompt-line").textContent, card.question);
-assert.equal($("pz-prompt-sub").textContent, "Tap the start square, then the destination.");
+// The moves stand in a list, White's with a white dot.
+const listed = () => [...$("pz-lines").innerHTML.matchAll(/<li><span class="disk( white)?"[^>]*><\/span> (\w+) <b>([^<]+)<\/b><\/li>/g)]
+  .map(([, white, who, san]) => `${white ? "White" : "Black"} ${who}: ${san}`);
+assert.deepEqual(listed(), ["White You: Nf3", "Black They: d5", "White You: Ne5", "Black They: Bf5"]);
+const question = () => ["pz-prompt-line", "pz-prompt-sub"].map(id => $(id).textContent);
+assert.deepEqual(question(), ["Your move.", "Where does the best move go?"]);
 assert.equal(context.orient, "white");
 await context.onPuzzleMove("e2", "e4");
 assert.equal(chess.fen(), start);
 tap("e5"); // e5 is empty on the visible board.
 assert.deepEqual(board.shapes, [{ orig: "e5", brush: "blue" }]);
-assert.match($("pz-prompt-sub").textContent, /e5 again to clear/);
+assert.deepEqual(question(), ["Your move.", "From e5. Tap e5 again to clear."]);
 tap("e5");
 assert.deepEqual(board.shapes, []);
-assert.equal($("pz-prompt-sub").textContent, "Tap the start square, then the destination.");
+assert.deepEqual(question(), ["Your move.", "Where does the best move go?"]);
 assert.deepEqual(requests, ["next", "next"]);
 tap("e5");
 const sent = tap("f7");
@@ -186,16 +191,17 @@ assert.equal($("pz-result").hidden, true);
 frames.length = 0;
 await respond({ ...result, day: { text: "Today 10/10 done · right first try 8/10" } });
 await sent;
+await replayed();
 assert.equal($("pz-quiz-day").hidden, false);
 assert.equal($("pz-quiz-day").textContent, "Today 10/10 done · right first try 8/10");
 // The replay stops at the best move. "Play line" goes on to the end.
 assert.deepEqual(frames, positions(result.line).slice(0, 6));
-rests(result, 5, "blue");
+rests(result, 5);
 frames.length = 0;
 await playLine();
 assert.deepEqual(frames, positions(result.line));
-rests(result, 7, "green");
-assert.equal($("pz-verdict").textContent, "Right.");
+rests(result, 7);
+assert.equal(outcome(), "Right / First try / Best move: Nxf7");
 assert.equal($("pz-result").hidden, false);
 assert.equal($("pz-review-nav").hidden, false);
 assert.equal(snapshot().done, true);
@@ -207,7 +213,7 @@ const black = {
   words: ["They: e4", "You: d5", "They: exd5", "You: Qxd5", "They: Nc3", "You: Qa5", "They: d4"],
 };
 const missed = {
-  phase: "done", ok: false, headline: "Not quite: Nf6.",
+  phase: "done", ok: false, headline: "Not quite: Nf6.", answer: "b8c6",
   line: {
     base: start,
     ucis: ["e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "d5a5", "d2d4", "g8f6", "g1f3", "c8f5", "f1c4", "e7e6"],
@@ -220,6 +226,7 @@ await respond(black);
 await next;
 ready();
 assert.equal(context.orient, "black");
+assert.equal(listed()[0], "White They: e4");
 assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-quiz-day").textContent, "");
 assert.equal(chess.fen(), start);
@@ -228,24 +235,25 @@ const pick = tap("c6");
 frames.length = 0;
 await respond(missed);
 await pick;
+await replayed();
 assert.equal($("pz-quiz-day").hidden, true);
 assert.deepEqual(requests.at(-1), { id: black.id, call: "reply", uci: "b8c6" });
 assert.deepEqual(frames, positions(missed.line).slice(0, 9));
-rests(missed, 8, "blue");
-// The arrows step through the whole line, and only the best move is blue.
+rests(missed, 8);
+// The arrows step through the whole line.
 for (let step = 9; step <= 12; step++) {
   $("pz-review-next").click();
-  rests(missed, step, "green");
+  rests(missed, step);
 }
 assert.equal($("pz-review-next").disabled, true);
 for (let step = 11; step > 0; step--) {
   $("pz-review-prev").click();
-  rests(missed, step, step === 8 ? "blue" : "green");
+  rests(missed, step);
 }
 $("pz-review-prev").click();
-assert.equal($("pz-review-label").textContent, "Start position");
+assert.equal($("pz-review-label").textContent, "Before");
 assert.equal(chess.fen(), start);
-assert.equal($("pz-verdict").textContent, "Not quite: Nf6.");
+assert.equal(outcome(), "Wrong / You played Nc6 / Best move: Nf6");
 noGame();
 
 // Without a card the page says why, in the words of the server if it gave some, and Retry asks again.
@@ -335,12 +343,12 @@ assert.equal($("pz-quiz-day").hidden, true);
 assert.equal($("pz-quiz-day").textContent, "");
 // With reduced motion the board goes straight to the best move, and "Play line" straight to the end.
 assert.deepEqual(frames, [positions(result.line)[5]]);
-rests(result, 5, "blue");
-assert.equal($("pz-verdict").textContent, "Right.");
+rests(result, 5);
+assert.equal(outcome(), "Right / First try / Best move: Nxf7");
 frames.length = 0;
 await playLine();
 assert.deepEqual(frames, [positions(result.line)[7]]);
-rests(result, 7, "green");
+rests(result, 7);
 
 motion.matches = false;
 
@@ -351,15 +359,15 @@ await follow;
 $("pz-prev").click();
 assert.equal(snapshot().id, card.id);
 assert.equal($("pz-result").hidden, false);
-rests(result, 5, "blue");
+rests(result, 5);
 await playLine();
 const saved = context.trainingSnapshot();
 await context.setPuzzleMode(false);
 await context.setPuzzleMode(true, { ...choice, resume: true, snapshot: saved });
 assert.equal(snapshot().id, card.id);
-assert.equal($("pz-verdict").textContent, "Right.");
+assert.equal(outcome(), "Right / First try / Best move: Nxf7");
 assert.equal($("pz-result").hidden, false);
-rests(result, 5, "blue");
+rests(result, 5);
 
 // A line has 3 to 7 half-moves and one question. The other two kinds are gone.
 const spoken = ["You: e4", "They: d5", "You: exd5", "They: Qxd5", "You: Nc3", "They: Qa5", "You: d4", "They: Nf6"];
@@ -371,6 +379,6 @@ for (const [kind, sizes] of [["reply", [1, 2, 3, 4, 5, 6, 7, 8]], ["hanging", [3
     assert.equal($("pz-status").textContent, loaded ? "" : "Couldn't load a puzzle.", kind + n);
     assert.equal($("pz-retry").hidden, loaded);
     assert.equal($("pz-lines").hidden, !loaded);
-    if (loaded) assert.equal($("pz-lines").innerHTML.match(/<li>[^<]+/g).join(), words.map(word => "<li>" + word).join());
+    if (loaded) assert.deepEqual(listed().map(line => line.slice(6)), words);
   }
 }

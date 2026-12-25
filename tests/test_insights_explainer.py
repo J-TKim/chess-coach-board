@@ -2,6 +2,8 @@
 pinned on hand-built FEN positions. No engine, no network."""
 from __future__ import annotations
 
+import re
+
 import chess
 import pytest
 
@@ -519,12 +521,117 @@ EFFECTS = [
                  "Your knight goes to f3.", "White's knight goes to f3.", id="attacked-again"),
     pytest.param(GUARDS, "d2f3", "Your knight goes to f3 and stops the mate on h2.",
                  "White's knight goes to f3 and stops the mate on h2.", id="mate-before-an-attack"),
+    # The pawn on d4 is guarded and worth no more than the pawn on e5, so only the bishop is in danger.
+    pytest.param("6k1/8/3pp3/8/3P1B2/2P5/8/6K1 b - - 0 1", "e6e5",
+                 "Your pawn goes to e5 and attacks the bishop.",
+                 "Black's pawn goes to e5 and attacks your bishop.", id="no-fork"),
+    # The knight can move: the king guards the rook behind it.
+    pytest.param("r5k1/8/8/8/3N4/4P3/8/3RK3 b - - 0 1", "a8d8",
+                 "Your rook goes to d8 and aims at the knight.",
+                 "Black's rook goes to d8 and aims at your knight.", id="no-pin"),
 ]
 
 
 @pytest.mark.parametrize(("fen", "uci", "mine", "theirs"), EFFECTS)
 def test_a_quiet_move_tells_what_it_does(fen, uci, mine, theirs):
     assert _both(fen, uci) == [mine, theirs]
+
+
+FREE_TO_MOVE = "r2qk2r/p1pb1ppp/2Q5/8/2B5/3P4/PPP2PPP/RNB1K2R w kq - 0 1"
+FORK_OF_ONE = "6k1/8/2p5/3p1b2/8/3PP3/8/6K1 w - - 0 1"
+
+# For the reader a fork is two men in danger and a pin is a man that cannot move, so the words are kept for that.
+FORKS_AND_PINS = [
+    pytest.param(FORK_OF_ONE, "e3e4", "Your pawn goes to e4 and attacks the bishop.", id="fork-a-guarded-pawn"),
+    pytest.param("6k1/8/8/3p1b2/8/3PP3/8/6K1 w - - 0 1", "e3e4",
+                 "Your pawn goes to e4. It forks the bishop and pawn.", id="fork-an-unguarded-pawn"),
+    pytest.param("8/4bk2/1r6/8/8/2N5/8/6K1 w - - 0 1", "c3d5",
+                 "Your knight goes to d5 and attacks the rook.", id="fork-a-guarded-bishop"),
+    pytest.param("6k1/4b3/1r6/8/8/2N5/8/6K1 w - - 0 1", "c3d5",
+                 "Your knight goes to d5. It forks the rook and bishop.", id="fork-an-unguarded-bishop"),
+    pytest.param("5k2/4b3/1q1p1r2/8/8/2N5/8/7K w - - 0 1", "c3d5",
+                 "Your knight goes to d5. It forks the queen and rook.", id="fork-two-of-three"),
+    # The bishop on f6 is guarded and left out, but the reader still has to know which bishop is meant.
+    pytest.param("6k1/2b3p1/1r3b2/8/8/2N5/8/6K1 w - - 0 1", "c3d5",
+                 "Your knight goes to d5. It forks the rook and c7 bishop.", id="fork-one-of-two-bishops"),
+    # The rook on a5 was attacked before the move as well.
+    pytest.param("3rk3/8/8/r6R/8/8/8/6K1 w - - 0 1", "h5d5",
+                 "Your rook goes to d5 and attacks the a5 rook.", id="no-fork-and-nothing-new"),
+    pytest.param("3rk3/8/8/r6R/8/8/3n4/6K1 w - - 0 1", "h5d5",
+                 "Your rook goes to d5. It attacks the a5 rook and knight.", id="no-fork-next-to-an-unguarded-knight"),
+    pytest.param("3q2k1/8/2r3b1/8/8/3N4/8/3R2K1 w - - 0 1", "d3e5",
+                 "Your knight goes to e5 and opens an attack on the queen.", id="no-fork-but-an-opened-line"),
+    # The rook on d8 is attacked too, through the opened file. In the second position the king guards it.
+    pytest.param("3r3k/5r2/8/1n6/8/3B4/8/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4. It forks the f7 rook and knight.", id="fork-next-to-an-opened-line"),
+    pytest.param("3rk3/5r2/8/1n6/8/3B4/8/3R2K1 w - - 0 1", "d3c4",
+                 "Your bishop goes to c4. It forks the f7 rook and knight.", id="fork-next-to-an-opened-line-that-aims"),
+    pytest.param(KNIGHT_ON_F5, "f5e7", "Your knight goes to e7 with check.", id="fork-with-check"),
+    # Their queen behind the bishop is guarded, so the bishop can move. The move attacks nothing new.
+    pytest.param(FREE_TO_MOVE, "c6d5", "Your queen goes to d5 and aims at the bishop.", id="no-pin-to-a-guarded-queen"),
+    pytest.param("6k1/1r1b2bp/6p1/qP1PQ1N1/p3P1n1/P1r5/1P2B1P1/K4R1R w - - 0 1", "e5e7",
+                 "Your queen goes to e7 and pins the d7 bishop.", id="pin-one-of-two-bishops"),
+    pytest.param("4rk2/8/2n5/8/8/8/8/5BK1 w - - 0 1", "f1b5",
+                 "Your bishop goes to b5 and pins the knight.", id="pin-to-a-guarded-rook-worth-more"),
+    pytest.param("3rk3/8/4p3/3n4/8/8/8/R5K1 w - - 0 1", "a1d1",
+                 "Your rook goes to d1 and aims at the knight.", id="no-pin-to-a-guarded-rook-worth-the-same"),
+    pytest.param("3r2k1/8/4p3/3n4/8/8/8/R5K1 w - - 0 1", "a1d1",
+                 "Your rook goes to d1 and pins the knight.", id="pin-to-an-unguarded-rook-worth-the-same"),
+    # Two rooks on the file take twice on d8, where only the king takes back.
+    pytest.param("3rk3/8/4p3/3n4/8/7R/8/3R2K1 w - - 0 1", "h3d3",
+                 "Your rook goes to d3 and pins the knight.", id="pin-with-a-second-rook"),
+    pytest.param("3rk3/8/4p3/3n4/8/7R/8/6K1 w - - 0 1", "h3d3",
+                 "Your rook goes to d3 and aims at the knight.", id="no-pin-without-the-second-rook"),
+    pytest.param("r2rk3/8/4p3/3n4/8/7R/8/3R2K1 w - - 0 1", "h3d3",
+                 "Your rook goes to d3 and aims at the knight.", id="no-pin-to-a-rook-guarded-twice"),
+    pytest.param("3rk3/8/4p3/3n4/8/7R/8/3B2K1 w - - 0 1", "h3d3",
+                 "Your rook goes to d3 and aims at the knight.", id="no-pin-with-a-bishop-behind-the-rook"),
+    pytest.param("6kr/4p3/5n2/8/8/2B5/8/3Q2K1 w - - 0 1", "d1d4",
+                 "Your queen goes to d4 and pins the knight.", id="pin-with-a-bishop-behind-the-queen"),
+    pytest.param("6kr/4p3/5n2/8/8/2P5/8/3Q2K1 w - - 0 1", "d1d4",
+                 "Your queen goes to d4 and aims at the knight.", id="no-pin-with-a-pawn-behind-the-queen"),
+    pytest.param("6kr/8/5n2/8/8/8/8/3Q2K1 w - - 0 1", "d1d4",
+                 "Your queen goes to d4 and attacks the knight.", id="no-pin-of-an-unguarded-knight"),
+    pytest.param("5r2/7k/5nn1/8/8/8/2Q5/6K1 w - - 0 1", "c2f5",
+                 "Your queen goes to f5 and pins the g6 knight.", id="pin-one-of-two-knights"),
+    pytest.param("4k3/3bb3/8/8/8/8/4Q3/4R1K1 w - - 0 1", "e2b5",
+                 "Your queen goes to b5 and pins the d7 bishop.", id="pin-next-to-an-opened-line"),
+    # The rook behind the queen now aims at the rook on d8, which is worth more than the knight.
+    pytest.param("2kr3r/2p1p3/5n2/8/8/8/3Q4/3R2K1 w - - 0 1", "d2c3",
+                 "Your queen goes to c3 and aims at the knight.", id="no-pin-next-to-an-opened-line"),
+    pytest.param("r3k3/1p6/2n5/8/8/8/8/3Q2K1 w - - 0 1", "d1a4",
+                 "Your queen goes to a4 and attacks the rook.", id="attack-before-a-pin"),
+    # The knight can move and is unguarded, but it was attacked before the move as well.
+    pytest.param("6kr/8/5n2/8/b7/8/1Q6/6K1 w - - 0 1", "b2d4",
+                 "Your queen goes to d4 and attacks the bishop.", id="attack-next-to-no-pin"),
+    # The bishop is pinned to the king. The knight can move, but it is unguarded.
+    pytest.param("3kr2r/2p5/3b1n2/8/6Q1/8/8/6K1 w - - 0 1", "g4d4",
+                 "Your queen goes to d4 and attacks the knight.", id="no-pin-of-an-unguarded-knight-before-a-pin"),
+    pytest.param("3q2kr/4n3/5n2/8/8/4P3/8/Q5K1 w - - 0 1", "a1d4",
+                 "Your queen goes to d4. It attacks the queen and knight.", id="no-pin-next-to-an-unguarded-queen"),
+    pytest.param("3q3k/8/5n2/8/8/4P3/8/3Q2K1 w - - 0 1", "d1d4",
+                 "Your queen goes to d4 and pins the knight.", id="pin-before-a-trade"),
+    pytest.param("3q2kr/8/5n2/8/8/4P3/8/3Q2K1 w - - 0 1", "d1d4",
+                 "Your queen goes to d4 and offers a queen trade.", id="no-pin-but-a-trade"),
+]
+
+
+def _mirrored(text):
+    return re.sub(r"\b([a-h])([1-8])\b", lambda square: f"{square[1]}{9 - int(square[2])}", text)
+
+
+@pytest.mark.parametrize(("fen", "uci", "said"), FORKS_AND_PINS)
+def test_a_fork_and_a_pin_are_only_told_when_they_are_real(fen, uci, said):
+    board, move, mirror = chess.Board(fen), chess.Move.from_uci(uci), chess.square_mirror
+    assert board.is_valid() and move in board.legal_moves
+    assert explainer.sentence(board, move, "white") == said
+    mirrored = chess.Move(mirror(move.from_square), mirror(move.to_square))
+    assert explainer.sentence(board.mirror(), mirrored, "black") == _mirrored(said)
+
+
+def test_the_tags_still_name_every_fork_and_pin():
+    assert _text(FORK_OF_ONE, "e4") == "Pawn e4 (e4) · forks the bishop and pawn"
+    assert _text(FREE_TO_MOVE, "Qd5") == "Queen d5 (Qd5) · pins the bishop + escapes"
 
 
 @pytest.mark.parametrize(("fen", "uci", "said"), [
