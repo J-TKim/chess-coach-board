@@ -6,6 +6,8 @@ for rating-band, theme, seen-exclusion, the per-user seeded-shuffle behaviour an
 """
 from __future__ import annotations
 
+import gzip
+import json
 import random
 from collections import Counter
 
@@ -427,6 +429,19 @@ def test_merged_pool_includes_downloaded_and_dedupes_by_id(monkeypatch):
     ids = [p["id"] for p in puzzles._merged_pool()]
     assert "dl_new" in ids                 # downloaded puzzle surfaces
     assert ids.count(dupe["id"]) == 1      # the duplicate id appears once
+
+
+def test_a_puzzle_that_needs_another_piece_than_a_queen_is_left_out(tmp_path):
+    """The board always makes a queen, so such a puzzle could never be solved on it."""
+    moves = {
+        "plain": "h8g8 a1a8", "queen": "h8g8 a7a8q", "their-knight": "b2b1n a1a2",
+        "knight": "h8g8 a7a8n", "rook-later": "h8g8 a7a8q g8h7 b7b8r",
+    }
+    shard = tmp_path / "band_1000_1100.jsonl.gz"
+    shard.write_bytes(gzip.compress("\n".join(
+        json.dumps({"id": puzzle_id, "moves": line.split()}) for puzzle_id, line in moves.items()
+    ).encode()))
+    assert [puzzle["id"] for puzzle in puzzles._load_jsonl_gz(str(shard))] == ["plain", "queen", "their-knight"]
 
 
 # --- weakness themes (P3) --------------------------------------------------------------------
