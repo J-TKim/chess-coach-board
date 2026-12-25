@@ -956,7 +956,7 @@ function goOn() {
 function showOutcome(kind, line, word = kind === "bad" ? "Wrong" : "Right") {
   puzzleDone = true;
   for (const id of ["pz-prompt", "pz-ghosts", "pz-scan", "pz-safety", "pz-lines", "pz-endgame-help", "pz-retry",
-    "pz-endgame-retry", "pz-endgame-show", "pz-quiz-result", "pz-replay", "pz-explain"]) $(id).hidden = true;
+    "pz-endgame-retry", "pz-endgame-show", "pz-lesson", "pz-quiz-result", "pz-replay", "pz-explain"]) $(id).hidden = true;
   $("pz-theme").textContent = "";
   $("pz-verdict").className = "pz-verdict " + kind;
   $("pz-verdict-word").textContent = word;
@@ -970,6 +970,12 @@ function showOutcome(kind, line, word = kind === "bad" ? "Wrong" : "Right") {
 function tellAnswer(heading, story = []) {
   $("pz-answer").textContent = heading;
   $("pz-sentences").innerHTML = story.map((sentence) => `<span>${escapeHtml(sentence)}</span>`).join(" ");
+}
+
+function offerLesson(title) {
+  puzzleData._lesson = title;
+  $("pz-lesson-title").textContent = title || "";
+  $("pz-lesson").hidden = !title;
 }
 
 function lineParts(sans) {
@@ -1738,6 +1744,7 @@ export async function onPuzzleMove(orig, dest) {
       story: res.story,
     } : null;
     finishPuzzle(kind, res.rating, null, revealedLine);
+    offerLesson(res.lesson);
     puzzleBusy = false;
     return;
   }
@@ -2569,6 +2576,7 @@ function restorePrevPuzzle() {
   $("pz-verdict").className = s.verdictClass;
   $("pz-answer").textContent = s.answer;
   $("pz-sentences").innerHTML = s.sentencesHTML;
+  offerLesson(puzzleData._lesson);
   $("pz-endgame-show").hidden = s.betterHidden;
   $("pz-rating-change").textContent = s.ratingChange;
   $("pz-theme").innerHTML = s.themeHTML;
@@ -2877,6 +2885,7 @@ async function puzzleShowSolution() {
       ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], turned: res.turned, story: res.story }
       : null;
   finishPuzzle("bad", null, null, revealedLine);
+  offerLesson(res.lesson);
 }
 
 async function puzzleExplain() {
@@ -3144,6 +3153,7 @@ export function initTraining() {
     focusNextAfterPointer(e);
   });
   $("pz-replay").addEventListener("click", (e) => { e.preventDefault(); replayMistake(puzzleData); });
+  $("pz-lesson").addEventListener("click", () => replayMistake(puzzleData));
   $("pz-skip").addEventListener("click", skipCard);
   $("pz-full-deck").addEventListener("click", () => {
     branchRun = null;

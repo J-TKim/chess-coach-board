@@ -145,6 +145,7 @@ unless you have moved through the game already. The header shows your win chance
 - **Coach notes.** Ask Claude in the terminal to explain a move and to save it as a coach note. The note opens by itself with
   the game or its mistake, and the board plays it: **Next** goes from step to step, each with a sentence and a few arrows. The
   cross closes the note. To open it again, press **Show** under the opponent's name, or **Coach's lesson** on a computer.
+  When the move comes back in **From your games**, **Coach's lesson** stands below your answer and leads to the note.
 - **My note** asks *"Why did you play this?"* on any of your own moves. **Check my reasoning** lets the AI compare your reason
   with the engine's lines. A move you planned to play next is tried after the opponent's best reply.
 - **Line facts** gives the reason in short, both lines and the material after them. Click a move to see its position.

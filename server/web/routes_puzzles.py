@@ -20,6 +20,7 @@ from server import config
 from server import claude_bridge
 from server.core import anthropic_api
 from server.core import local_llm
+from server.core import note_store
 from server.core import power
 from server.core import puzzle_endgame
 from server.core import puzzle_flow
@@ -385,6 +386,8 @@ def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
         result = puzzle_flow.apply_reply(prog, uci, engine_ok=_engine_free())
         return JSONResponse(result, status_code=400 if result.get("error") else 200)
     result = puzzle_flow.apply_mistake_move(prog, uci, engine_ok=_has_engine())
+    if result["is_complete"]:
+        result["lesson"] = note_store.coach_title(prog.puzzle["key"])
     if _engine_free():
         result.update(puzzle_flow.offer_reply(prog, result))
     return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
@@ -539,7 +542,7 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
         return JSONResponse({"error": "No active puzzle."}, status_code=409)
 
     if prog.puzzle.get("source") == "your_games":
-        return JSONResponse(puzzle_flow.reveal_mistake(prog))
+        return JSONResponse({**puzzle_flow.reveal_mistake(prog), "lesson": note_store.coach_title(prog.puzzle["key"])})
     if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
         return JSONResponse({"error": "Endgames have no fixed solution."}, status_code=400)
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:

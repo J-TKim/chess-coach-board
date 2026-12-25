@@ -879,7 +879,7 @@ def test_result_starts_with_verdict_and_next_before_the_answer_and_the_rest():
     result = index.split(_tag(index, "pz-result"), 1)[1].split('id="pz-game-source"', 1)[0]
     slots = [
         "pz-verdict", "pz-verdict-word", "pz-verdict-line", "pz-next", "pz-story", "pz-answer", "pz-endgame-retry", "pz-endgame-show",
-        "pz-sentences", "pz-quiz-result", "pz-rating-change", "pz-theme", "pz-explain", "pz-explain-out", "pz-chat", "pz-replay",
+        "pz-sentences", "pz-lesson", "pz-quiz-result", "pz-rating-change", "pz-theme", "pz-explain", "pz-explain-out", "pz-chat", "pz-replay",
     ]
     positions = [result.index(f'id="{key}"') for key in slots]
     assert positions == sorted(positions)
@@ -902,6 +902,15 @@ def test_the_verdict_and_next_stand_right_below_the_board():
     # On a laptop they stand in the pine above the rail: 90px up, with 34px of pine left below them.
     assert ".outcome { min-height: 56px; margin: -90px 0 34px; }" in laptop
     assert "\n.puzzle-mode .puzzle-rail:has(#pz-result:not([hidden])) { padding-top: 0; }" in css
+
+
+def test_the_coachs_lesson_of_an_answered_card_is_in_sight_on_the_phone():
+    # Under the verdict there is room for the better move, one sentence and the row.
+    heading, prose = (16 * float(re.search(rf"--{name}: [^;]*/([\d.]+)rem", _declared(":root"))[1]) for name in ("section", "prose"))
+    text = heading + _px(_of(_declared(".pz-story"), "gap")) + prose + 2 * _px(_of(_declared(".pz-story", PHONE), "padding-block"))
+    row = _px(_of(_declared(".lesson", PHONE), "margin-top")) + _px(_of(_declared(".lesson"), "min-height"))
+    assert _of(_declared(".pz-story:has(+ .lesson:not([hidden]))", PHONE), "min-height") == "0"
+    assert text + row <= _px(_of(_declared("body"), "--reserve"), 696) - 68
 
 
 def test_on_a_laptop_the_mouse_reaches_the_graph_and_next_below_the_title():

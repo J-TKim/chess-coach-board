@@ -71,6 +71,10 @@ def get(sess: ReviewSession, file_name: str = NOTES_FILE) -> list[dict]:
     return sorted(notes, key=lambda note: note["ply"])
 
 
+def coach_title(key: str) -> Optional[str]:
+    return _latest(COACH_NOTES_FILE).get(key, {}).get("title") or None
+
+
 def _entry(sess: ReviewSession, ply: int, node: dict, **content) -> dict:
     return {
         "key": note_key(sess, ply),
