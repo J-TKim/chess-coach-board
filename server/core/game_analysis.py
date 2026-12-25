@@ -275,7 +275,7 @@ def analyze_game(
             before.turn == my_turn
             and win_before - win_after >= thresholds[0]
             and time.monotonic() < probe_until
-            and tablebase.keeps_result(before.fen(), move.uci())
+            and tablebase.keeps_result(before.fen(), move.uci(), game_drawn=eval_next.is_terminal)
         ):
             win_after, cp_after = win_before, cp_before
         acc = move_accuracy(win_before, win_after)

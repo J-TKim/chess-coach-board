@@ -35,7 +35,7 @@ def isolated(monkeypatch):
     monkeypatch.setattr(config, "PUZZLES_ENABLED", True)
     monkeypatch.setattr(tablebase, "_cache", {})
     monkeypatch.setattr(tablebase, "probe", lambda fen: pytest.fail("Unexpected probe"))
-    monkeypatch.setattr(tablebase, "keeps_result", lambda fen, uci: False)  # the review of a game takes the scores as they are
+    monkeypatch.setattr(tablebase, "keeps_result", lambda fen, uci, game_drawn: False)  # the review of a game takes the scores as they are
     monkeypatch.setattr(endgame, "_POOL", {})
     monkeypatch.setattr(puzzle_scan, "pool_refresher", None)
     monkeypatch.setattr(puzzle_scan, "_now", lambda: NOW)
@@ -117,12 +117,22 @@ def test_first_candidate_if_no_slip_and_black_to_move(monkeypatch):
     assert card["white"] == "test-white" and card["speed"] == "rapid"
 
 
-def test_available_tablebase_categories_override_both_mining_bands_without_warmup_io(monkeypatch):
-    sess = _record(monkeypatch, SEVEN, scores=(25, 25))
-    tablebase._cache[SEVEN] = {"category": "win"}
-    tablebase._cache[sess.all_moves[0].fen_after] = {"category": "blessed-loss"}
+# The engine sees a draw before and after the move. One known answer decides both, and what it leaves open is the engine's again.
+@pytest.mark.parametrize("category, after, goal, slip", [
+    ("win", "loss", "win", None), ("win", "blessed-loss", "win", "a3"), ("win", "draw", "win", "a3"), ("draw", "draw", "draw", None),
+    ("draw", "win", "draw", "a3"), ("win", "maybe-loss", "draw", None), ("maybe-win", "win", "draw", None),
+])
+def test_a_known_tablebase_answer_overrides_both_mining_bands_without_warmup_io(monkeypatch, category, after, goal, slip):
+    _record(monkeypatch, SEVEN, scores=(60, 40))
+    tablebase._cache[SEVEN] = {"category": category, "moves": {"a2a3": after}}
     card, = endgame.pool()["cards"]
-    assert card["goal"] == "win" and card["slip"]["san"] == "a3"
+    assert (card["goal"], card.get("slip", {}).get("san")) == (goal, slip)
+
+
+def test_a_position_that_the_tables_call_lost_is_no_card(monkeypatch):
+    _record(monkeypatch, SEVEN, scores=(60, 40))
+    tablebase._cache[SEVEN] = {"category": "loss", "moves": {"a2a3": "win"}}
+    assert endgame.pool()["cards"] == []
 
 
 # The training day of the analysis decides, not the day of the game, which was played on 1 December at 00:00 UTC.
