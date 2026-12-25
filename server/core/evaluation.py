@@ -64,9 +64,11 @@ def classify(
 
     win_before = best win% available before the move (from the mover's perspective).
     win_after  = win% after the move actually played (from the mover's perspective).
-    Set is_best=True when the move played equals the engine's top choice.
+    Set is_best=True when the move played equals the engine's top choice: it is "best" at any drop.
     `thresholds` = (inaccuracy, mistake, blunder) win%-drop cutoffs; defaults to 5/10/15.
     """
+    if is_best:
+        return "best"
     inacc, mist, blund = thresholds or DEFAULT_THRESHOLDS
     drop = win_before - win_after
     if drop >= blund:
@@ -75,7 +77,7 @@ def classify(
         return "mistake"
     if drop >= inacc:
         return "inaccuracy"
-    if is_best or drop <= BEST_EPS:
+    if drop <= BEST_EPS:
         return "best"
     return "good"
 

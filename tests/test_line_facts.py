@@ -4,7 +4,10 @@ stored session; one `engine_line` call for a tried move, served web-only as `fac
 The engine is a fake: no test depends on an engine number, only on python-chess facts."""
 from __future__ import annotations
 
+import io
+
 import chess
+import chess.pgn
 import pytest
 from fastapi.testclient import TestClient
 
@@ -112,6 +115,37 @@ def test_analysis_limits_best_line_to_twelve_plies_and_reply_to_six(fake_engine,
         "Win chance 50.0% → 18.7%. Better was e4, then e5 Nf3 Nc6 Bb5. "
         "Played line: d5 c4 e6 Nc3 Nf6 Bg5."
     )
+
+
+# The search after the move sees more than the one that chose it, so even the engine's own move loses win chance.
+@pytest.mark.parametrize(("score", "grade"), [(60, "inaccuracy"), (120, "mistake"), (400, "blunder")])
+def test_the_engines_own_move_is_best_whatever_the_next_search_sees(fake_engine, monkeypatch, score, grade):
+    monkeypatch.setitem(ENGINE, chess.STARTING_FEN, (0, ["d2d4", "g8f6", "e2e4"]))
+    graded = {}
+    for uci in ("d2d4", "e2e4"):
+        monkeypatch.setitem(ENGINE, _after(chess.STARTING_FEN, uci), (score, ["g8f6"]))
+        session_mod.clear_session()
+        tried = _evaluate(chess.STARTING_FEN, uci)
+        sess = game_analysis.analyze_game(f"1. {uci[2:]} *", player="white")
+        review, = sess.all_moves
+        assert review.classification == tried["move"]["classification"]
+        assert review.win_swing == tried["move"]["win_swing"] >= 5
+        assert bool(sess.mistakes) == bool(review.comment) == bool(tried["facts"]["why"]) == (uci == "e2e4")
+        graded[uci] = review
+    assert (graded["d2d4"].classification, graded["e2e4"].classification) == ("best", grade)
+    assert graded["d2d4"].accuracy == graded["e2e4"].accuracy < 90
+
+
+# After the start position came back twice White could claim a draw, so the review does not ask the engine there.
+@pytest.mark.parametrize("before", ["", "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 "], ids=["the engine names none", "a draw to claim"])
+def test_a_move_is_not_the_best_because_no_better_one_is_known(fake_engine, monkeypatch, before):
+    pgn = f"{before}5. f3 *"
+    game = chess.pgn.read_game(io.StringIO(pgn))
+    assert game is not None
+    monkeypatch.setitem(ENGINE, game.end().board().fen(), (400, ["e7e5"]))
+    sess = game_analysis.analyze_game(pgn, player="white")
+    assert [(move.move_san, move.classification, move.best_line_uci) for move in sess.mistakes] == [("f3", "blunder", [])]
+    assert _evaluate(sess.mistakes[0].fen_before, "f2f3")["move"]["classification"] == "blunder"
 
 
 def test_kf1_why_is_the_mate_threat_after_qb6(fake_engine):

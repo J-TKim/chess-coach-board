@@ -170,8 +170,9 @@ Lichess. A move that loses 5 points is an inaccuracy (`?!`), 10 points a mistake
 are wider for lower ratings and fast games, and narrower for higher ratings and slow games. To set the level yourself, press
 **Set manually** under **How strict?** in **Settings → Coaching**. Games you reviewed before keep their marks. A move you try on
 the board is judged with the limits of the game, and the better move of the review always counts as good.
-The engine searches to a set depth, so close cases can differ from Lichess. With at most seven pieces on the board, the app also
-asks the Lichess endgame tablebase: a move that keeps the exact result (win, draw or loss) gets no mark.
+The engine searches to a set depth, so close cases can differ from Lichess. The move that the engine itself chose there gets no
+mark. With at most seven pieces on the board, the app also asks the Lichess endgame tablebase: a move that keeps the exact result
+(win, draw or loss) gets no mark.
 
 **Mistake tags.** Each mistake gets one tag from the engine's lines, for example: allowed a mate, allowed a fork, left a piece
 hanging (it can be taken for free), missed a tactic, weakened the king, or a slip in the opening or endgame. The tags feed the
