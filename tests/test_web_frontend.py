@@ -67,6 +67,18 @@ def test_the_setup_texts_name_the_command_that_signs_in(monkeypatch, capsys):
         assert "claude auth login" in text and "claude login" not in text, place
 
 
+def test_a_notice_is_one_line_and_never_stands_over_an_exercise_or_a_review():
+    css = {selector: text for around, selector, text in _rules(_served_js("styles.css")) if not around}
+    assert "display: none;" in css["body:has(#task-header:not([hidden])) .setup-banner"]
+    main = _served_main_js()
+    assert '$("task-header").hidden = !task;' in _body(main, "function showRoute(")
+    assert 'onDismiss: () => sessionStorage.setItem("hideOfflineBanner", "1")' in _body(main, "async function checkOnline(")
+    sentence = css[".setup-banner summary b"]
+    assert all(rule in sentence for rule in ("overflow: hidden;", "white-space: nowrap;", "text-overflow: ellipsis;"))
+    assert css[".setup-banner [open] summary b"].strip() == "white-space: normal;"
+    assert "min-height: var(--tap);" in css[".setup-banner summary"]
+
+
 def test_packaged_frontend_location_matches_pyproject_force_include():
     # The wheel ships assets at server/_frontend/ (pyproject [tool.hatch...force-include]); the
     # resolver checks that path first. Keep the two in lockstep so a rename can't silently break
@@ -158,7 +170,8 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
         for name in (
             "init", "initNavigation", "initTransport", "initPgnDrop", "observeBoardLayout",
             "setTodayDate", "nextDayHint", "refreshDayIfStale", "scheduleDayHint",
-            "configureTraining", "loadAll", "loadHistory", "renderRecent", "checkSetup",
+            "configureTraining", "showNext", "refreshDrillProgress", "renderNext", "renderPreview", "loadAll", "loadHistory",
+            "renderLastGame", "renderReview", "checkSetup",
         )
     ]
     for name in ("training", "insights", "notes"):
@@ -863,19 +876,14 @@ def test_progress_loads_independently_only_while_open():
     assert "loads.progress++" in toggle and 'progressQuery = ""' in toggle and "loadProgress()" in toggle
 
 
-def test_today_opens_progress_and_the_weekly_table_scrolls_inside_insights():
+def test_the_weekly_table_scrolls_inside_insights():
     html, css = _served_js("index.html"), _served_js("styles.css")
     main, insights = _served_main_js(), _served_js("insights.js")
-    assert _tag(html, "today-progress").startswith("<button") and "hidden" in _tag(html, "today-progress")
-    assert html.index('id="today-view"') < html.index('class="recent"') < html.index('id="today-progress"') < html.index('id="today-return"')
     assert _tag(html, "insights-progress").startswith("<details") and "open" in _tag(html, "insights-progress")
     assert '<summary id="insights-progress-title">Progress</summary>' in html
     assert 'aria-live="polite"' in _tag(html, "insights-progress-body")
-    history = _body(main, "async function loadHistory(")
-    assert "renderTodayProgress(data.day)" in history and "/api/history?time_class=" in history
-    assert "if (subPage(route) === pages.insights) loadInsights()" in history
-    init = _body(insights, "function initInsights(")
-    assert '$("insights-progress").open = true;' in init and init.count('navigate("games", { source: "insights" })') == 2
+    assert "if (subPage(route) === pages.insights) loadInsights()" in _body(main, "async function loadHistory(")
+    assert _body(insights, "function initInsights(").count('navigate("games", { source: "insights" })') == 2
     assert 'class="progress-scroll"' in insights and "ratingCurveSvg(ratings, true)" in insights
     assert "overflow-x: auto" in css.split(".progress-scroll {", 1)[1].split("}")[0]
     assert "min-width: 0" in css.split(".progress-weeks {", 1)[1].split("}")[0]
@@ -964,34 +972,26 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     for key in ("tab-today", "tab-games", "mode-openings", "tab-settings"):
         assert "hidden" not in _tag(nav, key)
     assert 'aria-current="page"' in _tag(nav, "tab-today") and nav.count("aria-current=") == 1
-    for key in ("root-back", "pz-mode-storm", "task-back", "today-train", "today-return", "today-import"):
+    for key in ("root-back", "pz-mode-storm", "task-back", "today-train", "today-review", "today-return", "today-import"):
         assert index.count(f'id="{key}"') == 1
-    assert "hidden" in _tag(index, "today-train") and "hidden" in _tag(index, "pz-mode-storm")
+    assert "disabled" in _tag(index, "pz-mode-storm")
     assert "pz-mode-solve" not in index and index.count('id="board"') == 1
     workspace = index.split('id="workspace"', 1)[1].split("</main>", 1)[0]
     slots = ["board", "pz-prompt", "pz-result", "pz-review-nav", "pz-source", "pz-statcard"]
     positions = [workspace.index(f'id="{key}"') for key in slots]
     assert positions == sorted(positions)
     main_js, training_js = _served_main_js(), _served_js("training.js")
-    assert 'const ACTIVITIES = ["analyze", "puzzles", "openings"];' in main_js
     activity = _body(main_js, "export async function setActivity(")
     show = _body(main_js, "function showRoute(")
     assert 'tab.dataset.root === selected' in show and 'tab.setAttribute("aria-current", "page")' in show
     assert 'tab.removeAttribute("aria-current")' in show and 'kind === "review" ? "games" : "home"' in show
     assert '$(id).hidden = kind !== key || !!page' in show and '$("workspace").hidden = !task' in show
-    assert 'lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name)' in activity
     assert 'setOpeningsMode(name === "openings", opts.report)' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
-    assert 'if (saved === "1") return "puzzles";' in _body(main_js, "function savedActivity(")
-    assert 'const ACTIVITY_KEY = "pzLastMode";' in main_js
-    assert 'ACTIVITIES.includes(saved)' in _body(main_js, "function savedActivity(")
     init = _body(main_js, "function initNavigation(")
     assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in init
     assert '$("task-back").addEventListener("click", goBack)' in init and '$("root-back").addEventListener("click", goBack)' in init
     assert 'navigate("storm")' in init and 'navigate(choice.kind, choice)' in init and 'setMode("paste")' in init
     assert 'navigate("review", liveReview)' in init and 'history.back()' in _body(main_js, "function goBack(")
-    recent = _body(main_js, "function renderRecent(")
-    assert 'g.speed === "rapid" && g.has_pgn && g.pgn' in recent and ".slice(0, 6)" in recent
-    assert 'openGame(g.pgn, g.reviewed_side)' in recent
     assert 'beginProvisional(pgn, side)' in _body(main_js, "async function openGame(")
     assert 'navigate("review"' in _body(main_js, "function beginProvisional(")
     route = _body(main_js, "export function navigate(")
@@ -1001,9 +1001,8 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     assert '/api/puzzle/config' in config and 'trainingEnabled = !!cfg?.enabled' in config
     assert '$("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled' in _body(main_js, "function renderTrain(")
     boot = _body(main_js, "async function boot(")
-    assert 'saved === "puzzles"' in boot and 'resume: true' in boot and 'saved === "openings"' in boot
-    assert 'legacy === "analyze" && liveReview' in boot
-    assert boot.index("if (validRoute(entry))") < boot.index('if (saved === "puzzles")')
+    assert "resume: true" in boot and "lsGet(" not in boot
+    assert boot.index("if (validRoute(entry))") < boot.index("maybeAutoload()")
     assert '/api/puzzle/next' not in main_js
     mode = _body(training_js, "export async function setPuzzleMode(")
     assert mode.index('opts.kind === "storm"') < mode.index("setStormMode(true)") < mode.index("setPuzzleSource(")
@@ -1425,11 +1424,10 @@ def test_the_puzzle_panel_lives_in_training_js():
     for name in ("loadNextPuzzle", "startStorm", "sendPuzzleChat", "summarizeStormRun", "puzzleExplain", "renderPuzzleBadge"):
         assert f"function {name}(" in training_js, name
         assert f"function {name}(" not in main_js, f"{name} is still defined in main.js"
-    for name in ("setPuzzleMode", "onPuzzleMove", "onStormMove", "initTraining", "solutionStep"):
+    for name in ("setPuzzleMode", "onPuzzleMove", "onStormMove", "initTraining", "solutionStep", "renderExercises"):
         assert f"export function {name}(" in training_js or f"export async function {name}(" in training_js, name
     assert 'from "/training.js"' in main_js and "initTraining();" in main_js
-    wiring = _body(training_js, "export function initTraining(")
-    assert '$("pz-next")' in wiring and "renderExercises();" in wiring
+    assert '$("pz-next")' in _body(training_js, "export function initTraining(")
     assert 'from "/main.js"' in training_js
 
 
@@ -1550,8 +1548,8 @@ def test_clicking_a_choice_selects_its_source():
     index = _served_js("index.html")
     main, training = _served_main_js(), _served_js("training.js")
     init = _body(main, "function initNavigation(")
-    assert init.count('$("today-train").addEventListener("click"') == 1
-    click = init.split('$("today-train").addEventListener("click"', 1)[1].split("});", 1)[0]
+    assert init.count('$("today-view").addEventListener("click"') == 1
+    click = init.split('$("today-view").addEventListener("click"', 1)[1].split("});", 1)[0]
     assert 'e.target.closest("button[data-source]")' in click and 'route.kind !== "home"' in click
     assert "!trainingEnabled" in click and "button.disabled" in click
     assert "trainingChoice(button.dataset.source)" in click
@@ -1572,11 +1570,11 @@ def test_clicking_a_choice_selects_its_source():
     assert 'id="train-stats"' in index
 
 
-def test_selecting_a_source_activates_its_button_only():
-    sync = _body(_served_js("training.js"), "function syncSourceUI(")
-    assert 'for (const button of $("today-train").querySelectorAll("button[data-source]"))' in sync
-    assert "const active = button.dataset.source === puzzleSource;" in sync
-    assert 'button.classList.toggle("active", active);' in sync and 'button.setAttribute("aria-current", String(active));' in sync
+def test_a_row_that_unfolds_points_down_when_it_is_open():
+    # The rows of a puzzle, of Insights and of Progress are one kind of row.
+    rows = ":is(.reading summary, .insights-more > summary, #train-stats summary)"
+    assert 'content: "›";' in _declared(rows + "::after") and "display: none;" in _declared(rows + "::-webkit-details-marker")
+    assert "transform: rotate(90deg);" in _declared(":is(.reading details, .insights-more, #train-stats)[open] > summary::after")
 
 
 def test_train_my_weaknesses_belongs_to_tactics():
@@ -1825,29 +1823,27 @@ def test_the_safety_result_shows_only_server_text_and_marks_the_board():
     assert "renderQuizStats(st);" in _body(training_js, "async function loadPuzzleStatCard(")
 
 
-def test_today_draws_a_button_for_every_exercise():
+def test_today_draws_a_button_with_a_picture_for_every_exercise():
     index, training = _served_js("index.html"), _served_js("training.js")
     home = index.split('id="today-view"', 1)[1].split('id="week-view"', 1)[0]
-    assert home.index('id="today-streak"') < home.index('id="today-train"') < home.index('id="train-engine"') < home.index('id="pz-mode-storm"')
-    assert home.index('id="pz-mode-storm"') < home.index('id="train-bests"') < home.index('id="recent-games"')
-    assert "hidden" in _tag(home, "today-train") and 'id="board"' not in home
-    assert _body(training, "export function initTraining(").count("renderExercises();") == 1
-    draw = _body(training, "function renderExercises(")
-    assert '[["drill", "Drills"], ["solve", "Solve"]]' in draw and "exercises.filter(item => item.kind === kind)" in draw
-    assert 'id="pz-src-${day}"' in draw and 'data-source="${source}"' in draw and "escapeHtml(title)" in draw
+    places = ["today-next", "today-continue", "today-next-board", "today-complete", "today-training-retry", "today-train", "train-engine",
+              "pz-mode-storm", "train-bests", "today-last", "today-review", "today-return", "today-insights"]
+    found = [home.index(f'id="{key}"') for key in places]
+    assert found == sorted(found) and 'id="board"' not in home
+    draw = _body(training, "export function renderExercises(")
+    assert 'id: "pz-src-" + exercise.day' in draw and 'data-source="${source}"' in draw and 'href="#cover-${source}"' in draw
     ids = ["pz-src-" + exercise["day"] for exercise in _exercises()]
     assert len(set(ids)) == 6 and all(f'id="{key}"' not in index for key in ids)
+    assert re.findall(r'<symbol id="cover-(\w+)"', index) == [exercise["source"] for exercise in _exercises()]
 
 
 def test_an_exercise_that_needs_stockfish_is_off_with_the_reason_until_there_is_one():
     index, training = _served_js("index.html"), _served_js("training.js")
     note = index.split(_tag(index, "train-engine"), 1)[1].split("</p>", 1)[0]
     assert note.endswith("require Stockfish.") and "hidden" in _tag(index, "train-engine")
-    config = _body(training, "export function setPuzzleConfig(")
-    assert "exercises.filter(item => item.engine)" in config and "trainingChoice(source)" in config
-    assert "note.hidden = available" in config and "button.disabled = !available" in config
-    assert 'button.setAttribute("aria-describedby", note.id)' in config
-    assert '${engine ? " disabled" : ""}' in _body(training, "function renderExercises(")
+    shown = '$("train-engine").hidden = exercises.every(({ source }) => trainingChoice(source).available);'
+    assert shown in _body(training, "export function setPuzzleConfig(")
+    assert 'available ? "" : ` disabled aria-describedby="train-engine"' in _body(training, "export function renderExercises(")
 
 
 def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_start():
@@ -1855,23 +1851,28 @@ def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_star
     boot = _body(main, "async function boot(")
     assert boot.index("await refreshReturn(") < boot.index("if (gen !== navGen || userActions) return;") < boot.index("if (validRoute(entry))")
     for body in (_body(training, "function renderExercises("), _body(training, "export function setPuzzleConfig("),
-                 _body(main, "function renderTrain("), _body(main, "function renderRecent(")):
+                 _body(main, "function renderTrain("), _body(main, "function renderNext("), _body(main, "function renderPreview("),
+                 _body(main, "function renderLastGame(")):
         assert "loadNextPuzzle(" not in body and "resumeCurrentPuzzle(" not in body and "fetch(" not in body
     config = _body(main, "async function configureTraining(")
     assert config.index("if (gen !== configGen) return;") < config.index("setPuzzleConfig(cfg)")
-    assert '$("today-training-retry").hidden = !failed' in config
+    assert 'if (failed) showNext("failed", unreachable());' in config
     assert '$("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled' in _body(main, "function renderTrain(")
     assert "renderDailyStreak(cfg.daily_streak," in _body(training, "export function setPuzzleConfig(")
     streak = _body(training, "export function renderDailyStreak(")
-    assert streak.index("if (Number.isFinite(streak))") < streak.index('streak + "-day training streak"')
+    assert streak.index("if (Number.isFinite(streak))") < streak.index('streak + "-day streak"')
     head = main[: main.index('} from "/training.js"')]
     assert "  renderDailyStreak," in head[head.rindex("import {") :]
     progress = _body(main, "async function refreshDrillProgress(")
     assert (
         progress.index('if (gen !== drillProgressGen || route.kind !== "home") return;')
         < progress.index("const valid = setTodayDate(days?.day)")
-        < progress.index("if (!valid) return;")
+        < progress.index("if (!valid) {")
         < progress.index("renderDailyStreak(days.daily_streak, days.best_daily_streak)")
+        < progress.index("renderNext(days, next, empty);")
+        < progress.index('fetch("/api/puzzle/preview?source=" + next.source)')
+        < progress.rindex('if (gen !== drillProgressGen || route.kind !== "home") return;')
+        < progress.index("renderPreview(preview)")
     )
     stats = _body(training, "async function loadPuzzleStatCard(")
     assert stats.index('fetch("/api/puzzle/state")') < stats.rindex("gen !== statGen") < stats.index("renderDailyStreak(st && st.daily_streak")
@@ -1881,19 +1882,17 @@ def test_today_reads_progress_without_drawing_a_card_or_overriding_a_manual_star
     assert load.index("await cardRequest(") < load.index("if (myGen !== puzzleGen) return;") < load.index("applyPuzzle(p)")
 
 
-def test_today_reopens_the_latest_rapid_by_game_and_side_and_keeps_return_separate():
+def test_today_shows_the_last_game_and_keeps_return_separate():
     main = _served_main_js()
     history = _body(main, "async function loadHistory(")
-    assert history.index("if (seq !== historyGen) return;") < history.index("renderRecent(true)")
-    assert history.rindex("if (seq !== historyGen) return;") < history.index("historyGames = data.games") < history.index("renderRecent();")
-    recent = _body(main, "function renderRecent(")
-    assert 'historyGames.filter(g => g.speed === "rapid" && g.has_pgn && g.pgn).slice(0, 6)' in recent
-    assert 'button.dataset.key = "rapid-" + g.game_id + "-" + g.reviewed_side' in recent
-    assert 'g.reviewed_side === "white"' in recent and "white ? g.black : g.white" in recent
-    assert "timeControl(g.pgn)" in recent and "resultClass(g.player_result)" in recent
-    assert 'button.addEventListener("click", () => openGame(g.pgn, g.reviewed_side))' in recent
-    assert '$("today-import").hidden = failed || !!recent.length' in recent and '$("today-retry").hidden = !failed' in recent
+    assert history.index("if (seq !== historyGen) return;") < history.index("renderLastGame(true)")
+    assert history.rindex("if (seq !== historyGen) return;") < history.index("historyGames = data.games") < history.index("renderLastGame();")
+    last = _body(main, "function renderLastGame(")
+    assert "const [game] = historyGames;" in last and "timeControl(game.pgn)" in last and "resultClass(game.player_result)" in last
+    assert "renderReview();" in last and "sessionRating({ start: before, end: after, change: after - before })" in last
     init = _body(main, "function initNavigation(")
     assert '$("today-import").addEventListener("click", importGame)' in init and 'navigate("review", liveReview)' in init
+    wider = main.split('PHONE_MQ.addEventListener("change", () => {', 1)[1].split("});", 1)[0]
+    assert 'if (route.kind === "home") loadTodayCauses();' in wider
     assert "version !== sessionGen" in _body(main, "async function refreshReturn(")
     assert 'state.focus = outgoing.returnKey' in _body(main, "export function navigate(")

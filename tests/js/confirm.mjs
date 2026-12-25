@@ -117,7 +117,7 @@ runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "")
 
 ctx.renderDailyStreak(1);
 assert.equal($("today-streak").hidden, false);
-assert.equal($("today-streak").querySelector("strong").textContent, "1-day training streak");
+assert.equal($("today-streak").querySelector("strong").textContent, "1-day streak");
 ctx.renderDailyStreak(0);
 assert.equal($("today-streak").hidden, true);
 

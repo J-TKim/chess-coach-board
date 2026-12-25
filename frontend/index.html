@@ -38,51 +38,85 @@
           <button id="root-back" hidden><svg class="icon back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button>
           <h1 id="root-title" tabindex="-1">Today</h1>
           <time id="today-date"></time>
+          <button type="button" id="week-link" title="Progress" disabled>
+            <span id="today-streak" hidden><svg class="icon flame" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M11.5 2c1 5-4.7 6.6-3.1 11.1-1.6-.6-2.7-2.1-2.9-3.9C1.2 15.6 5.6 22 12 22c5.1 0 8.4-3.6 8.4-8.1 0-3-1.5-5.6-3.2-7.1.1 1.6-.2 2.9-1.1 3.9C16.8 7.1 14.4 3.8 11.5 2Z"/></svg><strong></strong></span>
+            <span id="today-done-count" hidden><span id="today-summary"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
+          </button>
         </div>
       </header>
       <div id="route-message" role="status"></div>
-      <div id="today-view">
-        <div class="streak">
-          <button type="button" id="week-link" disabled>
-            <strong id="today-summary"></strong>
-            <span>7-day progress <span class="chevron" aria-hidden="true">›</span></span>
-          </button>
-          <span id="today-streak" hidden><span aria-hidden="true">🔥</span> <strong></strong></span>
-        </div>
-        <div>
-          <div id="today-training-status" role="status">Checking training availability…</div>
-          <div id="today-train" hidden></div>
-          <p id="train-engine" class="meta" hidden>From your games and Endgames require Stockfish.</p>
-          <button type="button" id="pz-mode-storm" class="secondary" hidden
-            title="Timed rush: solve as many as you can before the clock runs out">⚡ Storm<span id="train-bests" class="meta"></span></button>
-          <button id="today-training-retry" class="secondary" hidden>Retry</button>
-        </div>
-        <div class="recent">
-          <button type="button" id="today-progress" class="secondary" hidden>
-            <span class="desktop"></span><span class="mobile"></span>
-          </button>
-          <section>
-            <h2><span class="mobile">Last rapid</span><span class="desktop">Recent rapid games</span></h2>
-            <div id="recent-games" class="group"></div>
-            <div id="recent-status" role="status">Loading games…</div>
-            <button id="today-import" class="secondary" hidden>Import a game</button>
-            <button id="today-retry" class="secondary" hidden>Retry</button>
-          </section>
-          <button id="today-return" class="secondary" hidden>Return to review</button>
-          <button id="today-review-retry" class="secondary" hidden>Could not check for a review. Retry</button>
-        </div>
+      <div id="today-view" aria-busy="true">
+        <section id="today-next" aria-label="Next exercise">
+          <div id="today-invitation">
+            <p class="label">Next</p>
+            <h2 id="today-next-title"></h2>
+            <p id="today-next-score"></p>
+            <button type="button" id="today-continue" class="butter" hidden></button>
+          </div>
+          <div id="today-next-board" aria-hidden="true"></div>
+          <div id="today-complete" hidden>
+            <h2><svg class="icon done" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11.5" fill="currentColor" stroke="none"/><path d="m6.7 12 3.6 3.7 7.2-7.4"/></svg>All done</h2>
+            <button type="button" id="today-to-progress">View progress<svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+            <svg class="dusk" viewBox="0 0 172 108" aria-hidden="true"><circle cx="89" cy="49" r="40" fill="#ffe39b"/><path fill="#548f73" d="M0 99q54-56 110-45 38 8 62 4v50H0z"/><path fill="#326e58" d="M0 99q27-28 71-25 23 2 40-6 28-12 61-10v50H0z"/><path fill="#175b48" d="M0 108q53-20 100-25t72-14v39H0z"/><path fill="#063f32" d="M43 101l19-12h66l-20 12z"/><path fill="#fffbee" d="M69 82c0-15 21-18 24-37l-12 6-9 11q-3 3-7 0l-5-5q-2-4 1-8l17-21-2-12q9 2 14 8c22 0 37 21 31 58z"/><path fill="#fffbee" d="M71 79h47q10 0 10 10H61q0-10 10-10"/><circle cx="83" cy="36" r="2.6" fill="#084c3b"/><path fill="none" stroke="#084c3b" stroke-linecap="round" stroke-width="3" d="M97 31q19 9 16 40M69 81h30"/></svg>
+          </div>
+          <p id="today-training-status" role="status"></p>
+          <button type="button" id="today-training-retry" class="butter" hidden>Try again</button>
+        </section>
+        <section id="today-train" aria-label="Exercises">
+          <div class="shelf"><span class="tile"></span><span class="tile"></span><span class="tile"></span><span class="tile"></span><span class="tile"></span></div>
+        </section>
+        <p id="train-engine" class="meta" hidden>From your games and Endgames require Stockfish.</p>
+        <button type="button" id="pz-mode-storm" disabled
+          title="Timed rush: solve as many as you can before the clock runs out"><svg class="icon stopwatch" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4m-2 0v3m6.1 2L20 5.1M12 13.5l3-3.7"/><circle cx="12" cy="13.5" r="8.25"/></svg><strong>Storm</strong>
+          <span id="storm-time"></span><span id="train-bests"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <section id="today-last" aria-label="Last game" aria-busy="true">
+          <p class="label">Last game</p>
+          <div id="today-game">
+            <h2 id="today-opponent"></h2>
+            <p id="today-game-meta"></p>
+            <p id="today-game-rating"></p>
+          </div>
+          <p id="recent-status" role="status"></p>
+          <button type="button" id="today-review" class="secondary" hidden></button>
+          <button type="button" id="today-import" class="secondary" hidden>Import a game</button>
+          <button type="button" id="today-retry" class="secondary" hidden>Retry</button>
+          <button type="button" id="today-return" hidden>Return to review</button>
+          <button type="button" id="today-review-retry" hidden>Could not check for a review. Retry</button>
+        </section>
+        <button type="button" id="today-insights">
+          <strong>Insights</strong><span class="period">Last 30 days<svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></span>
+          <span class="share">Share of the win chance you lost</span>
+          <span id="today-causes"></span>
+        </button>
       </div>
-      <section id="week-view" aria-labelledby="week-heading" hidden>
-        <h2 id="week-heading">Last 7 training days</h2>
-        <p class="meta">Answered / goal · Bold means done. — No cards due</p>
-        <div class="group progress-scroll">
+      <section id="week-view" aria-labelledby="root-title" hidden>
+        <div id="week-streak"><svg class="icon flame" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M11.5 2c1 5-4.7 6.6-3.1 11.1-1.6-.6-2.7-2.1-2.9-3.9C1.2 15.6 5.6 22 12 22c5.1 0 8.4-3.6 8.4-8.1 0-3-1.5-5.6-3.2-7.1.1 1.6-.2 2.9-1.1 3.9C16.8 7.1 14.4 3.8 11.5 2Z"/></svg><strong></strong><span id="week-best"></span></div>
+        <div id="week-chart">
+          <h2>Exercises done</h2>
+          <button type="button" id="week-open" popovertarget="week-full"><svg class="icon grid" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg>Full week</button>
+          <div id="week-days"></div>
+        </div>
+        <section id="week-day" aria-labelledby="week-day-title">
+          <h2 id="week-day-title"></h2>
+          <p id="week-day-done"></p>
+          <div id="week-day-cards"></div>
+        </section>
+        <section id="week-first" aria-labelledby="week-first-title">
+          <h2 id="week-first-title">Right on the first try</h2>
+          <p id="week-range"></p>
+          <div id="week-first-rows"></div>
+        </section>
+        <p id="week-rating" hidden>Puzzle rating <strong></strong></p>
+        <section id="week-full" popover aria-labelledby="week-heading">
+          <h2 id="week-heading">Cards done<span></span></h2>
+          <button type="button" id="week-close" popovertarget="week-full" popovertargetaction="hide" aria-label="Close"><svg class="icon cross" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>
           <table id="week-table" aria-labelledby="week-heading">
             <thead><tr><td></td></tr></thead>
             <tbody></tbody>
           </table>
-        </div>
+        </section>
         <details id="train-stats" class="group">
-          <summary id="train-stats-toggle">Stats</summary>
+          <summary id="train-stats-toggle">All numbers</summary>
           <div id="train-stats-body" role="status"></div>
           <button type="button" id="train-stats-retry" class="secondary" hidden>Retry</button>
         </details>
@@ -855,6 +889,15 @@
 
       </div>
     </main>
+
+    <svg hidden>
+      <symbol id="cover-scan" viewBox="0 0 100 88" overflow="visible"><path fill="#ffe6aa" d="M-150-20h400v128h-400z"/><path fill="#f7cf7c" d="M-150 47h400v61h-400z"/><path fill="#e4b95e" d="M27 73h46l26-26H53z"/><path d="M32 37 14 19m0 13V19h13" stroke="#326653" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none"/><path d="M68 37 86 19m0 13V19H73" stroke="#326653" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" fill="none"/><g fill="#084c3b"><circle cx="50" cy="34" r="13.5"/><path d="M43 44h14q0 12 10 21H33q10-9 10-21"/><rect x="38" y="45" width="24" height="6.5" rx="3.25"/><path d="M34 64h32q7 0 7 7v2H27v-2q0-7 7-7"/></g><path d="M40 46h13M32 65h21" stroke="#ffe6aa" stroke-width="2"/></symbol>
+      <symbol id="cover-safety" viewBox="0 0 100 88" overflow="visible"><path fill="#9fc6ac" d="M-150-20h400v128h-400z"/><path fill="#80aa90" d="M-150 77H50L83 44l97-97h70v161h-400z"/><path fill="#ffe39b" d="M50 8q16 10 32 11v20q0 27-32 41-32-14-32-41V19Q34 18 50 8"/><path fill="#084c3b" d="M50 13q14 8 27 10v16q0 24-27 36-27-12-27-36V23q13-2 27-10"/><path fill="#fffbee" d="M33 28h8v7h5v-7h8v7h5v-7h8v11l-6 6v10q6 0 6 6H33q0-6 6-6V45l-6-6z"/><path d="M39 45h14M36 55h18" stroke="#084c3b" stroke-width="2"/></symbol>
+      <symbol id="cover-lines" viewBox="0 0 100 88" overflow="visible"><path fill="#c9dfc8" d="M-150-20h400v128h-400z"/><path fill="#b4d1b7" d="M-149-5h24v24h-24zm0 48h24v24h-24zm24-24h24v24h-24zm0 48h24v24h-24zM187-5h24v24h-24zm0 48h24v24h-24zm24-24h24v24h-24zm0 48h24v24h-24zM-101-5h24v24h-24zm0 48h24v24h-24zM-77 19h24v24h-24zm0 48h24v24h-24zM139-5h24v24h-24zm0 48h24v24h-24zM163 19h24v24h-24zm0 48h24v24h-24zM-53-5h24v24h-24zm0 48h24v24h-24zM-29 19h24v24h-24zm0 48h24v24h-24zM115 19h24v24h-24zm0 48h24v24h-24zM-5-5h24v24H-5zm48 0h24v24H43zm48 0h24v24H91zM19 19h24v24H19zm48 0h24v24H67zM-5 43h24v24H-5zm48 0h24v24H43zm48 0h24v24H91zM19 67h24v24H19zm48 0h24v24H67z"/><path fill="#ffe39b" d="M67 19h24v24H67z"/><path fill="none" stroke="#286854" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" d="m51 59 28-28m-10 0h10v10"/><path fill="#92b89f" d="M14 72h44l11-11H28z"/><g fill="#084c3b"><circle cx="36" cy="16" r="4.5"/><path d="M23 46C16 36 24 28 36 18l7 6-10 12a2 2 0 0 0 3 3l10-12q10 10 3 19zm4 6h18q0 9 9 13H18q9-4 9-13"/><rect x="21" y="45" width="30" height="7" rx="3.5"/><path d="M20 64h32a6 6 0 0 1 6 6v2H14v-2a6 6 0 0 1 6-6"/></g><path d="M24 46h17M19 65h23" stroke="#c9dfc8" fill="none" stroke-width="2"/></symbol>
+      <symbol id="cover-lichess" viewBox="0 0 100 88" overflow="visible"><path fill="#c9dfc8" d="M-150-20h400v128h-400z"/><path fill="#accdb3" d="M-150 64H9L94-20h156v128h-400z"/><path fill="#ffe39b" d="M-40 94 78-24h33L-7 94z"/><path fill="#80aa90" d="M28 74h44l14-14H42z"/><g fill="#084c3b"><circle cx="20" cy="26" r="5"/><circle cx="50" cy="15" r="5"/><circle cx="80" cy="26" r="5"/><path d="m20 26 19 12 11-23 11 23 19-12-13 25H33zm17 27h26q0 8 5 14H32q5-6 5-14"/><rect x="32" y="50" width="36" height="7" rx="3.5"/><path d="M32 66h36q6 0 6 6v2H26v-2q0-6 6-6"/></g><path d="M33 51h21M30 67h25" stroke="#c9dfc8" stroke-width="2"/></symbol>
+      <symbol id="cover-your_games" viewBox="0 0 133 88" overflow="visible"><path fill="#ffe6aa" d="M-150-20h433v128h-433z"/><rect x="43" y="14" width="59" height="66" rx="6" transform="rotate(15 71 50)" fill="#edbf65"/><g transform="rotate(10 70 44)"><rect x="42" y="11" width="58" height="68" rx="6" fill="#91b296"/><path d="M86 23h14M86 33h14M86 43h14M86 53h14M86 63h14" stroke="#65937a" stroke-width="2"/></g><rect x="33" y="10" width="60" height="70" rx="6" transform="rotate(-8 63 45)" fill="#fffaf0"/><g fill="#084c3b"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fffaf0" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fffaf0" stroke-width="2.2" stroke-linecap="round"/></symbol>
+      <symbol id="cover-endgame" viewBox="0 0 100 88" overflow="visible"><path fill="#9fc6ac" d="M-150-20h400v128h-400z"/><circle cx="33" cy="34" r="21" fill="#ffe39b"/><path fill="#80aa90" d="M-150 50h400v58h-400z"/><path fill="#65947d" d="M16 65h27l19-15H35zm25 9h44l23-20H65z"/><g fill="#084c3b"><circle cx="29.5" cy="40" r="8.5"/><path d="M25 46h9q0 7 5 12h-19q5-5 5-12M21 58h17q5 0 5 6v1H16v-1q0-6 5-6"/></g><path d="M20 58h12" stroke="#9fc6ac" stroke-width="1.7"/><path d="M63 15v16m-6-10h12" stroke="#fffbee" stroke-width="4.5" stroke-linecap="round"/><path fill="#fffbee" d="M49 49C31 30 47 23 56 31Q63 20 70 31C79 23 95 30 77 49zm2 5h24q0 8 6 13H45q6-5 6-13"/><rect x="47" y="47" width="32" height="7.5" rx="3.75" fill="#fffbee"/><path fill="#fffbee" d="M47 66h32q6 0 6 6v2H41v-2q0-6 6-6"/><path d="M62 47.5h15M56 66.5h24M63 45Q64 34 70 31M63 45Q62 34 56 31" stroke="#8db99f" fill="none" stroke-width="2"/></symbol>
+    </svg>
 
     <div id="firstrun" class="firstrun-overlay" role="dialog" aria-modal="true" aria-label="Welcome" hidden>
       <form id="firstrun-form" class="firstrun-card">

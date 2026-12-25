@@ -136,8 +136,9 @@ function load(server, options) {
     },
     // The other pages: the review only asks whether one of them is open.
     puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [], exercises: [],
-    initTraining: noop, initInsights: noop, loadInsights: noop, restoreInsights: noop, reportState: noop, renderTodayProgress: noop,
+    initTraining: noop, initInsights: noop, loadInsights: noop, restoreInsights: noop, reportState: noop, loadTodayCauses: noop,
     refreshCatalogue: noop, refreshDrillSource: noop, closeStormReview: noop, trainingSnapshot: noop, renderDailyStreak: noop,
+    renderExercises: noop,
     trainingChoice: () => ({ title: "Tactics" }), setPuzzleConfig: noop, setPuzzleSettings: noop, onPuzzleSquare: noop,
     setPuzzleMode: async () => true, setOpeningsMode: async () => {},
   }), options);
@@ -169,7 +170,8 @@ function load(server, options) {
       await settle();
     },
     async open(i = 0) {
-      await page.press(page.document.querySelectorAll("#recent-games button")[i]);
+      await page.press("tab-games");
+      await page.press(page.document.querySelectorAll("#history-list button")[i]);
     },
   });
 }
@@ -752,7 +754,8 @@ function folded(page, game, ply, buttons, line) {
   assert.deepEqual(page.drawn(), []);
   assert.deepEqual(engine(page), [0, 0, 0, 0]);
   assert.deepEqual(row(page), []);
-  await page.press("today-return");
+  await page.press("tab-today");
+  await page.press("today-review");
   await page.pass(100);
   shows(page, white, 9, 1);
   await page.key("ArrowDown");
@@ -772,7 +775,7 @@ for (const [index, ply] of [[0, 9], [1, 15]]) {
   const white = lesson();
   white.session.current_index = index;
   const page = await start(serve(white));
-  await page.press("today-return");
+  await page.press("today-review");
   await page.pass(100);
   shows(page, white, ply, 1);
 }
@@ -1013,7 +1016,7 @@ for (const answer of [new Error("offline"), { error: "Invalid FEN" }]) {
 // Back names Today when it leads there.
 {
   const page = await start(serve(game("white", WHITE, [9])));
-  await page.open();
+  await page.press("today-review");
   assert.deepEqual(back(page), ["Today", "Back to Today"]);
   const reloaded = await start(serve(game("white", WHITE, [9])), { entry: page.history.state });
   assert.deepEqual(back(reloaded), ["Today", "Back to Today"]);

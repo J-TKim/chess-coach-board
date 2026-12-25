@@ -23,7 +23,7 @@ const $ = id => {
 };
 let navigation;
 const pending = [];
-const ui = runInNewContext([escape, curve, insights, "initInsights();", "({loadInsights, renderProgress, renderTodayProgress, ratingCurveSvg})"].join("\n"), {
+const ui = runInNewContext([escape, curve, insights, "initInsights();", "({loadInsights, renderProgress, ratingCurveSvg})"].join("\n"), {
   $, window: element(), document: { createElement: element }, lsGet: () => null, lsSet: () => {},
   navigate: (kind, opts) => { navigation = [kind, opts.source]; },
   fetch: url => {
@@ -32,13 +32,6 @@ const ui = runInNewContext([escape, curve, insights, "initInsights();", "({loadI
     return new Promise(resolve => pending.push({ url, reply: data => resolve({ json: () => data }) }));
   },
 });
-const card = $("today-progress");
-const desktop = element(), mobile = element();
-const button = html.split('id="today-progress"')[1].split("</button>")[0];
-card.querySelector = selector => {
-  assert.ok(button.includes(`class="${selector.slice(1)}"`));
-  return selector === ".desktop" ? desktop : mobile;
-};
 const body = $("insights-progress-body");
 const section = $("insights-progress");
 function toggle(open) {
@@ -51,8 +44,7 @@ assert.match(ui.ratingCurveSvg([1200, 1201]), /d="M0,48 L0\.0,44\.0 L260\.0,4\.0
 assert.match(ui.ratingCurveSvg([1200, 1201], true), /d="M4,48 L4\.0,44\.0 L256\.0,4\.0 L256,48 Z"/);
 const text = () => body.innerHTML.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 function checkWording() {
-  assert.equal(card["aria-label"], desktop.textContent);
-  assert.doesNotMatch([desktop.textContent, mobile.textContent, text(), $("insights-record").innerHTML].join(" "), /break|rest|should|keep going/i);
+  assert.doesNotMatch([text(), $("insights-record").innerHTML].join(" "), /break|rest|should|keep going/i);
 }
 const day = {
   date: "2026-12-09", time_class: "rapid", games: 17, results: { win: 7, draw: 0, loss: 10 },
@@ -73,16 +65,9 @@ const latest = {
 toggle(true);
 assert.equal(pending.length, 0, "The initial open attribute must not fetch Progress on Today");
 toggle(false);
-ui.renderTodayProgress(day);
-assert.equal(card.hidden, false);
 const rating = "799\u00a0→\u00a0775\u00a0(−24)";
-assert.equal(desktop.textContent, `Last session · 17 rapid games · ${rating} · Inside normal swing (±66)`);
-assert.equal(card["aria-label"], desktop.textContent);
-assert.equal(mobile.textContent, rating);
-card.onclick();
+$("today-insights").onclick();
 assert.deepEqual(navigation, ["games", "insights"]);
-assert.ok($("insights-progress").open);
-checkWording();
 
 const habits = [{ label: "Moves without a hung piece", kept: 495, n: 500, rate: 99 }];
 $("insights").hidden = false;
@@ -115,21 +100,19 @@ pending[1].reply({ day: { ...day, time_class: "blitz", sigma: 7.726, band: 64 },
 await new Promise(setImmediate);
 pending[0].reply({ day: null, weeks: [] });
 await new Promise(setImmediate);
-assert.match(text(), /σ = 7\.7 points per game/);
-assert.match(desktop.textContent, /17 blitz games/);
+assert.match(text(), /17 blitz games.*σ = 7\.7 points per game/);
 await ui.loadInsights();
 toggle(false);
 pending[2].reply({ day: null, weeks: [] });
 await new Promise(setImmediate);
-assert.match(desktop.textContent, /17 blitz games/);
+assert.match(text(), /17 blitz games/);
 checkWording();
 
 ui.renderProgress({ day: {
   ...day, start: 764, change: 11, sigma: null, changes: 9, band: null, verdict: null,
 }, weeks: [week] });
 assert.match(text(), /Not enough games for a noise band/);
-assert.match(desktop.textContent, /764\u00a0→\u00a0775\u00a0\(\+11\)/);
-assert.equal(mobile.textContent, "764\u00a0→\u00a0775\u00a0(+11)");
+assert.match(text(), /17 rapid games.*764 → 775 \(\+11\)/);
 assert.doesNotMatch(body.innerHTML, /Habits kept|NaN|undefined|null/);
 assert.equal(body.innerHTML.match(/<circle /g).length, 1);
 checkWording();
@@ -137,18 +120,12 @@ checkWording();
 ui.renderProgress({ day: {
   ...day, games: 1, start: null, change: null, band: null, sigma: null, changes: 0, verdict: null,
 }, weeks: [week] });
-assert.match(desktop.textContent, /1 rapid game · —\u00a0→\u00a0775/);
-assert.equal(mobile.textContent, "—\u00a0→\u00a0775");
+assert.match(text(), /1 rapid game .*— → 775/);
 assert.doesNotMatch(text(), /NaN|null|undefined|\(0\)/);
 checkWording();
 
-ui.renderTodayProgress(null);
-assert.ok(card.hidden);
 ui.renderProgress({ day: null, weeks: [] });
 assert.equal(text(), "No rated games yet");
 assert.match($("insights-record").innerHTML, /1 game/);
-assert.ok(card.hidden);
-assert.equal(desktop.textContent, "");
-assert.equal(mobile.textContent, "");
 checkWording();
-console.log("Progress and Today fixtures passed");
+console.log("Progress fixtures passed");

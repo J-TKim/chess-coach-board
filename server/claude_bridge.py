@@ -480,9 +480,9 @@ def _decoded_board_block(fen: str | None) -> str | None:
 _APP_HELP = (
     "- Menu (at the top, on a phone at the bottom): Today, Games, Openings and Settings.\n"
     "- Today: the exercises \"Tactic or not?\", \"Safety\", \"Line vision\", \"Tactics\", "
-    "\"From your games\" and \"Endgames\" with their daily goals, the timed \"⚡ Storm\", the training "
-    "streak, how the last session went, recent rapid games, and \"7-day progress\", which also has "
-    "Stats. The goal is 10 cards a day per exercise. In \"From your games\" it is the cards that are due "
+    "\"From your games\" and \"Endgames\" with their daily goals, the timed \"Storm\", the training "
+    "streak, the last game, and \"Progress\" with the last 7 days and \"All numbers\". "
+    "The goal is 10 cards a day per exercise. In \"From your games\" it is the cards that are due "
     "plus up to 10 new ones, at most 30. Only the first try counts.\n"
     "- Games: tabs for \"My games\" (past analyses), \"Lichess\" and \"Chess.com\" (fetch recent games by "
     "username), \"Paste PGN\" (paste text or Upload a .pgn file; also works for Chess.com exports, which "

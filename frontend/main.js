@@ -1,7 +1,7 @@
 // Vendored locally (frontend/vendor) so the board works fully offline — no CDN dependency.
 import { Chessground } from "/vendor/chessground.min.js";
 import { Chess } from "/vendor/chess.min.js";
-import { renderTodayProgress, reportState, restoreInsights } from "/insights.js";
+import { loadTodayCauses, reportState, restoreInsights, sessionRating, thumbnail } from "/insights.js";
 import { initInsights, loadInsights, openingsMode, setOpeningsMode } from "/insights.js";
 import {
   coachNoteHere,
@@ -22,9 +22,11 @@ import {
   winText,
 } from "/notes.js";
 import {
+  cardCount,
   drillProgress,
   exercises,
   initTraining,
+  nextExercise,
   refreshCatalogue,
   refreshDrillSource,
   closeStormReview,
@@ -37,6 +39,7 @@ import {
   puzzleMode,
   puzzleShapes,
   renderDailyStreak,
+  renderExercises,
   setPuzzleConfig,
   setPuzzleMode,
   setPuzzleSettings,
@@ -159,9 +162,6 @@ export function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
 let pendingGotoPly = null;
 let pendingPractice = false;
 let practicing = false;
-const ACTIVITY_KEY = "pzLastMode";
-const ACTIVITIES = ["analyze", "puzzles", "openings"];
-
 
 export const $ = (id) => document.getElementById(id);
 export function setOrient(side) { orient = side; }
@@ -1391,6 +1391,9 @@ let trainingEnabled = false;
 let configGen = 0;
 let drillProgressGen = 0;
 let weekGen = 0;
+let week = [];
+let nextCard = "";
+let nextPosition = "";
 let dayStaleAt = 0;
 let userActions = 0;
 let focusKey = "";
@@ -1486,7 +1489,7 @@ function remember() {
       disclosures: [...document.querySelectorAll(".reading details")].map(el => el.open),
     };
     liveReview = { game: route.game, side: player, node: cur, practice: hiddenAnswerNode >= 0, cursor: state.cursor };
-    $("today-return").hidden = false;
+    renderReview();
   }
 }
 
@@ -1560,7 +1563,7 @@ function showRoute() {
     back.querySelector("span").textContent = place;
     back.setAttribute("aria-label", "Back to " + place);
   }
-  $("today-date").hidden = kind !== "home" || !!page;
+  $("today-date").hidden = $("week-link").hidden = kind !== "home" || !!page;
   $("task-header").hidden = !task;
   $("workspace").hidden = !task;
   $("puzzle-rail").hidden = kind === "review" || !task;
@@ -1607,6 +1610,7 @@ export function navigate(kind, opts = {}) {
   if (route.kind === "settings") leaveSettings();
   closeModal();
   const leavingWeek = left === pages.progress;
+  if (leavingWeek) $("week-full").hidePopover?.();
   const withinHome = kind === "home" && route.kind === "home" && (leavingWeek || page === pages.progress);
   if (leavingWeek) weekGen++;
   if (!withinHome) {
@@ -1642,7 +1646,7 @@ export function navigate(kind, opts = {}) {
     state.y = 0;
   }
   if (page === pages.progress) {
-    renderWeek($("today-date").dateTime);
+    if ($("today-date").dateTime) renderWeek($("today-date").dateTime);
     refreshCatalogue();
   }
   if (withinHome) {
@@ -1658,8 +1662,9 @@ export function navigate(kind, opts = {}) {
     return gen;
   }
   if (kind === "games") restoreGames(state.games);
-  if (kind === "home") {
-    if (!opts.resume) refreshDrillProgress();
+  if (kind === "home" && !opts.resume) {
+    refreshDrillProgress();
+    loadTodayCauses();
   }
   if (kind === "settings") activateSettingsTab(puzzleMode ? "puzzles" : "account");
   if (kind === "review") {
@@ -1706,7 +1711,16 @@ export function navigate(kind, opts = {}) {
 
 function renderTrain() {
   $("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
+  $("pz-mode-storm").disabled = false;
   refreshCatalogue();
+}
+
+function showNext(part, status = "") {
+  $("today-view").removeAttribute("aria-busy");
+  $("today-invitation").hidden = $("today-next-board").hidden = part !== "next";
+  $("today-complete").hidden = part !== "done";
+  $("today-training-retry").hidden = part !== "failed";
+  $("today-training-status").textContent = status;
 }
 
 async function configureTraining() {
@@ -1719,55 +1733,79 @@ async function configureTraining() {
   else {
     setTodayDate();
     $("today-streak").hidden = $("train-engine").hidden = true;
+    if (failed) showNext("failed", unreachable());
+    else showNext("off", "Training is disabled.");
   }
-  $("today-training-retry").hidden = !failed;
-  $("today-training-status").textContent = trainingEnabled ? "" : failed ? "Could not load training." : "Training is disabled.";
   renderTrain();
   if (route.kind === "home") refreshDrillProgress();
 }
 
+function unreachable() {
+  return isLocalPage() ? "Couldn't load today's exercises." : "Can't reach the board on your Mac. Is it awake?";
+}
+
 async function refreshDrillProgress() {
   const gen = ++drillProgressGen;
-  const picker = $("today-train");
-  const summary = $("today-summary");
-  $("week-link").disabled = true;
-  for (const el of picker.querySelectorAll(".drill-status, .drill-progress")) el.remove();
-  summary.textContent = trainingEnabled ? "Loading…" : "";
-  if (!trainingEnabled) return;
+  const link = $("week-link");
+  if (!trainingEnabled) {
+    link.disabled = $("today-done-count").hidden = true;
+    return;
+  }
   const started = Date.now();
   const days = await fetch("/api/puzzle/day").then(r => r.ok ? r.json() : null).catch(() => null);
   if (gen !== drillProgressGen || route.kind !== "home") return;
   const valid = setTodayDate(days?.day);
-  $("today-training-retry").hidden = valid;
-  summary.textContent = "";
-  if (!valid) return;
+  link.disabled = $("today-done-count").hidden = !valid;
+  if (!valid) {
+    showNext("failed", unreachable());
+    renderExercises({}, null);
+    if (!$("week-view").hidden && !week.length) navigate("home", { replace: true });
+    return;
+  }
+  link.removeAttribute("aria-disabled");
   renderDailyStreak(days.daily_streak, days.best_daily_streak);
   dayStaleAt = nextDayHint(started);
-  const { done, total, modes } = drillProgress(days);
-  for (const { source, available, day, target, complete } of modes) {
-    if (!available || target == null) continue;
-    const label = picker.querySelector(`[data-source="${source}"] strong`);
-    const line = document.createElement("span");
-    line.className = "drill-status";
-    if (target > 0) {
-      line.textContent = day ? day.text : `Today 0/${target}`;
-      if (complete) {
-        const badge = document.createElement("span");
-        badge.className = "drill-progress";
-        badge.textContent = "✓ Done";
-        label.append(badge);
-      }
-    } else {
-      line.textContent = ["your_games", "endgame"].includes(source) ? "No cards due" : "No cards";
-    }
-    label.append(line);
+  const { done, total } = drillProgress(days);
+  $("today-summary").textContent = total ? `${done} of ${total} done` : "No goals due";
+  if (!$("week-view").hidden && days.day !== week.at(-1)?.iso) renderWeek(days.day);
+  const empty = new Set();
+  for (let next; (next = nextExercise(days, empty)); empty.add(next.source)) {
+    renderNext(days, next, empty);
+    if (next.source === "lichess") return;
+    const preview = await fetch("/api/puzzle/preview?source=" + next.source).then(r => r.ok ? r.json() : null).catch(() => null);
+    if (gen !== drillProgressGen || route.kind !== "home") return;
+    if (!preview?.empty) return renderPreview(preview);
   }
-  summary.textContent = total ? `${done} of ${total} done` : "No goals due";
-  $("week-link").disabled = false;
-  $("week-link").removeAttribute("aria-disabled");
-  if (!$("week-view").hidden && days.day > $("week-table").querySelector("th:last-child time").dateTime) {
-    renderWeek(days.day);
-  }
+  const waiting = document.activeElement === $("today-continue");
+  if (total) showNext("done");
+  else showNext("off", "No goals due");
+  renderExercises(days, null, empty);
+  if (waiting) $("root-title").focus({ preventScroll: true });
+}
+
+function renderNext(days, next, empty) {
+  const { source, title, day } = next;
+  const button = $("today-continue");
+  showNext("next");
+  $("today-next-title").textContent = title;
+  $("today-next-score").textContent = cardCount(next, empty) + (day?.done ? ` · First try ${day.clean}/${day.done}` : "");
+  button.textContent = day?.done ? "Continue" : "Start";
+  button.setAttribute("aria-label", button.textContent + " " + title);
+  button.dataset.source = source;
+  button.hidden = false;
+  renderExercises(days, next, empty);
+  const card = source + (day?.done ?? 0);
+  if (card === nextCard) return;
+  nextCard = card;
+  nextPosition = "";
+  $("today-next-board").innerHTML = source === "lichess" ? '<svg class="cover"><use href="#cover-lichess"/></svg>' : "";
+}
+
+function renderPreview(preview) {
+  const position = preview?.fen ? JSON.stringify(preview) : "";
+  if (position === nextPosition) return;
+  nextPosition = position;
+  $("today-next-board").replaceChildren(...(position ? [thumbnail(preview.fen, preview.side_to_move, preview.last_move)] : []));
 }
 
 function validWeekDay(days) {
@@ -1781,83 +1819,114 @@ function validWeekDay(days) {
 
 async function renderWeek(day) {
   const gen = ++weekGen;
-  const table = $("week-table");
-  const head = table.tHead.rows[0];
-  const body = table.tBodies[0];
-  if (!body.rows.length) {
-    for (const title of [...exercises.map(exercise => exercise.title), "Done"]) {
-      const row = body.insertRow();
-      const label = document.createElement("th");
-      label.scope = "row";
-      label.textContent = title;
-      row.append(label);
-      for (let i = 0; i < 7; i++) row.insertCell();
-    }
-  }
-  head.replaceChildren(document.createElement("td"));
-  const reads = [];
-  for (let i = 1; i <= 7; i++) {
+  week = Array.from({ length: 7 }, (_, i) => {
     const date = new Date(day);
-    date.setUTCDate(date.getUTCDate() + i - 7);
-    const iso = date.toISOString().slice(0, 10);
-    const header = document.createElement("th");
-    header.scope = "col";
-    const time = document.createElement("time");
-    time.dateTime = iso;
-    if (i === 7) time.textContent = "Today";
-    else {
-      time.textContent = date.toLocaleDateString("en-US", { timeZone: "UTC", weekday: "short" });
-      const number = document.createElement("strong");
-      number.textContent = date.getUTCDate();
-      time.append(number);
-    }
-    header.append(time);
-    head.append(header);
-    const cells = [...body.rows].map(row => row.cells[i]);
-    paintWeekDay(cells);
-    let attempt = 0;
-    async function read() {
-      const request = ++attempt;
-      if (request > 1) paintWeekDay(cells);
-      const days = await fetch("/api/puzzle/day?day=" + iso).then(r => r.ok ? r.json() : null).catch(() => null);
-      if (gen !== weekGen || $("week-view").hidden || request !== attempt) return;
-      if (days?.day !== iso || !validWeekDay(days)) paintWeekDay(cells, null, read);
-      else paintWeekDay(cells, drillProgress(days));
-    }
-    reads.push(read);
-  }
-  for (const read of reads.reverse()) {
+    date.setUTCDate(date.getUTCDate() + i - 6);
+    const entry = { date, iso: date.toISOString().slice(0, 10) };
+    entry.read = async () => {
+      entry.progress = undefined;
+      paintWeek();
+      const days = await fetch("/api/puzzle/day?day=" + entry.iso).then(r => r.ok ? r.json() : null).catch(() => null);
+      entry.progress = days?.day === entry.iso && validWeekDay(days) ? drillProgress(days) : null;
+      paintWeek();
+    };
+    return entry;
+  });
+  drawWeek();
+  for (const { read } of [...week].reverse()) {
     if (gen !== weekGen) return;
     await read();
   }
 }
 
-function paintWeekDay(cells, progress, retry) {
-  const last = cells.length - 1;
-  for (const [i, cell] of cells.entries()) {
-    cell.textContent = "";
-    if (!progress) {
-      cell.setAttribute("aria-label", retry ? "Failed" : "Loading…");
-      if (i !== last && !retry) cell.textContent = "Loading…";
-      if (i === 0 && retry) {
-        const button = document.createElement("button");
-        button.textContent = "Retry";
-        button.addEventListener("click", retry);
-        cell.append(button);
-      }
-    } else if (i === last) {
-      cell.textContent = `${progress.done}/${progress.total}`;
-      cell.removeAttribute("aria-label");
-    } else {
-      const { day, target, complete } = progress.modes[i];
-      const score = target ? `${day?.done ?? 0}/${target}` : "—";
-      if (complete) {
-        const strong = document.createElement("strong");
-        strong.textContent = score;
-        cell.append(strong);
-      } else cell.textContent = score;
-      cell.setAttribute("aria-label", !target ? "No cards due" : complete ? score + " done" : score);
+function dayName(date, options) {
+  return date.toLocaleDateString("en-US", { timeZone: "UTC", ...options });
+}
+
+function drawWeek() {
+  const cells = "<i></i>".repeat(exercises.length);
+  const row = title => `<li><span>${escapeHtml(title)}</span><span class="bar" aria-hidden="true"><span></span></span><b></b></li>`;
+  $("week-days").innerHTML = week.map(({ date, iso }) =>
+    `<button type="button" data-key="day-${iso}" data-day="${iso}"><strong></strong><span class="stack" aria-hidden="true">${cells}</span>` +
+    `<span class="weekday">${dayName(date, { weekday: "short" })}</span><span class="number">${date.getUTCDate()}</span></button>`
+  ).join("");
+  for (const id of ["week-day-cards", "week-first-rows"]) $(id).innerHTML = "<ul>" + exercises.map(({ title }) => row(title)).join("") + "</ul>";
+  const table = $("week-table");
+  table.tHead.innerHTML = "<tr><td></td>" + week.map(({ date, iso }) =>
+    `<th scope="col"><time datetime="${iso}">${dayName(date, { weekday: "short" })}<strong>${date.getUTCDate()}</strong></time></th>`
+  ).join("") + "</tr>";
+  table.tBodies[0].innerHTML = exercises.map(({ title }) =>
+    `<tr><th scope="row">${escapeHtml(title)}</th>${"<td></td>".repeat(week.length)}</tr>`).join("");
+}
+
+function paintWeek() {
+  const today = week.at(-1);
+  const pressed = week.find(({ iso }) => iso === route.day) ?? today;
+  for (const [i, entry] of week.entries()) {
+    const { date, progress } = entry;
+    const button = $("week-days").children[i];
+    const count = progress ? `${progress.done} of ${progress.total} done` : progress === null ? "could not be loaded, retry" : "loading";
+    button.setAttribute("aria-pressed", String(entry === pressed));
+    button.setAttribute("aria-label", `${dayName(date, { weekday: "long", month: "long", day: "numeric" })}, ${count}`);
+    button.querySelector("strong").textContent = progress ? progress.done : progress === null ? "Retry" : "";
+    for (const [cell, el] of [...button.querySelector(".stack").children].entries()) {
+      el.className = cell < progress?.done ? "filled" : "";
+      el.hidden = !!progress && cell >= progress.total;
     }
+    paintWeekDay(i, entry, entry === pressed);
+  }
+  paintDay(pressed, pressed === today);
+  paintFirstTries();
+}
+
+function paintWeekDay(i, { progress, read }, pressed) {
+  $("week-table").tHead.rows[0].cells[i + 1].classList.toggle("pressed", pressed);
+  for (const [row, tr] of [...$("week-table").tBodies[0].rows].entries()) {
+    const cell = tr.cells[i + 1];
+    const { day, target, complete } = progress?.modes[row] ?? {};
+    const score = target ? `${day?.done ?? 0}/${target}` : "—";
+    cell.className = !target ? "" : complete ? "met" : day?.done ? "started" : "empty";
+    cell.classList.toggle("pressed", pressed);
+    cell.textContent = progress ? score : "";
+    cell.setAttribute("aria-label", !progress ? progress === null ? "Failed" : "Loading…" :
+      !target ? "No cards due" : complete ? score + " done" : score);
+    if (progress === null && !row) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = "Retry";
+      button.addEventListener("click", read);
+      cell.append(button);
+    }
+  }
+}
+
+function paintRow(row, part, whole, text) {
+  row.classList.toggle("met", !!whole && part >= whole);
+  row.querySelector(".bar > span").style.width = (whole ? Math.min(part / whole, 1) * 100 : 0) + "%";
+  row.querySelector("b").textContent = text;
+}
+
+function paintDay({ date, progress }, today) {
+  $("week-day-title").textContent = (today ? "Today, " : dayName(date, { weekday: "long" }) + ", ") + dayName(date, { month: "short", day: "numeric" });
+  $("week-day-done").innerHTML = progress ? `<strong>${progress.done}</strong> of ${progress.total} done` :
+    progress === null ? "Could not load this day." : "Loading…";
+  for (const [i, row] of [...$("week-day-cards").querySelectorAll("li")].entries()) {
+    const { day, target } = progress?.modes[i] ?? {};
+    paintRow(row, day?.done ?? 0, target, !progress ? "" : target ? `${day?.done ?? 0}/${target}` : "—");
+  }
+}
+
+function paintFirstTries() {
+  const read = week.filter(({ progress }) => progress);
+  const label = ({ date }) => dayName(date, { month: "short", day: "numeric" });
+  const [first, last] = [week[0], week.at(-1)];
+  const range = label(first) + "–" + (first.date.getUTCMonth() === last.date.getUTCMonth() ? last.date.getUTCDate() : label(last));
+  $("week-range").textContent = range + (week.some(({ progress }) => progress === null) ? ` · ${read.length} of ${week.length} days` : "");
+  $("week-heading").querySelector("span").textContent = " · " + range;
+  for (const [i, row] of [...$("week-first-rows").querySelectorAll("li")].entries()) {
+    const days = read.map(({ progress }) => progress.modes[i].day);
+    const sum = key => days.reduce((total, day) => total + (day?.[key] ?? 0), 0);
+    paintRow(row, sum("clean"), sum("done"), sum("done") ? `${sum("clean")}/${sum("done")}` : "—");
   }
 }
 
@@ -1913,33 +1982,34 @@ export function historyTimeControl(gameId, side) {
   return timeControl(game?.pgn);
 }
 
-function renderRecent(failed = false) {
-  const box = $("recent-games");
-  const active = controlKey(document.activeElement);
-  box.replaceChildren();
-  const recent = historyGames.filter(g => g.speed === "rapid" && g.has_pgn && g.pgn).slice(0, 6);
+function renderLastGame(failed = false) {
+  const [game] = historyGames;
+  $("today-last").removeAttribute("aria-busy");
+  $("today-game").hidden = !game;
   $("today-retry").hidden = !failed;
-  $("today-import").hidden = failed || !!recent.length;
-  $("recent-status").textContent = failed ? "Could not load games." : recent.length ? "" : "No rapid games to reopen yet.";
-  for (const g of recent) {
-    const white = g.reviewed_side === "white";
-    const tc = timeControl(g.pgn);
-    const meta = [white ? "White" : "Black"];
-    if (tc) meta.push(tc);
-    const day = shortGameDate(g.date);
-    const result = resultClass(g.player_result);
-    const button = document.createElement("button");
-    button.className = "game";
-    button.dataset.key = "rapid-" + g.game_id + "-" + g.reviewed_side;
-    button.innerHTML = `<span aria-hidden="true" class="disk ${white ? "white" : "black"}"></span>
-      <span class="opponent"><strong>${escapeHtml((white ? g.black : g.white) || "Opponent")}</strong>
-      <span class="meta">${meta.join(" · ")}<span class="desktop">${day ? " · " + day : ""}</span></span></span>
-      ${result ? `<span class="result ${result}">${result[0].toUpperCase() + result.slice(1)}</span>` : ""}
-      <span class="chevron" aria-hidden="true">›</span>`;
-    button.addEventListener("click", () => openGame(g.pgn, g.reviewed_side));
-    box.append(button);
-    if (active === button.dataset.key) button.focus({ preventScroll: true });
+  $("today-import").hidden = failed || !!game;
+  $("recent-status").textContent = failed ? "Could not load games." : game ? "" : "No games to review yet.";
+  if (game) {
+    const white = game.reviewed_side === "white";
+    const { before, after } = game.rating ?? {};
+    const result = resultClass(game.player_result);
+    $("today-opponent").textContent = (white ? game.black : game.white) || "Opponent";
+    $("today-game-meta").textContent = [white ? "White" : "Black", timeControl(game.pgn), result && result[0].toUpperCase() + result.slice(1)]
+      .filter(Boolean).join(" · ");
+    $("today-game-rating").textContent = after == null ? "" : before == null ? after :
+      sessionRating({ start: before, end: after, change: after - before });
   }
+  renderReview();
+}
+
+function renderReview() {
+  if ($("today-last").hasAttribute("aria-busy")) return;
+  const [game] = historyGames;
+  const playable = !!game?.has_pgn && !!game.pgn;
+  const open = playable && !!liveReview && reviewId(game.pgn) === liveReview.game;
+  $("today-review").hidden = !playable;
+  $("today-review").textContent = open ? "Return to review" : "Review game";
+  $("today-return").hidden = !liveReview || open;
 }
 
 function sessionRequest(gen, request) {
@@ -1982,7 +2052,7 @@ async function loadAll(gen, restore) {
   if (session.error || tl.error) throw new Error("Review unavailable");
   if (!sessionMatches(session, tl)) {
     liveReview = session?.pgn ? { game: reviewId(session.pgn), side: session.player } : null;
-    $("today-return").hidden = !liveReview;
+    renderReview();
     navigate("games", { replace: true, message: "This review is no longer active. Reopen the game below." });
     return;
   }
@@ -2005,17 +2075,13 @@ async function loadAll(gen, restore) {
   applySession(session);
   applyTimeline(tl);
   liveReview = { game: route.game, side: player };
-  $("today-return").hidden = false;
   reviewReady = true;
   return { session, prevCur };
 }
 
 async function boot() {
   const gen = navGen;
-  const saved = savedActivity();
-  const legacy = lsGet(ACTIVITY_KEY);
-  const stored = savedRoute(history.state);
-  const entry = stored && subPage(stored) === pages.progress ? route : stored;
+  const entry = savedRoute(history.state);
   history.replaceState(validRoute(entry) ? entry : route, "", "/");
   const sessionVersion = sessionGen;
   const config = configureTraining();
@@ -2058,29 +2124,17 @@ async function boot() {
   if (validRoute(entry)) {
     if (["solve", "drill", "storm"].includes(entry.kind) && !trainingEnabled) {
       navigate("home", { replace: true, message: "Training is unavailable." });
+    } else if (subPage(entry) === pages.progress && (!trainingEnabled || !$("today-training-retry").hidden)) {
+      navigate("home", { replace: true, resume: true });
     } else {
       navigate(entry.kind, { entry, replace: true, resume: true });
     }
     return;
   }
-  if (saved === "puzzles") {
-    const choice = trainingChoice();
-    if (!trainingEnabled || !choice.known) navigate("home", { replace: true, resume: true, message: "Choose an available activity." });
-    else navigate(choice.kind, { ...choice, root: "home", resume: true, replace: true });
-  } else if (saved === "openings") navigate("openings", { replace: true });
-  else if (legacy === "analyze" && liveReview) navigate("review", { ...liveReview, root: "games", replace: true });
-  else if (legacy && legacy !== "analyze") $("route-message").textContent = "Saved activity unavailable. Choose a tab.";
-  else if (appMode && session?.empty) await maybeAutoload();
-}
-
-function savedActivity() {
-  const saved = lsGet(ACTIVITY_KEY);
-  if (saved === "1") return "puzzles";
-  return ACTIVITIES.includes(saved) ? saved : "analyze";
+  if (appMode && session?.empty) await maybeAutoload();
 }
 
 export async function setActivity(name, opts = {}) {
-  lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name);
   const report = setOpeningsMode(name === "openings", opts.report);
   const puzzle = setPuzzleMode(name === "puzzles", opts);
   if (subPage(opts) === pages.insights) {
@@ -2110,23 +2164,18 @@ async function checkSetup() {
   const arch = sf.arch || { suboptimal: false };
 
   if (!sf.ok) {
-    showSetupBanner(
-      banner,
-      true,
-      `<b>Stockfish engine not found.</b> ${escapeHtml(sf.hint || "Install Stockfish to analyze games.")}`,
-      null
-    );
+    showBanner(banner, "Stockfish engine not found.", escapeHtml(sf.hint || "Install Stockfish to analyze games."), { err: true });
   } else if (arch.suboptimal && localStorage.getItem("hideArchBanner") !== "1") {
     showArchFixBanner(banner);
   } else if (!cl.ok && localStorage.getItem("hideClaudeSetupBanner") !== "1") {
-    showSetupBanner(
+    showBanner(
       banner,
-      false,
-      "<b>AI chat &amp; AI coach summary are off</b> — the <code>claude</code> CLI isn't installed. " +
+      "AI chat &amp; AI coach summary are off",
+      "The <code>claude</code> CLI isn't installed. " +
         "Everything else works. Install it from " +
         '<a href="https://code.claude.com/docs/en/quickstart" target="_blank" rel="noopener">code.claude.com/docs</a>, ' +
         "then run <code>claude auth login</code>.",
-      () => localStorage.setItem("hideClaudeSetupBanner", "1")
+      { onDismiss: () => localStorage.setItem("hideClaudeSetupBanner", "1") }
     );
   } else {
     banner.hidden = true;
@@ -2138,18 +2187,17 @@ async function checkSetup() {
 // arm64 build: POST /api/fix-stockfish-arch downloads it, pins it, and restarts the engine. Amber,
 // dismissible (remembered so we don't nag).
 function showArchFixBanner(banner) {
-  banner.classList.remove("err");
-  const dismiss = () => {
-    banner.hidden = true;
-    localStorage.setItem("hideArchBanner", "1");
-  };
-  banner.innerHTML =
-    '<span class="sb-msg"><b>Stockfish is the Intel build running under Rosetta&nbsp;2.</b> ' +
-    "It works, but the native Apple&nbsp;Silicon (arm64) engine is noticeably faster. " +
-    '<button class="sb-fix" type="button">Download arm64 build</button></span>' +
-    '<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>';
-  banner.querySelector(".sb-x").addEventListener("click", dismiss);
-  const fix = banner.querySelector(".sb-fix");
+  const failed = "Download failed — check your internet connection.";
+  showBanner(
+    banner,
+    "Stockfish is the Intel build.",
+    "It runs under Rosetta&nbsp;2. It works, but the native Apple&nbsp;Silicon (arm64) engine is noticeably faster.",
+    {
+      action: '<button class="sb-btn" type="button" aria-label="Download arm64 build">Download</button>',
+      onDismiss: () => localStorage.setItem("hideArchBanner", "1"),
+    }
+  );
+  const fix = banner.querySelector(".sb-btn");
   fix.addEventListener("click", async () => {
     fix.disabled = true;
     fix.textContent = "Downloading…";
@@ -2160,30 +2208,27 @@ function showArchFixBanner(banner) {
       res = null;
     }
     if (res && res.ok) {
-      banner.classList.remove("err");
-      banner.innerHTML =
-        '<span class="sb-msg"><b>Now using the native arm64 Stockfish.</b> Analyses will run faster.</span>' +
-        '<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>';
-      banner.querySelector(".sb-x").addEventListener("click", () => (banner.hidden = true));
+      showBanner(banner, "Now using the native arm64 Stockfish.", "Analyses will run faster.");
     } else {
       fix.disabled = false;
       fix.textContent = "Retry";
       const msg = banner.querySelector(".sb-msg");
-      if (msg && !msg.querySelector(".sb-err")) {
+      msg.open = true;
+      if (!msg.querySelector(".sb-err")) {
         const err = document.createElement("span");
         err.className = "sb-err";
-        err.textContent = " " + ((res && res.error) || "Download failed — check your internet connection.");
-        msg.appendChild(err);
+        err.textContent = " " + ((res && res.error) || failed);
+        msg.querySelector(".sb-more").append(err);
       }
     }
   });
-  banner.hidden = false;
 }
 
-function showSetupBanner(banner, isErr, msgHtml, onDismiss) {
-  banner.classList.toggle("err", isErr);
+function showBanner(banner, lead, more, { err = false, open = !isPhone(), action = "", onDismiss } = {}) {
+  banner.classList.toggle("err", err);
   banner.innerHTML =
-    `<span class="sb-msg">${msgHtml}</span>` +
+    `<details class="sb-msg"${open ? " open" : ""}><summary><b>${lead}</b><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></summary>` +
+    `<div class="sb-more">${more}</div></details>${action}` +
     `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>`;
   banner.querySelector(".sb-x").addEventListener("click", () => {
     banner.hidden = true;
@@ -2210,7 +2255,7 @@ async function checkOnline() {
   if (!info || info.online !== false) return; // online (or unknown) — nothing to warn about
 
   let msg =
-    "<b>You're offline.</b> Local analysis (Stockfish) works as normal, but " +
+    "Local analysis (Stockfish) works as normal, but " +
     "<b>Lichess game fetch</b> and the <b>endgame tablebase</b> need internet and won't be available.";
   if (!info.local_llm) {
     // No local LLM, so the AI chat / coach summary go through Claude over the network.
@@ -2219,9 +2264,7 @@ async function checkOnline() {
       "local LLM, which you can set up in Settings).";
   }
   msg += " Paste or upload a PGN to review a game.";
-  showSetupBanner(banner, false, msg, () =>
-    sessionStorage.setItem("hideOfflineBanner", "1")
-  );
+  showBanner(banner, "You're offline.", msg, { onDismiss: () => sessionStorage.setItem("hideOfflineBanner", "1") });
 }
 
 async function checkUpdates() {
@@ -2242,10 +2285,8 @@ async function checkUpdates() {
   if (localStorage.getItem("hideUpdateBanner") === info.latest) return; // dismissed this version
 
   const major = info.severity === "major";
-  banner.classList.remove("guide");
-  banner.classList.toggle("err", major);
   const v = escapeHtml(info.latest);
-  const lead = major ? `<b>Major update v${v} available.</b>` : `<b>Update available — v${v}.</b>`;
+  const lead = major ? `Major update v${v}.` : `v${v} is available.`;
   // git/zip self-update in place; the read-only .app needs a guided manual download. Without a
   // launcher there's nothing to apply a staged update on the next start, so we update immediately
   // and the user restarts however they started it.
@@ -2258,35 +2299,22 @@ async function checkUpdates() {
     ? `<button class="sb-btn" type="button" id="update-now">Update now</button>`
     : `<button class="sb-btn" type="button" id="update-guide">How to update</button>`;
 
-  banner.innerHTML =
-    `<span class="sb-msg">${lead} ${how}</span>` +
-    action +
-    dismissX();
-  wireDismiss(banner, info);
+  showBanner(banner, lead, how, { err: major, action, onDismiss: () => hideVersion(info) });
   const now = banner.querySelector("#update-now");
   if (now) now.addEventListener("click", () => applyUpdate(now));
   const guide = banner.querySelector("#update-guide");
   if (guide) guide.addEventListener("click", () => showAppUpdateGuide(banner, info));
-  banner.hidden = false;
 }
 
-function dismissX() {
-  return `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>`;
-}
-function wireDismiss(banner, info) {
-  banner.querySelector(".sb-x").addEventListener("click", () => {
-    banner.hidden = true;
-    localStorage.setItem("hideUpdateBanner", info.latest); // remember per version
-  });
+function hideVersion(info) {
+  localStorage.setItem("hideUpdateBanner", info.latest);
 }
 
 // The .app is read-only at runtime, so it can't self-update — expand the banner into step-by-step
 // install instructions (incl. the one-time unsigned-app "Open" step) and reassure that data is kept.
 function showAppUpdateGuide(banner, info) {
   const url = escapeHtml(info.release_url || "#");
-  banner.classList.add("guide"); // full-width stacked layout
-  banner.innerHTML =
-    `<span class="sb-msg"><b>Update to v${escapeHtml(info.latest)}</b>` +
+  const steps =
     `<ol class="sb-steps">` +
     `<li><a href="${url}" target="_blank" rel="noopener">Download the latest version</a> from the Releases page (the <code>…-macos.zip</code>).</li>` +
     `<li>Double-click the downloaded <code>.zip</code> to unzip it.</li>` +
@@ -2294,9 +2322,10 @@ function showAppUpdateGuide(banner, info) {
     `<li>Drag <b>Chess Coach Board.app</b> into your <b>Applications</b> folder, replacing the old one. (Any location works — it doesn't have to be Applications.)</li>` +
     `<li>First open: right-click the app → <b>Open</b> → <b>Open</b> (macOS asks once because the app isn't Apple-signed).</li>` +
     `<li>That's it — your games, analysis, and settings carry over automatically.</li>` +
-    `</ol></span>` +
-    dismissX();
-  wireDismiss(banner, info);
+    `</ol>`;
+  showBanner(banner, `Update to v${escapeHtml(info.latest)}`, steps, {
+    err: banner.classList.contains("err"), open: true, onDismiss: () => hideVersion(info),
+  });
 }
 
 // POST /api/apply-update, the one place that knows WHICH apply path this session has:
@@ -2324,17 +2353,23 @@ async function requestUpdateApply() {
 async function applyUpdate(btn) {
   btn.disabled = true;
   btn.textContent = appMode ? "Staging…" : "Updating…";
-  const msg = $("update-banner").querySelector(".sb-msg");
+  const banner = $("update-banner");
+  const close = banner.querySelector(".sb-x");
+  const say = (lead, more, open = !isPhone()) => {
+    banner.querySelector("summary b").textContent = lead;
+    banner.querySelector(".sb-more").textContent = more;
+    banner.querySelector(".sb-msg").open = open;
+  };
+  close.hidden = true;
   const res = await requestUpdateApply();
+  close.hidden = false;
   if (res && res.ok) {
     if (!appMode) {
-      if (msg)
-        msg.innerHTML =
-          "<b>Updated.</b> Restart the app (stop and re-run it) to load the new version.";
+      say("Updated. Restart the app.", "Stop and re-run it to load the new version.");
       btn.remove();
       return;
     }
-    if (msg) msg.innerHTML = "<b>Update staged.</b> Quit and reopen the app to finish updating.";
+    say("Update staged.", "Quit and reopen the app to finish updating.");
     btn.textContent = "Quit now";
     btn.disabled = false;
     btn.onclick = () => {
@@ -2344,9 +2379,7 @@ async function applyUpdate(btn) {
       window.close(); // works if the tab was script-opened; otherwise the message guides the user
     };
   } else {
-    if (msg)
-      msg.innerHTML =
-        "<b>Couldn't update.</b> " + escapeHtml((res && res.error) || "Try again later.");
+    say("Couldn't update.", (res && res.error) || "Try again later.", true);
     btn.textContent = "Update now";
     btn.disabled = false;
   }
@@ -2680,9 +2713,9 @@ function beginProvisional(pgn, side, metaText) {
   $("chat-send").disabled = false;
   $("route-message").textContent = "";
   $("note").hidden = true;
-  $("today-return").hidden = true;
   $("today-review-retry").hidden = true;
   liveReview = null;
+  renderReview();
   analyzing = true;
   provisionalMoved = false;
   practicing = false;
@@ -2900,7 +2933,7 @@ async function refreshReturn(version) {
   else if (liveReview?.game !== reviewId(session.pgn) || liveReview.side !== session.player) {
     liveReview = { game: reviewId(session.pgn), side: session.player };
   }
-  $("today-return").hidden = !liveReview;
+  renderReview();
   return session;
 }
 
@@ -3021,16 +3054,15 @@ function onAnalysisError(msg, reload) {
 // to find an older game they were looking at.
 async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   const seq = ++historyGen;
-  const timeClass = $("insights-class").value;
+  loadTodayCauses();
   if (historyMode === "normal" && !historyGames.length) $("history-status").textContent = "Loading…";
   let data;
   try {
-    data = await fetch(`/api/history?time_class=${encodeURIComponent(timeClass)}`).then(r => r.ok ? r.json() : null);
+    data = await fetch("/api/history").then(r => r.ok ? r.json() : null);
     if (data?.error || !Array.isArray(data?.games)) throw new Error("Invalid history");
   } catch (_) {
     if (seq !== historyGen) return;
-    renderTodayProgress(null);
-    renderRecent(true);
+    renderLastGame(true);
     historyMessage = "Could not load history. Select My games to retry.";
     if (historyMode === "normal") $("history-status").textContent = historyMessage;
     return;
@@ -3038,7 +3070,6 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   if (seq !== historyGen) return;
   myPlayerId = data.player_id || "";
   historyGames = data.games || [];
-  if (timeClass === $("insights-class").value) renderTodayProgress(data.day);
   refreshDrillSource();
   if (resetPaging) {
     historyCount = HISTORY_PAGE;
@@ -3046,7 +3077,7 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
     // Keep the current page count (clamped to the list) so an expanded list stays expanded.
     historyCount = Math.min(Math.max(historyCount, HISTORY_PAGE), Math.max(historyGames.length, HISTORY_PAGE));
   }
-  renderRecent();
+  renderLastGame();
   historyMessage = historyGames.length ? doneMsg || "" : "No analyzed games yet. Choose a source or paste a PGN.";
   if (historyMode === "normal") renderMyGames();
   if (subPage(route) === pages.insights) loadInsights();
@@ -4147,6 +4178,20 @@ function initNavigation() {
   $("today-import").addEventListener("click", importGame);
   $("pz-import").addEventListener("click", importGame);
   $("pz-home").addEventListener("click", () => navigate("home"));
+  $("today-to-progress").addEventListener("click", () => navigate("home", { source: "progress" }));
+  $("week-days").addEventListener("click", e => {
+    const button = e.target.closest("button");
+    if (!button) return;
+    setRoute({ day: button.dataset.day });
+    const { progress, read } = week.find(({ iso }) => iso === route.day);
+    if (progress === null) read();
+    else paintWeek();
+  });
+  $("today-review").addEventListener("click", () => {
+    const [{ pgn, reviewed_side }] = historyGames;
+    if (reviewId(pgn) === liveReview?.game) navigate("review", liveReview);
+    else openGame(pgn, reviewed_side);
+  });
   $("today-return").addEventListener("click", () => {
     if (liveReview) navigate("review", liveReview);
   });
@@ -4158,7 +4203,7 @@ function initNavigation() {
   $("pz-mode-storm").addEventListener("click", () => {
     if (trainingEnabled && route.kind === "home") navigate("storm");
   });
-  $("today-train").addEventListener("click", e => {
+  $("today-view").addEventListener("click", e => {
     const button = e.target.closest("button[data-source]");
     if (!trainingEnabled || !button || button.disabled || route.kind !== "home") return;
     const choice = trainingChoice(button.dataset.source);
@@ -4286,6 +4331,7 @@ function init() {
   });
   // Crossing the phone breakpoint (rotating a tablet, resizing a window) swaps layouts.
   PHONE_MQ.addEventListener("change", () => {
+    if (route.kind === "home") loadTodayCauses();
     if (!reviewReady) return;
     renderMoveBadge();
     highlightCurrentMove();
