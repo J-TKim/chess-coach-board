@@ -536,7 +536,7 @@ export async function setPuzzleMode(on, opts = {}) {
 
 // Resume the puzzle the server still has in progress (after a browser reload). Returns false if
 // there's nothing to resume (e.g. the server restarted), so the caller loads a fresh puzzle.
-async function resumeCurrentPuzzle(expectedId) {
+async function resumeCurrentPuzzle(expectedId, reloaded) {
   const myGen = puzzleGen;
   lockCardInput(true);
   pzStatus("Checking your puzzle…");
@@ -546,7 +546,7 @@ async function resumeCurrentPuzzle(expectedId) {
     if (typeof cur?.active !== "boolean") throw new Error();
   } catch (_) {
     if (myGen !== puzzleGen) return true;
-    if (expectedId != null) return false;
+    if (expectedId != null || !reloaded) return false;
     lockCardInput(false);
     pzStatus("Could not check your puzzle. Retry to resume.");
     $("pz-retry").onclick = async () => {
@@ -596,6 +596,7 @@ async function resumeCurrentPuzzle(expectedId) {
   puzzleLastMove = su && [su.slice(0, 2), su.slice(2, 4)];
   puzzleSolveColor = cur.side_to_move || "white";
   setOrient(puzzleSolveColor);
+  updatePrevPuzzleButton();
   $("pz-result").hidden = true;
   $("pz-explain-out").hidden = true;
   $("pz-explain").disabled = false;
@@ -617,7 +618,7 @@ async function resumeCurrentPuzzle(expectedId) {
   return true;
 }
 
-async function loadNextPuzzle() {
+async function loadNextPuzzle(open) {
   if (!puzzleMode || stormShown) return;
   if (!trainingChoice(puzzleSource).available) {
     pzStatus($("train-engine").textContent + " Go back to choose another activity.");
@@ -634,6 +635,7 @@ async function loadNextPuzzle() {
   const myGen = ++puzzleGen; // cancel any in-flight handler from the puzzle we're leaving
   puzzleBusy = true; // lock the board until the new puzzle is in place
   lockCardInput(true);
+  if (open != null && await resumeCurrentPuzzle(open)) return;
   pzStatus("Loading…");
   const q = new URLSearchParams();
   const src = puzzleSource;
@@ -666,7 +668,7 @@ async function loadNextPuzzle() {
       $("pz-source").hidden = false;
       renderDeckStatus(p.deck);
     }
-    $("pz-retry").onclick = loadNextPuzzle;
+    $("pz-retry").onclick = () => loadNextPuzzle(open);
     $("pz-retry").hidden = !!p?.empty;
     $("pz-home").hidden = !p?.empty || !!branchRun;
     if (p?.day) renderQuizDay(p.day);
@@ -950,7 +952,7 @@ async function lookAhead(days) {
 
 function goOn() {
   const onward = puzzleData._onward;
-  if (!onward) return loadNextPuzzle();
+  if (!onward) return loadNextPuzzle(puzzleData._open);
   navigate(onward.kind, { source: onward.source, replace: !!onward.source });
 }
 
@@ -1354,7 +1356,7 @@ async function sendAnswer(call, square = null) {
       chess.load(puzzleData.fen);
       setLineOrigin(null);
       renderPuzzleBoard(false, false);
-      $("pz-retry").onclick = loadNextPuzzle;
+      $("pz-retry").onclick = () => loadNextPuzzle();
       $("pz-retry").hidden = false;
     }
     pzStatus(res.error);
@@ -2585,6 +2587,7 @@ function restorePrevPuzzle() {
   ++puzzleGen; // become the current puzzle; supersede any in-flight handler
   prevPuzzleSnapshot = null; // single-level back; a later Next re-captures this one
   puzzleBusy = false;
+  if (puzzleData) s.data._open = puzzleData.id;
   puzzleDone = true;
   puzzleData = s.data;
   renderQuizDay(puzzleData._day);
@@ -3057,11 +3060,11 @@ async function setPuzzleSource(src, opts) {
   updatePuzzleStats(puzzleConfigCache.your_rating, puzzleConfigCache.streak);
   renderDailyStreak(puzzleConfigCache.daily_streak, puzzleConfigCache.best_daily_streak);
   const snapshot = opts.snapshot ?? (opts.resume && !opts.traverse ? takeSavedResult(src) : undefined);
-  if (opts.resume && !snapshot?.result) {
+  if (!snapshot?.result && (opts.resume || !branchRun)) {
     const servedAgain = isQuizSource() || src === "endgame";
     if (opts.traverse && !servedAgain && snapshot?.id == null) return false;
     const gen = puzzleGen;
-    const resumed = !servedAgain && (await resumeCurrentPuzzle(snapshot?.id));
+    const resumed = !servedAgain && (await resumeCurrentPuzzle(snapshot?.id, opts.resume));
     if (gen !== puzzleGen) return;
     if (resumed) {
       loadPuzzleStatCard();
@@ -3179,7 +3182,7 @@ export function initTraining() {
     $("pz-next").focus({ preventScroll: true });
   });
   $("pz-next").addEventListener("click", goOn);
-  $("pz-more").addEventListener("click", loadNextPuzzle);
+  $("pz-more").addEventListener("click", () => loadNextPuzzle(puzzleData._open));
   $("pz-scenes").addEventListener("click", (e) => {
     const tab = e.target.closest("button");
     if (!tab) return;

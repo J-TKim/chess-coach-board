@@ -1043,6 +1043,52 @@ for (const [source, changes, act] of [
   await press(page, "pz-skip", 1000);
   assert.equal(page.$("pz-prev").shown, false);
 }
+// Next card goes back to the card that was open before the look back, at the move it had come to. Only a card that is gone or answered
+// makes room for a new one. After a reload it is the same.
+for (const reload of [false, true]) {
+  for (const [now, status, fen, dealt] of [
+    [{ active: true, id: "tac-2", fen: after(quiet, "f3e5", "c6e5"), side_to_move: "white" }, "Resumed your puzzle.", after(quiet, "f3e5", "c6e5"), 0],
+    [{ active: true, id: "tac-2", fen: quiet, side_to_move: "white", failed: true }, "Resumed — keep trying, or press Show solution.", quiet, 0],
+    [{ active: true, id: "tac-2", fen: quiet, finished: true }, "", rooks, 1], [{ active: false }, "", rooks, 1],
+    [{ active: true, id: "tac-9", fen: quiet }, "", rooks, 1], [new Error("offline"), "", rooks, 1],
+  ]) {
+    const kept = { chessAppSession: "1" }, served = [cards.lichess, { ...cards.lichess, id: "tac-2", fen: quiet, solve_fen: quiet }];
+    const last = { ...cards.lichess, id: "tac-3", fen: rooks, solve_fen: rooks };
+    let current = { active: false };
+    const changes = { [done + "next"]: () => served.shift() ?? last, [done + "current"]: () => current };
+    let page = await open("lichess", changes, { session: kept });
+    current = now;
+    await press(page, "pz-solution", playedOut);
+    await press(page, "pz-next", 1000);
+    await press(page, "pz-prev", playedOut);
+    if (reload) {
+      page.window.fire("pagehide");
+      page = await start(changes, { session: kept, entry: page.history.state });
+    } else page.asked(done + "next?");
+    await press(page, "pz-next", 1000);
+    assert.deepEqual([page.$("pz-status").textContent, page.board.fen, page.asked(done + "next?").length, page.$("pz-prev").shown], [status, fen, dealt, true]);
+    await press(page, "pz-skip", 1000);
+    assert.equal(page.board.fen, rooks);
+  }
+}
+// When nothing can be loaded, Retry goes back to the open card too.
+{
+  let online = true;
+  const served = [cards.lichess, { ...cards.lichess, id: "tac-2", fen: quiet, solve_fen: quiet }];
+  const page = await open("lichess", {
+    [done + "next"]: () => online ? served.shift() : new Error("offline"),
+    [done + "current"]: () => served.length ? { active: false } : online ? { active: true, id: "tac-2", fen: quiet, side_to_move: "white" } : new Error("offline"),
+  });
+  await press(page, "pz-solution", playedOut);
+  await press(page, "pz-next", 1000);
+  await press(page, "pz-prev", playedOut);
+  online = false;
+  await press(page, "pz-next", 1000);
+  assert.equal(page.$("pz-retry").shown, true);
+  online = true;
+  await press(page, "pz-retry", 1000);
+  assert.deepEqual([page.$("pz-status").textContent, page.board.fen, page.$("pz-retry").shown], ["Resumed your puzzle.", quiet, false]);
+}
 // The header names the opponent of the card that comes back, or none.
 for (const [first, second, name] of [[cards.your_games, cards.lichess, "vs Ben · Jan 4"], [cards.lichess, cards.your_games, ""]]) {
   const kept = { chessAppSession: "1" };
@@ -1118,6 +1164,24 @@ const finishSafety = changes => open("safety", { ...last, ...full, [done + "answ
   assert.deepEqual([page.document.body.dataset.source, page.$("pz-result").shown, more(page)], ["safety", false, false]);
   await press(page, "pz-safety-safe", 1000);
   assert.deepEqual([text(page.$("pz-next-label")), page.$("pz-next").getAttribute("aria-label"), more(page)], ["Next card", null, false]);
+}
+// After a look back More cards goes to the card that is still open, as Next card does.
+{
+  let number = 9, current = { active: false };
+  const served = [cards.lichess, { ...cards.lichess, id: "tac-2", fen: quiet, solve_fen: quiet }];
+  const page = await open("lichess", {
+    [done + "next"]: () => served.shift(), [done + "current"]: () => current, [done + "day"]: () => ({ ...days, tactics: day(number, 10) }),
+  });
+  await move(page, "d5", "c7");
+  number = 10;
+  await move(page, "c7", "a8", playedOut);
+  await press(page, "pz-more", 1000);
+  assert.equal(page.board.fen, quiet);
+  await press(page, "pz-prev", playedOut);
+  assert.equal(more(page), true);
+  current = { active: true, id: "tac-2", fen: quiet, side_to_move: "white" };
+  await press(page, "pz-more", 1000);
+  assert.deepEqual([page.$("pz-status").textContent, page.board.fen], ["Resumed your puzzle.", quiet]);
 }
 // Over the goal only the number of cards is told.
 {

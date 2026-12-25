@@ -415,12 +415,42 @@ for (const [failed, branch, card] of [
   assert.deepEqual([page.shows("pz-status"), page.shows("pz-retry")], ["Resumed your puzzle.", null]);
   assert.deepEqual([page.$("board").style.visibility, page.ground.state.fen], ["", blundered]);
 }
+// After a reload the page knows which card was open. When the server does not say whether it still is, the next one comes.
+{
+  const entry = { version: 1, id: "back", parent: null, root: "home", kind: "solve", source: "lichess" };
+  const session = { chessAppSession: "1", pzResult: JSON.stringify({ source: "lichess", id: cards.lichess.id }) };
+  const page = await start({ "/api/puzzle/current": new Error("offline") }, { entry, session });
+  assert.deepEqual([page.asked("/api/puzzle/next?").length, page.shows("pz-status"), page.shows("pz-retry")], [1, "", null]);
+}
 // A card from the user's own games comes back with its opponent and its repeats.
 {
   const entry = { version: 1, id: "back", parent: null, root: "home", kind: "solve", source: "your_games" };
   const page = await start({ "/api/puzzle/current": { ...cards.your_games, active: true, fen: blundered, games: 2 } }, { entry });
   await page.pass(1000);
   assert.deepEqual(["pz-status", "pz-source-badge", "pz-game-source"].map(page.shows), ["Resumed your puzzle.", "vs Ben · Jan 4", "Same mistake in 2 games"]);
+}
+// Who leaves a card open and starts the exercise again on Today gets that card, at the move it had come to. One that is answered or
+// gone makes room for the next.
+for (const [source, now, next] of [
+  ["lichess", { ...cards.lichess, active: true, fen: punished }, 0], ["lichess", { ...cards.your_games, active: true, fen: blundered }, 0],
+  ["your_games", { ...cards.your_games, active: true, fen: blundered }, 0], ["your_games", { ...cards.lichess, active: true }, 1],
+  ["lichess", { ...cards.lichess, active: true, finished: true }, 1], ["lichess", { active: false }, 1], ["lichess", new Error("offline"), 1],
+]) {
+  let current = { active: false };
+  const page = await opened(source, { "/api/puzzle/current": () => current }), served = "/api/puzzle/next?" + (source === "lichess" ? "" : "source=" + source);
+  page.history.back();
+  await page.pass(1000);
+  current = now;
+  for (const url of ["/api/puzzle/current", served]) page.asked(url);
+  await page.press(page.document.querySelector(`#today-train [data-source="${source}"]`) ?? "today-continue");
+  await page.pass(1000);
+  assert.deepEqual([page.asked("/api/puzzle/current").length, page.asked(served).length, page.shows("pz-status")], [1, next, next ? "" : "Resumed your puzzle."]);
+  assert.equal(page.ground.state.fen, next ? blundered : now.fen);
+}
+// The other exercises get their open card from the server anyway, and nobody asks for it.
+for (const source of ["scan", "safety", "lines", "endgame"]) {
+  const page = await opened(source);
+  assert.deepEqual(page.asked("/api/puzzle/current"), [], source);
 }
 // The one that was mixed into Tactics comes back inside Tactics, after a reload and with Back and Forward, and Tactics goes on after it.
 for (const reload of [true, false]) {
