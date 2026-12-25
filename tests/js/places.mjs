@@ -299,7 +299,7 @@ for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["w
   await page.press("pz-mode-storm");
   await page.press("pz-storm-start");
   await page.pass(1000);
-  assert.match(text(page.$("pz-storm-msg")), /14 solved/);
+  assert.equal(text(page.$("pz-storm-solved")), "14");
   await page.press("task-back");
   assert.equal(text(page.$("train-bests")), "Best 14 solved");
 }

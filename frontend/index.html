@@ -751,7 +751,7 @@
 
       <header id="task-header" class="task-header pine" hidden>
         <div class="top-line">
-          <button id="task-back" aria-label="Back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button>
+          <button id="task-back" aria-label="Back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><svg class="icon leave" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m5-13 5 5-5 5m4.5-5H9"/></svg><span></span></button>
           <div class="task-name">
             <h1 id="task-title" tabindex="-1"></h1>
             <details class="difficulty status" id="solve-difficulty" hidden>
@@ -795,7 +795,7 @@
           </div>
           <div class="position-info" id="pz-storm-info" hidden>
             <h2 id="pz-storm-side" aria-live="polite" hidden></h2>
-            <div class="pz-storm-results" id="pz-storm-results"></div>
+            <ol class="pz-storm-marks" id="pz-storm-results" aria-label="Last results, oldest first"></ol>
           </div>
           <div class="review-place"><span id="coach-mark" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18H6a3.5 3.5 0 0 1-3.5-3.5v-8A3.5 3.5 0 0 1 6 3h12a3.5 3.5 0 0 1 3.5 3.5v8A3.5 3.5 0 0 1 18 18h-5l-5.5 3.5V18ZM7.5 8.5h9m-9 4h5"/></svg>Coach · </span><span id="review-meta"></span><span id="flag-index" role="status"></span></div>
           <div id="win-chance"></div>
@@ -813,12 +813,72 @@
                on the square a move landed on, so the verdict is readable on the board itself. -->
           <div id="move-badge-layer" class="move-badge-layer" aria-hidden="true"></div>
         </div>
+        <p class="pz-storm-hint" id="pz-storm-hint" hidden>A move counts as soon as you choose a destination.</p>
+        <div class="pz-storm-browse" id="pz-storm-browse" role="group" aria-label="Run puzzles" hidden>
+          <button type="button" id="pz-storm-prev" class="secondary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Previous</button>
+          <button type="button" id="pz-storm-next" class="primary" aria-describedby="pz-verdict">Next puzzle<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
       </section>
 
       <!-- Puzzle mode: a single slim rail beside the board (the dense 3-column analysis layout is
            hidden in puzzle mode). The prompt card is the hero; the result block replaces it in
            place after solving. Shown only when body.puzzle-mode is set. -->
       <aside class="puzzle-rail" id="puzzle-rail" hidden>
+        <div class="pz-storm" id="pz-storm" hidden>
+          <div class="pz-storm-intro" id="pz-storm-intro" hidden>
+            <div class="pz-storm-scene">
+              <svg class="pz-storm-art" aria-hidden="true"><use href="#storm-art"/></svg>
+              <dl class="pz-storm-figures" id="pz-storm-bests" hidden></dl>
+            </div>
+            <h2 id="pz-storm-goal"></h2>
+            <ul class="pz-storm-rules">
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4m-2 0v3m6.1 2L20 5.1M8.7 13.5h6.6M12 10.2v6.6"/><circle cx="12" cy="13.5" r="8.25"/></svg>Combos earn extra time.</li>
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4m-2 0v3m6.1 2L20 5.1M8.7 13.5h6.6"/><circle cx="12" cy="13.5" r="8.25"/></svg>A wrong move costs time.</li>
+            </ul>
+            <button type="button" id="pz-storm-start" class="primary"><span>Start</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          </div>
+
+          <div class="pz-storm-run" id="pz-storm-run" hidden>
+            <div class="pz-storm-time">
+              <span id="pz-storm-clock" class="pz-storm-clock" role="timer" aria-label="Time remaining"></span>
+              <span>left</span>
+              <span id="pz-storm-bonus" role="status"></span>
+              <div class="bar" aria-hidden="true"><span id="pz-storm-bar"></span></div>
+            </div>
+            <dl class="pz-storm-figures">
+              <div><dt>Solved</dt><dd id="pz-storm-score"></dd></div>
+              <div><dt>Combo</dt><dd id="pz-storm-combo"></dd></div>
+            </dl>
+            <div class="pz-storm-last">
+              <h2>Last results</h2>
+              <ol class="pz-storm-marks" aria-label="Last results, oldest first"></ol>
+            </div>
+          </div>
+
+          <div class="pz-storm-result" id="pz-storm-result" hidden>
+            <div class="pz-storm-record">
+              <h2 id="pz-storm-outcome" tabindex="-1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11V9a5.5 5.5 0 0 1-11 0zm0 2h-4v1A5.5 5.5 0 0 0 7 12m10.5-6.5h4v1A5.5 5.5 0 0 1 17 12m-5 2.5v6M8 21h8"/></svg><span></span></h2>
+              <p id="pz-storm-record"></p>
+            </div>
+            <p class="pz-storm-total"><strong id="pz-storm-solved"></strong> solved</p>
+            <dl class="pz-storm-tally">
+              <div><dt>Best combo</dt><dd id="pz-storm-best-combo"></dd></div>
+              <div><dt>Misses</dt><dd id="pz-storm-misses"></dd></div>
+            </dl>
+            <button type="button" id="pz-storm-again" class="butter"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5V11h6.4M3.6 11a8.3 8.3 0 1 1 1.8 6.4"/></svg><span>Play again</span></button>
+          </div>
+        </div>
+
+        <section class="pz-storm-review" id="pz-storm-review" aria-labelledby="pz-storm-review-title" hidden>
+          <div class="pz-storm-review-head">
+            <h2 id="pz-storm-review-title">Run puzzles</h2>
+            <span id="pz-storm-order">Misses first</span>
+            <button type="button" id="pz-storm-earlier" aria-label="Previous group" title="Previous group" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <button type="button" id="pz-storm-later" aria-label="Next group" title="Next group" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          </div>
+          <div class="pz-storm-review-list" id="pz-storm-review-list"></div>
+        </section>
+
         <!-- Everything below (down to the stat card) is the per-puzzle "Solve" trainer; hidden as a
              block while a storm run is on so the scoreboard becomes the single focal point. -->
         <div id="pz-solve" class="answers">
@@ -926,28 +986,9 @@
         <div class="pz-statcard" id="pz-quiz-stats" hidden></div>
         </div><!-- /#pz-solve -->
 
-        <!-- Storm (timed rush) scoreboard: the hero while a run is on. Hidden in Solve mode. -->
-        <div class="pz-storm" id="pz-storm" hidden>
-          <div class="pz-storm-line">
-            <div class="pz-storm-time">
-              <span id="pz-storm-clock" class="pz-storm-clock" role="timer" aria-label="Time remaining"></span>
-              <span id="pz-storm-bonus" role="status"></span>
-            </div>
-            <span class="pz-storm-count"><b id="pz-storm-score">0</b> Solved</span>
-            <span class="pz-storm-count"><b id="pz-storm-combo">0</b> Combo</span>
-          </div>
-          <div id="pz-storm-msg" role="status"></div>
-          <button type="button" id="pz-storm-start" class="primary">Start storm</button>
-          <dl id="pz-storm-bests" class="pz-storm-bests group"></dl>
-
-          <!-- Post-run review: shown on the game-over card so the rush turns into study time. Each
-               row opens that puzzle on the board with the AI coach; "Summarize" recaps the misses. -->
-          <div class="pz-storm-review" id="pz-storm-review" hidden>
-            <h2>Run review</h2>
-            <button type="button" id="pz-storm-summary-btn" class="pz-explain" hidden>Summarize my run</button>
-            <div class="pz-explain-out" id="pz-storm-summary-out" role="status" hidden></div>
-            <div class="pz-storm-review-list group" id="pz-storm-review-list"></div>
-          </div>
+        <div class="pz-storm-summary" id="pz-storm-summary" hidden>
+          <button type="button" id="pz-storm-summary-btn" class="pz-explain" hidden>Summarize my run</button>
+          <div class="pz-explain-out" id="pz-storm-summary-out" role="status" hidden></div>
         </div>
       </aside>
 
@@ -1109,6 +1150,7 @@
       <symbol id="cover-lichess" viewBox="0 0 100 88" overflow="visible"><path fill="#c9dfc8" d="M-150-20h400v128h-400z"/><path fill="#accdb3" d="M-150 64H9L94-20h156v128h-400z"/><path fill="#ffe39b" d="M-40 94 78-24h33L-7 94z"/><path fill="#80aa90" d="M28 74h44l14-14H42z"/><g fill="#084c3b"><circle cx="20" cy="26" r="5"/><circle cx="50" cy="15" r="5"/><circle cx="80" cy="26" r="5"/><path d="m20 26 19 12 11-23 11 23 19-12-13 25H33zm17 27h26q0 8 5 14H32q5-6 5-14"/><rect x="32" y="50" width="36" height="7" rx="3.5"/><path d="M32 66h36q6 0 6 6v2H26v-2q0-6 6-6"/></g><path d="M33 51h21M30 67h25" stroke="#c9dfc8" stroke-width="2"/></symbol>
       <symbol id="cover-your_games" viewBox="0 0 133 88" overflow="visible"><path fill="#ffe6aa" d="M-150-20h433v128h-433z"/><rect x="43" y="14" width="59" height="66" rx="6" transform="rotate(15 71 50)" fill="#edbf65"/><g transform="rotate(10 70 44)"><rect x="42" y="11" width="58" height="68" rx="6" fill="#91b296"/><path d="M86 23h14M86 33h14M86 43h14M86 53h14M86 63h14" stroke="#65937a" stroke-width="2"/></g><rect x="33" y="10" width="60" height="70" rx="6" transform="rotate(-8 63 45)" fill="#fffaf0"/><g fill="#084c3b"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fffaf0" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fffaf0" stroke-width="2.2" stroke-linecap="round"/></symbol>
       <symbol id="cover-endgame" viewBox="0 0 100 88" overflow="visible"><path fill="#9fc6ac" d="M-150-20h400v128h-400z"/><circle cx="33" cy="34" r="21" fill="#ffe39b"/><path fill="#80aa90" d="M-150 50h400v58h-400z"/><path fill="#65947d" d="M16 65h27l19-15H35zm25 9h44l23-20H65z"/><g fill="#084c3b"><circle cx="29.5" cy="40" r="8.5"/><path d="M25 46h9q0 7 5 12h-19q5-5 5-12M21 58h17q5 0 5 6v1H16v-1q0-6 5-6"/></g><path d="M20 58h12" stroke="#9fc6ac" stroke-width="1.7"/><path d="M63 15v16m-6-10h12" stroke="#fffbee" stroke-width="4.5" stroke-linecap="round"/><path fill="#fffbee" d="M49 49C31 30 47 23 56 31Q63 20 70 31C79 23 95 30 77 49zm2 5h24q0 8 6 13H45q6-5 6-13"/><rect x="47" y="47" width="32" height="7.5" rx="3.75" fill="#fffbee"/><path fill="#fffbee" d="M47 66h32q6 0 6 6v2H41v-2q0-6 6-6"/><path d="M62 47.5h15M56 66.5h24M63 45Q64 34 70 31M63 45Q62 34 56 31" stroke="#8db99f" fill="none" stroke-width="2"/></symbol>
+      <symbol id="storm-art" viewBox="0 0 320 224"><path fill="#57977b" d="M51 68h70v16H51zm-18 32h78v16H33zm17 32h61v16H50zm31 32h57v16H81zM17 116h16v16H17zm18-48h16V52H35zm30 80h16v16H65zm-32 16h16v16H33z"/><path fill="#cdebdd" d="M67 84h54v16H67zm14 31h39v16H81zM51 100h16v16H51z"/><g transform="rotate(13 183 126)"><rect x="176" y="15" width="14" height="29" fill="#edbf65"/><rect x="162" y="9" width="42" height="14" rx="5" fill="#ffe39b"/><path d="M239 65l14-16" fill="none" stroke="#edbf65" stroke-width="10"/><path d="m248 43 12 11" fill="none" stroke="#ffe39b" stroke-width="10" stroke-linecap="round"/><circle cx="183" cy="126" r="89" fill="#edbf65"/><circle cx="183" cy="123" r="89" fill="#ffe39b"/><circle cx="183" cy="123" r="74" fill="#fff9e4"/><path d="M183 56v10m0 114v10m-67-67h10m114 0h10" stroke="#286854" stroke-width="5" stroke-linecap="round"/><path d="M149.5 65l3 5m61 106 3 5m-91.5-91.5 5 3m106 61 5 3m0-67-5 3m-106 61-5 3m91.5-91.5-3 5m-61 106-3 5" stroke="#91b296" stroke-width="4" stroke-linecap="round"/></g><g transform="translate(291 48) scale(-1.69 1.69)"><g fill="#075844"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fff9e4" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fff9e4" stroke-width="2.2" stroke-linecap="round"/></g></symbol>
     </svg>
 
     <div id="firstrun" class="firstrun-overlay" role="dialog" aria-modal="true" aria-label="Welcome" hidden>
@@ -1125,6 +1167,14 @@
         </label>
         <button type="submit">Continue</button>
       </form>
+    </div>
+
+    <div id="storm-exit" class="firstrun-overlay" role="dialog" aria-modal="true" aria-labelledby="storm-exit-title" hidden>
+      <div class="firstrun-card">
+        <h2 id="storm-exit-title">End this run?</h2>
+        <button type="button" id="storm-exit-keep" class="primary">Keep playing</button>
+        <button type="button" id="storm-exit-end" class="secondary">End run</button>
+      </div>
     </div>
 
     <script type="module" src="/main.js"></script>

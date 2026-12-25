@@ -138,7 +138,7 @@ function load(server, options) {
     // The other pages: the review only asks whether one of them is open.
     puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [], exercises: [],
     initTraining: noop, initInsights: noop, loadInsights: noop, restoreInsights: noop, reportState: noop, loadTodayCauses: noop,
-    refreshCatalogue: noop, refreshDrillSource: noop, closeStormReview: noop, trainingSnapshot: noop, renderDailyStreak: noop,
+    refreshCatalogue: noop, refreshDrillSource: noop, closeStormReview: noop, fitStormReview: noop, trainingSnapshot: noop, renderDailyStreak: noop,
     renderExercises: noop,
     trainingChoice: () => ({ title: "Tactics" }), setPuzzleConfig: noop, setPuzzleSettings: noop, onPuzzleSquare: noop,
     setPuzzleMode: async () => true, setOpeningsMode: async () => {},

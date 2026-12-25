@@ -786,8 +786,8 @@ def storm_state() -> JSONResponse:
 def storm_review() -> JSONResponse:
     """The finished run's per-puzzle log (id/fen/themes/result), for the post-run review list.
 
-    Refresh-safe: the run object lingers (ended) until the user starts a new run or leaves storm, so
-    the game-over review survives a page reload. Empty when there's no run to review.
+    Refresh-safe: the run object lingers (ended) until the user starts a new run, so the game-over
+    review survives a page reload. Empty when there's no run to review.
     """
     if not config.PUZZLES_ENABLED:
         return _disabled()
@@ -841,16 +841,8 @@ def storm_summary() -> JSONResponse:
 
 @router.post("/puzzle/storm/end")
 def storm_end() -> JSONResponse:
-    """Abandon the current run (leaving storm mode). Persists the highscore reached so far."""
+    """End the current run (also on leaving storm mode). Persists the highscore, returns the final scoreboard."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    run = puzzle_storm.get_run()
-    if run is not None and not run.ended:
-        state = puzzle_rating.load_state()
-        # Fold the reached score into the highscore before dropping the run.
-        if run.score > int(state.get("storm_high", 0) or 0):
-            state["storm_high"] = run.score
-        state["storm_best_combo"] = max(int(state.get("storm_best_combo", 0) or 0), run.best_combo)
-        puzzle_rating.save_state(state)
-    puzzle_storm.clear()
-    return JSONResponse({"ended": True})
+    state = puzzle_rating.load_state()
+    return JSONResponse(puzzle_storm.end(state))

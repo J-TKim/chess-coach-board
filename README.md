@@ -232,9 +232,11 @@ position from your own games, as long as such cards are waiting and you have not
 is included. The full set loads in the background after your first puzzle.
 
 **Line vision** starts with 4 half-moves. After ten cards with 8 or more right, the lines get longer or the tactics harder, in
-turn. With 5 or fewer right it goes the other way. **Storm** adds 5 seconds for every five solved in a row and takes 8 seconds
-for a wrong move. It is unrated and keeps your best score. The training streak counts the days on which you finished a card or
-started a Storm.
+turn. With 5 or fewer right it goes the other way.
+
+**Storm** adds 5 seconds for every five solved in a row and takes 8 seconds for a wrong move. A move counts at once, on a touch
+screen too. **Exit** asks before it ends the run. After the run you can go through its puzzles, the missed ones first. Storm is
+unrated and keeps your best score. The training streak counts the days on which you finished a card or started a Storm.
 
 **Progress** shows how many exercises you finished on each of your last 7 training days, how often you were right on the first
 try, and your puzzle rating. Press a day to see its cards. **All numbers** has the rest, for example your best streaks and the

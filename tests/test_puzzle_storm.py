@@ -6,6 +6,9 @@ tmp DATA_DIR. Confirms storm never touches the Glicko rating (it's unrated by de
 """
 from __future__ import annotations
 
+import json
+
+import chess
 import pytest
 
 from server import config
@@ -13,18 +16,15 @@ from server.core import puzzle_rating
 from server.core import puzzle_session
 from server.core import puzzle_storm
 from server.core import puzzles as puzzles_mod
-from test_puzzles import first_of_the_shuffle
+from test_puzzles import first_of_the_shuffle, rated_pool
 
 
 @pytest.fixture(autouse=True)
 def _tmp_state(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
     monkeypatch.setattr(config, "PUZZLE_STORM_DURATION", 180)
-    puzzle_storm.clear()
-    puzzle_session.clear_current()
-    yield
-    puzzle_storm.clear()
-    puzzle_session.clear_current()
+    monkeypatch.setattr(puzzle_storm, "_RUN", None)
+    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
 
 
 def _solve_current(state, *, now):
@@ -140,6 +140,185 @@ def test_run_logs_resolved_puzzles_for_review():
     # The final view exposes the log so the game-over card can render it without a second call.
     final = puzzle_storm.next_puzzle(state, now=1000.0 + 999)
     assert final["ended"] is True and len(final["log"]) == 2
+
+
+@pytest.fixture
+def two_solved(monkeypatch):
+    """Starts a run that has solved two made-up puzzles and has a third one open. Returns the pool."""
+    def play(**bests):
+        pool = rated_pool(r1350=20)
+        monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: pool)
+        state = {**puzzle_rating.load_state(), **bests}
+        puzzle_storm.start(state, now=1000.0)
+        for _ in range(2):
+            assert _solve_current(state, now=1000.0)["solved"]
+            puzzle_storm.next_puzzle(state, now=1000.0)
+        return pool
+
+    return play
+
+
+def _time_over(state, pool):
+    return puzzle_storm.next_puzzle(state, now=1180.0)
+
+
+def _late_move(state, pool):
+    return puzzle_storm.submit_move(state, "a1a1", now=1180.0)
+
+
+def _wrong_move_in_the_last_seconds(state, pool):
+    return puzzle_storm.submit_move(state, "a1a1", now=1175.0)
+
+
+def _no_puzzle_left(state, pool):
+    pool.clear()
+    return puzzle_storm.next_puzzle(state, now=1060.0)
+
+
+def _ended_early(state, pool):
+    return puzzle_storm.end(state, now=1060.0)
+
+
+FINISHES = [_time_over, _late_move, _wrong_move_in_the_last_seconds, _no_puzzle_left, _ended_early]
+
+
+@pytest.mark.parametrize("finish", FINISHES)
+@pytest.mark.parametrize("high, combo, new_high", [
+    pytest.param(0, 0, True, id="first run"),
+    pytest.param(None, None, True, id="damaged bests"),
+    pytest.param(1, 1, True, id="new best"),
+    pytest.param(1, 9, True, id="new best without a new combo"),
+    pytest.param(2, 2, False, id="as good as the best"),
+    pytest.param(7, 1, False, id="new combo only"),
+])
+def test_every_end_tells_the_bests_before_the_run(two_solved, finish, high, combo, new_high):
+    pool = two_solved(storm_high=high, storm_best_combo=combo)
+    view = finish(puzzle_rating.load_state(), pool)
+    assert (view["active"], view["ended"], view["remaining"]) == (False, True, 0.0)
+    assert (view["score"], view["best_combo"], view["new_high"]) == (2, 2, new_high)
+    assert view["previous_high"] == (high or 0)
+    assert view["high"] == max(high or 0, 2)
+    saved = puzzle_rating.load_state()
+    assert (saved["storm_high"], saved["storm_best_combo"]) == (max(high or 0, 2), max(combo or 0, 2))
+
+    # The end of the same run once more: its own score is not the best before it. An exercise may have one of its puzzles open now.
+    puzzle_session.set_current(next(puzzle for puzzle in rated_pool(r1350=20) if puzzle["id"] == view["log"][0]["id"]))
+    for ask_again in (puzzle_storm.next_puzzle, puzzle_storm.end):
+        again = ask_again(puzzle_rating.load_state(), now=1300.0)
+        assert again == {field: view[field] for field in again}
+        assert again["log"] == view["log"]
+        assert puzzle_rating.load_state() == saved
+        assert puzzle_session.get_current() is not None
+
+
+@pytest.mark.parametrize("finish", FINISHES)
+def test_a_finished_run_stays_until_the_next_start(two_solved, finish):
+    pool = two_solved()
+    view = finish(puzzle_rating.load_state(), pool)
+    state = puzzle_storm.state_view(now=1300.0)
+    assert (state["active"], state["ended"], state["remaining"], state["score"]) == (False, True, 0.0, 2)
+    assert puzzle_storm.get_run().log == view["log"] and [entry["solved"] for entry in view["log"][:2]] == [True, True]
+    assert puzzle_storm.submit_move(puzzle_rating.load_state(), "a1a1", now=1300.0) == {"error": "No active storm.", "ended": True}
+
+    pool[:] = rated_pool(r1350=20)
+    assert puzzle_storm.start(puzzle_rating.load_state(), now=1400.0)["active"] is True
+    assert puzzle_storm.get_run().log == []
+    second = puzzle_storm.end(puzzle_rating.load_state(), now=1401.0)
+    assert (second["score"], second["previous_high"], second["new_high"]) == (0, 2, False)
+    assert (second["high"], second["log"]) == (2, [])
+
+
+@pytest.mark.parametrize("finish", [_no_puzzle_left, _ended_early])
+def test_an_early_end_stops_the_clock(two_solved, finish):
+    pool = two_solved()
+    view = finish(puzzle_rating.load_state(), pool)
+    pool[:] = rated_pool(r1350=20)
+    assert puzzle_storm.state_view(now=1060.0)["remaining"] == 0.0
+    assert puzzle_storm.next_puzzle(puzzle_rating.load_state(), now=1061.0) == view
+
+
+def test_a_better_score_that_was_saved_during_the_run_stays(two_solved):
+    two_solved(storm_high=1)
+    puzzle_rating.save_state({**puzzle_rating.load_state(), "storm_high": 9})
+    assert puzzle_storm.end(puzzle_rating.load_state(), now=1060.0)["high"] == 9
+    assert puzzle_rating.load_state()["storm_high"] == 9
+
+
+def test_the_result_has_its_fields_in_this_order(two_solved):
+    two_solved()
+    assert list(puzzle_storm.end(puzzle_rating.load_state(), now=1060.0)) == [
+        "active", "ended", "score", "combo", "best_combo", "misses", "remaining", "high", "new_high",
+        "previous_high", "results", "log",
+    ]
+
+
+def test_ending_no_run_does_nothing():
+    state = puzzle_rating.load_state()
+    assert puzzle_storm.end(dict(state), now=1000.0) == {"ended": True}
+    assert puzzle_storm.get_run() is None
+    assert puzzle_rating.load_state() == state
+
+
+@pytest.mark.parametrize("finish", FINISHES)
+def test_a_run_closes_its_own_card(two_solved, finish):
+    pool = two_solved()
+    finish(puzzle_rating.load_state(), pool)
+    assert puzzle_session.get_current() is None
+
+
+@pytest.mark.parametrize("finish", FINISHES[:1] + FINISHES[3:])
+def test_a_run_without_an_open_card_can_end(two_solved, finish):
+    pool = two_solved()
+    puzzle_session.clear_current()
+    assert finish(puzzle_rating.load_state(), pool)["score"] == 2
+    assert puzzle_session.get_current() is None
+
+
+@pytest.mark.parametrize("finish", [_time_over, _ended_early])
+def test_a_run_leaves_a_card_alone_that_was_opened_elsewhere(two_solved, finish):
+    pool = two_solved()
+    card = puzzle_session.set_current({"id": "another", "fen": chess.STARTING_FEN, "moves": ["e2e4", "e7e5"]})
+    finish(puzzle_rating.load_state(), pool)
+    assert puzzle_session.get_current() is card
+    puzzle_storm.next_puzzle(puzzle_rating.load_state(), now=1300.0)
+    assert puzzle_session.get_current() is card
+
+
+def test_the_log_has_the_move_before_each_puzzle_and_no_solution(monkeypatch):
+    # The opponent answers in the middle of this puzzle, so another move is the last one when it is over.
+    fork = {
+        "id": "fork", "fen": "r4k2/8/8/3N4/8/8/8/6K1 b - - 0 1", "moves": ["f8e8", "d5c7", "e8d7", "c7a8"],
+        "rating": 1350, "rd": 50, "themes": ["fork", "endgame"],
+    }
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [fork])
+    state = puzzle_rating.load_state()
+    entry = {
+        "id": "fork", "fen": "r3k3/8/8/3N4/8/8/8/6K1 w - - 1 2", "last_move": "f8e8", "side_to_move": "white",
+        "themes": ["fork", "endgame"], "rating": 1350,
+    }
+    served = puzzle_storm.start(state, now=1000.0)["puzzle"]
+    assert served == {field: entry[field] for field in ("id", "fen", "side_to_move", "themes", "rating")}
+    assert puzzle_storm.submit_move(state, "d5c7", now=1000.0)["opponent_reply_uci"] == "e8d7"
+    assert puzzle_storm.get_run().log == []
+    puzzle_storm.submit_move(state, "c7b5", now=1000.0)
+    [missed] = puzzle_storm.get_run().log
+    assert missed == {**entry, "solved": False, "your_move": "c7b5"}
+    assert not any(move in json.dumps(missed) for move in fork["moves"][1:])
+
+    puzzle_storm.next_puzzle(state, now=1000.0)
+    puzzle_storm.submit_move(state, "d5c7", now=1000.0)
+    puzzle_storm.submit_move(state, "c7a8", now=1000.0)
+    assert puzzle_storm.get_run().log == [missed, {**entry, "solved": True, "your_move": "c7a8"}]
+
+
+def test_a_puzzle_that_cannot_be_read_has_no_last_move(monkeypatch):
+    damaged = {"id": "damaged", "fen": chess.STARTING_FEN, "moves": [], "rating": 1350, "rd": 50, "themes": []}
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [damaged])
+    state = puzzle_rating.load_state()
+    puzzle_storm.start(state, now=1000.0)
+    puzzle_storm.submit_move(state, "e2e4", now=1000.0)
+    [entry] = puzzle_storm.get_run().log
+    assert (entry["id"], entry["fen"], entry["last_move"]) == ("damaged", chess.STARTING_FEN, None)
 
 
 def test_summarize_clean_run_needs_no_llm():

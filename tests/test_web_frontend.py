@@ -303,6 +303,7 @@ def test_nothing_is_purple():
 
 
 PHONE, LAPTOP = "@media (width < 960px)", "@media (min-width: 960px)"
+LOW = "@media (width < 960px) and (max-height: 625px)"
 
 
 def _declared(selector: str, media: str = "") -> str:
@@ -604,10 +605,11 @@ def test_what_stands_under_the_board_of_a_review_has_the_room_that_the_board_lea
 
 def test_phone_puzzle_answers_precede_review_and_settings():
     index = _served_js("index.html")
-    task = index.split('id="task-header"', 1)[1].split('id="pz-storm"', 1)[0]
+    task = index.split('id="task-header"', 1)[1].split('id="pz-storm-summary"', 1)[0]
     slots = [
         "solve-difficulty", "pz-source-badge", "pz-prev", "pz-quiz-day", "pz-first-try", "pz-track", "pz-more", "pz-position", "pz-undo",
-        "pz-change", "pz-endgame-help", "pz-scenes", "pz-review-nav", "board", "pz-solve", "pz-ask", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-sure",
+        "pz-change", "pz-endgame-help", "pz-scenes", "pz-review-nav", "board", "pz-storm-hint", "pz-storm-browse", "pz-storm", "pz-storm-review",
+        "pz-solve", "pz-ask", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-sure",
         "pz-lines", "pz-prompt", "pz-message", "pz-scan", "pz-safety", "pz-safety-safe", "pz-safety-unsafe", "pz-confirm",
         "pz-result", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
@@ -651,8 +653,159 @@ def test_undo_move_stands_where_the_last_move_was_and_only_a_laptop_has_room_for
 
 
 def test_an_exercise_without_a_card_keeps_the_place_of_the_board():
-    gone = [name for _, name, text in _rules(_served_js("styles.css")) if "display: none" in text]
-    assert not [name for name in gone if ".board-col" in name or ".board-wrap" in name]
+    gone = [(media, one) for media, names, text in _rules(_served_js("styles.css")) if "display: none" in text
+            for one in re.split(r", (?![^(]*\))", names) if ".board-col" in one or ".board-wrap" in one]
+    # Only Storm has screens without a board: its start, and on a phone its result.
+    assert gone == [
+        (PHONE, "#workspace:has(#pz-storm:not([hidden]) > #pz-storm-run[hidden]) .board-col"),
+        (LAPTOP, "#workspace:has(#pz-storm-intro:not([hidden])) .board-col"),
+    ]
+
+
+def _px(text: str, height: int = 0, **names: float) -> float:
+    """A length of styles.css in a window of this height, with the custom properties by name."""
+    text = re.sub(r"env\([^)]*\)", "0", re.sub(r"var\(--([\w-]+)\)", lambda match: str(names[match[1].replace("-", "_")]), text))
+    units = {"px": 1, "rem": 16, "svh": height / 100}
+    text = re.sub(r"([\d.]+)(px|rem|svh)\b", lambda match: str(float(match[1]) * units[match[2]]), text.replace("calc", ""))
+    return eval(text, {"min": min, "max": max, "clamp": lambda low, middle, high: max(low, min(middle, high))})
+
+
+def _of(declarations: str, name: str) -> str:
+    return re.search(rf"(?<![\w-]){name}: ([^;]+);", declarations)[1]
+
+
+def _line(declarations: str) -> float:
+    return 16 * float(re.search(r"font: [^;]*?/([\d.]+)rem", declarations)[1])
+
+
+@pytest.mark.parametrize("low", [False, True])
+def test_start_storm_stands_on_the_first_screen_of_every_phone(low):
+    rail = _declared("#puzzle-rail:has(#pz-storm-intro:not([hidden]))", PHONE)
+    state = 'body[data-view="storm"]:has(#pz-storm:not([hidden]) > #pz-storm-%s)'
+    page, lower = _declared(state % "run[hidden]", PHONE), _declared(state % "intro:not([hidden])", LOW)
+    # Both rules are equally strong, so the one for the low phone wins. It leaves the room of the tabs free.
+    bottom = _of(lower if low else page, "--board-bottom")
+    top, sub = (_px(_of(page, name)) for name in ("--top-line", "--sub-line"))
+
+    def sizes(name: str) -> str:
+        return (low and _declared(name, LOW)) or _declared(name, PHONE)
+
+    icon = _px(_of(_declared(".pz-storm-rules .icon", PHONE), "height"))
+    rules, goal = sizes(".pz-storm-rules"), sizes("#pz-storm-goal")
+    for height in range(480, 626) if low else range(626, 1200):
+        around = [_px(size, height) for size in re.findall(r"clamp\([^)]*\)|[\d.]+px", _of(rules, "margin-block"))]
+        rows = [
+            _px(re.search(r"grid-template-rows: minmax\(([^,]+), 1fr\);", rail)[1]),
+            _px(_of(goal, "margin-top"), height) + 2 * _line(goal),
+            around[0] + 2 * max(icon, _line(_declared(".pz-storm-rules", PHONE))) + _px(_of(rules, "gap")) + around[-1],
+            52,
+        ]
+        room = _px(_of(rail, "min-height"), height, top_line=top, sub_line=sub, board_bottom=_px(bottom))
+        assert top + sub + max(room, sum(rows)) <= height, height
+        if height == 560:
+            assert top + sub + room == 500 and sum(rows) <= room, "the button ends where the tabs of the app begin"
+        if height in (560, 696):
+            assert room - sum(rows[1:]) > room / 2, "the picture has more than half of the page"
+    with_a_way_back = _declared("#root-header:has(#root-back:not([hidden])) .top-line", PHONE)
+    assert _of(page, "--top-line") == _of(with_a_way_back, "min-height"), "the header is as high as on the other pages"
+    # The record takes its room from the picture above it.
+    assert "grid-template-rows: minmax(0, 1fr) auto;" in _declared(".pz-storm-scene", PHONE)
+    assert "min-height: 0;" in _declared(".pz-storm-art", PHONE)
+    assert "min-height: 52px;" in _declared(".primary, .secondary, .butter")
+
+
+@pytest.mark.parametrize("width, height", [(393, 696), (375, 560), (320, 480)])
+def test_a_storm_run_and_its_messages_have_their_room_under_the_board_of_a_phone(width, height):
+    reserve = _frame(width, height, "storm")["reserve"]
+    low = height <= 625
+    run = _declared(".pz-storm-run", PHONE)
+    assert _of(run, "min-height") == "var(--reserve)"
+    band = _px(re.search(r"grid-template-rows: (clamp\(.*\)) 1fr;", run)[1], reserve=reserve)
+    time, clock = ((low and _declared(name, LOW)) or _declared(name, PHONE) for name in (".pz-storm-time", ".pz-storm-clock"))
+    padding, bar = _px(_of(_declared(".pz-storm-time", PHONE), "padding-bottom")), _px(_of(_declared(".bar"), "height"))
+    assert _line(clock) + _px(_of(time, "row-gap")) + bar + padding <= band
+    assert _of(_declared(".pz-storm-figures dt", PHONE), "font") == "var(--label)"
+    word, number = _px(re.search(r"--label: [^;]*/([\d.]+rem)", _declared(":root"))[1]), _line(_declared(".pz-storm-figures dd", PHONE))
+    assert word + _px(_of(_declared(".pz-storm-figures > div", PHONE), "gap")) + number <= reserve - band
+    # A message takes the place of the two numbers, with a button as wide as its word beside it.
+    message = ".puzzle-rail > #pz-message:has(> #pz-status:not(:empty))"
+    assert 52 + 2 * _px(_of((low and _declared(message, LOW)) or _declared(message), "padding-block")) <= reserve - band
+    said = "#puzzle-rail:has(> #pz-message > #pz-status:not(:empty)) .pz-storm-run"
+    assert "min-height: 0;" in _declared(said, PHONE) and "display: none;" in _declared(f"{said} > .pz-storm-figures", PHONE)
+    assert "flex: none; width: auto;" in _declared(".puzzle-rail > #pz-message > .secondary")
+
+
+def test_the_numbers_of_a_storm_run_do_not_jump_when_they_change():
+    # `font` resets the width of the digits. So their rule goes by the ids, which are stronger than the classes with the fonts.
+    for number in ("#pz-storm-clock", "#pz-storm-score", "#pz-storm-combo"):
+        [rule] = re.findall(rf"^.*{number}(?![\w-]).*$", _served_js("styles.css"), re.M)
+        assert rule.endswith("{ font-variant-numeric: tabular-nums; }"), number
+    assert "font: var(--label); font-variant-numeric: tabular-nums;" in _declared(".pz-rr-rating")
+    assert "flex: none;" in _declared(".pz-rr-rating"), "beside a long theme the number would break in two"
+
+
+def test_the_laptop_has_the_clock_and_the_result_of_storm_on_the_pine_and_the_first_puzzle_in_sight():
+    upper, mast, board = (_frame(1280, 800, "storm")[name] for name in ("upper", "mast", "board-size"))
+    above = _px(_of(_declared("#pz-storm", LAPTOP), "padding-top"))
+    # The title stands above them, at the same height in the run and in the result.
+    assert above == _px(_of(_declared("#task-back[aria-haspopup] + .task-name", LAPTOP), "margin-top")) + 2.875 * 16
+    height = _px(_of(_declared(".pz-storm-time, .pz-storm-result", LAPTOP), "height"), upper=upper)
+    assert above + height == upper
+    result, again = _declared(".pz-storm-result", LAPTOP), _declared("#pz-storm-again", LAPTOP)
+    total = _px(re.search(r"grid-template: (\d+px) auto auto", result)[1]) + _px(_of(_declared(".pz-storm-record p", LAPTOP), "min-height"))
+    assert _px(_of(result, "padding-top")) + total + _px(_of(again, "margin-top")) + 52 <= height
+    # Six puzzles and the verdict of the chosen one end well above the lower edge, and so do the buttons under the board.
+    head, row = (_px(_of(_declared(name, LAPTOP), "min-height"), 800) for name in (".pz-storm-review-head", ".pz-storm-review-row"))
+    verdict = _px(_of(_declared('[data-view="storm"] #pz-solve', LAPTOP), "padding-top")) + 44
+    assert mast + upper + head + 6 * row + verdict + 16 <= 800
+    assert _px(_of(_declared(".pz-storm-review-row", LAPTOP), "min-height"), 500) >= 44, "a row is never too low for a finger"
+    assert mast + 56 + board + 20 + _px(_of(_declared(".pz-storm-browse", LAPTOP), "margin-top")) + 52 <= 800
+    # Exit ends where the board ends, and none of its words reach into the title.
+    leave = _declared("#task-back[aria-haspopup]", LAPTOP)
+    assert "right: calc(100% + var(--aisle));" in leave and "width: max-content;" in leave
+    assert "outline-offset: 2px;" in leave, "the word has no room around it, so its ring stands outside"
+    # The line of the title ends below the title, so it never lies over a button.
+    assert "align-self: start;" in _declared('[data-view="storm"] .task-header > .top-line', LAPTOP)
+
+
+def test_storm_shows_each_part_only_where_it_says_something():
+    shown = {(media, name): text.strip() for media, name, text in _rules(_served_js("styles.css"))}
+    # The way out of a run asks first, and has a door in place of the arrow. The exercise has its own buttons for the rest.
+    assert shown["", '#task-back:not([aria-haspopup]) .leave, #task-back[aria-haspopup] .icon:not(.leave), '
+                 '[data-view="storm"] :is(#pz-ask, #pz-next)'] == "display: none;"
+    assert re.findall(r'<svg class="([^"]+)"', _served_js("index.html").split('id="task-back"', 1)[1].split("</button>", 1)[0]) == ["icon", "icon leave"]
+    assert shown["", ".pz-storm-record h2:not(.best) .icon"] == "display: none;"
+    # The last results stand above the board of a phone, and in the run of a laptop. Only a laptop has room for the hint.
+    assert shown[PHONE, "#workspace:has(#pz-storm:not([hidden]) > #pz-storm-run[hidden]) .board-col, .pz-storm-hint, .pz-storm-last"] == "display: none;"
+    assert shown[LAPTOP, "#pz-storm-results"] == "display: none;"
+    # On a laptop the list lies right of the board, so the arrow of the open puzzle points back at it.
+    assert shown[LAPTOP, ".pz-storm-review-row .ahead"] == "transform: rotate(180deg);"
+    assert shown[LAPTOP, '.pz-storm-review-row:not([aria-pressed="true"]) .ahead'] == "visibility: hidden;"
+    assert "background: var(--wash);" in shown[LAPTOP, '.pz-storm-review-row[aria-pressed="true"]']
+    # A mark is a tick or a cross, and the last ten seconds have a red badge: never the colour of the letters alone.
+    assert "background: var(--error);" in shown["", ".pz-storm-clock.low"] and "color: var(--surface);" in shown["", ".pz-storm-time"]
+    # Rings are pine on paper, and butter where the pine lies under them.
+    assert "outline-color: var(--butter);" in shown["", ".pz-storm-result :focus-visible"]
+    assert "outline-color: var(--butter);" in shown[LAPTOP, "#pz-storm-start:focus-visible"]
+
+
+def test_the_parts_of_storm_have_a_name_and_their_changes_are_read_aloud():
+    index = _served_js("index.html")
+    for element, words in {
+        "storm-exit": 'role="dialog" aria-modal="true" aria-labelledby="storm-exit-title"',
+        "pz-storm-side": 'aria-live="polite"',
+        "pz-storm-clock": 'role="timer" aria-label="Time remaining"',
+        "pz-storm-bonus": 'role="status"',
+        "pz-storm-review": 'aria-labelledby="pz-storm-review-title"',
+        "pz-storm-earlier": 'aria-label="Previous group"',
+        "pz-storm-later": 'aria-label="Next group"',
+        "pz-storm-browse": 'role="group" aria-label="Run puzzles"',
+        "pz-storm-next": 'aria-describedby="pz-verdict"',
+        "pz-storm-summary-out": 'role="status"',
+        # The end of a run puts the focus there, so that its words are read.
+        "pz-storm-outcome": 'tabindex="-1"',
+    }.items():
+        assert words in _tag(index, element), element
 
 
 def test_a_low_phone_draws_the_question_smaller_but_never_the_buttons_under_the_size_of_a_finger():
@@ -693,6 +846,11 @@ def test_a_branch_run_from_the_openings_tree_to_its_last_card():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_openings_page_leads_from_place_to_place():
     subprocess.run(["node", Path(__file__).parent / "js/openings.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_storm_run_from_its_start_to_one_of_its_puzzles_again():
+    subprocess.run(["node", Path(__file__).parent / "js/storm.mjs"], check=True, timeout=30)
 
 
 def test_coarse_pointer_confirmation_has_its_own_row_and_marks_the_chosen_answer():
@@ -768,12 +926,6 @@ def test_the_focus_ring_stands_around_words_that_have_no_box():
     assert "\n.set-check:has(input:focus-visible) { outline-offset: 2px; }" in css
 
 
-def test_start_storm_stands_before_its_text_on_a_phone():
-    css = _served_js("styles.css")
-    first = ".pz-storm-line, #pz-storm-start { order: -1; }"
-    assert first in _media(css, "(width < 960px)") and css.count(first) == 1
-
-
 def test_verdict_shows_one_mark_and_next_never_breaks():
     css = _served_js("styles.css")
     phone, laptop = _media(css, "(width < 960px)"), _media(css, "(min-width: 960px)")
@@ -781,8 +933,9 @@ def test_verdict_shows_one_mark_and_next_never_breaks():
     assert "grid-auto-flow: column;" in strip, "a second button gets a place of its own"
     assert "min-width: max-content;" in key and "white-space: nowrap;" in key
     assert ".pz-verdict:not(.bad) .cross, .pz-verdict.bad .check { display: none; }" in css
-    # The hint for the key is for the exercises on a laptop. Storm goes back to its results, without the arrow.
-    assert '#pz-next small:empty, #pz-next kbd, [data-view="storm"] #pz-next .icon { display: none; }' in css
+    # The hint for the key is for the exercises on a laptop. Storm has two buttons of its own under the board.
+    assert "#pz-next small:empty, #pz-next kbd { display: none; }" in css
+    assert '[data-view="storm"] :is(#pz-ask, #pz-next) { display: none; }' in css
     assert 'body:not([data-view="storm"]) #pz-next kbd {' in laptop
     # "First try" stands once: in the verdict on the phone, next to the count on the laptop.
     assert ".task-header:not(.last-card) #pz-first-try, .last-card #pz-prev { display: none; }" in phone

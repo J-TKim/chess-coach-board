@@ -48,7 +48,7 @@ def test_every_way_to_use_the_ai_shows_its_buttons(client, monkeypatch, setting,
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "")
     monkeypatch.setattr(config, setting, value)
     monkeypatch.setattr(routes_puzzles.shutil, "which", lambda name: cli if name == "claude" else None)
-    puzzle_storm.clear()
+    monkeypatch.setattr(puzzle_storm, "_RUN", None)
     assert client.get("/api/puzzle/config").json()["has_llm"] is shown
     assert client.post("/api/puzzle/storm/summary").status_code == (404 if shown else 503)
 
@@ -545,10 +545,66 @@ def test_storm_wrong_move_records_a_miss(client):
     assert res["correct"] is False and res["misses"] == 1
 
 
-def test_storm_end_persists_and_clears(client):
+def _ended_storm(client, monkeypatch):
+    """Solves one made-up puzzle, ends the run with the next one open and returns what that answers."""
+    monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: rated_pool(r1350=20))
+    monkeypatch.setattr(config, "ANTHROPIC_API_KEY", "a-key")
+    state = puzzle_rating.load_state()
+    state.update(storm_high=0, storm_best_combo=4)
+    puzzle_rating.save_state(state)
     client.post("/api/puzzle/storm/start")
-    assert client.post("/api/puzzle/storm/end").json()["ended"] is True
+    client.post("/api/puzzle/storm/move", json={"uci": "b5c6"})
+    client.get("/api/puzzle/storm/next")
+    return client.post("/api/puzzle/storm/end").json()
+
+
+def test_storm_end_answers_with_the_result_and_saves_the_bests(client, monkeypatch):
+    result = _ended_storm(client, monkeypatch)
+    assert {**result, "log": [entry["solved"] for entry in result["log"]]} == {
+        "active": False, "ended": True, "score": 1, "combo": 1, "best_combo": 1, "misses": 0, "remaining": 0.0,
+        "high": 1, "new_high": True, "previous_high": 0, "results": [True], "log": [True],
+    }
+    state = client.get("/api/puzzle/storm/state").json()
+    assert (state["active"], state["high"], state["best_combo_ever"]) == (False, 1, 4)
+    assert client.get("/api/puzzle/current").json() == {"active": False}
+
+
+def test_an_ended_storm_can_be_reviewed_until_the_next_start(client, monkeypatch):
+    view = _ended_storm(client, monkeypatch)
+    for _ in range(2):
+        assert client.get("/api/puzzle/storm/review").json() == {"log": view["log"]}
+        assert "all 1 solved" in client.post("/api/puzzle/storm/summary").json()["answer"]
+        assert client.post("/api/puzzle/storm/end").json() == view
+    client.post("/api/puzzle/storm/start")
+    assert client.get("/api/puzzle/storm/review").json() == {"log": []}
+    assert client.post("/api/puzzle/storm/summary").status_code == 404
+
+
+def test_looking_at_an_ended_storm_is_no_training(client, monkeypatch, streak_clock):
+    streak_clock("2026-12-16T12:00")
+    [entry] = _ended_storm(client, monkeypatch)["log"]
+    streak_clock("2026-12-17T12:00")
+    saved, day = puzzle_rating.load_state(), client.get("/api/puzzle/day").json()
+    for method, look in (
+        ("GET", "storm/review"), ("POST", "storm/summary"), ("GET", f"solution?id={entry['id']}"), ("GET", "storm/state"),
+        ("GET", "storm/next"), ("POST", "storm/end"),
+    ):
+        assert client.request(method, f"/api/puzzle/{look}").status_code == 200
+        assert puzzle_rating.load_state() == saved
+        assert client.get("/api/puzzle/day").json() == day
+    assert (saved["last_active_date"], saved["daily_streak"]) == ("2026-12-16", 1)
+
+
+def test_ending_no_storm(client, monkeypatch):
+    monkeypatch.setattr(puzzle_storm, "_RUN", None)
+    assert client.post("/api/puzzle/storm/end").json() == {"ended": True}
     assert client.get("/api/puzzle/storm/state").json()["active"] is False
+
+
+def test_ending_a_storm_when_puzzles_are_disabled(client, monkeypatch):
+    monkeypatch.setattr(config, "PUZZLES_ENABLED", False)
+    response = client.post("/api/puzzle/storm/end")
+    assert (response.status_code, response.json()) == (404, {"error": "Puzzle mode is disabled."})
 
 
 def test_storm_review_logs_a_missed_puzzle(client):

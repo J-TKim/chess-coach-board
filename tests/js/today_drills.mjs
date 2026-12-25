@@ -46,7 +46,7 @@ const answers = {
   "/api/puzzle/day": morning,
   "/api/puzzle/preview": preview,
   "/api/puzzle/next": { id: "card", source: "scan", side_to_move: "black", fen, question: "Is there a tactic?", choices: [] },
-  "/api/puzzle/state": { rating: 1500, best_streak: 6, best_daily_streak: 9, scan: { n: 4, lines: ["Four cards."] } },
+  "/api/puzzle/state": { rating: 1500, best_streak: 6, best_daily_streak: 9, weak_themes: [{ theme: "hangingPiece", rate: 0.4 }], scan: { n: 4, lines: ["Four cards."] } },
   "/api/app-config": {},
   "/api/history": { games: [last, other], day: null },
   "/api/session": { empty: true },
@@ -699,7 +699,7 @@ async function progress(changes, options) {
   assert.equal(text($("week-range")), "Dec 9–15");
   assert.equal(text($("week-heading")), "Cards done · Dec 9–15");
   assert.deepEqual([text($("week-rating")), $("week-rating").shown], ["Puzzle rating 1500", true]);
-  assert.match(text($("train-stats-body")), /Puzzle rating: 1500.*Best solve streak: 6.*Best score: 19.*Best combo: 7.*Tactic or not\? ?Four cards\./);
+  assert.match(text($("train-stats-body")), /Puzzle rating: 1500.*Best solve streak: 6.*Best score: 19.*Best combo: 7.*hanging piece · 40%.*Tactic or not\? ?Four cards\./);
   assert.equal($("train-stats").open, false);
 
   await page.press(button(page, dates[5]));
