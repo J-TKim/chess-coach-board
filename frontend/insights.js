@@ -474,12 +474,9 @@ export function setOpeningsMode(on, state) {
       drawArrows();
     }
     pendingTree = state;
-    if (state) {
-      openingsClass = $("openings-class").value = state.openingsClass;
-      openingsDays = state.openingsDays;
-      $("openings-period").value = String(openingsDays);
-      openingsSide = state.openingsSide;
-    }
+    if (state) ({ openingsClass, openingsDays, openingsSide } = state);
+    $("openings-class").value = openingsClass;
+    $("openings-period").value = String(openingsDays);
     const loaded = loadOpenings();
     return openings ? null : loaded;
   }
@@ -666,15 +663,13 @@ function renderNode() {
   $("op-others").textContent = children.length && others > 0 ? count(others, "other game") : "";
   if (children.length) $("op-replies").replaceChildren(...children.map(replyButton));
   else {
-    sectionNote($("op-replies"), played.length
-      ? "No reply here in three or more games."
-      : "No line repeats often enough for a tree yet.");
+    sectionNote($("op-replies"), played.length ? "The tree ends here." : "No line repeats often enough for a tree yet.");
   }
   $("op-weakest").hidden = !weakestNode;
   $("op-weakest").setAttribute("aria-pressed", String(node === weakestNode));
   if (weakestNode) {
     $("op-weakest").firstElementChild.innerHTML =
-      `Weakest: <b>${escapeHtml(moveName(weakestNode))}</b> <span>${weakestNode.score}% in ${count(weakestNode.games, "game")}</span>`;
+      `Weakest: <b>${escapeHtml(moveName(weakestNode))}</b> <span>in ${count(weakestNode.games, "game")}</span>`;
   }
   $("op-practise").hidden = !(node.positions > 0 && trainingChoice("your_games").available);
   $("op-practise").textContent = `Practise ${count(node.positions, "position")}`;
@@ -749,7 +744,8 @@ function keepFocus(render) {
   (same || $("op-replies").querySelector("button") || $("op-back")).focus({ preventScroll: true });
 }
 
-function goToNode(node) {
+function goToNode(node, from = null) {
+  returnMoves = from;
   $("openings-status").textContent = "";
   keepFocus(() => selectTreeNode(node));
 }
@@ -919,8 +915,8 @@ export function initInsights() {
   $("op-back").addEventListener("click", goBackInTree);
   $("op-weakest").addEventListener("click", () => {
     const back = selectedNode === weakestNode && (treeNodes.get(returnMoves) || parentNode(weakestNode));
-    returnMoves = back ? null : selectedNode.moves;
-    goToNode(back || weakestNode);
+    if (back) goToNode(back);
+    else goToNode(weakestNode, selectedNode.moves);
   });
   $("op-practise").addEventListener("click", () => {
     const { side, moves, line, positions } = selectedNode;
