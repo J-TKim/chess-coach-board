@@ -1,8 +1,12 @@
 """Tests for the endgame tablebase probe + its chat-fact formatting (network mocked)."""
 from __future__ import annotations
 
+import http.server
 import io
+import json
+import threading
 import time
+from types import SimpleNamespace
 
 import chess
 import chess.pgn
@@ -35,6 +39,10 @@ def _clear_cache(monkeypatch):
     tablebase._cache.clear()
 
 
+def _ask(monkeypatch, get):
+    monkeypatch.setattr(tablebase, "_client", lambda: SimpleNamespace(get=get))
+
+
 def _mock_response(monkeypatch, payload: dict, box: dict | None = None):
     def fake_get(url, params=None, headers=None, timeout=None):
         if box is not None:
@@ -42,7 +50,7 @@ def _mock_response(monkeypatch, payload: dict, box: dict | None = None):
             box["params"] = params or {}
         return _FakeResponse(payload)
 
-    monkeypatch.setattr(tablebase.httpx, "get", fake_get)
+    _ask(monkeypatch, fake_get)
 
 
 def test_probe_normalises_win(monkeypatch):
@@ -72,7 +80,7 @@ def test_probe_skips_when_too_many_men(monkeypatch):
         called["n"] += 1
         return _FakeResponse({"category": "draw"})
 
-    monkeypatch.setattr(tablebase.httpx, "get", fake_get)
+    _ask(monkeypatch, fake_get)
     # Standard start position has 32 pieces — never probed.
     assert tablebase.probe("rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1") is None
     assert called["n"] == 0
@@ -88,7 +96,7 @@ def test_network_failure_is_none_and_not_cached(monkeypatch):
     def boom(*a, **k):
         raise httpx.ConnectError("offline")
 
-    monkeypatch.setattr(tablebase.httpx, "get", boom)
+    _ask(monkeypatch, boom)
     assert tablebase.probe(_FEN_KQK) is None
     assert _FEN_KQK not in tablebase._cache  # a transient failure must not poison the cache
 
@@ -103,6 +111,48 @@ def test_a_strange_answer_counts_as_no_answer(monkeypatch, answer):
     assert tablebase.probe(_FEN_KQK) is None
     assert tablebase.keeps_result(_FEN_KQK, "d2d3") is False
     assert _FEN_KQK not in tablebase._cache
+
+
+# Most of the time of a request goes into the connection, and a review may ask several questions in a row.
+def test_requests_that_follow_one_another_share_one_connection(monkeypatch):
+    connections = []
+
+    class Tables(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def setup(self):
+            connections.append(self.client_address)
+            super().setup()
+
+        def do_GET(self):
+            answer = json.dumps({"category": "win"}).encode()
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(answer)))
+            self.end_headers()
+            self.wfile.write(answer)
+
+        def log_message(self, *args):
+            pass
+
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), Tables) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        monkeypatch.setattr(tablebase.config, "TABLEBASE_API_BASE", f"http://127.0.0.1:{server.server_port}")
+        answers = [tablebase.probe(_FEN_KQK.replace(" 0 1", f" 0 {move}")) for move in (1, 2, 3)]
+        server.shutdown()
+    assert [answer and answer["category"] for answer in answers] == ["win"] * 3
+    assert len(connections) == 1
+
+
+def test_a_position_with_an_answer_is_not_asked_again(monkeypatch):
+    questions = []
+
+    def fake_get(url, params, **kwargs):
+        questions.append(params["fen"])
+        return _FakeResponse({"category": "win"})
+
+    _ask(monkeypatch, fake_get)
+    assert [tablebase.probe(_FEN_KQK)["category"] for _ in range(2)] == ["win", "win"]
+    assert questions == [_FEN_KQK]
 
 
 def test_flip_inverts_perspective():
@@ -149,7 +199,7 @@ def _review(monkeypatch, verdicts, player="white", pgn=_ENDING, win=60, seconds=
         return game_analysis._PosEval(win, 55, [best], False)
 
     monkeypatch.setattr(tablebase.config, "PLAYER_ELO", None)
-    monkeypatch.setattr(tablebase.httpx, "get", get)
+    _ask(monkeypatch, get)
     monkeypatch.setattr(game_analysis, "_evaluate_position", evaluate)
     monkeypatch.setattr(time, "monotonic", lambda: clock[0])
     return game_analysis.analyze_game(pgn, player=player), asked

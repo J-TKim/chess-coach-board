@@ -14,6 +14,8 @@ does, so the hot path stays network-free.
 """
 from __future__ import annotations
 
+import functools
+
 import chess
 import httpx
 
@@ -49,6 +51,11 @@ _FLIP = {
 
 # Successful probes only (a transient failure must NOT be cached as a permanent "no data").
 _cache: dict[str, dict] = {}
+
+
+@functools.lru_cache(maxsize=1)
+def _client() -> httpx.Client:
+    return httpx.Client()
 
 
 def count_men(board: chess.Board) -> int:
@@ -91,7 +98,7 @@ def probe(fen: str) -> dict | None:
     if men > PIECE_LIMIT:
         return None
     try:
-        resp = httpx.get(
+        resp = _client().get(
             f"{config.TABLEBASE_API_BASE}/standard",
             params={"fen": fen},
             headers={"User-Agent": config.USER_AGENT},
