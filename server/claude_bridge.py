@@ -26,6 +26,7 @@ from server.core import history
 from server.core import lines
 from server.core import anthropic_api
 from server.core import local_llm
+from server.core import puzzle_books
 from server.core import session as session_mod
 from server.core.evaluation import time_control_clock
 from server.core.session import format_seconds
@@ -1023,27 +1024,29 @@ def _game_facts(sess) -> str:
 def _puzzle_solution_facts(puzzle: dict) -> tuple[str, str | None]:
     """The forced solution line in SAN, annotated 'your move' vs 'forced reply', plus the crux.
 
-    Returns (line_text, key_move_san). The crux is the solver's first move (moves[1]); the setup
-    move (moves[0]) is the opponent's move that created the puzzle. Best-effort -> ("", None).
+    Returns (line_text, key_move_san). The crux is the solver's first move; the setup move before it,
+    if there is one, is the opponent's move that created the puzzle. Best-effort -> ("", None).
     """
     try:
         board = chess.Board(puzzle["fen"])
-        moves = puzzle.get("moves", [])
+        moves = [*puzzle.get("moves", []), *puzzle.get("last_reply", [])]
+        start = puzzle.get("start", 1)
         parts: list[str] = []
         key_move_san: str | None = None
         for i, uci in enumerate(moves):
             mv = chess.Move.from_uci(uci)
             san = board.san(mv)
             board.push(mv)
-            if i == 0:
+            if i < start:
                 parts.append(f"(setup, opponent plays {san})")
-            elif i % 2 == 1:
+            elif i % 2 == start:
                 parts.append(f"your move {san}")
                 if key_move_san is None:
                     key_move_san = san
             else:
                 parts.append(f"forced reply {san}")
-        return " -> ".join(parts), key_move_san
+        ending = " (stalemate)" if board.is_stalemate() else ""
+        return " -> ".join(parts) + ending, key_move_san
     except (ValueError, KeyError):
         return "", None
 
@@ -1094,14 +1097,25 @@ def _puzzle_facts(
     themes = puzzle.get("themes", []) or []
     solve_fen = puzzle.get("solve_fen") or puzzle.get("fen", "")
     line_text, key_move_san = _puzzle_solution_facts(puzzle)
+    if puzzle.get("source") == puzzle_books.SOURCE:
+        about = f" The goal is a {puzzle['goal']}." if puzzle["goal"] else ""
+        origin = (
+            "This is the solution given in the player's own problem set. Explain why it works; if the "
+            "engine numbers contradict it, say so."
+        )
+    else:
+        about = f" Puzzle rating: {int(round(float(puzzle.get('rating', 1500))))}."
+        origin = (
+            "This is a VERIFIED forced solution from a curated puzzle. Explain why it works; do NOT "
+            "second-guess it or propose alternatives."
+        )
 
     out = [
         f"Themes (the motif to teach): {', '.join(themes) if themes else 'unlabelled tactic'}.",
-        f"{side.capitalize()} to move. Puzzle rating: {int(round(float(puzzle.get('rating', 1500))))}.",
+        f"{side.capitalize()} to move.{about}",
         f"Position (FEN): {solve_fen}",
         _decoded_board_block(solve_fen) or "",
-        "This is a VERIFIED forced solution from a curated puzzle. Explain why it works; do NOT "
-        "second-guess it or propose alternatives.",
+        origin,
         f"Solution line: {line_text}." if line_text else "",
     ]
 
@@ -1311,7 +1325,7 @@ def _tactic_role_facts(
             "You are a chess coach. The player just FAILED this tactics puzzle. First, speaking "
             "directly to the move(s) THEY tried (listed under 'Moves the player tried' in the facts), "
             "explain concretely why their move does not work — use that move's engine refutation. "
-            "Then teach the winning idea step by step from the verified solution line, naming the "
+            "Then teach the idea step by step from the solution line, naming the "
             "motif from the Themes. Be direct and matter-of-fact — lead with the actual mistake, no "
             "praise sandwich, no reassuring preamble. Get to why the move fails in the first sentence."
         )

@@ -751,7 +751,7 @@ def test_one_exact_attempt_stats_and_day_progress(client, monkeypatch, streak_cl
     assert client.get("/api/puzzle/current").json() == {"active": False}
     for route in ("move", "hint", "giveup"):
         assert client.post("/api/puzzle/" + route, json={"id": card["id"], "uci": "e2h5"}).status_code == 400
-    assert "Line vision" in mcp_server.solve_puzzle("Bh5+")["error"]
+    assert mcp_server.solve_puzzle("Bh5+") == {"error": "Answer this card on the board."}
     assert answer(client, {**card, "id": "old"}, "e2h5").status_code == 409
     result = answer(client, card, "e2h5").json()
     assert result["ok"]

@@ -33,7 +33,7 @@ from . import puzzles as puzzles_mod
 from .evaluation import MISTAKE_DROP
 
 TACTICS = "tactics"
-_GOALS = {"mate": "win", "crushing": "win", "advantage": "advantage"}
+_GOALS = {"mate": "win", "crushing": "win", "win": "win", "advantage": "advantage"}
 _EVEN = 55.0
 _AHEAD_LOCK = threading.Lock()
 
@@ -220,7 +220,7 @@ def _loss(puzzle: dict, board: chess.Board, line: list[chess.Move], win: float, 
         return None
     if win <= tactic_cards.BALANCED[0]:
         return "Now you are losing."
-    goal = next((_GOALS[theme] for theme in puzzle["themes"] if theme in _GOALS), None)
+    goal = next((_GOALS[named] for named in [puzzle.get("goal"), *puzzle["themes"]] if named in _GOALS), None)
     return f"The {goal} is gone." if goal and win <= _EVEN else None
 
 

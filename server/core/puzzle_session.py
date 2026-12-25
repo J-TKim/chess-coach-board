@@ -17,7 +17,7 @@ class PuzzleProgress:
 
     def __init__(self, puzzle: dict) -> None:
         self.puzzle: dict = puzzle
-        self.ply_index: int = 1  # moves[0] is the auto-played setup; the solver starts at 1
+        self.ply_index: int = puzzle.get("start", 1)  # as a rule moves[0] is the auto-played setup
         self.attempts: int = 0
         # Every move the solver submitted, in order: {uci, fen_before, correct, ply_index, secs}. Lets the
         # coach discuss what the player actually tried (engine-grounded), not just the failing move.

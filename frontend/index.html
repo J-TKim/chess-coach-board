@@ -74,6 +74,8 @@
         <button type="button" id="pz-mode-storm" disabled
           title="Timed rush: solve as many as you can before the clock runs out"><svg class="icon stopwatch" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4m-2 0v3m6.1 2L20 5.1M12 13.5l3-3.7"/><circle cx="12" cy="13.5" r="8.25"/></svg><strong>Storm</strong>
           <span id="storm-time"></span><span id="train-bests"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        <button type="button" id="pz-mode-books" data-source="books" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.5C10 5 7 4.5 3 4.5V18c4 0 7 .5 9 2 2-1.5 5-2 9-2V4.5c-4 0-7 .5-9 2Zm0 0V20"/></svg><strong>Books</strong>
+          <span id="books-done"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
         <section id="today-last" aria-label="Last game" aria-busy="true">
           <p class="label">Last game</p>
           <div id="today-game">
@@ -764,6 +766,10 @@
                   <input type="checkbox" id="pz-weakness" /> Train my weaknesses
                 </label>
               </div>
+            </details>
+            <details class="difficulty status" id="book-chapters" hidden>
+              <summary><span id="book-chapter"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></summary>
+              <div class="group"><p>Loading…</p></div>
             </details>
             <div class="status" id="pz-source-badge" hidden></div>
             <div id="game-meta" role="status"></div>

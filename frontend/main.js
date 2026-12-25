@@ -1772,6 +1772,7 @@ export function navigate(kind, opts = {}) {
 function renderTrain() {
   $("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
   $("pz-mode-storm").disabled = false;
+  $("pz-mode-books").hidden = !trainingEnabled || !trainingChoice("books").available;
   refreshCatalogue();
 }
 

@@ -21,6 +21,7 @@ from server import claude_bridge
 from server.core import anthropic_api
 from server.core import local_llm
 from server.core import note_store
+from server.core import puzzle_books
 from server.core import puzzle_endgame
 from server.core import puzzle_flow
 from server.core import puzzle_lines
@@ -71,6 +72,7 @@ def puzzle_config() -> dict:
     if not config.PUZZLES_ENABLED:
         return {"enabled": False}
     state = puzzle_rating.load_state()
+    books = puzzle_books.overview(state)
     return {
         "enabled": bool(puzzles_mod._baseline()),
         "your_rating": int(round(state["rating"])),
@@ -86,6 +88,7 @@ def puzzle_config() -> dict:
         "has_engine": _has_engine(),
         "has_llm": _has_llm(),
         "deck": puzzle_mistakes.deck_status(state),
+        **({"books": {"done": books["done"], "total": books["total"]}} if books["total"] else {}),
     }
 
 
@@ -212,13 +215,15 @@ def puzzle_next(
     source: str = "lichess",
     side: str | None = None,
     moves: str | None = None,
+    chapter: int | None = None,
 ) -> JSONResponse:
     """Select a puzzle a little below the user's rating; auto-play the setup move; never reveal the solution.
 
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
     of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
-    commas) serve only the positions of that opening branch. The resolved themes are echoed as
+    commas) serve only the positions of that opening branch. `source=books` serves the next problem of
+    the user's own problem sets, from `chapter` when it is given. The resolved themes are echoed as
     `trained_themes`. Without a theme, a weakness or a difficulty, missed puzzles come back among the
     first ten of the day.
     """
@@ -240,6 +245,8 @@ def puzzle_next(
         return _scan_puzzle_response(state)
     if source == puzzle_safety.SOURCE:
         return _safety_puzzle_response(state)
+    if source == puzzle_books.SOURCE:
+        return _books_puzzle_response(state, chapter)
     if source == puzzle_lines.SOURCE:
         puzzle_shards.ensure_all_bands()
         puzzle = puzzle_lines.next_card(state)
@@ -295,6 +302,24 @@ def puzzle_next(
         "game_url": puzzle.get("game_url"),
         "trained_themes": themes or [],
     })
+
+
+def _books_puzzle_response(state: dict, chapter: int | None) -> JSONResponse:
+    if not puzzle_books.overview(state)["total"]:
+        return JSONResponse({"error": puzzle_books.MISSING}, status_code=404)
+    puzzle = puzzle_books.next_card(state, chapter, puzzle_session.get_current())
+    if puzzle is None:
+        return JSONResponse({"empty": puzzle_books.ALL_SOLVED})
+    puzzle_session.set_current(puzzle)
+    puzzle_rating.update_state(lambda state: state.update(books_open=puzzle["id"]))
+    return JSONResponse({**puzzle_books.served(puzzle, state), "fen": puzzle["fen"], "solve_fen": puzzle["fen"]})
+
+
+@router.get("/puzzle/books")
+def puzzle_books_overview() -> JSONResponse:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    return JSONResponse(puzzle_books.overview(puzzle_rating.load_state(read_only=True)))
 
 
 def _open_or_next_mistake(state: dict) -> dict | None:
@@ -377,6 +402,8 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
         return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
     if prog.puzzle.get("source") == puzzle_lines.SOURCE:
         return JSONResponse({"error": "Answer by tapping squares."}, status_code=400)
+    if prog.puzzle.get("source") == puzzle_books.SOURCE:
+        return JSONResponse(puzzle_books.apply_move(prog, body.uci))
     if prog.puzzle.get("source") == puzzle_safety.SOURCE:
         result = puzzle_safety.apply_move(prog, body.uci, engine_ok=_engine_free())
         return JSONResponse(result, status_code=400 if result.get("error") else 200)
@@ -441,7 +468,7 @@ def puzzle_refutation(id: str, uci: str) -> JSONResponse:
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
-    if prog is None or prog.id != id or prog.puzzle.get("source") or not _engine_free():
+    if prog is None or prog.id != id or prog.puzzle.get("source") not in (None, puzzle_books.SOURCE) or not _engine_free():
         return JSONResponse({})
     return JSONResponse(puzzle_flow.refutation(prog, uci))
 
@@ -519,6 +546,8 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
         return JSONResponse(puzzle_safety.finish(prog))
     if prog.puzzle.get("source") == puzzle_lines.SOURCE:
         return JSONResponse({"error": prog.puzzle["question"]}, status_code=400)
+    if prog.puzzle.get("source") == puzzle_books.SOURCE:
+        return JSONResponse(puzzle_books.reveal(prog))
 
     if not prog.scored:
         prog.failed = True
@@ -650,6 +679,19 @@ def puzzle_current() -> JSONResponse:
             },
         })
 
+    if p.get("source") == puzzle_books.SOURCE:
+        reply = p["moves"][prog.ply_index - 1] if prog.ply_index else None
+        return JSONResponse({
+            "active": True,
+            "finished": prog.finished,
+            **puzzle_books.served(p, state),
+            "fen": puzzles_mod.position_fen(p, prog.ply_index),
+            "setup_move": reply,
+            "setup_san": puzzle_flow._reply_san(p, prog.ply_index - 1, reply),
+            "failed": prog.failed,
+            "hinted": prog.hints_used > 0,
+        })
+
     enriched = puzzles_mod._with_side(p)  # gives the solver's colour
     setup_move = p["moves"][prog.ply_index - 1] if p.get("moves") else None
     return JSONResponse({
@@ -683,7 +725,7 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
         return _disabled()
     prog = puzzle_session.get_current()
     current = prog if prog is not None and prog.id == body.id else None
-    puzzle = current.puzzle if current is not None else puzzles_mod.get_puzzle(body.id)
+    puzzle = current.puzzle if current is not None else puzzle_books.find(body.id) or puzzles_mod.get_puzzle(body.id)
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
     tried = current.tried if current is not None else None
@@ -779,6 +821,8 @@ def puzzle_solution(id: str) -> JSONResponse:
     """
     if not config.PUZZLES_ENABLED:
         return _disabled()
+    if problem := puzzle_books.find(id):
+        return JSONResponse(puzzle_books.solution(problem))
     puzzle = puzzles_mod.get_puzzle(id)
     if not puzzle:
         return JSONResponse({"error": "Unknown puzzle."}, status_code=404)
