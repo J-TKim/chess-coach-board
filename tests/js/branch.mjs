@@ -7,11 +7,10 @@ const html = read("index.html");
 const page = name => read(name).split('from "/main.js";')[1].replace(/^export /gm, "");
 const training = page("training.js"), insights = page("insights.js");
 const main = read("main.js")
-  .match(/const ACTIVIT.+|const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:descriptor|validRoute|setRoute|remember|showRoute|updateTrainingRoute|goBack|navigate|configureTraining|renderTrain|boot|savedActivity|setActivity|initNavigation)\([^]*?\n\}/g)
+  .match(/const ACTIVIT.+|const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|setRoute|remember|showRoute|labelBack|updateTrainingRoute|goBack|navigate|configureTraining|renderTrain|boot|savedActivity|setActivity|initNavigation)\([^]*?\n\}/g)
   .join("\n").replace(/^export /gm, "");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const start = new Chess().fen();
-const pickable = [...html.matchAll(/ data-source="([^"]+)"/g)].map(match => match[1]);
 const noop = () => {};
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
@@ -127,7 +126,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     lsGet: key => saved[key] ?? null, lsSet: (key, value) => { saved[key] = value; },
     setTimeout: fn => { fn(); }, clearTimeout: noop, requestAnimationFrame: noop, sleep: async () => {},
     sessionStorage: { getItem: () => null, setItem: noop }, reducedMotion: { matches: true },
-    escapeHtml: String, renderMarkdown: String, applyBoardSize: noop, closeHistoryDrawer: noop, drawArrows: noop,
+    escapeHtml: String, renderMarkdown: String, drawArrows: noop,
     fetch: async (url, options) => {
       const body = options?.body && JSON.parse(options.body);
       if (url.startsWith("/api/puzzle/next?") || url === "/api/puzzle/day" || body) requests.push(body ? [url, body] : url);
@@ -136,7 +135,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   };
   const app = {};
   Object.assign(app, runInNewContext(insights + "\n({ setOpeningsMode, reportState })", {
-    ...shared, Chessground: () => drawn, openGameAt: noop, positionResizer: noop,
+    ...shared, Chessground: () => drawn, openGameAt: noop,
     navigate: (...args) => {
       app.clicked = structuredClone(args);
       return app.navigate(...args);
@@ -145,7 +144,6 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   }));
   Object.assign(app, runInNewContext(training + `
     initTraining();
-    for (const source of ${JSON.stringify(pickable)}) sources.set(source, { title: source, requiresEngine: ["your_games", "endgame"].includes(source) });
     ({ setPuzzleMode, setPuzzleConfig, setPuzzleSettings, trainingChoice, trainingSnapshot, closeStormReview, onPuzzleMove,
        refreshCatalogue, puzzleMode: () => puzzleMode })
   `, {
@@ -165,8 +163,8 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     ...shared, ...app, structuredClone, chatGen: 0, coachAiToken: 0, searchGen: 0, CSS: { escape: String },
     get puzzleMode() { return app.puzzleMode(); },
     reviewKey: noop, restoreInsights: noop,
-    captureOffsets: noop, closeModal: noop, closePhonePop: noop, invalidateNotes: noop, modal: () => null,
-    finishEntry: noop, moveSettings: noop, scheduleDayHint: noop, refreshDayIfStale: noop, setTodayDate: noop,
+    captureOffsets: noop, closeModal: noop, invalidateNotes: noop, modal: () => null,
+    finishEntry: noop, scheduleDayHint: noop, refreshDayIfStale: noop, setTodayDate: noop,
     refreshDrillProgress: noop, refreshReturn: noop, startHeartbeat: noop,
     checkSetup: noop, checkUpdates: noop, checkOnline: noop,
   }));
@@ -396,7 +394,7 @@ for (const run of [short, ended]) {
 const usual = load();
 await usual.boot();
 for (const from of [usual, app]) {
-  from.navigate("train");
+  from.navigate("home");
   from.navigate("solve", from.trainingChoice("your_games"));
   await tick();
   assert.equal(from.history.state.branch, undefined);
@@ -428,18 +426,17 @@ for (const [end, sent, lead] of [
   await press(asked, "pz-skip");
 }
 
-// Threats and Defense have left the picker, but a browser can still have one of them saved and the server can still have
-// one of their cards open. The player lands on Today or Train, or gets a card of the activity that was saved. No puzzle is
-// asked for in their name.
+// Threats and Defense have left the list, but a browser can still have one of them saved and the server can still have
+// one of their cards open. The player lands on Today, or gets a card of the activity that was saved. No puzzle is asked for
+// in their name. The saved entries are from a page that still had Train.
 const lost = "This puzzle is no longer active. Start again below.";
 const entryOf = (kind, source) => ({ version: 1, id: kind + "-" + source, parent: null, root: "train", kind, source });
 const landing = app => ({
   kind: app.route().kind, source: app.route().source, message: app.$("route-message").textContent,
-  status: app.$("train-status").textContent, today: app.$("today-training-status").textContent,
-  card: app.trainingSnapshot().id, note: app.$("pz-status").textContent,
+  today: app.$("today-training-status").textContent, card: app.trainingSnapshot().id, note: app.$("pz-status").textContent,
 });
 const view = (kind, message) => ({
-  kind, source: undefined, message, status: "", today: "", card: undefined, note: "",
+  kind, source: undefined, message, today: "", card: undefined, note: "",
 });
 const day = "/api/puzzle/day", tactics = "/api/puzzle/next?";
 const open = source => ({ active: true, id: "open", source, fen: start, side_to_move: "white" });
@@ -451,8 +448,8 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
     // The puzzle of a Defense card is one like those in Tactics, so Tactics goes on with it.
     const inTactics = current.source === "lichess" ? [goesOn("lichess"), [day]] : ["lichess", [tactics, day]];
     for (const [saved, entry, expected, sent] of [
-      [onGone, null, view("train", "Choose an available activity."), []],
-      [onGone, entryOf(kind, gone), view("train", lost), []],
+      [onGone, null, view("home", "Choose an available activity."), []],
+      [onGone, entryOf(kind, gone), view("home", lost), []],
       [{ pzSource: gone }, null, view("home", ""), []],
       [{ pzLastMode: "1", pzSource: "lichess" }, null, ...inTactics],
       [{ pzLastMode: "1", pzSource: "lichess" }, entryOf("solve", "lichess"), ...inTactics],
@@ -467,12 +464,12 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
       assert.deepEqual(requests.splice(0), sent);
     }
 
-    // Back and Forward to one of its cards lead to Train too, and the entry does not name it any longer.
+    // Back and Forward to one of its cards lead to Today too, and the entry does not name it any longer.
     for (const way of ["back", "forward"]) {
       const walk = load(null, { ...onGone, pzLastMode: "analyze" });
       await walk.boot();
       if (way === "back") walk.history.replaceState(entryOf(kind, gone));
-      walk.navigate("train");
+      walk.navigate("openings");
       if (way === "forward") {
         walk.history.replaceState(entryOf(kind, gone));
         walk.history.back();
@@ -480,8 +477,8 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
       await tick();
       walk.history[way]();
       await tick();
-      assert.deepEqual(landing(walk), view("train", lost), [gone, way].join());
-      assert.deepEqual([walk.history.state.kind, walk.history.state.source], ["train", undefined]);
+      assert.deepEqual(landing(walk), view("home", lost), [gone, way].join());
+      assert.deepEqual([walk.history.state.kind, walk.history.state.source], ["home", undefined]);
       assert.deepEqual(requests, []);
     }
   }
@@ -492,7 +489,7 @@ for (const [kind, gone, source] of [["drill", "threats", "threats"], ["solve", "
 engine = false;
 for (const [saved, card, expected, sent] of [
   ["your_games", open("your_games"), goesOn("your_games"), [day]],
-  ["your_games", { active: false }, view("train", lost), []],
+  ["your_games", { active: false }, view("home", lost), []],
   ["lichess", open("your_games"), goesOn("your_games"), [day]],
 ]) {
   current = card;
@@ -516,7 +513,7 @@ assert.deepEqual(requests.splice(0), [tactics + "difficulty=easier", day]);
 steered.$("pz-weakness").onchange({ target: { checked: true } });
 await tick();
 assert.deepEqual(requests.splice(0), [tactics + "difficulty=easier&weakness=1", day]);
-steered.navigate("train");
+steered.navigate("home");
 steered.navigate("solve", steered.trainingChoice("your_games"));
 await tick();
 assert.deepEqual(requests.splice(0), [next, day]);

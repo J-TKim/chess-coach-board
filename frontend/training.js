@@ -2,10 +2,8 @@ import { Chess, validateFen } from "/vendor/chess.min.js";
 import {
   $,
   addChatMsg,
-  applyBoardSize,
   chess,
   clearBoardShapes,
-  closeHistoryDrawer,
   COARSE_MQ,
   computeDests,
   drawArrows,
@@ -15,6 +13,7 @@ import {
   isCoarsePointer,
   isPhone,
   isPromotion,
+  labelBack,
   lsGet,
   lsSet,
   motifThemes,
@@ -112,7 +111,6 @@ let puzzleChatBusy = false;
 let scanPhase = null;
 let answerPhase = null;
 let pendingAnswer = null;
-const QUIZ_TITLES = { scan: "Tactic or not? stats", safety: "Safety stats", lines: "Line vision stats" };
 const ENDGAME_TIPS = {
   pawns: [
     "Pawns only",
@@ -360,12 +358,42 @@ function recordPuzzleResult(ok) {
   renderPuzzlePips();
 }
 
-const sources = new Map();
+export const exercises = [
+  { source: "scan", day: "scan", title: "Tactic or not?", kind: "drill", engine: false },
+  { source: "safety", day: "safety", title: "Safety", kind: "drill", engine: false },
+  { source: "lines", day: "lines", title: "Line vision", kind: "drill", engine: false },
+  { source: "lichess", day: "tactics", title: "Tactics", kind: "solve", engine: false },
+  { source: "your_games", day: "your_games", title: "From your games", kind: "solve", engine: true },
+  { source: "endgame", day: "endgame", title: "Endgames", kind: "solve", engine: true },
+];
 
 export function trainingChoice(source = lsGet(PZ_SOURCE_KEY) || "lichess") {
-  const option = sources.get(source);
-  const available = !!option && (!option.requiresEngine || !!puzzleConfigCache?.has_engine);
-  return { source, known: !!option, available, title: option?.title || "Train", kind: QUIZ_TITLES[source] ? "drill" : "solve" };
+  const exercise = exercises.find(item => item.source === source);
+  const available = !!exercise && (!exercise.engine || !!puzzleConfigCache?.has_engine);
+  return { source, known: !!exercise, available, title: exercise?.title || "Exercise", kind: exercise?.kind || "solve" };
+}
+
+export function drillProgress(days) {
+  let done = 0, total = 0;
+  const modes = [];
+  for (const { source, day: key } of exercises) {
+    const { available } = trainingChoice(source);
+    const day = days[key];
+    const target = day ? day.goal ?? day.total : days.goals?.[key];
+    const enabled = available && target > 0;
+    const complete = enabled && day?.done >= target;
+    if (enabled) total++;
+    if (complete) done++;
+    modes.push({ source, available, day, target, complete });
+  }
+  return { done, total, modes };
+}
+
+export function nextExercise(days, empty = new Set()) {
+  const open = drillProgress(days).modes.filter(({ source, available, target, complete }) =>
+    available && target > 0 && !complete && !empty.has(source));
+  const next = open.find(({ day }) => day?.done > 0) ?? open[0];
+  return next ? { ...next, ...trainingChoice(next.source) } : null;
 }
 
 export function trainingSnapshot() {
@@ -389,10 +417,7 @@ function showCardBoard() {
   requestAnimationFrame(() => {
     if (gen !== puzzleGen) return;
     const board = $("board");
-    if (board.offsetWidth) {
-      if (isPhone()) applyBoardSize({ showingCard: true });
-      ground.redrawAll();
-    }
+    if (board.offsetWidth) ground.redrawAll();
     board.style.visibility = "";
   });
 }
@@ -481,7 +506,6 @@ export async function setPuzzleMode(on, opts = {}) {
   if (!on) return;
   if (!puzzleConfigCache?.enabled) return false;
   statGen++;
-  closeHistoryDrawer();
   clearBoardShapes();
   loadPuzzleResults();
   if (opts.kind === "storm") {
@@ -1086,7 +1110,7 @@ function finishScan(result, extra = {}) {
 function renderQuizStats(st) {
   const card = $("pz-quiz-stats");
   const mine = puzzleSource === "your_games" || puzzleData?.source === "your_games";
-  const title = mine ? "From your games" : QUIZ_TITLES[puzzleSource] || sources.get(puzzleSource)?.title;
+  const { title, kind } = trainingChoice(mine ? "your_games" : puzzleSource);
   const block = st && st[mine ? "deck" : puzzleSource];
   if (!block || !block.n) {
     card.hidden = true;
@@ -1097,7 +1121,7 @@ function renderQuizStats(st) {
   const lines = block.lines.concat(block.motifs ? [block.motifs] : []);
   card.innerHTML =
     `<button type="button" class="pz-statcard-toggle" aria-expanded="${open}">` +
-      `${escapeHtml(title)} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
+      `${escapeHtml(kind === "drill" ? title + " stats" : title)} <span class="pz-statcard-caret">${open ? "▾" : "▸"}</span></button>` +
     `<div class="pz-scan-stats-body"${open ? "" : " hidden"}>` +
       lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("") +
     `</div>`;
@@ -1113,7 +1137,7 @@ function isLines(p = puzzleData) {
 }
 
 function isQuizSource() {
-  return !stormShown && !!QUIZ_TITLES[puzzleSource];
+  return !stormShown && trainingChoice(puzzleSource).kind === "drill";
 }
 
 function isUnratedSource() {
@@ -2070,6 +2094,7 @@ function openStormReview(entry, row) {
   $("pz-solve").hidden = false;
   renderPositionInfo(puzzleData);
   $("pz-side").textContent = puzzleSolveColor === "white" ? "You played White" : "You played Black";
+  labelBack(false);
   $("pz-prompt").hidden = true;
   $("pz-ghosts").hidden = true;
   $("pz-progress").hidden = true;
@@ -2244,6 +2269,7 @@ export function closeStormReview() {
   $("pz-position").hidden = true;
   $("pz-storm").hidden = false;
   $("pz-storm-info").hidden = false;
+  labelBack();
   pzStatus("");
   stormResetBoard();
   window.scrollTo(0, scroll);
@@ -2521,13 +2547,14 @@ function presentResult() {
     if (puzzleAdvanceTimer === null) next.focus({ preventScroll: true });
     const top = $("pz-verdict").getBoundingClientRect().top;
     const bottom = next.getBoundingClientRect().bottom;
-    const start = Math.max(0, $("task-header").getBoundingClientRect().bottom) + 8;
     const end = window.innerHeight - (isPhone() && !stormShown
       ? parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) : 12);
-    if (isPhone() && document.querySelector("[data-endgame-show]")) {
-      const room = $("board").getBoundingClientRect().top - start + 8;
-      window.scrollBy(0, Math.max(bottom - window.innerHeight + 4, Math.min(bottom - end, room)));
-    } else if (top < start) window.scrollBy(0, top - start);
+    if (isPhone()) {
+      const hidden = bottom + 4 - window.innerHeight;
+      const room = $("board").getBoundingClientRect().top;
+      const fits = window.scrollY + hidden <= 0;
+      window.scrollBy(0, fits ? -window.scrollY : Math.max(hidden, Math.min(bottom - end, room)));
+    } else if (top < 8) window.scrollBy(0, top - 8);
     else if (bottom > end) window.scrollBy(0, bottom - end);
   });
 }
@@ -2618,13 +2645,13 @@ function finishPuzzle(outcome, ratingSummary, yourMove, revealedLine) {
 }
 
 export function refreshCatalogue() {
-  if ($("train-view").hidden || !puzzleConfigCache?.enabled) return;
+  if (!puzzleConfigCache?.enabled) return;
   const { storm_high, storm_best_combo } = puzzleConfigCache;
   const bests = [];
   if (Number.isFinite(storm_high)) bests.push(`Best: ${storm_high} solved`);
   if (Number.isFinite(storm_best_combo)) bests.push(`Best combo: ${storm_best_combo}`);
   $("train-bests").textContent = bests.join(" · ");
-  if ($("train-stats").open) loadPuzzleStatCard(true);
+  if (!$("week-view").hidden && $("train-stats").open) loadPuzzleStatCard(true);
 }
 
 function renderTrainStats(st) {
@@ -2649,12 +2676,12 @@ function renderTrainStats(st) {
   if (Number.isFinite(st.best_daily_streak)) scores.push(`Best daily streak: ${st.best_daily_streak} days`);
   section("Solve", scores);
   section("Work on", (st.weak_themes || []).map(x => `${x.theme} · ${Math.round(x.rate * 100)}%`));
-  for (const [source, option] of sources) {
+  for (const { source, title } of exercises) {
     const block = st[source === "your_games" ? "deck" : source];
     if (!block?.n) continue;
     const lines = [...block.lines];
     if (block.motifs) lines.push(block.motifs);
-    section(option.title, lines);
+    section(title, lines);
   }
   if (!body.childElementCount) body.textContent = "No training stats yet.";
 }
@@ -2669,7 +2696,7 @@ async function loadPuzzleStatCard(catalogue = false) {
   await cardQueue;
   if (gen !== statGen) return;
   const st = await fetch("/api/puzzle/state").then(r => r.json()).catch(() => null);
-  if (gen !== statGen || (catalogue && $("train-view").hidden)) return;
+  if (gen !== statGen) return;
   if (!st || st.error) {
     if (catalogue) {
       $("train-stats-body").textContent = st?.error || "Could not load stats.";
@@ -2827,7 +2854,7 @@ function syncSourceUI() {
   const mine = puzzleSource === "your_games" || puzzleSource === "endgame";
   const scan = puzzleSource === "scan";
   const safety = puzzleSource === "safety";
-  for (const button of document.querySelectorAll("[data-picker] button[data-source]")) {
+  for (const button of $("today-train").querySelectorAll("button[data-source]")) {
     const active = button.dataset.source === puzzleSource;
     button.classList.toggle("active", active);
     button.setAttribute("aria-current", String(active));
@@ -2862,7 +2889,7 @@ async function refreshQuizDay() {
     renderQuizDay({ text: `${Math.min(total, done + (puzzleData && !puzzleDone ? 1 : 0))} of ${total}` });
     return;
   }
-  const key = puzzleSource === "lichess" ? "tactics" : puzzleSource;
+  const key = exercises.find(item => item.source === puzzleSource).day;
   const days = await fetch("/api/puzzle/day").then((r) => r.ok ? r.json() : null).catch(() => null);
   if (gen !== quizDayGen || !days) return;
   renderQuizDay(days[key] || (days.goals?.[key] != null ? { text: `Today 0/${days.goals[key]}` } : null));
@@ -2913,16 +2940,14 @@ function setPuzzleDifficulty(which) {
   loadNextPuzzle();
 }
 
-function mountTodayPicker() {
-  const picker = $("train-start").querySelector("[data-picker]").cloneNode(true);
-  picker.querySelector(".drills").append($("pz-src-lines").cloneNode(true));
-  for (const el of picker.querySelectorAll("[id]")) el.id = "today-" + el.id;
-  for (const attr of ["aria-labelledby", "aria-describedby"]) {
-    for (const el of picker.querySelectorAll(`[${attr}]`)) {
-      el.setAttribute(attr, "today-" + el.getAttribute(attr));
-    }
-  }
-  $("today-train").replaceChildren(picker);
+function renderExercises() {
+  $("today-train").innerHTML = [["drill", "Drills"], ["solve", "Solve"]].map(([kind, heading]) =>
+    `<section aria-labelledby="today-${kind}"><h2 id="today-${kind}">${heading}</h2><div class="group">` +
+    exercises.filter(item => item.kind === kind).map(({ source, day, title, engine }) =>
+      `<button type="button" id="pz-src-${day}" class="drill-row" data-source="${source}"${engine ? " disabled" : ""}>` +
+      `<strong>${escapeHtml(title)}</strong><span class="chevron" aria-hidden="true">›</span></button>`
+    ).join("") + "</div></section>"
+  ).join("");
 }
 
 export function initTraining() {
@@ -2980,12 +3005,7 @@ export function initTraining() {
   $("pz-solution").addEventListener("click", puzzleShowSolution);
   $("pz-explain").addEventListener("click", puzzleExplain);
   $("pz-chat-form").addEventListener("submit", sendPuzzleChat);
-  const mine = $("pz-src-mine");
-  for (const button of $("train-start").querySelectorAll("button[data-source]")) {
-    const title = (button.querySelector("strong") || button).textContent.trim();
-    sources.set(button.dataset.source, { title, requiresEngine: button === mine || button.dataset.source === "endgame" });
-  }
-  mountTodayPicker();
+  renderExercises();
   $("train-stats").addEventListener("toggle", refreshCatalogue);
   $("train-stats-retry").addEventListener("click", refreshCatalogue);
   $("pz-safety-safe").addEventListener("click", () => sendAnswer("safe"));
@@ -3061,19 +3081,18 @@ export function setPuzzleSettings(s) {
 
 export function setPuzzleConfig(cfg) {
   puzzleConfigCache = cfg;
-  for (const picker of document.querySelectorAll("[data-picker]")) {
-    const note = picker.querySelector(".engine-note");
-    for (const mine of picker.querySelectorAll('[data-source="your_games"], [data-source="endgame"]')) {
-      const { available } = trainingChoice(mine.dataset.source);
-      note.hidden = available;
-      mine.disabled = !available;
-      if (available) mine.removeAttribute("aria-describedby");
-      else mine.setAttribute("aria-describedby", note.id);
-      const title = mine.dataset.source === "endgame"
-        ? "Play out endings from your own games against the engine"
-        : "Practice positions from your own analysed games";
-      mine.title = available ? title : note.textContent;
-    }
+  const note = $("train-engine");
+  for (const { source } of exercises.filter(item => item.engine)) {
+    const button = $("today-train").querySelector(`[data-source="${source}"]`);
+    const { available } = trainingChoice(source);
+    note.hidden = available;
+    button.disabled = !available;
+    if (available) button.removeAttribute("aria-describedby");
+    else button.setAttribute("aria-describedby", note.id);
+    const title = source === "endgame"
+      ? "Play out endings from your own games against the engine"
+      : "Practice positions from your own analysed games";
+    button.title = available ? title : note.textContent;
   }
   $("today-streak").hidden = !Number.isFinite(cfg.daily_streak);
   renderDailyStreak(cfg.daily_streak, cfg.best_daily_streak);

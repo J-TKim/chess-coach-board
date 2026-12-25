@@ -25,7 +25,7 @@ let navigation;
 const pending = [];
 const ui = runInNewContext([escape, curve, insights, "initInsights();", "({loadInsights, renderProgress, renderTodayProgress, ratingCurveSvg})"].join("\n"), {
   $, window: element(), document: { createElement: element }, lsGet: () => null, lsSet: () => {},
-  navigate: (kind, opts) => { navigation = [kind, opts.anchor]; },
+  navigate: (kind, opts) => { navigation = [kind, opts.source]; },
   fetch: url => {
     if (url.startsWith("/api/insights?")) return Promise.resolve({ json: () => ({ games: 1 }) });
     assert.ok(url.startsWith("/api/insights/progress?"), url);
@@ -80,12 +80,12 @@ assert.equal(desktop.textContent, `Last session · 17 rapid games · ${rating} �
 assert.equal(card["aria-label"], desktop.textContent);
 assert.equal(mobile.textContent, rating);
 card.onclick();
-assert.deepEqual(navigation, ["games", "insights-progress-title"]);
+assert.deepEqual(navigation, ["games", "insights"]);
 assert.ok($("insights-progress").open);
 checkWording();
 
 const habits = [{ label: "Moves without a hung piece", kept: 495, n: 500, rate: 99 }];
-$("history-col").hidden = false;
+$("insights").hidden = false;
 await ui.loadInsights();
 toggle(true);
 assert.equal(pending.length, 1, "Opening the section during navigation must not fetch twice");

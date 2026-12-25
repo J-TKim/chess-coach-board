@@ -24,26 +24,8 @@ function $(id) {
   return elements.get(id);
 }
 
-const train = index.split('id="train-start"')[1].split('id="train-retry"')[0];
-const picker = train.split(" data-picker>")[1].split('<div class="train-more">')[0];
-const buttons = [...train.matchAll(/<button [^>]*id="([^"]+)"[^>]*data-source="([^"]+)"[^>]*>([\s\S]*?)<\/button>/g)]
-  .map(([, id, source, content]) => Object.assign($(id), {
-    dataset: { source }, textContent: content, querySelector: () => ({ textContent: content.match(/<strong>(.+?)<\/strong>/)?.[1] || content }),
-    cloneNode(deep) { assert.ok(deep); return { ...this }; },
-  }));
-$("train-start").querySelectorAll = () => buttons;
-$("train-start").querySelector = selector => {
-  assert.equal(selector, "[data-picker]");
-  return { cloneNode: deep => {
-    assert.ok(deep);
-    const cloned = buttons.filter(b => picker.includes(`id="${b.id}"`)).map(b => b.cloneNode(true));
-    return {
-      buttons: cloned,
-      querySelector: selector => selector === ".drills" ? { append: button => cloned.push(button) } : null,
-      querySelectorAll: selector => selector === "[id]" ? cloned : [],
-    };
-  } };
-};
+$("today-train").querySelector = () => ({ setAttribute: noop });
+$("today-train").querySelectorAll = () => [];
 
 const frames = [];
 const board = {};
@@ -58,7 +40,7 @@ let context = {
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
     querySelector: () => ({}), querySelectorAll: () => [] },
   window: { scrollTo: noop }, requestAnimationFrame: noop,
-  lsGet: noop, lsSet: noop, escapeHtml: s => s, addChatMsg: noop, clearBoardShapes: noop, closeHistoryDrawer: noop,
+  lsGet: noop, lsSet: noop, escapeHtml: s => s, addChatMsg: noop, clearBoardShapes: noop,
   setOrient: side => { context.orient = side; },
   ground: {
     set(settings) {
@@ -99,12 +81,10 @@ const script = training + `
 `;
 runInNewContext(script, context);
 
-assert.match(train, /class="drill-row" data-source="lines"/);
-const today = $("today-train").children[0].buttons;
-const drills = today.filter(b => b.textContent.includes("<strong>"));
-assert.deepEqual(drills.map(b => b.dataset.source), ["scan", "safety", "lines"]);
-assert.deepEqual(today.filter(b => b.dataset.source === "lines").map(b => b.id), ["today-pz-src-lines"]);
-assert.equal($("pz-src-lines").id, "pz-src-lines");
+const [drills, solve] = $("today-train").innerHTML.split("</section>").map(section =>
+  [...section.matchAll(/ id="pz-src-(\w+)" class="drill-row" data-source="(\w+)"/g)].map(([, day, source]) => [day, source].join()));
+assert.deepEqual(drills, ["scan,scan", "safety,safety", "lines,lines"]);
+assert.deepEqual(solve, ["tactics,lichess", "your_games,your_games", "endgame,endgame"]);
 const choice = context.trainingChoice("lines");
 assert.equal(choice.title, "Line vision");
 assert.equal(choice.kind, "drill");

@@ -242,7 +242,7 @@ def test_today_refresh_on_boot_tab_and_back():
     assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in navigation
     assert '$("task-back").addEventListener("click", goBack)' in navigation
     assert "history.back()" in main.split("function goBack()", 1)[1].split("\n}\n", 1)[0]
-    assert "navigate(e.state.kind, { entry: e.state, pop: true })" in navigation
+    assert "navigate(entry.kind, { entry, pop: true })" in navigation
     navigate = main.split("function navigate(kind", 1)[1].split("\n}\n", 1)[0]
     assert 'if (kind === "home") refreshDrillProgress();' in navigate.split("return;", 1)[0]
     assert 'if (kind === "home") {\n    if (!opts.resume) refreshDrillProgress();' in navigate

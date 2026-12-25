@@ -1,180 +1,16 @@
-// The coach's notes on the board. main.js and notes.js run whole on the real index.html, in a small DOM, with a board that
-// records what is drawn, a server with made-up games, and a clock that only moves when a test says so.
+// The coach's notes on the board, and the lines above it. main.js and notes.js run whole on the real index.html, in a small
+// DOM, with a board that records what is drawn, a server with made-up games, and a clock that only moves when a test says so.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { runInNewContext } from "node:vm";
+import * as dom from "./dom.mjs";
 
 const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
 const html = read("index.html");
 const script = name => read(name).split('from "/training.js";')[1].replace(/^export /gm, "");
-const review = script("notes.js") + script("main.js") + "\n({ openGameAt })";
+const review = script("notes.js") + script("main.js") + "\n({ openGameAt, navigate, entries })";
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};
-const settle = () => new Promise(resolve => setImmediate(resolve));
-
-// --- the DOM, as far as the two files use it ---
-const dashed = name => "data-" + name.replace(/[A-Z]/g, letter => "-" + letter.toLowerCase());
-const unescaped = text => text.replace(/&(amp|lt|gt|quot);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"' })[name]);
-
-class El {
-  constructor(tag) {
-    Object.assign(this, {
-      tagName: tag.toUpperCase(), attributes: {}, childNodes: [], parentElement: null, heard: [],
-      style: { setProperty: noop, removeProperty: noop }, clientWidth: 320, clientHeight: 100, scrollTop: 0,
-    });
-    this.dataset = new Proxy(this.attributes, {
-      get: (attributes, name) => attributes[dashed(name)],
-      set: (attributes, name, value) => Reflect.set(attributes, dashed(name), String(value)),
-      deleteProperty: (attributes, name) => Reflect.deleteProperty(attributes, dashed(name)),
-    });
-  }
-  get children() { return this.childNodes.filter(node => node instanceof El); }
-  get childElementCount() { return this.children.length; }
-  get firstElementChild() { return this.children[0] ?? null; }
-  get inside() { return this.children.flatMap(child => [child, ...child.inside]); }
-  get root() { return this.parentElement ? this.parentElement.root : this; }
-  get isConnected() { return this.root.tagName === "#DOCUMENT"; }
-  put(node, next) {
-    if (node instanceof El) {
-      if (node === next) return;
-      node.remove();
-      node.parentElement = this;
-    } else node = { textContent: String(node.textContent ?? node) };
-    const at = this.childNodes.indexOf(next);
-    this.childNodes.splice(at < 0 ? this.childNodes.length : at, 0, node);
-  }
-  append(...nodes) { for (const node of nodes) this.put(node); }
-  appendChild(node) { this.put(node); }
-  prepend(node) { this.put(node, this.childNodes[0]); }
-  before(node) { this.parentElement.put(node, this); }
-  after(node) {
-    const around = this.parentElement.childNodes;
-    this.parentElement.put(node, around[around.indexOf(this) + 1]);
-  }
-  remove() {
-    const around = this.parentElement?.childNodes;
-    if (around) around.splice(around.indexOf(this), 1);
-    this.parentElement = null;
-  }
-  replaceChildren(...nodes) {
-    for (const child of this.children) child.remove();
-    this.childNodes = [];
-    this.append(...nodes);
-  }
-  get textContent() { return this.childNodes.map(node => node.textContent).join(""); }
-  set textContent(text) { this.replaceChildren(...[text ?? ""].map(String).filter(Boolean)); }
-  set innerHTML(markup) {
-    this.replaceChildren();
-    parse(markup, this);
-  }
-  insertAdjacentHTML(_, markup) { parse(markup, this); }
-  setAttribute(name, value) { this.attributes[name] = String(value); }
-  getAttribute(name) { return this.attributes[name] ?? null; }
-  hasAttribute(name) { return name in this.attributes; }
-  removeAttribute(name) { delete this.attributes[name]; }
-  get classList() {
-    const names = () => new Set(this.className.split(/\s+/).filter(Boolean));
-    const list = {
-      contains: name => names().has(name),
-      add: (...added) => { this.className = [...names(), ...added].join(" "); },
-      remove: (...gone) => { this.className = [...names()].filter(name => !gone.includes(name)).join(" "); },
-      toggle(name, on = !list.contains(name)) {
-        list.remove(name);
-        if (on) list.add(name);
-        return on;
-      },
-    };
-    return list;
-  }
-  get value() { return this.typed ?? this.attributes.value ?? (this.tagName === "SELECT" ? this.children[0].value : ""); }
-  set value(typed) { this.typed = String(typed); }
-  matches(selector) { return matches(this, selector); }
-  closest(selector) { return this.matches(selector) ? this : this.parentElement?.closest(selector) ?? null; }
-  contains(el) { return !!el && (el === this || this.contains(el.parentElement)); }
-  querySelectorAll(selector) { return this.inside.filter(el => el.matches(selector)); }
-  querySelector(selector) { return this.querySelectorAll(selector)[0] ?? null; }
-  get shown() { return !this.hidden && (!this.parentElement || this.parentElement.shown); }
-  get offsetWidth() { return this.shown ? 320 : 0; }
-  get offsetHeight() { return this.offsetWidth; }
-  getClientRects() { return this.shown ? [1] : []; }
-  getBoundingClientRect() { return { left: 0, top: 0, right: 320, bottom: 320, width: 320, height: 320 }; }
-  scrollIntoView() {}
-  scrollTo(left, top) { this.scrollTop = top; }
-  focus() { this.root.activeElement = this; }
-  blur() { this.root.activeElement = null; }
-  addEventListener(type, fn, options) { this.heard.push({ type, fn, capture: options === true || !!options?.capture }); }
-  removeEventListener(type, fn) { this.heard = this.heard.filter(entry => entry.type !== type || entry.fn !== fn); }
-  fire(type, init = {}) {
-    const path = [];
-    for (let at = this; at; at = at.parentElement ?? at.window) path.push(at);
-    let stopped = false;
-    const event = {
-      type, target: this, cancelable: true, defaultPrevented: false,
-      preventDefault() { event.defaultPrevented = true; }, stopPropagation() { stopped = true; }, ...init,
-    };
-    for (const [at, capture] of [...[...path].reverse().map(at => [at, true]), ...path.map(at => [at, false])]) {
-      if (stopped) break;
-      event.currentTarget = at;
-      for (const heard of at.heard) if (heard.type === type && heard.capture === capture) heard.fn(event);
-      if (!capture) at["on" + type]?.(event);
-    }
-    return event;
-  }
-  click() { this.fire("click", { detail: 1 }); }
-}
-for (const name of ["hidden", "disabled", "open", "checked", "inert"]) {
-  Object.defineProperty(El.prototype, name, {
-    get() { return name in this.attributes; },
-    set(on) {
-      if (on) this.attributes[name] = "";
-      else delete this.attributes[name];
-    },
-  });
-}
-for (const [name, attribute] of [["id", "id"], ["className", "class"], ["type", "type"], ["title", "title"]]) {
-  Object.defineProperty(El.prototype, name, {
-    get() { return this.attributes[attribute] ?? ""; },
-    set(value) { this.attributes[attribute] = String(value); },
-  });
-}
-
-function parse(markup, root) {
-  let at = root;
-  const tokens = /<!--[^]*?-->|<![^>]*>|<\/([\w-]+)>|<([\w-]+)((?:[^>"']|"[^"]*"|'[^']*')*?)(\/?)>|([^<]+)/g;
-  for (const [, closed, tag, attributes, single, text] of markup.matchAll(tokens)) {
-    if (text) at.append(unescaped(text));
-    if (closed) at = at.closest(closed)?.parentElement ?? at;
-    if (!tag) continue;
-    const el = new El(tag);
-    for (const [, name, double, quoted, bare] of attributes.matchAll(/([\w:-]+)(?:=(?:"([^"]*)"|'([^']*)'|([^\s"']+)))?/g)) {
-      el.attributes[name] = unescaped(double ?? quoted ?? bare ?? "");
-    }
-    at.append(el);
-    if (!single && !/^(br|hr|img|input|link|meta)$/.test(tag)) at = el;
-  }
-}
-
-function matches(el, selector) {
-  return selector.split(/,(?![^(]*\))/).some(parts => fits(el, parts.trim().split(/\s+/)));
-}
-
-function fits(el, parts) {
-  const before = parts.slice(0, -1);
-  if (!el || !is(el, parts.at(-1))) return false;
-  if (!before.length) return true;
-  if (before.at(-1) === ">") return fits(el.parentElement, before.slice(0, -1));
-  for (let at = el.parentElement; at; at = at.parentElement) if (fits(at, before)) return true;
-  return false;
-}
-
-function is(el, simple) {
-  const tests = /^[\w-]+|#([\w-]+)|\.([\w-]+)|\[([\w-]+)(?:="?([^\]"]*)"?)?\]|:([\w-]+)(?:\((.*)\))?/g;
-  return [...simple.matchAll(tests)].every(([tag, id, name, attribute, value, pseudo, inner]) =>
-    id ? el.id === id : name ? el.classList.contains(name) :
-    attribute ? el.hasAttribute(attribute) && (value === undefined || el.attributes[attribute] === value) :
-    pseudo === "not" ? !matches(el, inner) : pseudo === "is" ? matches(el, inner) :
-    pseudo === "last-child" ? el.parentElement?.children.at(-1) === el : el.tagName === tag.toUpperCase());
-}
+const { settle } = dom;
 
 // --- made-up games, as the server answers for them ---
 const other = (fen, not) => new Chess(fen).moves({ verbose: true }).find(move => move.lan !== not);
@@ -256,7 +92,7 @@ function serve(...games) {
       return { status: "ready" };
     },
     "/api/session": () => open.session,
-    "/api/timeline": () => ({ player: open.side, result: "1-0", nodes: open.nodes }),
+    "/api/timeline": () => ({ player: open.side, result: open.session.result, nodes: open.nodes }),
     "/api/notes": () => open.coach ? { notes: open.notes, coach: open.coach } : new Error("offline"),
     "/api/position": () => ({ prompt: "The prompt of the mistake." }),
     "/api/best-move": ({ fen }) => ({ side_to_move: fen.includes(" w ") ? "white" : "black", win_percent: 71, eval: "+1.00" }),
@@ -277,131 +113,42 @@ function serve(...games) {
 }
 
 // --- one load of the page ---
-function load(server, { phone = false, still = false, entry = null } = {}) {
-  const document = new El("#document"), ids = new Map();
-  parse(html, document);
-  const body = document.querySelector("body");
-  const window = Object.assign(new El("window"), {
-    scrollY: 0, innerWidth: phone ? 393 : 1280, innerHeight: phone ? 696 : 800, scrollTo(_, y) { window.scrollY = y; },
-    matchMedia: query => Object.assign(new El("media"), { matches: /reduce/.test(query) ? still : phone }),
-    getSelection: () => ({ isCollapsed: true }),
-  });
-  Object.assign(document, {
-    window, body, documentElement: document.querySelector("html"),
-    createElement: tag => new El(tag), createTextNode: textContent => ({ textContent }),
-    getElementById(id) {
-      if (ids.get(id)?.id !== id || !ids.get(id).isConnected) ids.set(id, document.inside.find(el => el.id === id));
-      return ids.get(id) ?? null;
+function load(server, options) {
+  const board = { drawn: [], shapes: [], placed: 0, measured: 0 };
+  const watched = [];
+  const page = dom.load(html, review, server, ({ now }) => ({
+    Chess,
+    Chessground: (_, { events }) => {
+      board.play = events.move;
+      return {
+        state: { dom: { bounds: { clear() { board.measured++; } } }, drawable: { brushes: {} } },
+        set(config) {
+          if (config.fen && config.fen !== board.fen) board.drawn.push([now(), config.fen]);
+          Object.assign(board, config);
+        },
+        setAutoShapes(shapes) { board.shapes = shapes; },
+        setShapes: noop, cancelMove: noop, stop: noop, redrawAll() { board.placed++; },
+      };
     },
-  });
-  const $ = document.getElementById;
-
-  const stack = [entry];
-  let index = 0;
-  const history = {
-    get state() { return stack[index]; },
-    replaceState(state) { stack[index] = structuredClone(state); },
-    pushState(state) { stack.splice(++index, Infinity, structuredClone(state)); },
-    back() { window.fire("popstate", { state: stack[--index] }); },
-    forward() { window.fire("popstate", { state: stack[++index] }); },
-  };
-
-  let now = 0, timers = [];
-  const later = (fn, ms = 0, every) => {
-    const timer = { at: now + ms, fn, every };
-    timers.push(timer);
-    return timer;
-  };
-  const stop = timer => { timers = timers.filter(one => one !== timer); };
-
-  const board = { drawn: [], shapes: [] };
-  const Chessground = (_, { events }) => {
-    board.play = events.move;
-    return {
-      state: { dom: { bounds: { clear: noop } }, drawable: { brushes: {} } },
-      set(config) {
-        if (config.fen && config.fen !== board.fen) board.drawn.push([now, config.fen]);
-        Object.assign(board, config);
-      },
-      setAutoShapes(shapes) { board.shapes = shapes; },
-      setShapes: noop, cancelMove: noop, stop: noop, redrawAll: noop,
-    };
-  };
-
-  const requests = [], held = new Map();
-  const fetch = (url, options) => new Promise((resolve, reject) => {
-    const body = options?.body && JSON.parse(options.body);
-    requests.push(body ? [url, body] : [url]);
-    const answer = structuredClone(server(url, body));
-    const arrive = () => answer instanceof Error ? reject(answer) : resolve({ ok: true, json: async () => answer });
-    const keep = held.get(url);
-    held.delete(url);
-    if (keep) keep(arrive);
-    else arrive();
-  });
-
-  const storage = kept => ({ getItem: key => kept[key] ?? null, setItem(key, value) { kept[key] = value; }, removeItem(key) { delete kept[key]; } });
-  const { openGameAt } = runInNewContext(review, {
-    document, window, history, Chess, Chessground, fetch, URL, URLSearchParams, location: new URL("http://localhost/"),
-    localStorage: storage({}), sessionStorage: storage({ chessAppSession: "1" }), CSS: { escape: String },
-    setTimeout: later, clearTimeout: stop, setInterval: (fn, ms) => later(fn, ms, ms), clearInterval: stop,
-    requestAnimationFrame: fn => later(fn, 16), performance: { now: () => now },
-    getComputedStyle: () => ({ columnGap: "40px", maxWidth: "320px" }),
+    ResizeObserver: class {
+      constructor(changed) { this.changed = changed; }
+      observe(el) { watched.push([el, this.changed]); }
+    },
     // The other pages: the review only asks whether one of them is open.
-    puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [],
+    puzzleMode: false, openingsMode: false, stormRunning: false, solutionPlay: null, puzzleGen: 0, puzzleShapes: [], exercises: [],
     initTraining: noop, initInsights: noop, loadInsights: noop, restoreInsights: noop, reportState: noop, renderTodayProgress: noop,
     refreshCatalogue: noop, refreshDrillSource: noop, closeStormReview: noop, trainingSnapshot: noop, renderDailyStreak: noop,
     trainingChoice: () => ({ title: "Tactics" }), setPuzzleConfig: noop, setPuzzleSettings: noop, onPuzzleSquare: noop,
     setPuzzleMode: async () => true, setOpeningsMode: async () => {},
-  });
+  }), options);
 
-  const page = {
-    $, board, document, window, history, openGameAt,
-    async pass(ms) {
-      const end = now + ms;
-      for (await settle(); ; await settle()) {
-        const [next] = timers.filter(timer => timer.at <= end).sort((a, b) => a.at - b.at);
-        if (!next) break;
-        now = next.at;
-        if (next.every) next.at += next.every;
-        else stop(next);
-        next.fn();
-      }
-      now = end;
-    },
-    // Keeps back the next answer of one address. The returned function lets it through.
-    hold(url) {
-      let through;
-      held.set(url, arrive => { through = arrive; });
-      return async () => {
-        through();
-        await settle();
-      };
-    },
+  return Object.assign(page, {
+    board, watched, ...page.api,
     // The positions that were drawn since the last look, and the times between them.
     drawn() {
       const seen = board.drawn.splice(0);
       page.gaps = seen.slice(1).map(([time], i) => time - seen[i][0]);
       return seen.map(([, fen]) => fen);
-    },
-    // What was asked of one address since the last look.
-    asked(url) {
-      const found = requests.filter(([asked]) => asked === url);
-      for (const request of found) requests.splice(requests.indexOf(request), 1);
-      return found.map(([, body]) => body);
-    },
-    async press(target) {
-      const el = typeof target === "string" ? $(target) : target;
-      assert.ok(el?.shown && !el.disabled, `${el?.id || target} can be pressed`);
-      el.focus();
-      el.click();
-      await settle();
-    },
-    async key(key) {
-      const focused = document.activeElement;
-      const target = focused?.isConnected && focused.shown ? focused : body;
-      if (!target.fire("keydown", { key }).defaultPrevented && key === " " && target.tagName === "BUTTON") target.click();
-      await settle();
     },
     async swipe(dx) {
       const el = page.document.querySelector(".transport .primary:not([hidden])");
@@ -417,15 +164,14 @@ function load(server, { phone = false, still = false, entry = null } = {}) {
       await settle();
     },
     async turn(id) {
-      $(id).checked = !$(id).checked;
-      $(id).fire("change");
+      page.$(id).checked = !page.$(id).checked;
+      page.$(id).fire("change");
       await settle();
     },
     async open(i = 0) {
-      await page.press(document.querySelectorAll("#recent-games button")[i]);
+      await page.press(page.document.querySelectorAll("#recent-games button")[i]);
     },
-  };
-  return page;
+  });
 }
 
 const text = el => el.textContent.replace(/\s+/g, " ").trim();
@@ -1100,4 +846,234 @@ for (const [phone, coach, y] of [[true, true, 0], [true, false, 500], [false, tr
   await page.pass(100);
   assert.equal(page.board.fen, at(white, 9));
   assert.equal(page.window.scrollY, y);
+}
+
+// --- the lines above the board ---
+const above = ({ $ }) => ["task-title", "game-meta", "review-meta", "flag-index", "win-chance"].map(id => $(id).shown ? text($(id)) : null);
+const chance = page => above(page).at(-1);
+const back = ({ $ }) => [text($("task-back")), $("task-back").getAttribute("aria-label")];
+
+// Who, how it ended, which move, which mistake, and the win chance of the player: it follows the player, not the board.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.open();
+  assert.deepEqual(above(page), ["Ben", "White · 10+0 rapid · Won · 80% accuracy", "Move 5", "Mistake 1 of 2", "Win chance 48%"]);
+  await page.press("fwd");
+  assert.deepEqual(above(page).slice(2), ["Move 5", "2 mistakes", "Win chance 49%"]);
+  await page.key("f");
+  assert.equal(page.board.orientation, "black");
+  assert.equal(chance(page), "Win chance 49%");
+  await page.press("reset");
+  await page.press("next-mistake");
+  assert.deepEqual(above(page).slice(2), ["Move 8", "Mistake 2 of 2", "Win chance 54%"]);
+  await page.key("ArrowUp");
+  assert.deepEqual(above(page).slice(2), ["Start", "2 mistakes", "Win chance 40%"]);
+  // What the lines above the board leave out stands in Review tools.
+  assert.equal(text(page.$("scoreboard").querySelector(".muted")), "Ann vs Ben · 1-0");
+}
+
+// A game played as Black. The numbers of the server are White's.
+{
+  const black = game("black", BLACK, [10]);
+  black.session.review_elo = 804.4;
+  black.session.game_url = "https://www.chess.com/game/live/1";
+  black.nodes[9].win_white = 48;
+  black.nodes[10].mate_white = -3;
+  black.nodes[11].mate_white = 1;
+  const page = await start(serve(black));
+  await page.open();
+  assert.deepEqual(above(page), ["Ann", "Black · 10+0 rapid · Lost · 70% accuracy ↗", "Move 5", "Mistake 1 of 1", "Win chance 52%"]);
+  assert.equal(page.$("game-meta").querySelector("a").href, "https://www.chess.com/game/live/1");
+  assert.equal(text(page.$("scoreboard").querySelector(".muted")), "Ann vs Ben · 1-0 · sensitivity ~804 Elo");
+  await page.press("fwd");
+  assert.deepEqual(above(page).slice(3), ["1 mistake", "Mate in 3"]);
+  assert.equal(text(page.$("evaluation")), "Black mates in 3");
+  await page.press("fwd");
+  assert.equal(chance(page), "Mated in 1");
+  assert.equal(text(page.$("evaluation")), "White mates in 1");
+  await page.key("f");
+  assert.equal(chance(page), "Mated in 1");
+
+  // A tried move has its own number, for the player too. It says 52% for whoever made the move.
+  await page.press("reset");
+  await page.move("c8a6");
+  assert.equal(chance(page), "Win chance 52%");
+  await page.key("f");
+  assert.equal(chance(page), "Win chance 52%");
+}
+
+// The same mate is lost for White.
+{
+  const white = game("white", WHITE, [9]);
+  white.nodes[8].mate_white = -3;
+  white.nodes[9].mate_white = 3;
+  const page = await start(serve(white));
+  await page.open();
+  assert.equal(chance(page), "Mated in 3");
+  await page.press("fwd");
+  assert.equal(chance(page), "Mate in 3");
+  // The move of the game, played on the board, leads to the same place.
+  await page.press("reset");
+  await page.move(white.nodes[8].move_uci);
+  assert.equal(chance(page), "Mate in 3");
+}
+
+// The steps of a note have their own numbers. Back at the position itself its mate stands there again.
+{
+  const white = lesson();
+  white.nodes[8].mate_white = 3;
+  const page = await start(serve(white));
+  await page.open();
+  assert.equal(chance(page), "Mate in 3");
+  await page.press("coach-next");
+  await page.pass(3000);
+  assert.match(chance(page), /^Win chance \d+%$/);
+  await page.press("coach-back");
+  assert.equal(chance(page), "Mate in 3");
+}
+
+// A game without a time control leaves it to the PGN. Without both, only the speed is there, and without a speed nothing.
+for (const [header, speed, time] of [
+  ['[TimeControl "900+10"]\n', "rapid", "15+10 rapid · "], ["", "blitz", "Blitz · "], ["", "unknown", ""],
+]) {
+  const white = game("white", WHITE, []);
+  white.pgn = header + white.pgn;
+  Object.assign(white.session, { pgn: white.pgn, time_control: null, speed, result: "1/2-1/2" });
+  const page = await start(serve(white));
+  await page.open();
+  assert.equal(above(page)[1], `White · ${time}Draw · 80% accuracy`);
+}
+
+// No answer for a position: the number on the page belongs to the one before it and goes away. A late one changes nothing.
+for (const answer of [new Error("offline"), { error: "Invalid FEN" }]) {
+  const server = serve(lesson());
+  const page = await start((url, body) => url === "/api/best-move" ? answer : server(url, body));
+  await page.open();
+  assert.equal(chance(page), "Win chance 48%");
+  await page.press("coach-next");
+  await page.pass(3000);
+  assert.deepEqual([chance(page), text(page.$("evaluation"))], ["", ""]);
+  await page.press("coach-back");
+  assert.equal(chance(page), "Win chance 48%");
+  const late = page.hold("/api/best-move");
+  await page.press("coach-next");
+  await page.pass(3000);
+  await page.press("coach-back");
+  await late();
+  assert.equal(chance(page), "Win chance 48%");
+}
+
+// The moves of the Line facts have no number until the engine has looked at them. Then it is the player's, in whole percent.
+{
+  const black = game("black", BLACK, [10]);
+  const server = serve(black);
+  const page = await start((url, body) => url === "/api/best-move" ? { ...server(url, body), win_percent: 71.4 } : server(url, body));
+  await page.open();
+  const numbers = () => page.$("note-facts").querySelectorAll(".step-win").map(el => text(el));
+  assert.deepEqual(numbers(), ["", ""]);
+  await page.press(page.$("note-facts").querySelector(".step"));
+  assert.deepEqual([numbers()[0], chance(page)], ["29%", "Win chance 29%"]);
+  await page.press("reset");
+  for (const button of ["fwd", "fwd"]) await page.press(button);
+  assert.deepEqual(numbers(), []);
+  for (const button of ["back", "back"]) await page.press(button);
+  assert.deepEqual([numbers()[0], chance(page)], ["29%", "Win chance 51%"]);
+}
+
+// Nothing above the board tells how good the answer is while a mistake is played as a puzzle, or in an exercise after a review.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.openGameAt("game-0", "white", 8, { practice: true });
+  await settle();
+  assert.deepEqual(above(page).slice(2), ["Move 5", "Mistake 1 of 2", null]);
+  await page.press("show-answer");
+  assert.equal(chance(page), "Win chance 48%");
+  page.navigate("solve", { source: "lichess" });
+  assert.deepEqual(above(page), ["Tactics", null, "", "", ""]);
+  assert.equal(page.document.body.dataset.source, "lichess");
+  page.navigate("home");
+  assert.equal(page.document.body.dataset.source, "");
+}
+
+// Before the analysis is there the lines name the game and the move. The engine has no number yet.
+{
+  const white = game("white", WHITE, []);
+  const page = await start(serve(white));
+  const analysed = page.hold("/api/analyze");
+  await page.open();
+  await page.press("fwd");
+  const waiting = "Ann vs Ben — analyzing… you can step through the moves now (← / →)";
+  assert.deepEqual(above(page), ["Game review", waiting, "Move 1", "", ""]);
+  await analysed();
+  assert.deepEqual(above(page), ["Ben", "White · 10+0 rapid · Won · 80% accuracy", "Move 1", "No mistakes", "Win chance 41%"]);
+}
+
+// Back names Today when it leads there.
+{
+  const page = await start(serve(game("white", WHITE, [9])));
+  await page.open();
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  const reloaded = await start(serve(game("white", WHITE, [9])), { entry: page.history.state });
+  assert.deepEqual(back(reloaded), ["Today", "Back to Today"]);
+  await page.press("task-back");
+  page.navigate("solve", { source: "lichess" });
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  await page.openGameAt("game-0", "white", 8);
+  await settle();
+  assert.deepEqual(back(page), ["Back", "Back"]);
+  await page.press("task-back");
+  assert.equal(text(page.$("task-title")), "Tactics");
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  page.navigate("games");
+  await page.openGameAt("game-0", "white", 8);
+  assert.deepEqual(back(page), ["Back", "Back"]);
+  const alone = await start(serve(game("white", WHITE, [9])), { entry: page.history.state });
+  assert.deepEqual(back(alone), ["Back", "Back"]);
+}
+
+// An entry can name places that the page does not have: a box without an id, or one that is gone. The others are restored, and
+// the page goes on as before.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  await page.open();
+  const { $, history, entries } = page, { id } = history.state;
+  await page.press("task-back");
+  entries.get(id).offsets = [["", 0, 0], ["gone", 0, 0], ["mistakes", 0, 70], ["note-text", 0, 12]];
+  history.forward();
+  await page.pass(100);
+  assert.equal(history.state.id, id);
+  assert.deepEqual([$("mistakes").scrollTop, $("note-text").scrollTop], [70, 12]);
+  await page.press("fwd");
+  assert.equal(page.board.fen, white.nodes[9].fen);
+  $("mistakes").scrollTop = 30;
+  await page.press("task-back");
+  $("mistakes").scrollTop = 0;
+  history.forward();
+  await page.pass(100);
+  assert.equal($("mistakes").scrollTop, 30);
+}
+
+// The page only watches the board's own size. Each change puts the pieces on their squares again, once for each picture.
+{
+  const page = await start(serve(lesson()));
+  assert.deepEqual(page.watched.map(([el]) => el.id), ["board"]);
+  const [[, changed]] = page.watched;
+  await page.open();
+  await page.pass(100);
+  Object.assign(page.board, { placed: 0, measured: 0 });
+  changed();
+  changed();
+  assert.equal(page.board.placed, 0);
+  await page.pass(20);
+  assert.deepEqual([page.board.placed, page.board.measured > 0], [1, true]);
+  changed();
+  await page.pass(20);
+  assert.equal(page.board.placed, 2);
+  await page.press("task-back");
+  changed();
+  await page.pass(20);
+  assert.equal(page.board.placed, 2);
 }

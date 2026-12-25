@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-  <meta name="theme-color" content="#F6F7F0" />
+  <meta name="theme-color" content="#075844" />
   <title>Chess Coach Board — starting…</title>
   <style>
     :root {
-      --paper: #F6F7F0; --surface: #FFFFFF; --ink: #102D29; --action: #006551;
-      --wash: #DDF3DD; --rule: #D6DED5; --muted: #526963;
+      --paper: #FBFBF6; --surface: #FFFFFF; --ink: #132D26; --muted: #50635B;
+      --action: #075844; --action-deep: #064638; --mint: #CDEBDD; --wash: #E6F0E9; --track: #DDE7E0;
       color-scheme: light;
       font: 100%/1.5 system-ui, sans-serif;
       font-variant-numeric: tabular-nums;
@@ -16,21 +16,20 @@
     }
     * { box-sizing: border-box; }
     body {
-      margin: 0; min-height: 100vh; min-height: 100dvh;
+      margin: 0; min-height: 100svh; overflow-wrap: anywhere;
       background: var(--paper); color: var(--ink);
-      display: grid; place-items: center;
-      padding: calc(24px + env(safe-area-inset-top)) calc(18px + env(safe-area-inset-right))
-               calc(24px + env(safe-area-inset-bottom)) calc(18px + env(safe-area-inset-left));
     }
-    .card {
-      max-width: 440px; width: 100%; text-align: center; overflow-wrap: anywhere;
-      background: var(--surface); border-radius: 14px; padding: 32px clamp(16px, 5vw, 24px);
-      box-shadow: inset 0 0 0 1px var(--rule);
+    header, main { padding: 24px max(20px, (100% - 540px) / 2 + 20px); }
+    header {
+      padding-top: calc(24px + env(safe-area-inset-top));
+      background: linear-gradient(var(--action), var(--action-deep)); color: var(--surface);
     }
-    h1 { font: 700 1.25rem/1.625rem system-ui, sans-serif; letter-spacing: -.025em; margin: 0 0 8px; }
+    main { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
+    h1 { font: 720 2rem/2.25rem system-ui, sans-serif; letter-spacing: -.025em; margin: 0 0 4px; }
+    header p { margin: 0; color: var(--mint); }
     .spinner {
-      width: 48px; height: 48px; margin: 0 auto 24px;
-      border: 4px solid var(--wash);
+      width: 48px; height: 48px; margin: 8px 0 24px;
+      border: 4px solid var(--track);
       border-top-color: var(--action); border-radius: 50%;
       animation: spin 0.9s linear infinite;
     }
@@ -54,7 +53,7 @@
     .progress.show { display: block; }
     .bar {
       height: 8px; border-radius: 4px; overflow: hidden;
-      background: var(--wash);
+      background: var(--track);
     }
     .fill {
       height: 100%; width: 0%; border-radius: 4px;
@@ -74,10 +73,12 @@
   </style>
 </head>
 <body>
-  <div class="card">
-    <div class="spinner" aria-hidden="true"></div>
+  <header>
     <h1>Chess Coach Board</h1>
     <p id="msg">Setting things up…</p>
+  </header>
+  <main>
+    <div class="spinner" aria-hidden="true"></div>
 
     <div class="progress" id="progress" role="progressbar" aria-valuemin="0" aria-valuemax="100">
       <div class="bar"><div class="fill" id="fill"></div></div>
@@ -93,7 +94,7 @@
     <p class="slow" id="slow">Still working — first-time downloads can be slow on a slow connection.
       Hang tight, this window will switch over as soon as the engine is ready.</p>
     <p class="manual" id="manual"><a id="manual-link" href="#">Open the app now →</a></p>
-  </div>
+  </main>
 
   <script>
     // Where the board will be served. App mode binds loopback; default 127.0.0.1:8765. The launcher

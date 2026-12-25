@@ -2,14 +2,12 @@ import { ratingCurveSvg, trainingChoice } from "/training.js";
 import { Chessground } from "/vendor/chessground.min.js";
 import {
   $,
-  closeHistoryDrawer,
   drawArrows,
   escapeHtml,
   ground,
   lsGet,
   lsSet,
   openGameAt,
-  positionResizer,
   reducedMotion,
   renderMarkdown,
   navigate,
@@ -322,7 +320,6 @@ export function setOpeningsMode(on, state) {
       ground.state.dom.bounds.clear();
       drawArrows();
     }
-    closeHistoryDrawer();
     pendingTree = state;
     if (state) {
       openingsClass = $("openings-class").value = state.openingsClass;
@@ -343,7 +340,6 @@ export function setOpeningsMode(on, state) {
       ground.redrawAll();
       drawArrows();
     }
-    positionResizer();
   });
 }
 
@@ -564,7 +560,7 @@ function showLeak(leak, button) {
 
 function navigateTree(e) {
   if (!openingsMode || !openings || !selectedNode || e.defaultPrevented || !treeBoardElement.offsetWidth) return;
-  if (!$("settings").hidden || !$("firstrun").hidden || !$("phone-pop").hidden || !window.getSelection().isCollapsed) return;
+  if (!$("firstrun").hidden || !window.getSelection().isCollapsed) return;
   if (e.altKey || e.ctrlKey || e.metaKey || e.target.closest?.("input, textarea, select, [contenteditable=true]")) return;
   const { parent, row } = treeRows.get(selectedNode);
   if (activeLeakButton) {
@@ -663,11 +659,14 @@ async function openRow(row, options) {
   }
 }
 
-function thumbnail(fen, side) {
+export function thumbnail(fen, side, lastMove) {
   const board = document.createElement("div");
   board.className = "op-thumb";
   board.setAttribute("aria-hidden", "true");
-  Chessground(board, { fen, orientation: side, viewOnly: true, coordinates: false });
+  Chessground(board, {
+    fen, orientation: side, viewOnly: true, coordinates: false,
+    lastMove: lastMove ? [lastMove.slice(0, 2), lastMove.slice(2, 4)] : undefined,
+  });
   return board;
 }
 
@@ -772,7 +771,7 @@ export function initInsights() {
     if (!e.target.open) {
       loads.progress++;
       progressQuery = "";
-    } else if (!progressQuery && !$("history-col").hidden) loadProgress();
+    } else if (!progressQuery && !$("insights").hidden) loadProgress();
   });
   $("insights-costs").addEventListener("toggle", (e) => {
     if (!e.target.open) {
@@ -782,8 +781,9 @@ export function initInsights() {
   });
   $("today-progress").addEventListener("click", () => {
     $("insights-progress").open = true;
-    navigate("games", { anchor: "insights-progress-title" });
+    navigate("games", { source: "insights" });
   });
+  $("games-insights").addEventListener("click", () => navigate("games", { source: "insights" }));
   $("insights-openings-link").addEventListener("click", () => navigate("openings"));
   openingsClass = classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass, (value) => {
     pendingTree = null;

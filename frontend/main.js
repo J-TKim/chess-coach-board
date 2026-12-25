@@ -19,8 +19,11 @@ import {
   renderVerdict,
   revealAnswer,
   updateStatus,
+  winText,
 } from "/notes.js";
 import {
+  drillProgress,
+  exercises,
   initTraining,
   refreshCatalogue,
   refreshDrillSource,
@@ -145,9 +148,7 @@ export let personalizeHistory = true;
 // changed and warn that a restart is needed for a bind-address change to actually take effect.
 let initialLanAccess = false;
 let settingsWebPort = 8765; // last-known port, for the LAN-access hint text
-// True when a custom-model API key is saved but was withheld from this device (see openSettings).
 let llmKeyHidden = false;
-// Same for the Anthropic API key: saved on the host, blanked for anyone on the network.
 let anthropicKeyHidden = false;
 let settingsLanIp = null; // this computer's LAN address (from /api/settings), for the same hint
 
@@ -366,47 +367,14 @@ async function fetchThreats(fen, myGen) {
   }
 }
 
-// The eval bar matches board orientation: the side at the BOTTOM of the board fills from
-// the bottom. White-at-bottom (reviewing white) → white fills up; black-at-bottom → black.
-function applyEvalBarTheme() {
-  const light = "var(--surface)";
-  const dark = "var(--ink)";
-  const fill = $("evalbar-fill");
-  const bar = $("evalbar");
-  if (orient === "white") {
-    fill.style.background = light;
-    bar.style.background = dark;
-  } else {
-    fill.style.background = dark;
-    bar.style.background = light;
-  }
-}
-function setEvalBar(winWhite, mateWhite = null) {
-  const w = winWhite == null ? 50 : winWhite; // phase-1 (no eval yet) -> neutral
-  const bottomShare = orient === "white" ? w : 100 - w;
-  $("evalbar-fill").style.height = `${clamp(bottomShare, 0, 100)}%`;
-  setEvalBarMate(mateWhite);
+function setWinChance(winWhite, mateWhite = null) {
+  const mate = player === "white" ? mateWhite : -mateWhite;
+  $("win-chance").innerHTML = mate
+    ? `<strong>${mate > 0 ? "Mate" : "Mated"} in ${Math.abs(mate)}</strong>`
+    : Number.isFinite(winWhite) ? `Win chance <strong>${winText(winWhite, player)}</strong>` : "";
   $("evaluation").textContent = mateWhite
     ? `${mateWhite > 0 ? "White" : "Black"} mates in ${Math.abs(mateWhite)}`
-    : winWhite == null ? "" : `Win chance · White ${Math.round(w)}% · Black ${Math.round(100 - w)}%`;
-}
-
-// Show a Lichess-style "M5" at the winning side's end of the eval bar (or clear it).
-// `mateWhite`: signed mate distance from White's view (+ = White mates, - = White gets mated).
-function setEvalBarMate(mateWhite) {
-  const el = $("evalbar-mate");
-  if (!el) return;
-  if (mateWhite == null || mateWhite === 0) {
-    el.className = "";
-    el.textContent = "";
-    return;
-  }
-  const winnerIsWhite = mateWhite > 0;
-  const winnerIsBottom = winnerIsWhite === (orient === "white"); // bottom = the oriented player
-  // Contrast with the winner's fill colour: White's fill is light (dark text), Black's is dark.
-  el.style.color = winnerIsWhite ? "var(--ink)" : "var(--surface)";
-  el.textContent = `M${Math.abs(mateWhite)}`;
-  el.className = `show ${winnerIsBottom ? "bottom" : "top"}`;
+    : Number.isFinite(winWhite) ? `Win chance · White ${winText(winWhite, "white")} · Black ${winText(winWhite, "black")}` : "";
 }
 
 // Parse a mate distance out of an eval string like "#5" / "#-3" (from /best-move, side-to-move
@@ -440,7 +408,7 @@ export function gotoNode(n) {
   }
   chess.load(timeline[cur].fen);
   renderBoard();
-  setEvalBar(timeline[cur].win_white, timeline[cur].mate_white);
+  setWinChance(timeline[cur].win_white, timeline[cur].mate_white);
   renderVerdict(null);
   updateStatus();
   updateNav();
@@ -453,16 +421,10 @@ export function returnToReview() {
   gotoNode(anchorNode);
 }
 
-// Flip the board (hotkey `f`). The eval bar + win graph follow `orient`, so flip them too.
 function flipBoard() {
   orient = orient === "white" ? "black" : "white";
-  applyEvalBarTheme();
   renderBoard();
   renderMoveBadge();
-  setEvalBar(
-    timeline[cur] ? timeline[cur].win_white : 50,
-    timeline[cur] ? timeline[cur].mate_white : null,
-  );
   renderGraph();
 }
 
@@ -511,8 +473,8 @@ function undoOne() {
   updateStatus();
   updateNav();
   renderGraph();
-  syncExplore(); // refresh the eval bar for the new explored position
-  refreshBestMoves(); // and the best-move arrows
+  syncExplore();
+  refreshBestMoves();
 }
 
 async function syncExplore() {
@@ -524,12 +486,13 @@ async function syncExplore() {
       body: JSON.stringify({ fen: chess.fen() }),
     }).then((r) => r.json());
     if (gen !== positionGen) return;
-    setEvalBar(
+    setWinChance(
       info.side_to_move === "white" ? info.win_percent : 100 - info.win_percent,
       mateWhiteFromEval(info.eval, info.side_to_move),
     );
     return info;
   } catch (_) {
+    if (gen === positionGen) setWinChance(null);
     return null;
   }
 }
@@ -559,7 +522,7 @@ export function exploreLine(node, ucis) {
   if (practicing) return;
   showLine(node, ucis);
   if (ucis.length) return syncExplore();
-  setEvalBar(timeline[node].win_white, timeline[node].mate_white);
+  setWinChance(timeline[node].win_white, timeline[node].mate_white);
 }
 
 let coachGen = -1;
@@ -661,7 +624,7 @@ async function onUserMove(orig, dest) {
     chatMove = (fm && fm.san) || null;
     cur += 1;
     renderBoard();
-    setEvalBar(timeline[cur].win_white, timeline[cur].mate_white);
+    setWinChance(timeline[cur].win_white, timeline[cur].mate_white);
     renderVerdict(null);
     updateStatus();
     updateNav();
@@ -719,7 +682,7 @@ async function onUserMove(orig, dest) {
   renderVerdict(res, line);
   if (line.node === hiddenAnswerNode) revealAnswer();
   stampCursor();
-  setEvalBar(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
+  setWinChance(moverColor === "white" ? res.move.win_after : 100 - res.move.win_after);
   evalShapes = res.shapes || []; // red refutation arrow drawn on the resulting position
   drawArrows();
 }
@@ -739,7 +702,7 @@ function renderGraph() {
   svg.setAttribute("viewBox", `0 0 ${GW} ${GH}`);
   const x = (i) => (i / (n - 1)) * GW;
   const y = (w) => GH - (w / 100) * GH;
-  // Plot from the reviewed player's perspective, matching the eval bar: the filled area
+  // Plot from the reviewed player's perspective: the filled area
   // grows from the bottom as YOUR side does better, so for black it reads black-on-bottom.
   // During phase-1 (analysing) nodes have no win_white yet -> treat as 50 (flat baseline).
   const hasEval = timeline.some((nd) => nd.win_white != null);
@@ -748,7 +711,7 @@ function renderGraph() {
     return orient === "white" ? w : 100 - w;
   };
 
-  // Two-tone fill split at the eval curve, mirroring the eval bar: each side keeps its own
+  // Two-tone fill split at the eval curve: each side keeps its own
   // colour (light = White, dark = Black) and the reviewed player's side sits on the bottom.
   const pts = timeline.map((nd, i) => `${x(i).toFixed(1)},${y(val(nd)).toFixed(1)}`).join(" L");
   const belowArea = `M0,${GH} L${pts} L${GW},${GH} Z`; // bottom = the player's side
@@ -969,6 +932,8 @@ function renderScoreboard(session) {
   });
   board.innerHTML =
     `<div class="sb-opening" title="Opening">${escapeHtml(session.opening || "—")}</div>` +
+    `<div class="muted">${escapeHtml(`${session.white || "White"} vs ${session.black || "Black"} · ${session.result}`)}` +
+    `${session.review_elo ? ` · sensitivity ~${Math.round(session.review_elo)} Elo` : ""}</div>` +
     `<div class="sb-acc">` +
     `<span class="sb-acc-main"><b>${myAcc}</b><span class="sb-acc-lbl">accuracy (${sideLabel})</span></span>` +
     `<span class="sb-acc-opp">opponent ${oppAcc}</span>` +
@@ -1072,8 +1037,11 @@ function updateNav() {
   $("coach-steps").hidden = $("coach-next").hidden = !inNote;
   $("reset").hidden = inNote || !away;
   $("next-mistake").hidden = away;
-  $("flag-index").textContent = analyzing ? "" : !mistakes.length ? "No flags" :
-    currentMistake < 0 ? `${mistakes.length} flagged` : `${currentMistake + 1} of ${mistakes.length}`;
+  const move = timeline[reviewedMoveNode()];
+  $("review-meta").textContent = move ? "Move " + move.move_number : "Start";
+  $("flag-index").textContent = analyzing ? "" :
+    atMistakeAnchor() ? `Mistake ${currentMistake + 1} of ${mistakes.length}` :
+    `${mistakes.length || "No"} mistake${mistakes.length === 1 ? "" : "s"}`;
   $("best-toggle").checked = bestArrowOn ?? ((!exploring || inNote) && atMistakeAnchor());
   syncCoachExcerpt();
   $("back").disabled = !exploring && (practicing || cur <= 0);
@@ -1223,25 +1191,17 @@ async function sendChat(ev) {
 
 // --- init ----------------------------------------------------------------
 function applySession(session) {
-  const sens = session.review_elo
-    ? ` · sensitivity ~${Math.round(session.review_elo)} Elo`
-    : "";
   const opponent = session.player === "white" ? session.black : session.white;
   const capitalize = value => value && value[0].toUpperCase() + value.slice(1);
   const speed = session.speed !== "unknown" && session.speed;
   $("task-title").textContent = opponent && opponent !== "?" ? opponent : "Game review";
-  $("review-meta").textContent = [
-    capitalize(speed), formatTimeControl(session.time_control) || timeControl(session.pgn),
-    capitalize(session.player), capitalize(remoteResult(session.result, session.player)),
-  ].filter(Boolean).join(" · ");
   currentGameUrl = session.game_url || null;
-  setGameMeta(
-    session.white,
-    session.black,
-    currentGameUrl,
-    ` — ${session.result} · reviewing ${session.player} ` +
-      `(acc W ${session.accuracy_white} / B ${session.accuracy_black}) · ${session.num_mistakes} mistakes${sens}`
-  );
+  const time = [formatTimeControl(session.time_control) || timeControl(session.pgn), speed].filter(Boolean).join(" ");
+  const accuracy = session.player === "white" ? session.accuracy_white : session.accuracy_black;
+  setGameMeta([
+    capitalize(session.player), capitalize(time),
+    { win: "Won", loss: "Lost", draw: "Draw" }[remoteResult(session.result, session.player)], `${accuracy}% accuracy`,
+  ].filter(Boolean).join(" · "));
   mistakes = session.mistakes.map((m, i) => ({ ...m, explain: (session.explain || [])[i] }));
   // Remember the game (PGN + names) so "Review other side" can re-open it for the opponent.
   if (session.pgn) currentPgn = session.pgn;
@@ -1405,15 +1365,18 @@ function applyTimeline(tl) {
   timeline = tl.nodes || [];
   player = tl.player || "white";
   orient = player; // orientation follows the reviewed side until the user flips (f)
-  applyEvalBarTheme();
   renderMoveList();
   // Re-check "Review other side" now that the timeline exists: applySession() runs first and checks
   // it too early (with an empty timeline), which used to leave the button hidden for every game.
   updateFlipReviewButton();
 }
 
-const roots = { home: "today-view", train: "train-view", games: "history-col", openings: "openings-view" };
-const titles = { home: "Today", train: "Train", games: "Games", openings: "Openings", review: "Game review", storm: "Storm" };
+const roots = { home: "today-view", games: "history-col", openings: "openings-view", settings: "settings-view" };
+const pages = {
+  progress: { root: "home", view: "week-view", title: "Progress" },
+  insights: { root: "games", view: "insights", title: "Insights" },
+};
+const titles = { home: "Today", games: "Games", openings: "Openings", settings: "Settings", review: "Game review", storm: "Storm" };
 const entries = new Map();
 const lastRoot = new Map();
 let route;
@@ -1434,12 +1397,22 @@ let focusKey = "";
 let pendingLanding = false;
 let restoring = false;
 
+function subPage({ kind, source }) {
+  const page = pages[source];
+  return page?.root === kind ? page : undefined;
+}
+
+function savedRoute(value) {
+  const place = name => name === "train" ? "home" : name;
+  return value && { ...value, root: place(value.root), kind: place(value.kind) };
+}
+
 function descriptor(kind, opts = {}) {
   const task = !Object.hasOwn(roots, kind);
   return {
     version: 1, id: Date.now().toString(36) + Math.random().toString(36).slice(2),
     parent: opts.replace ? null : route?.id || null,
-    root: task ? opts.root || route?.root || (kind === "review" ? "games" : "train") : kind,
+    root: task ? opts.root || route.root : kind,
     kind, source: opts.source, game: opts.game, side: opts.side, node: opts.node,
     practice: !!opts.practice, branch: opts.branch, returnKey: focusKey,
   };
@@ -1487,7 +1460,7 @@ function captureOffsets() {
   const state = entries.get(route.id);
   state.y = window.scrollY;
   const host = $(roots[route.kind] || "workspace");
-  state.offsets = [...host.querySelectorAll(".board-col, .chat-messages, #movelist, #mistakes, #paste-pgn, #note-text")]
+  state.offsets = [...host.querySelectorAll(".chat-messages, #movelist, #mistakes, #paste-pgn, #note-text")]
     .map(el => [el.id, el.scrollLeft, el.scrollTop]);
 }
 
@@ -1496,15 +1469,15 @@ function remember() {
   captureOffsets();
   const state = entries.get(route.id);
   state.focus = focusKey || state.focus;
-  if (route.kind === route.root && $("week-view").hidden) lastRoot.set(route.root, state);
-  if (route.kind === "train") state.statsOpen = $("train-stats").open;
+  const page = subPage(route);
+  if (route.kind === route.root && !page) lastRoot.set(route.root, state);
   if (route.kind === "games") {
     state.games = { mode: historyMode, count: historyCount,
       filters: [...$("history-col").querySelectorAll("form input:not([type=file]), form select")].map(el => [el.id, el.value]),
       supabaseGames, supabaseTotal, remote: remoteRows, status: sourceMessage,
       chesscomHint: !$("chesscom-hint").hidden };
   }
-  if (route.kind === "openings" || route.kind === "games") state.report = reportState(route.kind);
+  if (route.kind === "openings" || page === pages.insights) state.report = reportState(route.kind);
   if (puzzleMode && route.kind !== "storm") state.snapshot = trainingSnapshot();
   if (route.kind === "review" && reviewReady) {
     state.cursor = {
@@ -1542,28 +1515,23 @@ function restoreGames(saved) {
   sourceFeedback(saved.status || ($("history-list").childElementCount ? "" : "Select Load to see matching games."));
 }
 
-function finishEntry(gen, state, actions = userActions, anchor) {
+function finishEntry(gen, state, actions = userActions) {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (gen !== navGen) return;
     if (actions !== userActions) {
       restoring = false;
       return;
     }
-    for (const [id, left, top] of state.offsets || []) {
-      const el = id ? $(id) : document.querySelector(".board-col");
-      el?.scrollTo(left, top);
-    }
+    for (const [id, left, top] of state.offsets || []) $(id)?.scrollTo(left, top);
     window.scrollTo(0, state.y || 0);
-    const target = anchor ? $(anchor) :
+    const target =
       [...document.querySelectorAll("[data-key]")].find(el => el.dataset.key === state.focus && el.getClientRects().length) ||
       (state.focus && $(state.focus));
-    if (anchor) target.scrollIntoView({ block: "start" });
     const heading = $(route.kind === route.root ? "root-title" : "task-title");
-    if (!modal() && $("phone-pop").hidden) {
+    if (!modal()) {
       (target && target.getClientRects().length && !target.disabled ? target : heading).focus({ preventScroll: true });
     }
     restoring = false;
-    applyBoardSize();
     if ($("board").offsetWidth) {
       ground.state.dom.bounds.clear();
       if (puzzleMode || reviewReady) drawArrows();
@@ -1574,26 +1542,40 @@ function finishEntry(gen, state, actions = userActions, anchor) {
 function showRoute() {
   const { kind, root, source } = route;
   const task = kind !== root;
-  const week = kind === "home" && source === "progress";
+  const page = subPage(route);
   document.body.dataset.view = kind;
-  const selected = task ? (kind === "review" ? "games" : "train") : root;
+  document.body.dataset.source = source ?? "";
+  const selected = task ? (kind === "review" ? "games" : "home") : root;
   for (const tab of document.querySelectorAll(".tabs button")) {
     if (tab.dataset.root === selected) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
-  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key || week;
+  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key || !!page;
+  for (const other of Object.values(pages)) $(other.view).hidden = other !== page;
   $("root-header").hidden = task;
-  $("week-back").hidden = $("week-view").hidden = !week;
-  $("today-date").hidden = kind !== "home" || week;
+  const back = $("root-back");
+  back.hidden = !page;
+  if (page) {
+    const place = titles[entries.get(route.parent)?.tab || root];
+    back.querySelector("span").textContent = place;
+    back.setAttribute("aria-label", "Back to " + place);
+  }
+  $("today-date").hidden = kind !== "home" || !!page;
   $("task-header").hidden = !task;
   $("workspace").hidden = !task;
   $("puzzle-rail").hidden = kind === "review" || !task;
   document.querySelector(".question").hidden = $("puzzle-rail").hidden || kind === "storm";
   document.querySelector(".side-col").hidden = kind !== "review";
   $("game-meta").hidden = kind !== "review";
-  const title = week ? "Progress" : titles[kind] || trainingChoice(source).title;
+  const title = page?.title || titles[kind] || trainingChoice(source).title;
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
+  labelBack();
+}
+
+export function labelBack(today = (entries.get(route.parent) ?? { tab: route.root }).tab === "home") {
+  $("task-back").querySelector("span").textContent = today ? "Today" : "Back";
+  $("task-back").setAttribute("aria-label", today ? "Back to Today" : "Back");
 }
 
 export function updateTrainingRoute(source) {
@@ -1611,18 +1593,21 @@ function goBack() {
 }
 
 export function navigate(kind, opts = {}) {
-  if (!opts.entry && !opts.replace && kind === route?.kind && Object.hasOwn(roots, kind)) {
-    closePhonePop();
-    if (!$("week-view").hidden) goBack();
-    else if (kind === "home") refreshDrillProgress();
-    return;
+  const page = subPage(opts.entry || { kind, source: opts.source });
+  const left = subPage(route);
+  if (!opts.entry && !opts.replace && kind === route.kind && Object.hasOwn(roots, kind)) {
+    if (page === left) {
+      if (kind === "home") refreshDrillProgress();
+      return;
+    }
+    if (entries.get(route.parent)?.tab === kind) return goBack();
   }
   const gen = ++navGen;
   if (!opts.prepared) remember();
-  closePhonePop();
+  if (route.kind === "settings") leaveSettings();
   closeModal();
-  const leavingWeek = !$("week-view").hidden;
-  const withinHome = kind === "home" && route.kind === "home" && (leavingWeek || opts.entry?.source === "progress");
+  const leavingWeek = left === pages.progress;
+  const withinHome = kind === "home" && route.kind === "home" && (leavingWeek || page === pages.progress);
   if (leavingWeek) weekGen++;
   if (!withinHome) {
     chatGen++;
@@ -1634,6 +1619,7 @@ export function navigate(kind, opts = {}) {
     $("analysis-progress").hidden = true;
     $("flag-index").textContent = "";
     $("review-meta").textContent = "";
+    $("win-chance").textContent = "";
     ground.cancelMove();
     ground.stop();
     ground.setShapes([]);
@@ -1642,7 +1628,8 @@ export function navigate(kind, opts = {}) {
   const outgoing = route;
   route = opts.entry || descriptor(kind, opts);
   if (!opts.pop) history[opts.replace ? "replaceState" : "pushState"](route, "", "/");
-  const state = entries.get(route.id) || (kind === route.root && !opts.reset ? { ...lastRoot.get(kind) } : {});
+  const state = entries.get(route.id) || (kind === route.root && !page && !opts.reset ? { ...lastRoot.get(kind) } : {});
+  if (kind === route.root && !page) state.tab = kind;
   const actions = userActions;
   entries.set(route.id, state);
   if (opts.pop && outgoing?.parent === route.id && outgoing.returnKey) state.focus = outgoing.returnKey;
@@ -1650,10 +1637,13 @@ export function navigate(kind, opts = {}) {
   restoring = true;
   $("route-message").textContent = opts.message || "";
   showRoute();
-  if (!$("week-view").hidden) {
+  if (page === pages.progress || kind === "settings") {
     state.focus = "root-title";
     state.y = 0;
+  }
+  if (page === pages.progress) {
     renderWeek($("today-date").dateTime);
+    refreshCatalogue();
   }
   if (withinHome) {
     if (leavingWeek) {
@@ -1671,6 +1661,7 @@ export function navigate(kind, opts = {}) {
   if (kind === "home") {
     if (!opts.resume) refreshDrillProgress();
   }
+  if (kind === "settings") activateSettingsTab(puzzleMode ? "puzzles" : "account");
   if (kind === "review") {
     $("workspace").inert = true;
     $("workspace").style.visibility = "hidden";
@@ -1688,16 +1679,13 @@ export function navigate(kind, opts = {}) {
     kind, source: route.source, resume: opts.resume || opts.pop, traverse: opts.pop, snapshot: state.snapshot,
     report: state.report, branch: route.branch,
   });
-  if (kind === "home" || kind === "train") renderTrain(state.statsOpen);
-  applyBoardSize();
+  if (kind === "home") renderTrain();
   if (kind !== route.root) {
     window.scrollTo(0, 0);
-    document.querySelector(".board-col").scrollTop = 0;
     $("task-title").focus({ preventScroll: true });
   } else if (!opts.pop) {
-    if (opts.anchor) $(opts.anchor).scrollIntoView({ block: "start" });
-    else window.scrollTo(0, 0);
-    $(opts.anchor || "root-title").focus({ preventScroll: true });
+    window.scrollTo(0, 0);
+    $("root-title").focus({ preventScroll: true });
   }
   if (kind !== route.root && !opts.pop && !opts.resume && (kind !== "review" || opts.open)) restoring = false;
   if (kind === "review" && !opts.open) {
@@ -1709,22 +1697,16 @@ export function navigate(kind, opts = {}) {
     ready.then(ok => {
       if (gen !== navGen) return;
       if (ok === false) {
-        navigate("train", { replace: true, message: "This puzzle is no longer active. Start again below." });
-      } else if (restoring) finishEntry(gen, state, actions, opts.anchor);
+        navigate("home", { replace: true, reset: true, message: "This puzzle is no longer active. Start again below." });
+      } else if (restoring) finishEntry(gen, state, actions);
     });
   }
   return gen;
 }
 
-function renderTrain(statsOpen = $("train-stats").open) {
-  $("train-start").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
-  $("today-train").hidden = !trainingEnabled;
-  if (trainingEnabled) {
-    $("train-status").textContent = "";
-    if ($("train-stats").open !== statsOpen) $("train-stats").open = statsOpen;
-    else if (route.kind === "train") refreshCatalogue();
-  }
-  $("today-training-status").textContent = $("train-status").textContent;
+function renderTrain() {
+  $("today-train").hidden = $("pz-mode-storm").hidden = !trainingEnabled;
+  refreshCatalogue();
 }
 
 async function configureTraining() {
@@ -1734,12 +1716,12 @@ async function configureTraining() {
   const failed = !!cfg?.error || typeof cfg?.enabled !== "boolean";
   trainingEnabled = !!cfg?.enabled && !failed;
   if (trainingEnabled) setPuzzleConfig(cfg);
-  else $("today-streak").hidden = true;
-  $("train-retry").hidden = $("today-training-retry").hidden = !failed;
-  if (!trainingEnabled) {
+  else {
     setTodayDate();
-    $("train-status").textContent = failed ? "Could not load training." : "Training is disabled.";
+    $("today-streak").hidden = $("train-engine").hidden = true;
   }
+  $("today-training-retry").hidden = !failed;
+  $("today-training-status").textContent = trainingEnabled ? "" : failed ? "Could not load training." : "Training is disabled.";
   renderTrain();
   if (route.kind === "home") refreshDrillProgress();
 }
@@ -1762,9 +1744,9 @@ async function refreshDrillProgress() {
   renderDailyStreak(days.daily_streak, days.best_daily_streak);
   dayStaleAt = nextDayHint(started);
   const { done, total, modes } = drillProgress(days);
-  for (const { row, day, target, complete } of modes) {
-    if (row.disabled || target == null) continue;
-    const label = row.querySelector("strong") || row;
+  for (const { source, available, day, target, complete } of modes) {
+    if (!available || target == null) continue;
+    const label = picker.querySelector(`[data-source="${source}"] strong`);
     const line = document.createElement("span");
     line.className = "drill-status";
     if (target > 0) {
@@ -1776,7 +1758,7 @@ async function refreshDrillProgress() {
         label.append(badge);
       }
     } else {
-      line.textContent = ["your_games", "endgame"].includes(row.dataset.source) ? "No cards due" : "No cards";
+      line.textContent = ["your_games", "endgame"].includes(source) ? "No cards due" : "No cards";
     }
     label.append(line);
   }
@@ -1786,23 +1768,6 @@ async function refreshDrillProgress() {
   if (!$("week-view").hidden && days.day > $("week-table").querySelector("th:last-child time").dateTime) {
     renderWeek(days.day);
   }
-}
-
-function drillProgress(days) {
-  let done = 0, total = 0;
-  const modes = [];
-  for (const row of $("today-train").querySelectorAll("button[data-source]")) {
-    const source = row.dataset.source;
-    const key = source === "lichess" ? "tactics" : source;
-    const day = days[key];
-    const target = day ? day.goal ?? day.total : days.goals?.[key];
-    const enabled = !row.disabled && target > 0;
-    const complete = enabled && day?.done >= target;
-    if (enabled) total++;
-    if (complete) done++;
-    modes.push({ row, day, target, complete });
-  }
-  return { done, total, modes };
 }
 
 function validWeekDay(days) {
@@ -1820,8 +1785,7 @@ async function renderWeek(day) {
   const head = table.tHead.rows[0];
   const body = table.tBodies[0];
   if (!body.rows.length) {
-    const titles = [...$("today-train").querySelectorAll("button[data-source]")].map(row => trainingChoice(row.dataset.source).title);
-    for (const title of [...titles, "Done"]) {
+    for (const title of [...exercises.map(exercise => exercise.title), "Done"]) {
       const row = body.insertRow();
       const label = document.createElement("th");
       label.scope = "row";
@@ -2050,7 +2014,8 @@ async function boot() {
   const gen = navGen;
   const saved = savedActivity();
   const legacy = lsGet(ACTIVITY_KEY);
-  const entry = history.state?.kind === "home" && history.state.source === "progress" ? route : history.state;
+  const stored = savedRoute(history.state);
+  const entry = stored && subPage(stored) === pages.progress ? route : stored;
   history.replaceState(validRoute(entry) ? entry : route, "", "/");
   const sessionVersion = sessionGen;
   const config = configureTraining();
@@ -2092,7 +2057,7 @@ async function boot() {
   }
   if (validRoute(entry)) {
     if (["solve", "drill", "storm"].includes(entry.kind) && !trainingEnabled) {
-      navigate("train", { replace: true, message: "Training is unavailable." });
+      navigate("home", { replace: true, message: "Training is unavailable." });
     } else {
       navigate(entry.kind, { entry, replace: true, resume: true });
     }
@@ -2100,8 +2065,8 @@ async function boot() {
   }
   if (saved === "puzzles") {
     const choice = trainingChoice();
-    if (!trainingEnabled || !choice.known) navigate("train", { replace: true, message: "Choose an available activity." });
-    else navigate(choice.kind, { ...choice, root: "train", resume: true, replace: true });
+    if (!trainingEnabled || !choice.known) navigate("home", { replace: true, resume: true, message: "Choose an available activity." });
+    else navigate(choice.kind, { ...choice, root: "home", resume: true, replace: true });
   } else if (saved === "openings") navigate("openings", { replace: true });
   else if (legacy === "analyze" && liveReview) navigate("review", { ...liveReview, root: "games", replace: true });
   else if (legacy && legacy !== "analyze") $("route-message").textContent = "Saved activity unavailable. Choose a tab.";
@@ -2118,7 +2083,11 @@ export async function setActivity(name, opts = {}) {
   lsSet(ACTIVITY_KEY, name === "puzzles" ? "1" : name);
   const report = setOpeningsMode(name === "openings", opts.report);
   const puzzle = setPuzzleMode(name === "puzzles", opts);
-  if (opts.kind === "games") await restoreInsights(opts.report);
+  if (subPage(opts) === pages.insights) {
+    const loaded = restoreInsights(opts.report);
+    if (opts.traverse) await loaded;
+  }
+  if (opts.kind === "settings") await loadSettings();
   await report;
   return puzzle;
 }
@@ -2247,7 +2216,7 @@ async function checkOnline() {
     // No local LLM, so the AI chat / coach summary go through Claude over the network.
     msg +=
       " The <b>AI chat &amp; coach summary</b> also won't work — they need internet (or a " +
-      "local LLM, which you can set up in ⚙ Settings).";
+      "local LLM, which you can set up in Settings).";
   }
   msg += " Paste or upload a PGN to review a game.";
   showSetupBanner(banner, false, msg, () =>
@@ -2255,12 +2224,6 @@ async function checkOnline() {
   );
 }
 
-// --- update-available banner (app mode only) -----------------------------
-// Hits /api/update-check (throttled GitHub release lookup). Non-blocking, dismissible notice when a
-// newer release is out: info-blue for minor/patch, red for a major bump. Self-updatable installs
-// (git/zip) get a one-click "Update now" (staged, applied by the launcher on the next reopen); the
-// read-only .app gets a download link. Dismissal is remembered per version, so a newer release
-// re-notifies. Fire-and-forget; failures are silent.
 async function checkUpdates() {
   // Shown on EVERY launch, not just the double-click app: someone who cloned the repo and runs
   // `uv run python scripts/run_web.py` (or reaches the board through Claude Code) has no other way
@@ -2280,8 +2243,7 @@ async function checkUpdates() {
 
   const major = info.severity === "major";
   banner.classList.remove("guide");
-  banner.classList.toggle("err", major); // red for major, else the info-blue .update
-  banner.classList.toggle("update", !major);
+  banner.classList.toggle("err", major);
   const v = escapeHtml(info.latest);
   const lead = major ? `<b>Major update v${v} available.</b>` : `<b>Update available — v${v}.</b>`;
   // git/zip self-update in place; the read-only .app needs a guided manual download. Without a
@@ -2395,6 +2357,7 @@ async function applyUpdate(btn) {
 // behind Claude Code) can find out a release is out, and re-check after dismissing. Forces a fresh
 // GitHub lookup rather than trusting the throttled cache.
 async function checkUpdateFromSettings() {
+  const gen = settingsGen;
   const btn = $("set-check-update");
   const status = $("set-update-status");
   const detail = $("set-update-detail");
@@ -2408,6 +2371,7 @@ async function checkUpdateFromSettings() {
     info = null;
   }
   btn.disabled = false;
+  if (gen !== settingsGen) return;
   if (!info || (!info.latest && !info.current)) {
     status.textContent = "Couldn't check right now (are you online?).";
     return;
@@ -2762,12 +2726,11 @@ function beginProvisional(pgn, side, metaText) {
     timeline = prov;
     player = side === "white" || side === "black" ? side : "white";
     orient = player;
-    applyEvalBarTheme();
     renderMoveList(); // provisional notation: navigable immediately, glyphs fill in later
     gotoNode(0);
     provisionalMoved = false;
     const tail = metaText || "analyzing… you can step through the moves now (← / →)";
-    setGameMeta(hdr.white, hdr.black, currentGameUrl, ` — ${tail}`);
+    setGameMeta(`${hdr.white || "White"} vs ${hdr.black || "Black"} — ${tail}`);
   } else {
     timeline = [];
     renderMoveList();
@@ -2963,7 +2926,6 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
   chatSession = null;
   if (cursor) {
     orient = cursor.orient;
-    applyEvalBarTheme();
     currentMistake = mistakes[cursor.currentMistake]?.node_index === cursor.anchorNode ? cursor.currentMistake : -1;
     anchorNode = clamp(cursor.anchorNode, 0, timeline.length - 1);
     pendingGotoPly = cursor.hidden >= 0 ? cursor.hidden : cursor.cur;
@@ -3087,7 +3049,7 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   renderRecent();
   historyMessage = historyGames.length ? doneMsg || "" : "No analyzed games yet. Choose a source or paste a PGN.";
   if (historyMode === "normal") renderMyGames();
-  if (route.kind === "games") loadInsights();
+  if (subPage(route) === pages.insights) loadInsights();
 }
 
 function renderMyGames() {
@@ -3232,7 +3194,6 @@ async function openSupabaseGame(gameId, row) {
   $("history-status").textContent = "";
   batchInfo = null;
   stopPolling();
-  closeHistoryDrawer();
   beginProvisional(res.pgn, res.side);
   onAnalysisReady();
 }
@@ -3384,16 +3345,14 @@ function gameLink(url, className) {
 
 // Render the board-header line: "White vs Black" + an optional ↗ source-site link + a details tail.
 // Built via DOM (not innerHTML) so the URL/names can't break out of an attribute or inject markup.
-function setGameMeta(white, black, url, tail) {
+function setGameMeta(text) {
   const gm = $("game-meta");
-  if (!gm) return;
   gm.textContent = "";
-  const names = document.createElement("span");
-  names.textContent = `${white || "White"} vs ${black || "Black"}`;
-  gm.appendChild(names);
-  const link = gameLink(url, "meta-open");
+  const line = document.createElement("span");
+  line.textContent = text + " ";
+  gm.appendChild(line);
+  const link = gameLink(currentGameUrl, "meta-open");
   if (link) gm.appendChild(link);
-  if (tail) gm.appendChild(document.createTextNode(tail));
 }
 
 // The original game's URL from PGN Site/Link headers (mirrors history.game_url_from_headers).
@@ -3537,7 +3496,7 @@ function updateChesscomSyncUI() {
 function updateLanHint() {
   const host = settingsLanIp || "<this computer's LAN IP>";
   $("set-lan-connect").textContent = $("set-lan-access").checked
-    ? `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under 📱 Phone at the top (the board is at http://${host}:${settingsWebPort}, but other devices must scan the code to pair first).`
+    ? `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at http://${host}:${settingsWebPort}, but other devices must scan the code to pair first).`
     : "";
 }
 
@@ -3576,15 +3535,14 @@ function updateSkillUI() {
   }
 }
 
-let dialogOpener;
 let dialogGen = 0;
+let settingsGen = 0;
 
 function modal() {
   return document.querySelector(".firstrun-overlay:not([hidden])");
 }
 
 function showModal(dialog) {
-  dialogOpener = document.activeElement;
   dialog.hidden = false;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = true;
   dialog.querySelector("button, input").focus();
@@ -3596,23 +3554,20 @@ function closeModal() {
   if (!dialog) return;
   dialog.hidden = true;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = false;
-  const opener = dialogOpener?.getClientRects().length ? dialogOpener : $("settings-toggle");
-  opener.focus({ preventScroll: true });
+  $("root-title").focus({ preventScroll: true });
 }
 
-async function openSettings() {
-  const token = ++dialogGen;
-  $("settings-status").textContent = "";
-  let data;
-  try {
-    data = await fetch("/api/settings").then((r) => r.json());
-  } catch (_) {
-    $("settings-status").textContent = "Could not load settings.";
-    if (token === dialogGen) showModal($("settings"));
-    return;
-  }
-  if (token !== dialogGen) return;
-  const s = data.settings || {};
+async function loadSettings() {
+  const gen = settingsGen;
+  $("settings-status").textContent = "Loading…";
+  $("settings-form").hidden = $("settings-save").hidden = $("settings-retry").hidden = true;
+  const data = await fetch("/api/settings").then((r) => r.json()).catch(() => null);
+  if (gen !== settingsGen) return;
+  const s = data?.settings;
+  $("settings-status").textContent = s ? "" : "Could not load settings.";
+  $("settings-form").hidden = $("settings-save").hidden = !s;
+  $("settings-retry").hidden = !!s;
+  if (!s) return;
   $("set-username").value = s.username || "";
   $("set-chesscom").value = s.chesscom_username || "";
   $("set-chesscom-sync").checked = s.chesscom_sync !== false; // auto-sync new games (default on)
@@ -3689,26 +3644,31 @@ async function openSettings() {
   $("set-sf-status").textContent = data.stockfish_ok
     ? "Stockfish engine found ✓"
     : "Stockfish not found — analysis won't run until this points at the engine.";
-  // Open on the tab most relevant to what the user is doing (Puzzles while solving, else Account).
-  activateSettingsTab(puzzleMode ? "puzzles" : "account");
-  showModal($("settings"));
-  if (!puzzleMode) $("set-username").focus();
 }
 
-// Switch the Settings panel to one category tab.
+function leaveSettings() {
+  settingsGen++;
+  closePhoneAccess();
+}
+
 function activateSettingsTab(name) {
-  document
-    .querySelectorAll(".set-tab-btn")
-    .forEach((b) => b.classList.toggle("active", b.dataset.tab === name));
+  for (const tab of document.querySelectorAll(".set-tab-btn")) {
+    tab.classList.toggle("active", tab.dataset.tab === name);
+    tab.setAttribute("aria-selected", tab.dataset.tab === name);
+  }
   document
     .querySelectorAll(".set-panel")
     .forEach((p) => p.classList.toggle("active", p.dataset.panel === name));
+  document.querySelector(".set-actions").hidden = name === "phone";
+  closePhoneAccess();
+  if (name === "phone") openPhoneAccess();
 }
 
 // One-click model detection: fill in the default URL if blank, ask the backend what models the
 // local server offers (Ollama-native or OpenAI-compatible), populate the picker, and auto-select
 // the first one if none is chosen yet.
 async function detectOllama() {
+  const gen = settingsGen;
   const status = $("set-ollama-status");
   status.textContent = "Looking for models…";
   const url = $("set-local-llm-url").value.trim();
@@ -3717,9 +3677,10 @@ async function detectOllama() {
     const q = url ? `?url=${encodeURIComponent(url)}` : "";
     data = await fetch(`/api/ollama/models${q}`).then((r) => r.json());
   } catch (_) {
-    status.textContent = "Could not reach the server.";
+    if (gen === settingsGen) status.textContent = "Could not reach the server.";
     return;
   }
+  if (gen !== settingsGen) return;
   if (!data.ok) {
     status.textContent = data.error || "No model server found.";
     return;
@@ -3749,9 +3710,12 @@ async function detectOllama() {
 }
 
 async function saveSettings(e) {
-  const token = dialogGen;
+  const gen = settingsGen;
+  const report = (text) => {
+    if (gen === settingsGen) $("settings-status").textContent = text;
+  };
   e.preventDefault();
-  $("settings-status").textContent = "Saving…";
+  report("Saving…");
   const patch = {
     username: $("set-username").value.trim(),
     chesscom_username: $("set-chesscom").value.trim(),
@@ -3780,8 +3744,9 @@ async function saveSettings(e) {
   patch.player_elo = $("set-skill-auto").checked ? "" : $("set-elo").value.trim();
   // Only send the bind address when the box actually changed, so saving anything else never
   // overwrites a host set another way (e.g. CHESS_WEB_HOST pointing at one specific interface).
-  const lanChanged = $("set-lan-access").checked !== initialLanAccess;
-  if (lanChanged) patch.web_host = $("set-lan-access").checked ? "0.0.0.0" : "127.0.0.1";
+  const lanAccess = $("set-lan-access").checked;
+  const lanChanged = lanAccess !== initialLanAccess;
+  if (lanChanged) patch.web_host = lanAccess ? "0.0.0.0" : "127.0.0.1";
   let res;
   try {
     res = await fetch("/api/settings", {
@@ -3790,11 +3755,11 @@ async function saveSettings(e) {
       body: JSON.stringify(patch),
     }).then((r) => r.json());
   } catch (_) {
-    $("settings-status").textContent = "Could not save settings.";
+    report("Could not save settings.");
     return;
   }
   if (res.error) {
-    $("settings-status").textContent = res.error;
+    report(res.error);
     return;
   }
   appUsername = (res.settings && res.settings.username) || "";
@@ -3802,15 +3767,8 @@ async function saveSettings(e) {
   $("lichess-user").placeholder = appUsername;
   $("chesscom-user").placeholder = chesscomUsername;
   if (historyMode === "lichess") reflectSetAsMe();
-  if (lanChanged) {
-    // The socket is already bound; the new host only takes effect after a full app restart, so
-    // keep the panel open a beat with an explicit note instead of silently closing as usual.
-    initialLanAccess = $("set-lan-access").checked;
-    $("settings-status").textContent = "Saved. Restart the app for the network-access change to take effect.";
-    setTimeout(() => { if (token === dialogGen) closeModal(); }, 2200);
-  } else {
-    if (token === dialogGen) closeModal();
-  }
+  if (gen === settingsGen) initialLanAccess = lanAccess;
+  report(lanChanged ? "Saved. Restart the app for the network-access change to take effect." : "Saved");
   // Apply the auto-summary preference without clobbering a summary that's already shown/pending:
   // only act when nothing's there yet (turn-on -> generate now; turn-off -> offer the button).
   coachAiAuto = !!(res.settings && res.settings.coach_ai_auto);
@@ -3966,42 +3924,10 @@ function initPgnDrop() {
   );
 }
 
-export function closeHistoryDrawer() {
-  closePhonePop();
-}
-
-// --- board resizing (the iPad-style drag handle, #col-resizer) ------------------------------
-// Everything board-sized derives from the CSS var --board-size, which falls back to the
-// responsive --board-default unless we set an explicit --board-user (a px override). We keep the
-// user's chosen px in localStorage and re-clamp it on every apply, so it never overflows the row.
-const BOARD_SIZE_KEY = "chessBoardSize";
-export let boardSizeUser = null; // px override, or null = use the responsive default
-let boardSizeRoute = null;
-
-function boardSizeBounds() {
-  const workspace = $("workspace");
-  const width = workspace.clientWidth - parseFloat(getComputedStyle(workspace).columnGap) - 330;
-  const height = Math.max(400, window.innerHeight - 200);
-  const max = Math.min(width, height, 600) - boardExtras();
-  return { min: Math.min(240, max), max };
-}
-
-function boardExtras(board) {
-  if (board) {
-    let bottom = board.bottom;
-    for (const el of document.querySelectorAll("#board coords.files, .pz-scan-call, #pz-hint, #pz-solution, #pz-skip, #pz-confirm, #pz-next")) {
-      if (el.offsetHeight) bottom = Math.max(bottom, el.getBoundingClientRect().bottom);
-    }
-    return bottom - board.bottom;
-  }
-  const col = document.querySelector(".board-col");
-  return puzzleMode ? 0 : 28 + col.offsetWidth - col.clientWidth;
-}
-
 let boardRedrawPending = false;
 function scheduleBoardRedraw() {
   // Chessground caches its bounds, so it needs a redraw to re-place pieces after the board's
-  // rendered size changes (a resize, an override, or the panel scrollbar appearing/disappearing).
+  // rendered size changes.
   // Debounced to one redraw per frame — a ResizeObserver can fire many times in a burst.
   if (!ground || boardRedrawPending) return;
   boardRedrawPending = true;
@@ -4015,182 +3941,24 @@ function scheduleBoardRedraw() {
   });
 }
 
-// Anchor the fixed drag handle to the board panel's *measured* right edge (+ a small gap) instead
-// of a CSS var that can't see the panel's scrollbar gutter. This keeps the separator and the board
-// reading the same width, so the handle clears the scrollbar in every browser (Chrome overlay,
-// Firefox reserved-gutter) and in puzzle mode (no eval bar) alike. See issue #5.
-const RESIZER_GAP = 6;
-export function positionResizer() {
-  const rez = $("col-resizer");
-  const col = document.querySelector(".board-col");
-  if (!rez || !col || !$("board").offsetWidth) return;
-  // Hidden on narrow/stacked layouts (CSS display:none) — nothing to place.
-  if (getComputedStyle(rez).display === "none") return;
-  const rect = col.getBoundingClientRect();
-  rez.style.top = rect.top + "px";
-  rez.style.height = rect.height + "px";
-  const right = rect.right; // viewport coords == fixed-position origin
-  rez.style.left = Math.round(right + RESIZER_GAP) + "px";
-}
-
-export function applyBoardSize({ showingCard = false } = {}) {
-  const root = document.documentElement;
-  const workspace = $("workspace");
-  if (workspace.hidden) return;
-  if (isPhone()) {
-    if (boardSizeRoute === route) return;
-    if ((route.kind === "drill" || route.kind === "solve") && (!$("pz-prompt").hidden || !$("pz-result").hidden)) {
-      const board = $("board").getBoundingClientRect();
-      const wrap = $("board").parentElement;
-      const controls = boardExtras(board);
-      workspace.style.setProperty("--board-extras", Math.ceil(window.scrollY + board.top) + "px");
-      wrap.style.removeProperty("--board-user");
-      const room = parseFloat(getComputedStyle(wrap).maxWidth);
-      const floor = Math.min(Math.ceil(window.innerWidth * 0.8), room);
-      const size = Math.min(wrap.clientWidth, Math.max(floor, room - controls - 8));
-      wrap.style.setProperty("--board-user", Math.max(1, Math.floor(size)) + "px");
-      if (showingCard || $("board").style.visibility !== "hidden") boardSizeRoute = route;
-    }
-    return;
-  }
-  if (boardSizeUser == null) {
-    root.style.removeProperty("--board-user");
-  } else {
-    const { min, max } = boardSizeBounds();
-    boardSizeUser = Math.round(Math.max(min, Math.min(max, boardSizeUser)));
-    root.style.setProperty("--board-user", (boardSizeUser + boardExtras()) + "px");
-  }
-  scheduleBoardRedraw();
-  positionResizer();
-}
-
-// Watch the board's rendered size (changes on window resize even with no user override, on an
-// override drag, and when the panel scrollbar toggles) and keep chessground's bounds + the
-// separator in sync. Without this, a responsive resize with no --board-user left the pieces
-// mis-centered against stale bounds (the old window-resize handler only redrew when an override
-// was set). See issue #5.
 function observeBoardLayout() {
-  const board = $("board");
-  const col = document.querySelector(".board-col");
-  if (typeof ResizeObserver === "undefined") return;
-  if (board) {
-    new ResizeObserver(() => {
-      scheduleBoardRedraw();
-      positionResizer();
-    }).observe(board);
-  }
-  // The panel's own width changes independently of the board when its scrollbar gutter appears or
-  // the eval bar is hidden (puzzle mode) — reposition the handle for those too.
-  const layout = new ResizeObserver(() => {
-    if (!$("board").offsetWidth) return;
-    if (isPhone() && $("board").style.visibility === "hidden") applyBoardSize();
-    ground.state.dom.bounds.clear();
-    positionResizer();
-  });
-  for (const el of [
-    col, $("task-header"), ...document.querySelectorAll(".setup-banner"),
-    document.querySelector(".question"), $("pz-position"), $("puzzle-rail"),
-  ]) layout.observe(el);
+  new ResizeObserver(scheduleBoardRedraw).observe($("board"));
 }
 
-function restoreBoardSize() {
-  try {
-    const v = parseInt(localStorage.getItem(BOARD_SIZE_KEY) || "", 10);
-    if (Number.isFinite(v) && v > 0) boardSizeUser = v;
-  } catch (_) {}
-  applyBoardSize();
-}
-
-function resetBoardSize() {
-  boardSizeUser = null;
-  try {
-    localStorage.removeItem(BOARD_SIZE_KEY);
-  } catch (_) {}
-  applyBoardSize();
-}
-
-function persistBoardSize() {
-  if (boardSizeUser == null) return;
-  try {
-    localStorage.setItem(BOARD_SIZE_KEY, String(boardSizeUser));
-  } catch (_) {}
-}
-
-function initBoardResizer() {
-  const rez = $("col-resizer");
-  if (!rez) return;
-  let startX = 0;
-  let startSize = 0;
-  let dragging = false;
-  const onMove = (e) => {
-    if (!dragging) return;
-    // Board is on the left, so dragging right (positive delta) grows it.
-    boardSizeUser = startSize + (e.clientX - startX);
-    applyBoardSize();
-  };
-  const onUp = () => {
-    if (!dragging) return;
-    dragging = false;
-    rez.classList.remove("dragging");
-    document.body.style.userSelect = "";
-    window.removeEventListener("pointermove", onMove);
-    window.removeEventListener("pointerup", onUp);
-    persistBoardSize();
-  };
-  rez.addEventListener("pointerdown", (e) => {
-    e.preventDefault();
-    dragging = true;
-    startX = e.clientX;
-    // Start from whatever the board is actually rendered at (works whether or not an override is set).
-    startSize = Math.round($("board").getBoundingClientRect().width);
-    rez.classList.add("dragging");
-    document.body.style.userSelect = "none";
-    window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
-  });
-  // Double-click resets to the responsive default.
-  rez.addEventListener("dblclick", resetBoardSize);
-  // Keyboard nudge for accessibility (handle is focusable).
-  rez.addEventListener("keydown", (e) => {
-    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-    e.preventDefault();
-    const base = boardSizeUser == null ? Math.round($("board").getBoundingClientRect().width) : boardSizeUser;
-    boardSizeUser = base + (e.key === "ArrowRight" ? 24 : -24);
-    applyBoardSize();
-    persistBoardSize();
-  });
-  // Re-clamp a fixed board size when the window changes (so it can't overflow a now-smaller window).
-  // With no override the responsive board still changes size, so always re-place the handle (and the
-  // ResizeObserver redraws the pieces); with an override, re-clamp too.
-  let width = window.innerWidth;
-  window.addEventListener("resize", () => {
-    if (isPhone() && width === window.innerWidth) return;
-    width = window.innerWidth;
-    boardSizeRoute = null;
-    applyBoardSize();
-  });
-}
-
-// --- 📱 Phone popover ------------------------------------------------------
-// Opened only from the header button (it never pops up by itself). Shows a QR code + the address for
-// opening this board on a phone on the same Wi-Fi, or explains how to turn network access on. The
-// state comes from /api/phone-access, the same source the AI chat uses, so both agree.
-// "Problems connecting?": collapsed by default (a native <details>), opened only if the user presses it.
-// Keep in sync with the troubleshooting line in claude_bridge._APP_HELP so the chat says the same.
 const PHONE_HELP_HTML =
   `<details class="pp-help"><summary>Problems connecting?</summary><ul>` +
   `<li><b>Same Wi-Fi.</b> The phone has to be on the same Wi-Fi as this computer. Mobile data (4G/5G) won't work, so turn Wi-Fi on on the phone.</li>` +
   `<li><b>Guest or public Wi-Fi.</b> Guest, hotel, school and many office networks block devices from reaching each other. Use your main home network.</li>` +
   `<li><b>Firewall.</b> The first time, Windows (or a Mac with its firewall on) asks whether to allow incoming connections: choose Allow. On Windows, if you missed it: Windows Security, then Firewall &amp; network protection, then Allow an app through firewall.</li>` +
-  `<li><b>The address changed.</b> After a router or computer restart the address can change. Open 📱 Phone again and scan the new code.</li>` +
-  `<li><b>VPN.</b> A VPN on this computer can show the wrong address or block local connections. Pause it, then open 📱 Phone again.</li>` +
+  `<li><b>The address changed.</b> After a router or computer restart the address can change. Open Settings → Phone again and scan the new code.</li>` +
+  `<li><b>VPN.</b> A VPN on this computer can show the wrong address or block local connections. Pause it, then open Settings → Phone again.</li>` +
   `<li><b>Keep the app running.</b> The phone connects to this computer, so leave the app open and don't let the computer sleep.</li>` +
   `<li><b>"Not secure" in the browser</b> is expected: the board comes straight from your own computer over your Wi-Fi, without https.</li>` +
   `</ul></details>`;
 
 let qrLibPromise = null;
+let phoneGen = 0;
 function loadQrLib() {
-  // Vendored (offline) and loaded lazily, so a normal page load never pays for it.
   if (window.qrcode) return Promise.resolve(window.qrcode);
   if (!qrLibPromise) {
     qrLibPromise = new Promise((resolve, reject) => {
@@ -4207,42 +3975,28 @@ function loadQrLib() {
   return qrLibPromise;
 }
 
-// True when this page was opened on the computer running the app (not from a phone over Wi-Fi).
 function isLocalPage() {
   return ["127.0.0.1", "localhost", "::1", "[::1]"].includes(location.hostname);
 }
 
-function positionPhonePop() {
-  const pop = $("phone-pop");
-  const r = $("phone-toggle").getBoundingClientRect();
-  const w = pop.offsetWidth || 320;
-  pop.style.maxHeight = Math.max(0, window.innerHeight - 16) + "px";
-  pop.style.top = Math.round(clamp(r.bottom - pop.offsetHeight, 8, window.innerHeight - pop.offsetHeight - 8)) + "px";
-  pop.style.left = Math.round(clamp(r.right + 20, 8, window.innerWidth - w - 8)) + "px";
-}
-
-async function openPhonePop() {
-  const pop = $("phone-pop");
-  pop.hidden = false;
-  $("phone-toggle").setAttribute("aria-expanded", "true");
-  pop.innerHTML = `<div class="pp-title">📱 Use this board on your phone</div><div class="pp-note">Checking…</div>`;
-  positionPhonePop();
+async function openPhoneAccess() {
+  const gen = phoneGen;
+  const box = $("phone-access");
+  if (!isLocalPage()) {
+    box.innerHTML = `<div>Change this on your computer.</div>`;
+    return;
+  }
+  box.innerHTML = `<div class="pp-note">Checking…</div>`;
   let st = null;
   try {
     st = await fetch("/api/phone-access").then((r) => r.json());
   } catch (_) {}
-  if (pop.hidden) return; // closed while we were checking
-  await renderPhonePop(st);
-  if (pop.hidden) return;
-  positionPhonePop();
-  pop.tabIndex = -1;
-  pop.focus({ preventScroll: true });
+  await renderPhoneAccess(st, gen);
 }
 
-function closePhonePop() {
-  if ($("phone-pop").contains(document.activeElement)) $("phone-toggle").focus({ preventScroll: true });
-  $("phone-pop").hidden = true;
-  $("phone-toggle").setAttribute("aria-expanded", "false");
+function closePhoneAccess() {
+  phoneGen++;
+  $("phone-access").replaceChildren();
 }
 
 function phoneNetworkNote(st) {
@@ -4255,24 +4009,25 @@ function phoneNetworkNote(st) {
   return notes.length ? `<div class="pp-note">${notes.join(" ")}</div>` : "";
 }
 
-async function renderPhonePop(st) {
-  const pop = $("phone-pop");
-  const title = `<div class="pp-title">📱 Use this board on your phone</div>`;
-  if (!st) {
-    pop.innerHTML = title + `<div class="pp-note">Couldn't check right now. Try again in a moment.</div>`;
-    return;
-  }
-  if (st.active && st.url) {
-    let qr = "";
+async function renderPhoneAccess(st, gen) {
+  let qr = "";
+  if (st?.active && st.url) {
     try {
       const lib = await loadQrLib();
       const code = lib(0, "M");
       code.addData(st.url);
       code.make();
-      qr = `<div class="pp-qr"><img alt="QR code for ${escapeHtml(st.url)}" src="${code.createDataURL(4, 0)}"></div>`;
-    } catch (_) {} // no QR: the address below still works
-    pop.innerHTML =
-      title +
+      qr = `<div class="pp-qr"><img alt="QR code for ${escapeHtml(st.address || st.url)}" src="${code.createDataURL(4, 0)}"></div>`;
+    } catch (_) {}
+  }
+  if (gen !== phoneGen) return;
+  const box = $("phone-access");
+  if (!st) {
+    box.innerHTML = `<div class="pp-note">Couldn't check right now. Try again in a moment.</div>`;
+    return;
+  }
+  if (st.active && st.url) {
+    box.innerHTML =
       `<div class="pp-row">${qr}<div>Scan the code with your phone's camera. It pairs the phone with this computer; typing just the address won't work.</div></div>` +
       `<div class="pp-url">${escapeHtml(st.address || st.url)}</div>` +
       phoneNetworkNote(st) +
@@ -4280,7 +4035,7 @@ async function renderPhonePop(st) {
       `Paired phones stay paired when the app restarts. If someone else may have seen the code, make a new key; ` +
       `every paired phone then has to scan the new code.</div>` +
       `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>` +
-      `<div class="pp-keep">💻 Keep this computer on and the app running while you use your phone. ` +
+      `<div class="pp-keep">Keep this computer on and the app running while you use your phone. ` +
       `If the computer sleeps, shuts down, or the app is closed, the phone can't reach the board.</div>` +
       `<div class="pp-note">Your phone must be on the same Wi-Fi as this computer.` +
       (st.restart_needed ? " Network access is switched off in Settings and stops after the next restart." : "") +
@@ -4290,36 +4045,32 @@ async function renderPhonePop(st) {
     return;
   }
   if (st.active) {
-    pop.innerHTML =
-      title +
+    box.innerHTML =
       `<div class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</div>` +
       phoneNetworkNote(st) +
       PHONE_HELP_HTML;
     return;
   }
   if (st.enabled) {
-    pop.innerHTML =
-      title +
-      `<div>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</div>`;
+    box.innerHTML = `<div>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</div>`;
     return;
   }
-  pop.innerHTML =
-    title +
+  box.innerHTML =
     `<div>Review your games on a phone or tablet on the same Wi-Fi. Turning this on lets devices on ` +
     `your network connect to this computer; it takes effect after you restart the app.</div>` +
     `<div class="pp-note">Each device has to scan the code first. The connection is not encrypted, so only ` +
     `turn this on on a network you trust, like your home Wi-Fi.</div>` +
     `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-turn-on">Turn on</button>` +
-    `<button type="button" class="linklike" id="pp-settings">More in Settings</button></div>`;
+    `<button type="button" class="linklike" id="pp-settings">More in Engine &amp; AI</button></div>`;
   $("pp-turn-on").onclick = turnOnPhoneAccess;
-  $("pp-settings").onclick = async () => {
-    closePhonePop();
-    await openSettings();
-    if (modal() === $("settings")) activateSettingsTab("system");
+  $("pp-settings").onclick = () => {
+    activateSettingsTab("system");
+    $("set-lan-access").focus();
   };
 }
 
-async function runPhonePopAction(btn, busyText, request) {
+async function runPhoneAction(btn, busyText, request) {
+  const gen = phoneGen;
   const idleText = btn.textContent;
   btn.disabled = true;
   btn.textContent = busyText;
@@ -4327,80 +4078,66 @@ async function runPhonePopAction(btn, busyText, request) {
   try {
     ok = (await request()).ok;
   } catch (_) {}
+  if (gen !== phoneGen) return ok;
   if (!ok) {
     btn.disabled = false;
     btn.textContent = idleText;
-    return;
+    return ok;
   }
   let st = null;
   try {
     st = await fetch("/api/phone-access").then((r) => r.json());
   } catch (_) {}
-  await renderPhonePop(st);
-  positionPhonePop();
+  await renderPhoneAccess(st, gen);
+  if (gen === phoneGen) ($(btn.id) || $("phone-access")).focus({ preventScroll: true });
+  return ok;
 }
 
-function turnOnPhoneAccess() {
-  return runPhonePopAction($("pp-turn-on"), "Turning on…", () =>
+async function turnOnPhoneAccess() {
+  const ok = await runPhoneAction($("pp-turn-on"), "Turning on…", () =>
     fetch("/api/settings", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ web_host: "0.0.0.0" }),
     })
   );
+  if (!ok) return;
+  $("set-lan-access").checked = initialLanAccess = true;
+  updateLanHint();
 }
 
 function newPairingKey() {
-  return runPhonePopAction($("pp-new-key"), "Making a new key…", () =>
+  return runPhoneAction($("pp-new-key"), "Making a new key…", () =>
     fetch("/api/phone-access/new-key", { method: "POST" })
   );
 }
 
-function moveSettings() {
-  const button = $("settings-toggle");
-  const focused = button === document.activeElement;
-  $(isPhone() ? "mobile-settings" : "desktop-settings").append(button);
-  if (isPhone()) document.querySelector(".board-col").prepend($("game-meta"));
-  else $("review-meta").after($("game-meta"));
-  if (focused) (button.offsetWidth ? button : $("task-back")).focus({ preventScroll: true });
-}
-
 function initNavigation() {
   route = descriptor("home");
-  entries.set(route.id, {});
-  moveSettings();
+  entries.set(route.id, { tab: "home" });
   scheduleDayHint();
   document.addEventListener("visibilitychange", refreshDayIfStale);
   document.addEventListener("focusin", e => {
-    if (!modal() && !e.target.closest("nav, #phone-pop")) focusKey = controlKey(e.target);
+    if (!modal() && !e.target.closest("nav")) focusKey = controlKey(e.target);
   });
   document.addEventListener("click", e => {
     userActions++;
-    if (!modal() && !e.target.closest("nav, #phone-pop")) focusKey = controlKey(e.target);
+    if (!modal() && !e.target.closest("nav")) focusKey = controlKey(e.target);
   }, true);
   document.addEventListener("scroll", captureOffsets, true);
-  window.addEventListener("scroll", () => {
-    positionResizer();
-    ground.state.dom.bounds.clear();
-  }, { passive: true });
   document.addEventListener("toggle", () => {
-    if (!$("phone-pop").hidden) positionPhonePop();
     if (!$("workspace").hidden) scheduleBoardRedraw();
   }, true);
-  document.querySelector("nav").addEventListener("scroll", () => {
-    if (!$("phone-pop").hidden) positionPhonePop();
-  });
-  for (const tab of document.querySelectorAll(".tabs button:not(#tab-train)")) {
+  for (const tab of document.querySelectorAll(".tabs button")) {
     tab.addEventListener("click", () => navigate(tab.dataset.root));
   }
-  $("tab-train").addEventListener("click", () => navigate("train"));
   document.querySelector(".brand").addEventListener("click", () => navigate("home"));
   $("task-back").addEventListener("click", goBack);
-  $("week-back").addEventListener("click", goBack);
+  $("root-back").addEventListener("click", goBack);
   const link = $("week-link");
   link.addEventListener("click", () => {
     if (!link.disabled && !link.hasAttribute("aria-disabled") && !$("today-view").hidden) {
-      navigate("home", { entry: descriptor("home", { source: "progress" }) });
+      navigate("home", { source: "progress" });
     }
   });
   function importGame() {
@@ -4419,22 +4156,18 @@ function initNavigation() {
     $("today-review-retry").disabled = false;
   });
   $("pz-mode-storm").addEventListener("click", () => {
-    if (trainingEnabled && route.kind === "train") navigate("storm");
+    if (trainingEnabled && route.kind === "home") navigate("storm");
   });
-  $("train-start").addEventListener("click", startSource);
-  $("today-train").addEventListener("click", startSource);
-  function startSource(e) {
+  $("today-train").addEventListener("click", e => {
     const button = e.target.closest("button[data-source]");
-    if (!trainingEnabled || !button || button.disabled) return;
-    if (e.currentTarget === $("train-start") ? route.kind !== "train" : route.kind !== "home") return;
+    if (!trainingEnabled || !button || button.disabled || route.kind !== "home") return;
     const choice = trainingChoice(button.dataset.source);
     if (choice.available) navigate(choice.kind, choice);
-  }
+  });
   $("today-retry").addEventListener("click", () => {
     $("recent-status").textContent = "Loading games…";
     loadHistory();
   });
-  $("train-retry").addEventListener("click", configureTraining);
   $("today-training-retry").addEventListener("click", configureTraining);
   let returningToStorm = false;
   window.addEventListener("popstate", e => {
@@ -4447,10 +4180,11 @@ function initNavigation() {
       history.forward();
       return;
     }
-    if (!validRoute(e.state) || (e.state.kind === "home" && e.state.source === "progress" && !$("today-date").dateTime)) {
+    const entry = savedRoute(e.state);
+    if (!validRoute(entry) || (subPage(entry) === pages.progress && !$("today-date").dateTime)) {
       return navigate("home", { replace: true });
     }
-    navigate(e.state.kind, { entry: e.state, pop: true });
+    navigate(entry.kind, { entry, pop: true });
   });
   document.addEventListener("keydown", e => {
     userActions++;
@@ -4526,11 +4260,7 @@ function init() {
     $("board").addEventListener(press, () => ground.state.dom.bounds.clear(), { capture: true, passive: true });
   }
 
-  // Board-resize handle: apply any saved board size now that Chessground exists, then wire drag.
-  restoreBoardSize();
-  initBoardResizer();
   observeBoardLayout();
-  positionResizer();
 
   initTransport();
   $("back").addEventListener("click", stepBack);
@@ -4556,31 +4286,9 @@ function init() {
   });
   // Crossing the phone breakpoint (rotating a tablet, resizing a window) swaps layouts.
   PHONE_MQ.addEventListener("change", () => {
-    moveSettings();
-    closePhonePop();
     if (!reviewReady) return;
     renderMoveBadge();
     highlightCurrentMove();
-  });
-  // 📱 Phone: hidden when this page is itself open on another device (you're already on the phone).
-  if (!isLocalPage()) $("phone-toggle").hidden = true;
-  $("phone-toggle").addEventListener("click", (e) => {
-    e.stopPropagation();
-    if ($("phone-pop").hidden) openPhonePop();
-    else closePhonePop();
-  });
-  document.addEventListener("click", (e) => {
-    const pop = $("phone-pop");
-    if (!pop.hidden && !pop.contains(e.target)) closePhonePop();
-  });
-  document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && !$("phone-pop").hidden) {
-      closePhonePop();
-      $("phone-toggle").focus({ preventScroll: true });
-    }
-  });
-  window.addEventListener("resize", () => {
-    if (!$("phone-pop").hidden) positionPhonePop();
   });
   $("review-graph").addEventListener("toggle", renderGraph);
   $("review-moves").addEventListener("toggle", highlightCurrentMove);
@@ -4645,7 +4353,7 @@ function init() {
   $("chesscom-sync").addEventListener("click", () => {
     if (!chesscomUsername) {
       sourceIntent();
-      sourceFeedback("Set your chess.com username in ⚙ Settings first.");
+      sourceFeedback("Set your chess.com username in Settings first.");
       return;
     }
     noteChesscomRefresh();
@@ -4688,10 +4396,12 @@ function init() {
   $("show-answer").addEventListener("click", stampCursor);
   initTraining();
 
-  // Settings panel.
-  $("settings-toggle").addEventListener("click", openSettings);
-  $("settings-cancel").addEventListener("click", closeModal);
   $("settings-form").addEventListener("submit", saveSettings);
+  $("settings-form").addEventListener("input", () => { $("settings-status").textContent = ""; });
+  $("settings-retry").addEventListener("click", () => {
+    $("root-title").focus({ preventScroll: true });
+    loadSettings();
+  });
   document
     .querySelectorAll(".set-tab-btn")
     .forEach((b) => b.addEventListener("click", () => activateSettingsTab(b.dataset.tab)));
@@ -4717,8 +4427,8 @@ function init() {
       return;
     }
     if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-    if (e.defaultPrevented || modal() || !$("phone-pop").hidden || e.ctrlKey || e.altKey || e.metaKey ||
-        e.target.closest?.("select, [contenteditable], #col-resizer") || !window.getSelection().isCollapsed ||
+    if (e.defaultPrevented || modal() || e.ctrlKey || e.altKey || e.metaKey ||
+        e.target.closest?.("select, [contenteditable]") || !window.getSelection().isCollapsed ||
         (e.key === " " && e.target.closest?.("button, a, summary, [role=button]"))) return;
     if (solutionPlay) {
       // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).

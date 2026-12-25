@@ -57,7 +57,6 @@ const context = {
 };
 const api = runInNewContext((helpers + "\n" + training).replace(/^export /gm, "") + `
   puzzleMode = true;
-  sources.set("safety", {});
   ({ loadNextPuzzle, safetyUnsafe, onPuzzleSquare, onPuzzleMove, puzzleShowSolution, playAnswerLine, shapes: () => puzzleShapes })
 `, context);
 

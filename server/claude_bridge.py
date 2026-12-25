@@ -478,17 +478,15 @@ def _decoded_board_block(fen: str | None) -> str | None:
 # rides along on app-flavoured questions — see `_looks_like_app_question`). Update it when features
 # change.
 _APP_HELP = (
-    "- Menu (on the left, on a phone at the bottom): Today, Train, Games and Openings. On a phone, "
-    "⚙ Settings is the gear at the top.\n"
-    "- Today: the daily goals of the exercises, the training streak, how the last session went, recent "
-    "rapid games, and \"7-day progress\".\n"
-    "- Train: the exercises \"Tactic or not?\", \"Safety\", \"Tactics\", \"From your games\", "
-    "\"Endgames\" and \"Line vision\", the timed \"⚡ Storm\", and Stats. The goal is 10 cards a day per "
-    "exercise. In \"From your games\" it is the cards that are due plus up to 10 new ones, at most 30. Only "
-    "the first try counts.\n"
+    "- Menu (at the top, on a phone at the bottom): Today, Games, Openings and Settings.\n"
+    "- Today: the exercises \"Tactic or not?\", \"Safety\", \"Line vision\", \"Tactics\", "
+    "\"From your games\" and \"Endgames\" with their daily goals, the timed \"⚡ Storm\", the training "
+    "streak, how the last session went, recent rapid games, and \"7-day progress\", which also has "
+    "Stats. The goal is 10 cards a day per exercise. In \"From your games\" it is the cards that are due "
+    "plus up to 10 new ones, at most 30. Only the first try counts.\n"
     "- Games: tabs for \"My games\" (past analyses), \"Lichess\" and \"Chess.com\" (fetch recent games by "
     "username), \"Paste PGN\" (paste text or Upload a .pgn file; also works for Chess.com exports, which "
-    "are split and analysed as a batch) and \"Cloud (Supabase)\". Insights, further down the page, shows "
+    "are split and analysed as a batch) and \"Cloud (Supabase)\". The button \"Insights\" opens "
     "progress, results and \"What costs you most\".\n"
     "- Openings: results by opening position, and opening mistakes that repeat.\n"
     "- Game review: the board is oriented to the reviewed player, with a win chance bar beside it. Step "
@@ -510,23 +508,23 @@ _APP_HELP = (
     "The tool save_coach_note writes them, not this chat.\n"
     "- Under Review tools, the button ↺ Review …'s side (with the opponent's name) re-analyses the same "
     "game from the opponent's perspective.\n"
-    "- ⚙ Settings: Account (Lichess and Chess.com usernames, other accounts, Lichess token, auto-sync of "
+    "- Settings: Account (Lichess and Chess.com usernames, other accounts, Lichess token, auto-sync of "
     "new Chess.com games on launch), Coaching (mistake sensitivity, AI coach summary, personalisation), "
-    "Puzzles, Engine & AI (network access, Stockfish, AI model or API key) and About (version, data "
-    "folder).\n"
-    "- 📱 Phone (in the menu on a computer, above ⚙ Settings): use this board on a phone or tablet on the same "
+    "Puzzles, Phone, Engine & AI (network access, Stockfish, AI model or API key) and About (version, "
+    "data folder).\n"
+    "- Settings → Phone (on the computer): use this board on a phone or tablet on the same "
     "Wi-Fi. It shows a QR code to scan with the phone's camera; scanning pairs the phone (the address alone "
-    "is refused), and it stays paired when the app restarts. New pairing key in the 📱 Phone panel "
+    "is refused), and it stays paired when the app restarts. \"New pairing key\" there "
     "replaces the key, and every paired phone then has to scan the new code. It needs "
-    "network access: ⚙ Settings → Engine & AI → \"Allow other devices on my network to connect\" "
-    "(or the Turn on button in the 📱 Phone panel), then restart the app. Only turn it on on a "
-    "network you trust (e.g. home Wi-Fi). On the phone the board uses a phone layout with a bottom "
-    "toolbar.\n"
-    "- If the phone can't connect (same list as \"Problems connecting?\" in the 📱 Phone panel): the "
+    "network access: Settings → Engine & AI → \"Allow other devices on my network to connect\" "
+    "(or \"Turn on\" in Settings → Phone), then restart the app. Only turn it on on a "
+    "network you trust (e.g. home Wi-Fi). On the phone the board uses a phone layout with the menu at the "
+    "bottom.\n"
+    "- If the phone can't connect (same list as \"Problems connecting?\" in Settings → Phone): the "
     "phone must be on the same Wi-Fi, not mobile data; guest, hotel, school and many office networks "
     "block devices from reaching each other; allow the firewall prompt on Windows (or a Mac with its "
     "firewall on), or on Windows use Windows Security → Firewall & network protection → Allow an app "
-    "through firewall; the address can change after a router or computer restart, so open 📱 Phone "
+    "through firewall; the address can change after a router or computer restart, so open Settings → Phone "
     "again and rescan; a VPN on the computer can show the wrong address or block it, so pause it; "
     "the app must stay open and the computer awake; a \"Not secure\" label in the phone browser is "
     "expected (the board is served from the user's own computer without https).\n"
@@ -571,7 +569,7 @@ def _looks_like_app_question(question: str) -> bool:
 
 def _phone_access_facts() -> str:
     """Live phone-access state for app questions, so the chat can hand over the exact address to open
-    (the same source as the 📱 Phone popover). Best-effort: returns "" rather than break an answer."""
+    (the same source as Settings → Phone). Best-effort: returns "" rather than break an answer."""
     try:
         st = config.phone_access()
     except Exception:  # noqa: BLE001
@@ -580,8 +578,8 @@ def _phone_access_facts() -> str:
     if st.get("active"):
         if url:
             return (
-                "PHONE ACCESS RIGHT NOW: ON. On a phone or tablet connected to the same Wi-Fi as this "
-                f"computer, press 📱 Phone and scan the QR code (the board is at {url}, but another "
+                "PHONE ACCESS RIGHT NOW: ON. On this computer, open Settings → Phone and scan the QR code "
+                f"with a phone or tablet on the same Wi-Fi (the board is at {url}, but another "
                 "device must scan the code to pair first; typing the address alone is refused, and a "
                 "paired phone stays paired when the app restarts). When the user asks how "
                 "to use it on their phone, tell them to scan the QR code and mention that this "
@@ -590,20 +588,20 @@ def _phone_access_facts() -> str:
             )
         return (
             "PHONE ACCESS RIGHT NOW: ON, but this computer's network address couldn't be found (is it "
-            "connected to Wi-Fi?). The 📱 Phone panel shows the address once it is."
+            "connected to Wi-Fi?). Settings → Phone shows the address once it is."
         )
     if st.get("enabled"):
         after = f" (the board will be at {url})" if url else ""
         return (
             "PHONE ACCESS RIGHT NOW: turned on in Settings, but it only takes effect after the app is "
-            f"restarted; after restarting, press 📱 Phone and scan the QR code{after}."
+            f"restarted; after restarting, open Settings → Phone and scan the QR code{after}."
         )
     then = f" The board will then be at {url}, but typing the address alone is refused." if url else ""
     return (
-        "PHONE ACCESS RIGHT NOW: OFF (only this computer can open the board). To use a phone: press "
-        "📱 Phone → Turn on (or ⚙ Settings → Engine & AI → \"Allow other devices on my network to "
-        "connect\"), restart the app, press 📱 Phone again and scan the QR code with a phone on the same "
-        "Wi-Fi." + then
+        "PHONE ACCESS RIGHT NOW: OFF (only this computer can open the board). To use a phone: open "
+        "Settings → Phone → Turn on (or Settings → Engine & AI → \"Allow other devices on my network to "
+        "connect\"), restart the app, open Settings → Phone again and scan the QR code with a phone on the "
+        "same Wi-Fi." + then
     )
 
 
