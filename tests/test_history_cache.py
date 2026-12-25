@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
-from server.core import engine, history, power, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan
+from server.core import engine, history, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan
 from server.core import puzzle_session, puzzles, tablebase
 from server.core import session as session_mod
 from server.insights import dataset
@@ -168,7 +168,7 @@ NOT_CALLED = {
 }
 READERS = {
     "/api/history", "/api/insights", "/api/insights/importance", "/api/insights/openings", "/api/insights/progress",
-    "/api/puzzle/config", "/api/puzzle/day", "/api/puzzle/next", "/api/puzzle/prepare", "/api/puzzle/state",
+    "/api/puzzle/config", "/api/puzzle/day", "/api/puzzle/next", "/api/puzzle/state",
     "/api/session",
 }
 
@@ -209,9 +209,7 @@ def board(monkeypatch):
     monkeypatch.setattr(engine, "analyse", level)
     monkeypatch.setattr(tablebase, "_cache", {})
     monkeypatch.setattr(tablebase, "probe", lambda fen: pytest.fail("the tablebase is on the network"))
-    monkeypatch.setattr(power, "on_battery", lambda: False)
     monkeypatch.setattr(jobs, "status", lambda: {"status": "idle"})
-    monkeypatch.setattr(jobs, "prepare_status", lambda: {"status": "idle"})
     monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: True)
     clock = SimpleNamespace(datetime=SimpleNamespace(now=lambda: NOW), date=date)
     monkeypatch.setattr(routes_puzzles, "datetime", clock)

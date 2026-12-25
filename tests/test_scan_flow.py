@@ -717,7 +717,7 @@ def test_only_a_game_move_that_would_be_wrong_in_the_step_opens_it(board, monkey
     assert puzzle_session.get_current().finished is (phase == "done")
 
 
-@pytest.mark.parametrize("engine_state", ["free", "missing", "analysis", "prepare"])
+@pytest.mark.parametrize("engine_state", ["free", "missing", "analysis"])
 def test_the_step_opens_only_while_the_engine_is_free(board, quiet, monkeypatch, engine_state):
     client, _, _ = board
     set_engine(monkeypatch, engine_state)
@@ -800,33 +800,28 @@ def test_a_lost_position_keeps_nothing_below_zero(board, monkeypatch):
     assert _move(client, case.card["id"], case.other).json()["proof_note"] == "Nf6 keeps 0% win chance. The engine plays Nc6."
 
 
-@pytest.mark.parametrize(("side", "move", "found", "text"), [
-    ("white", "f1c4", True, "Bc4 keeps 60% win chance. The engine plays Bb5."),
-    ("white", "a2a3", False, "a3 loses too much. The engine plays Bb5."),
-    ("black", "g8f6", True, "Nf6 keeps 46% win chance. The engine plays Nc6."),
-    ("black", "a7a6", False, "a6 loses too much. The engine plays Nc6."),
+@pytest.mark.parametrize(("side", "text"), [
+    ("white", "Bc4 keeps 60% win chance. The engine plays Bb5."),
+    ("black", "Nf6 keeps 46% win chance. The engine plays Nc6."),
 ])
-def test_a_position_prepared_for_the_own_deck_needs_no_search(board, monkeypatch, side, move, found, text):
-    # From your games keeps its verdicts by position. A prepared one lists every move within the limit and no other.
+def test_a_move_judged_for_the_own_deck_needs_no_search(board, monkeypatch, side, text):
+    # From your games keeps its verdicts by position.
     client, _, _ = board
     case = STEP[side]
     set_engine(monkeypatch, "free")
-    ready = {puzzle_mistakes.position_key(case.card["fen"]): {"swing": 7.0, "complete": True, "moves": {}}}
-    puzzle_rating.update_state(lambda state: state.update(accepts=ready))
     puzzle_rating.update_state(lambda state: puzzle_mistakes.remember_verdict(state, case.card, case.other, {"win_swing": 2.4}))
     _serve(board, case.card)
     _open(client, case)
     search = _judge(monkeypatch, 0.0)
-    assert _move(client, case.card["id"], move).json()["proof_note"] == text
-    assert _history(case.card["id"])[0]["found"] is found and not search.called
+    assert _move(client, case.card["id"], case.other).json()["proof_note"] == text
+    assert _history(case.card["id"])[0]["found"] is True and not search.called
 
 
-@pytest.mark.parametrize("engine_state", ["analysis", "prepare"])
-def test_a_job_that_starts_after_the_step_opened_does_not_stop_the_judge(board, quiet, monkeypatch, engine_state):
+def test_an_analysis_that_starts_after_the_step_opened_does_not_stop_the_judge(board, quiet, monkeypatch):
     client, _, _ = board
     _open(client, quiet)
     _judge(monkeypatch, 14.0, quiet.reply)
-    set_engine(monkeypatch, engine_state)
+    set_engine(monkeypatch, "analysis")
     note = _move(client, quiet.card["id"], quiet.other).json()["proof_note"]
     assert note == f"{quiet.other_san} loses 14% win chance after {quiet.reply}. The engine plays {quiet.best_san}."
 

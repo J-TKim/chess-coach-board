@@ -714,7 +714,7 @@ def test_prove_only_returns_the_opponents_position_moves_and_prompt(board):
     assert _answer(board, BEST, "safe").json()["phase"] == "done"
 
 
-@pytest.mark.parametrize("engine", ["free", "missing", "analysis", "prepare"])
+@pytest.mark.parametrize("engine", ["free", "missing", "analysis"])
 @pytest.mark.parametrize(("card_id", "call", "square", "headline", "prompt"), [
     (MATED, "unsafe", "e8", "Correct. You spotted the danger", None),
     (MATED, "safe", None, "This move was unsafe. See the marked squares", NOT_SAFE),
@@ -876,7 +876,7 @@ def test_other_replies_use_the_deck_verdict_after_the_questioned_move(board, mon
     assert reveal["headline"] == ("Found it." if found else "Their reply was Qxf7#.")
 
 
-@pytest.mark.parametrize("unavailable", ["missing", "analysis", "prepare", "failed"])
+@pytest.mark.parametrize("unavailable", ["missing", "analysis", "failed"])
 def test_engine_unavailable_still_finishes_a_missed_proof(board, monkeypatch, unavailable):
     check = Mock(side_effect=RuntimeError("engine unavailable"))
     monkeypatch.setattr(ps.puzzle_flow, "_mistake_verdict", check)
