@@ -135,7 +135,8 @@ unless you have moved through the game already. The header shows your win chance
 
 - **Two moves.** At a mistake you see the move you played and the better move, each with your win chance after it and a sentence
   that explains it. The arrows on the board show the same two moves: the outlined red one is yours, the green one is better.
-  Click one of the two moves to see only its arrow, and click it again to see both.
+  Click one of the two moves to see only its arrow, and click it again to see both. When you step through the game, the two moves
+  are there right after each of your mistakes too, with the green arrow.
 - **Next mistake** takes you to the next one. If you have stepped to another move, **Return** brings you back to the mistake.
 - **Try a move.** Move a piece on the board. The text says how good your idea is, and a red arrow shows the opponent's best
   reply. **Back to the game** takes you back.
@@ -152,9 +153,10 @@ unless you have moved through the game already. The header shows your win chance
 - **Time used** shows the time per move, if the game has clock data. A mistake played in 10 seconds or less with more than half
   of the clock left is marked as rushed.
 - **Full summary** and **Chat** hold the AI's summary of the game and your questions, see [The AI coach](#the-ai-coach).
-- **Review tools.** **Show best moves** draws up to three good moves in green, the best one thickest. **Show threats** draws in
-  red what the side that just moved wants to play next. **Flip board** turns the board. **Review …'s side** (with your
-  opponent's name) reviews the same game from the opponent's side.
+- **Review tools.** **Show best moves** draws up to three good moves in green, the best one thickest. Right after one of your
+  mistakes it draws the move you should have played. **Show threats** draws in red what the side that just moved wants to play
+  next. **Flip board** turns the board. **Review …'s side** (with your opponent's name) reviews the same game from the
+  opponent's side.
 
 On a phone, all of this is below the board. On a computer it is beside the board, and the last four points are behind the
 buttons **Mistakes**, **All moves**, **Coach** and **Tools**.
