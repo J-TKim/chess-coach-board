@@ -226,7 +226,7 @@ def test_threats_route_preserves_search_and_response(data_dir, monkeypatch):
 
     calls = []
 
-    def engine_line(fen, *, depth, multipv):
+    def engine_line(fen, *, depth, multipv, stop):
         calls.append((fen, depth, multipv))
         return {"side_to_move": "black", "lines": [
             {"line_uci": ["a7a6", "b1c3"], "line_san": ["a6", "Nc3"], "win_percent": 55.0, "eval": "+0.60"},

@@ -7,6 +7,7 @@ and get the same dict back.
 """
 from __future__ import annotations
 
+import threading
 from typing import Optional
 
 import chess
@@ -75,7 +76,9 @@ def parse_move(board: chess.Board, move: str) -> chess.Move:
     return board.parse_san(move)  # raises ValueError if illegal/ambiguous
 
 
-def _settle_leaf(after_board: chess.Board, pv_uci: list[str], depth: int, persist: bool = False) -> chess.Board:
+def _settle_leaf(
+    after_board: chess.Board, pv_uci: list[str], depth: int, persist: bool = False, **stoppable,
+) -> chess.Board:
     """Play `pv_uci` out from `after_board`, then keep following best play until the position is
     QUIET, so material is counted at a settled point — not mid-exchange.
 
@@ -109,7 +112,7 @@ def _settle_leaf(after_board: chess.Board, pv_uci: list[str], depth: int, persis
         )
         if not (leaf.is_check() or pending_recapture):
             break  # quiet
-        cont = engine.analyse(leaf.fen(), depth=depth, multipv=1, persist=persist).best
+        cont = engine.analyse(leaf.fen(), depth=depth, multipv=1, persist=persist, **stoppable).best
         if not cont.pv_uci:
             break
         last_capture = push_pv(leaf, cont.pv_uci)
@@ -124,6 +127,7 @@ def engine_line(
     settle_material: bool = False,
     probe_tablebase: bool = False,
     persist: bool = False,
+    stop: Optional[threading.Event] = None,
 ) -> dict:
     """Evaluate a position (optionally after a candidate move) and return engine lines.
 
@@ -142,7 +146,8 @@ def engine_line(
     Only the chat / coach path enables it; the interactive board never pays the network cost.
     """
     board = chess.Board(fen)
-    base = engine.analyse(fen, depth=depth, multipv=max(1, multipv), persist=persist)
+    stoppable: dict = {} if stop is None else {"stop": stop}
+    base = engine.analyse(fen, depth=depth, multipv=max(1, multipv), persist=persist, **stoppable)
     best = base.best
     best_line_san = pv_to_san(board, best.pv_uci)
 
@@ -214,7 +219,7 @@ def engine_line(
                 config.MATE_SCORE_CP if (outcome and outcome.winner == board.turn) else -config.MATE_SCORE_CP
             )
         else:
-            after = engine.analyse(after_board.fen(), depth=depth, multipv=1, persist=persist).best
+            after = engine.analyse(after_board.fen(), depth=depth, multipv=1, persist=persist, **stoppable).best
             win_after = 100.0 - after.win_percent  # back to the mover's perspective
             refutation_uci = after.pv_uci[:12]
             refutation_san = pv_to_san(after_board, after.pv_uci)
@@ -223,7 +228,7 @@ def engine_line(
             # Walk the refutation line to a QUIESCENT leaf (resolving any trade left hanging at
             # the engine's horizon), then count material from the mover's side.
             if settle_material:
-                leaf = _settle_leaf(after_board, refutation_uci, depth, persist)
+                leaf = _settle_leaf(after_board, refutation_uci, depth, persist, **stoppable)
                 material_after_line = material_balance(leaf, mover)
             if probe_tablebase and tablebase.count_men(after_board) <= tablebase.PIECE_LIMIT:
                 move_tablebase = tablebase.flip(tablebase.probe(after_board.fen()))

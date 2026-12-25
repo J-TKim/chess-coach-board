@@ -748,6 +748,58 @@ for (const [line, ply, moves, end] of [
   assert.deepEqual(engine(page), [0, 3, 1, 1]);
 }
 
+// Leaving a position gives up the searches for its arrows, so that the engines are free for the next one.
+{
+  const white = game("white", WHITE, [9, 15]);
+  const page = await start(serve(white));
+  const searches = (ply, ...depths) => depths.map(depth => ({ fen: at(white, ply), depth, multipv: 3 }));
+  const asked = () => [page.asked("/api/best-moves"), page.asked("/api/threats")];
+  const aborted = () => [page.aborted("/api/best-moves"), page.aborted("/api/threats")];
+  const errors = () => page.document.querySelectorAll("[role=status], [role=alert]").map(text).filter(line => /could|error|fail/i.test(line));
+  await page.open();
+  for (const id of ["best-toggle", "best-toggle", "threat-toggle"]) await page.turn(id);
+  await page.pass(1000);
+  const before = errors();
+  asked();
+
+  const best = page.hold("/api/best-moves"), threat = page.hold("/api/threats");
+  await page.press("back");
+  await page.pass(1000);
+  assert.deepEqual([asked(), aborted()], [[searches(8, 14), searches(8, 16)], [[], []]]);
+  await page.press("back");
+  assert.deepEqual([asked(), aborted()], [[[], []], [searches(8, 14), searches(8, 16)]]);
+  await page.pass(1000);
+  assert.deepEqual([asked(), aborted()], [[searches(7, 14, 18, 22), searches(7, 16)], [[], []]]);
+  const arrows = marks(page);
+  await best();
+  await threat();
+  assert.deepEqual([arrows.length, marks(page), errors()], [2, arrows, before]);
+
+  // So does a switch, and another page. By then the first of the three searches has its answer.
+  for (const [ply, leave, bestDepths, threatDepths] of [
+    [6, () => page.turn("best-toggle"), [], [16]],
+    [5, () => page.turn("threat-toggle"), [14, 18, 22], []],
+    [4, () => page.press("tab-games"), [], []],
+  ]) {
+    const first = page.hold("/api/best-moves"), threat = page.hold("/api/threats");
+    await page.press("back");
+    await page.pass(1000);
+    const second = page.hold("/api/best-moves");
+    await first();
+    assert.deepEqual([asked(), aborted()], [[searches(ply, 14, 18), searches(ply, 16)], [[], []]]);
+    await leave();
+    assert.deepEqual([asked(), aborted()], [[[], []], [searches(ply, 18), searches(ply, 16)]]);
+    await page.pass(1000);
+    assert.deepEqual([asked(), aborted()], [[searches(ply, ...bestDepths), searches(ply, ...threatDepths)], [[], []]]);
+    await second();
+    await threat();
+    assert.deepEqual(errors(), before);
+    for (const id of ["best-toggle", "threat-toggle"]) if (!page.$(id).checked) await page.turn(id);
+    await page.pass(1000);
+    asked();
+  }
+}
+
 // Flipping the board in a step turns the board, and nothing else.
 {
   const white = lesson();
