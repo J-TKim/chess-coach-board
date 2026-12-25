@@ -217,6 +217,9 @@ def test_a_long_title_ends_in_dots_and_a_short_one_keeps_every_letter():
     # The room of the focus ring stands outside the words on both sides, so it may not count as a part of their width.
     title = re.search(r"\n\.task-header h1 \{ (margin: .*?) \}", css)[1]
     assert title.startswith("margin: 0 -6px; padding-inline: 6px; max-width: calc(100% + 12px);")
+    back = _declared("#task-back, #root-back")
+    assert "margin-inline: -6px;" in back and "padding: 0 6px 0 0;" in back
+    assert "white-space: nowrap;" in _declared("#insights-scope"), "the period stays on one line beside the title"
     assert "max-width: 100%;" in re.search(r"\n#game-meta \{ (.*?) \}", css)[1]
     # A long count of the day beside a title on the phone never touches it.
     assert "column-gap: 8px;" in _declared(".task-header > .top-line", PHONE)
@@ -242,6 +245,11 @@ def _rules(css: str) -> list[tuple[str, str, str]]:
         text = "" if part in ("{", "}") else part
     assert not around
     return rules
+
+
+def _media(css: str, size: str) -> str:
+    """What stands in all the blocks of exactly this size, wherever they are. A rule outside of every block starts its line."""
+    return "\n".join(block.split("\n}\n", 1)[0] for block in css.split(f"\n@media {size} {{\n")[1:])
 
 
 def _style_sheets() -> dict[str, str]:
@@ -493,7 +501,7 @@ def test_the_board_and_what_belongs_to_it_fit_in_every_window(view, source):
 
 
 def test_the_pine_of_a_laptop_task_runs_on_from_the_menu_into_the_page():
-    laptop = _body(_served_js("styles.css"), "@media (min-width: 960px)")
+    laptop = _media(_served_js("styles.css"), "(min-width: 960px)")
     # Both end at the same height, and the page paints its paper in the same picture: a colour under it would show as a line.
     assert "background: linear-gradient(var(--action), var(--action-deep)) 0 0 / 100% var(--field) no-repeat var(--paper);" in laptop
     assert "body:has(#task-header:not([hidden])) { --wrap: var(--measure); --field: calc(var(--mast) + var(--upper)); }" in laptop
@@ -566,7 +574,7 @@ def test_phone_puzzle_answers_precede_review_and_settings():
 
 def test_phone_drill_source_badge_expands_without_resizing_the_board():
     assert 'class="pz-source-badge"' in _tag(_served_js("index.html"), "pz-source-badge")
-    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
+    phone = _media(_served_js("styles.css"), "(width < 960px)")
     clamp = phone.split(".history .reason, .pz-source-badge:not(.expanded) {", 1)[1].split("}", 1)[0]
     assert "display: -webkit-box;" in clamp and "-webkit-box-orient: vertical;" in clamp
     assert "-webkit-line-clamp: 2;" in clamp and "overflow: hidden;" in clamp
@@ -584,10 +592,10 @@ def test_the_board_is_drawn_again_when_its_size_changes_and_only_then():
 
 def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     css = _served_js("styles.css")
-    phone = _body(css, "@media (width < 960px)")
+    phone = _media(css, "(width < 960px)")
     assert "#workspace:has(#pz-safety:not([hidden])) .pz-prompt-line," in phone
     assert ".pz-safety-instruction { min-height: 2lh; }" in phone
-    assert "#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }" in css.split("@media (width < 960px)", 1)[0]
+    assert "\n#pz-safety:has(#pz-safety-unsafe:disabled) { display: none; }\n" in css
     assert ".pz-scan, #pz-ghosts { row-gap: var(--space); }" in phone
     assert '.pz-scan-btn, #pz-confirm, [data-view="solve"] .outline { min-height: var(--tap);' in phone
     assert ".puzzle-rail:has(#pz-scan-odds) #pz-status { display: block; min-height: 1lh; order: -1; }" in phone
@@ -596,7 +604,7 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
     wide, line = (part.split("#pz-lines .pz-scan-words {", 1)[1].split("}", 1)[0] for part in (css, phone))
     assert "display: grid;" in line and "grid-template-columns: 1fr 1fr;" in line and "gap: var(--space) 12px;" in line
     assert "#pz-lines li + li { margin-top: 0; }" in phone
-    assert "grid" not in wide and "#pz-lines li + li { margin-top: var(--space); }" in css.split("@media (width < 960px)", 1)[0]
+    assert "grid" not in wide and "\n#pz-lines li + li { margin-top: var(--space); }\n" in css
     # Five half-moves stand in three rows. They and the empty status row give way, so Confirm stays on the screen.
     assert "#pz-lines .pz-scan-words:has(:nth-child(5)) { row-gap: 0; line-height: 1.25rem; }" in phone
     assert '[data-view="drill"] main:has(#pz-lines:not([hidden]) :nth-child(5)) #pz-status { min-height: var(--space); }' in phone
@@ -607,11 +615,11 @@ def test_phone_drill_steps_keep_the_same_space_for_prompts_and_controls():
 def test_an_exercise_without_a_card_shows_the_message_and_no_empty_board():
     css = _served_js("styles.css")
     assert "\nmain:has(#pz-home:not([hidden])) .board-col { display: none; }\n" in css
-    assert ".puzzle-rail:has(#pz-home:not([hidden])) { padding-top: 20px; }" in _body(css, "@media (width < 960px)")
+    assert ".puzzle-rail:has(#pz-home:not([hidden])) { padding-top: 20px; }" in _media(css, "(width < 960px)")
 
 
 def test_a_low_phone_gives_the_empty_rows_under_the_board_to_the_answers():
-    low = _body(_served_js("styles.css"), "@media (width < 960px) and (max-height: 625px)")
+    low = _media(_served_js("styles.css"), "(width < 960px) and (max-height: 625px)")
     rail = ':is([data-view="drill"], [data-view="solve"]) .puzzle-rail:has(#pz-result[hidden]) #pz-status'
     assert ".board-col { margin-bottom: var(--space); }" in low
     assert rail + " { min-height: var(--space); }" in low
@@ -622,7 +630,7 @@ def test_a_low_phone_gives_the_empty_rows_under_the_board_to_the_answers():
 
 def test_endgame_step_bar_stands_right_below_the_board_only_while_the_move_is_not_shown():
     css = _served_js("styles.css")
-    phone = _body(css, "@media (width < 960px)")
+    phone = _media(css, "(width < 960px)")
     bar = "#pz-solve:has([data-endgame-show]) #pz-review-nav { order: -1; }"
     assert css.count(bar) == 1 and bar not in phone
     assert css.count("#pz-review-nav") == 1
@@ -638,7 +646,7 @@ def test_drill_hint_line_reserves_space_before_a_square_is_tapped():
 
 
 def test_a_message_below_the_board_does_not_push_confirm_off_the_phone():
-    phone = _body(_served_js("styles.css"), "@media (width < 960px)")
+    phone = _media(_served_js("styles.css"), "(width < 960px)")
     line = '[data-view="solve"] .puzzle-rail:has(#pz-result[hidden]) #pz-status { display: block; min-height: 1lh; }'
     assert line in phone
 
@@ -831,56 +839,94 @@ def test_the_insights_panel_lives_in_insights_js_and_shows_the_formatter_text():
     assert "m.count" not in body
 
 
-def test_the_insights_panel_filters_by_time_class_and_ranks_only_while_a_section_is_open():
-    # P2: a time-class filter for the whole panel and "What costs you most" with a factor picker, which
-    # loads when opened. #28 moved the opening blocks to the Openings tab; the drawer keeps a pointer last.
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_insights_shows_what_costs_most_and_opens_each_cause():
+    subprocess.run(["node", Path(__file__).parent / "js/insights.mjs"], check=True, timeout=30)
+
+
+def test_insights_filters_by_time_class_and_keeps_the_servers_sentences():
+    # P2: a time-class filter for the whole page. What the page draws comes first; the sentences of the
+    # importance table, with their factor picker, stand under "More ways to look at it".
     from server.insights.filters import TIME_CLASSES
 
     index = TestClient(app_module.create_app()).get("/").text
     head = index[index.index('id="insights-class"') : index.index("</select>", index.index('id="insights-class"'))]
     assert [value for value in TIME_CLASSES if f'value="{value}"' in head] == list(TIME_CLASSES)
-    assert "What costs you most" in index and 'id="insights-factor"' in index
-    order = ['id="insights-progress"', 'id="insights-body"', 'id="insights-costs"', 'id="insights-openings"']
-    assert [index.index(element) for element in order] == sorted(index.index(element) for element in order)
-    assert 'id="insights-leaks"' not in index
+    parts = ("scope", "filters", "record", "causes", "phases", "weeks", "times", "progress", "costs", "factor", "cause", "status")
+    order = [index.index(f'id="insights-{part}"') for part in parts]
+    assert order == sorted(order)
+    assert '<summary id="insights-costs-title">More ways to look at it</summary>' in index
+    assert "open" not in _tag(index, "insights-costs") and 'id="insights-leaks"' not in index
     insights_js = _served_js("insights.js")
-    assert "/api/insights/importance?" in insights_js and "/api/insights/openings?" in insights_js
+    assert "/api/insights/openings?" in insights_js
     assert "time_class=${encodeURIComponent(timeClass)}" in _body(insights_js, "function query(")
-    load = _body(insights_js, "export async function loadInsights(")
-    assert '$("insights-costs").open) loadImportance()' in load and "query(insightsDays, insightsClass)" in load
+    load = _body(insights_js, "async function loadPart(")
+    assert "query(insightsDays, insightsClass)" in load and "`/api/insights${path}?${q}`" in load
     # A slower, older response never paints over a newer one.
-    assert "if (seq !== loads.summary) return;" in load
-    assert "if (seq !== loads.importance) return;" in _body(insights_js, "async function loadImportance(")
-    init = _body(insights_js, "export function initInsights(")
-    assert '"toggle"' in init and 'classPicker("insights-class", CLASS_KEY, insightsClass' in init
+    assert "if (seq !== loads[part]) return;" in load
+    assert 'classPicker("insights-class", CLASS_KEY, insightsClass' in _body(insights_js, "export function initInsights(")
     assert "lsSet(key, e.target.value)" in _body(insights_js, "function classPicker(")
     # Every ranked line is the server's formatter text; the factor names come from the server too.
     assert "renderMarkdown(t)" in _body(insights_js, "function rankedHtml(")
-    ranked = _body(insights_js, "function renderImportance(")
-    assert "rankedHtml(factor.lines, [factor.unranked, factor.note])" in ranked and "f.title" in ranked
-    for formatting in ("95% CI", "win%/game", "toFixed("):
+    assert "rankedHtml(factor.lines, [factor.unranked, factor.note])" in _body(insights_js, "function renderFactor(")
+    assert "new Option(f.title, f.factor" in _body(insights_js, "function renderFactors(")
+    for formatting in ("95% CI", "win%/game", "toFixed(", "Math.round("):
         assert formatting not in insights_js, formatting
 
 
-def test_progress_loads_independently_only_while_open():
-    insights = _served_js("insights.js")
-    load = _body(insights, "export async function loadInsights(")
-    assert 'if ($("insights-progress").open) loadProgress();' in load
-    assert "await loadProgress" not in load and "renderProgress" not in _body(insights, "function renderInsights(")
-    progress = _body(insights, "async function loadProgress(")
-    assert "query(insightsDays, insightsClass)" in progress and "/api/insights/progress?" in progress
-    assert "q !== progressQuery" in progress and "Loading progress…" in progress
-    assert "const seq = ++loads.progress" in progress and "if (seq !== loads.progress) return;" in progress
-    assert progress.index('if (!$("insights-progress").open) return;') < progress.index("renderProgress(data)")
-    toggle = _body(insights, "function initInsights(").split('$("insights-progress").addEventListener("toggle"', 1)[1]
-    assert "loads.progress++" in toggle and 'progressQuery = ""' in toggle and "loadProgress()" in toggle
+def test_insights_has_a_name_for_every_cause_phase_and_clock_band_of_the_server():
+    from server.insights import dataset, tagger
+
+    insights_js = _served_js("insights.js")
+    causes = insights_js.split("const causeTypes = {", 1)[1].split("\n};", 1)[0]
+    assert set(re.findall(r"^  (\w+): \{ name: ", causes, re.M)) == {"small_slips", *tagger.PRIMARY_TAGS}
+    for names, keys in (("phaseNames", dataset.PHASES), ("timeNames", dataset.TIME_BUCKETS)):
+        line = insights_js.split(f"const {names} = {{", 1)[1].split("};", 1)[0]
+        assert tuple(re.findall(r'"?([\w<+-]+)"?: "', line)) == keys
+
+
+def test_a_cause_has_room_for_the_finger_and_shows_when_its_exercise_is_off():
+    css = _served_js("styles.css")
+    # 22px of text and 44px to press: the room around the name may not push the lines apart.
+    name = css.split("\n.cause h3 button {", 1)[1].split("}", 1)[0]
+    assert "margin: -11px;" in name and "padding: 11px;" in name
+    assert ".cause-first > :is(.primary:enabled, .primary:enabled:active) { background: var(--butter); color: var(--ink); }" in css
+    # The drawn bar is the share of everything on the phone, and as long as the biggest share allows on a laptop.
+    phone, laptop = _media(css, "(width < 960px)"), _media(css, "(min-width: 960px)")
+    assert ".cause .bar > span { width: calc(var(--share) * 1%); }" in phone
+    assert "width: calc((100% - 58px) * var(--share) / var(--most));" in laptop
+    assert "\n.report-bars .bar > span { width: calc(var(--share) * 1%); }\n" in css
+
+
+def test_an_exercise_of_a_cause_shows_once_in_every_window():
+    css = _served_js("styles.css")
+    laptop = _media(css, "(min-width: 960px)")
+    # Under its cause on the phone, in the column beside the causes on a laptop: a screen reader never meets both.
+    assert "\n.brand, .desktop { display: none; }\n" in css
+    assert "  .mobile { display: none; }\n" in laptop and "\n  .cause-practise > .desktop { display: grid; }\n" in laptop
+    # Without an exercise there is no column, and the causes have the whole width.
+    assert "\n  #insights-causes:has(.cause-exercises) { display: grid; grid-template: auto 1fr / minmax(0, 1fr) 376px;" in laptop
+    # The picture beside the button can be pressed as well.
+    assert "\n  .cause-exercises li { position: relative;" in laptop
+    assert '\n  .cause-exercises button::after { content: ""; position: absolute; inset: 0; }\n' in laptop
+    # A pine ring inside a pine button would not show.
+    assert ".insights .primary:focus-visible" in re.search(r"\n#insights-record :focus-visible(.*) \{ outline-offset: 3px; \}", css)[1]
+
+
+def test_the_line_of_the_weeks_has_a_dot_and_a_stem_only_where_there_is_a_number():
+    css = _served_js("styles.css")
+    assert "\n.report-line li[style]::before {" in css and "\n.report-line li[style]::after {" in css
+    assert "\n.report-line li.latest::after { background: var(--butter); }\n" in css
+    # The picture is stretched to the width of the page, its line is not. A week without a number has its dash in the middle.
+    assert "\n.report-line path { vector-effect: non-scaling-stroke; }\n" in css
+    assert "inset: calc((var(--y, 42.5) - 26) * .0625rem) 0 auto;" in _declared(".report-line strong")
 
 
 def test_the_weekly_table_scrolls_inside_insights():
     html, css = _served_js("index.html"), _served_js("styles.css")
     main, insights = _served_main_js(), _served_js("insights.js")
-    assert _tag(html, "insights-progress").startswith("<details") and "open" in _tag(html, "insights-progress")
-    assert '<summary id="insights-progress-title">Progress</summary>' in html
+    assert _tag(html, "insights-progress").startswith("<details") and "open" not in _tag(html, "insights-progress")
+    assert '<summary id="insights-progress-title">Today\'s progress</summary>' in html
     assert 'aria-live="polite"' in _tag(html, "insights-progress-body")
     assert "if (subPage(route) === pages.insights) loadInsights()" in _body(main, "async function loadHistory(")
     assert _body(insights, "function initInsights(").count('navigate("games", { source: "insights" })') == 2
@@ -1018,10 +1064,10 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
 def test_the_menu_leaves_the_board_to_a_phone_and_stays_above_it_on_a_laptop():
     css = _served_js("styles.css")
     away = 'body:has(#workspace:not([hidden])) nav[aria-label="Main"] { display: none; }'
-    assert css.count(away) == 1 and away in _body(css, "@media (width < 960px)")
+    assert css.count(away) == 1 and away in _media(css, "(width < 960px)")
     menu = _body(css, 'nav[aria-label="Main"] {')
     assert "position: fixed" in menu and "inset: auto 0 0" in menu and "env(safe-area-inset-bottom)" in menu
-    laptop = _body(css, "@media (min-width: 960px) {").split('nav[aria-label="Main"] {', 1)[1].split("}", 1)[0]
+    laptop = _media(css, "(min-width: 960px)").split('nav[aria-label="Main"] {', 1)[1].split("}", 1)[0]
     assert "position: relative" in laptop and "min-height: var(--mast)" in laptop
     assert "184px" not in css
 
@@ -1236,7 +1282,7 @@ def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
 
 def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
     css = _served_js("styles.css")
-    phone = _body(css, "@media (max-width: 640px), (640px < width < 960px)")
+    phone = _media(css, "(max-width: 640px), (640px < width < 960px)")
     stack = phone.split(".op-board-tree {", 1)[1].split("}", 1)[0]
     assert "display: block;" in stack
     assert "--op-rows: max(var(--op-measured-rows, 0px), 3 * (var(--op-row-min-height) + 2em));" in stack
@@ -1282,25 +1328,18 @@ def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
     assert ".op-thumb.cg-wrap {" in css
 
 
-def test_the_drawer_points_to_the_openings_tab():
+def test_a_history_entry_keeps_the_report_and_its_place():
     index = TestClient(app_module.create_app()).get("/").text
-    start = index.index('id="insights-openings"')
-    pointer = index[start : index.index("</p>", start)]
     games = index.split('id="history-col"', 1)[1].split("</aside>", 1)[0]
     insights = index.split('id="insights"', 1)[1].split('id="openings-view"', 1)[0]
-    assert pointer in insights and 'id="insights' not in games
-    assert 'id="insights-openings-link"' in pointer and ">Explore openings →</button>" in pointer
-    assert 'id="openings-body"' not in games + insights
-    insights_js = _served_js("insights.js")
-    assert "Most played openings" not in insights_js
-    init = _body(insights_js, "export function initInsights(")
-    assert '$("insights-openings-link").addEventListener("click", () => navigate("openings"))' in init
+    assert 'id="insights' not in games and 'id="openings-body"' not in games + insights
+    assert "Most played openings" not in _served_js("insights.js")
     main_js = _served_main_js()
     route = _body(main_js, "export function navigate(")
     assert route.index("remember()") < route.index('"pushState"')
     assert 'if (!opts.pop)' in route and 'if (kind === "games") restoreGames(state.games)' in route
     assert 'navigate(entry.kind, { entry, pop: true })' in _body(main_js, "function initNavigation(")
-    assert 'restoreInsights(opts.report)' in _body(main_js, "export async function setActivity(")
+    assert 'restoreInsights(opts.report, opts.cause)' in _body(main_js, "export async function setActivity(")
     assert 'state.focus = outgoing.returnKey' in route and 'state.y' in _body(main_js, "function finishEntry(")
 
 
@@ -1573,8 +1612,10 @@ def test_clicking_a_choice_selects_its_source():
 def test_a_row_that_unfolds_points_down_when_it_is_open():
     # The rows of a puzzle, of Insights and of Progress are one kind of row.
     rows = ":is(.reading summary, .insights-more > summary, #train-stats summary)"
-    assert 'content: "›";' in _declared(rows + "::after") and "display: none;" in _declared(rows + "::-webkit-details-marker")
-    assert "transform: rotate(90deg);" in _declared(":is(.reading details, .insights-more, #train-stats)[open] > summary::after")
+    arrow = _declared(rows + "::after")
+    assert "border-width: 2px 2px 0 0;" in arrow and "transform: rotate(45deg);" in arrow
+    assert "display: none;" in _declared(rows + "::-webkit-details-marker")
+    assert "transform: rotate(135deg);" in _declared(":is(.reading details, .insights-more, #train-stats)[open] > summary::after")
 
 
 def test_train_my_weaknesses_belongs_to_tactics():
