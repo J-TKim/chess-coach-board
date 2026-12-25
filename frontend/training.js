@@ -1490,13 +1490,16 @@ async function sendPuzzleChat(ev) {
 }
 
 function finishEndgame({ result, can_retry, opponent_reply_uci }, before) {
-  const { ok, goal, slip, moves, line, counted = true } = result;
+  const { ok, goal, outcome, slip, moves, line, counted = true } = result;
   const known = puzzleData._slip?.before === before;
-  const kept = goal === "win" ? "Kept the win" : "Held the draw";
+  const held = ["win", goal].includes(outcome);
+  const kept = !held ? "No mistake" : goal === "win" ? "Kept the win" : "Held the draw";
   if (ok) {
     showOutcome(counted ? "ok" : "part", counted ? firstTry(result.day) : "after a miss");
-    tellAnswer(counted ? `${kept} for ${moves.length} ${moves.length === 1 ? "move" : "moves"}.` : `${kept} this time.`,
-      counted ? [] : ["Your first try still counts as a miss."]);
+    tellAnswer(counted ? `${kept} ${held ? "for" : "in"} ${moves.length} ${moves.length === 1 ? "move" : "moves"}.` : `${kept} this time.`, [
+      ...(held ? [] : [`The engine now sees a ${outcome === "draw" ? "draw" : "lost position"} here, but none of your moves gave the ${goal} away.`]),
+      ...(counted ? [] : ["Your first try still counts as a miss."]),
+    ]);
     renderEndgameDetails(result);
     renderPuzzleBoard(false);
   } else {
