@@ -321,9 +321,13 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
         chess.Board(body.fen)  # validate before handing to the engine
     except ValueError as exc:
         return JSONResponse({"error": f"Invalid FEN: {exc}"}, status_code=400)
-    info = lines.engine_line(body.fen, move=body.move, settle_material=True, persist=True)
+    sess = session_mod.get_session()
+    info = explainer.review_line(sess, body.fen, body.move, settle_material=True, persist=True)
     if info.get("move"):
-        sess = session_mod.get_session()
+        game = _game_move(body.fen, body.played, info) if body.played else None
+        graded = explainer.review_grade(sess, body.fen, body.played) if sess is not None and game else None
+        if graded and info["move"]["classification"] != "best":
+            info["move"]["classification"] = explainer.grade_beside(info["move"], game, graded)
         threshold = dataset.thresholds_of(sess)[1] if sess is not None else DEFAULT_THRESHOLDS[1]
         player = sess.player if sess is not None else None
         try:
@@ -331,7 +335,7 @@ def evaluate(body: EvaluateBody) -> JSONResponse:
         except Exception:
             info["facts"] = None
         if info["facts"] is not None and body.played:
-            info["facts"]["game_move"] = _game_move(body.fen, body.played, info)
+            info["facts"]["game_move"] = game
         info["answer"] = _answer(body.fen, info["move"], player)
     return JSONResponse(info)
 

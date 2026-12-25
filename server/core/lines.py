@@ -8,7 +8,7 @@ and get the same dict back.
 from __future__ import annotations
 
 import threading
-from typing import Optional
+from typing import Optional, Sequence
 
 import chess
 
@@ -128,6 +128,7 @@ def engine_line(
     probe_tablebase: bool = False,
     persist: bool = False,
     stop: Optional[threading.Event] = None,
+    thresholds: Optional[Sequence[float]] = None,
 ) -> dict:
     """Evaluate a position (optionally after a candidate move) and return engine lines.
 
@@ -243,7 +244,7 @@ def engine_line(
         result["move"] = {
             "move_san": move_san,
             "move_uci": mv.uci(),
-            "classification": classify(win_before, win_after, is_best=bool(is_best)),
+            "classification": classify(win_before, win_after, is_best=bool(is_best), thresholds=thresholds),
             "win_before": round(win_before, 1),
             "win_after": round(win_after, 1),
             "win_swing": round(win_before - win_after, 1),

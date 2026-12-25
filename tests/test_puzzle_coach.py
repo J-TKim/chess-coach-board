@@ -146,3 +146,19 @@ def test_explain_puzzle_failed_prompt_asks_to_refute(monkeypatch):
     claude_bridge.explain_puzzle(PUZZLE, "failed", your_move="g1f1")
     assert "FAILED" in captured["prompt"]
     assert "you played this" in captured["prompt"]
+
+
+def test_an_own_game_card_names_one_grade_for_the_game_move(monkeypatch):
+    # The review of the game called the move a mistake; the fixed limits would call it a blunder.
+    def engine_line(fen, move=None, **kw):
+        return {"best_san": "Ra8#", "eval": "#1", "win_percent": 100.0, "line_san": ["Ra8#"], "move": {
+            "move_san": "Rb2", "move_uci": "b1b2", "classification": "blunder", "win_before": 62.0, "win_after": 45.0,
+            "win_swing": 17.0, "is_engine_best": False, "better_move_san": "Ra8#",
+        }}
+
+    monkeypatch.setattr(claude_bridge.lines, "engine_line", engine_line)
+    card = {"source": "your_games", "fen": PUZZLE["solve_fen"], "side_to_move": "white", "reviewed_side": "white",
+            "played_uci": "b1b2", "played_san": "Rb2", "classification": "mistake"}
+    facts = claude_bridge._mistake_facts(card, None)
+    assert "flagged as a mistake" in facts and "The move Rb2 is classified a mistake (win 62.0% → 45.0%" in facts
+    assert "blunder" not in facts

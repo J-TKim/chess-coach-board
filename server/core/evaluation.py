@@ -6,7 +6,7 @@ deterministic so it is trivially testable and reproducible.
 from __future__ import annotations
 
 import math
-from typing import Literal
+from typing import Literal, Sequence
 
 Classification = Literal["best", "good", "inaccuracy", "mistake", "blunder"]
 
@@ -58,7 +58,7 @@ def classify(
     win_after: float,
     *,
     is_best: bool = False,
-    thresholds: tuple[float, float, float] | None = None,
+    thresholds: Sequence[float] | None = None,
 ) -> Classification:
     """Classify a move by the drop in the mover's win% (win_before - win_after).
 
