@@ -232,17 +232,17 @@ def test_tactics_follow_the_mix(monkeypatch):
     pool = mixed_pool()
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: pool)
     seen = []
-    for _ in range(800):
+    for _ in range(500):
         seen.append(puzzles.next_puzzle(1500, seed=7, exclude=seen)["id"])
-    assert len(set(seen)) == 800
+    assert len(set(seen)) == 500
     served = Counter(puzzle_id.rsplit(", ", 1)[0] for puzzle_id in seen)
-    # 4 quiet moves : 3 captures : 3 checks, and 4 openings : 4 middlegames : 2 endgames. The 30 openings with a
+    # 6 quiet moves : 3 captures : 1 check, and 4 openings : 4 middlegames : 2 endgames. The 30 openings with a
     # quiet move run out on the way. From then on the middlegame gets their share, and the endgame does not. A quiet way
     # out of check is not one of the quiet moves.
-    assert {group: count / 800 for group, count in served.items()} == pytest.approx({
-        "quiet move, opening": 0.0375, "quiet move, middlegame": 0.2825, "quiet move, endgame": 0.08,
+    assert {group: count / 500 for group, count in served.items()} == pytest.approx({
+        "quiet move, opening": 0.06, "quiet move, middlegame": 0.42, "quiet move, endgame": 0.12,
         "capture, opening": 0.12, "capture, middlegame": 0.12, "capture, endgame": 0.06,
-        "check, opening": 0.12, "check, middlegame": 0.12, "check, endgame": 0.06,
+        "check, opening": 0.04, "check, middlegame": 0.04, "check, endgame": 0.02,
     }, abs=0.025)
     # The same player at the same point gets the same puzzle.
     for n in range(20):

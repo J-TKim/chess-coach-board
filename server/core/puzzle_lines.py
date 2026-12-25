@@ -28,6 +28,7 @@ START = 2
 LEVEL_ANSWERS = 10
 UP_FROM, DOWN_TO = 8, 5
 MIN_MOVES = 4
+MIX = {**puzzles._MIX, "kind": {"quiet move": 4, "capture": 3, "check": 3}}
 GAMES_FILE = "line-games.jsonl"
 GAME_PLIES = LADDER[-1][0] - 1
 GAMES_PER_CARD = 3
@@ -153,7 +154,7 @@ def _new_card(state: dict, histories: dict[str, list], pool: list[dict], games: 
     chosen = puzzles._draw(
         lambda: _ranges(state, histories, step, pool),
         f"{state['user_seed']}:{len(histories)}",
-        puzzles._MIX,
+        MIX,
         lambda puzzle: card(puzzle) is not None,
     )
     return card(chosen) if chosen else None
@@ -184,8 +185,7 @@ def _wanted(state: dict) -> dict[str, dict]:
     games = read_games()
     histories = puzzle_scan.histories(state, SOURCE)
     step = level(histories)
-    mix = puzzles._MIX
-    goals = {(kind, phase): mix["kind"][kind] * mix["phase"][phase] for kind in mix["kind"] for phase in mix["phase"]}
+    goals = {(kind, phase): MIX["kind"][kind] * MIX["phase"][phase] for kind in MIX["kind"] for phase in MIX["phase"]}
 
     def usable(puzzle: dict) -> bool:
         return line_card(puzzle, games[puzzle["id"]], step) is not None
