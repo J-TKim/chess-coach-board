@@ -216,8 +216,8 @@ solution. The exercises from your own games need reviewed games first.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
 - **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
   after two right first tries in a row, at least three days apart. In **Tactics** a missed puzzle comes back after three days at
-  the earliest, at most 4 of the first 10 puzzles of a day, until you solve it at the first try. All others come only once as long
-  as there are new ones.
+  the earliest, at most 4 of the first 10 puzzles of a day, until you solve it at the first try. Puzzles above your rating wait
+  until your rating is there. All others come only once as long as there are new ones.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
 - **Confirm.** On a touch screen, an answer or a move counts only after you press **Confirm**, so a slip of the finger does no

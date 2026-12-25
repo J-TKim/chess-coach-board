@@ -28,11 +28,13 @@ def _filed(puzzle_id, at, result=0, **more):
 @pytest.fixture
 def past(client, clock, monkeypatch):  # noqa: F811
     """A state with these answers, in a pool with enough new puzzles. Every answered puzzle was seen."""
-    def past(*history, at=TODAY, gone=(), **state):
+    def past(*history, at=TODAY, gone=(), ratings={}, **state):
         clock(at)
         ids = dict.fromkeys(entry["id"] for entry in history)
         (known, *_), new = rated_pool(r1300=1), rated_pool(r1300=NEW)
-        pool = [*new, *({**known, "id": puzzle_id} for puzzle_id in ids if puzzle_id not in gone)]
+        pool = [*new, *(
+            {**known, "id": puzzle_id, "rating": ratings.get(puzzle_id, 1300)} for puzzle_id in ids if puzzle_id not in gone
+        )]
         monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: pool)
         puzzle_rating.save_state({
             **puzzle_rating._default_state(), "user_seed": 7, "seen_ids": list(ids), "history": list(history), **state,
@@ -56,12 +58,12 @@ def _answer(client, puzzle_id, *steps):  # noqa: F811
     return response.json()
 
 
-def _day(client, count=10, params=None, caller="web"):  # noqa: F811
+def _day(client, count=10, params=None, caller="web", steps=("right",)):  # noqa: F811
     """The ids of the next puzzles of the day, when each one is solved."""
     dealt = []
     for _ in range(count):
         dealt.append(_next(client, caller, params or {})["id"])
-        _answer(client, dealt[-1])
+        _answer(client, dealt[-1], *steps)
     return dealt
 
 
@@ -151,6 +153,16 @@ def test_what_counts_is_the_last_first_try_in_tactics(client, past, history, bac
 def test_a_puzzle_that_left_the_pool_leaves_its_place_to_the_next_one(client, past):  # noqa: F811
     past(*(_filed(puzzle_id, f"2026-12-0{n + 1}T12:00") for n, puzzle_id in enumerate("abcdef")), gone="bd")
     assert _back(_day(client)) == ["a", "c", "e", "f"]
+
+
+@pytest.mark.parametrize("caller", ["web", "mcp"])
+def test_a_puzzle_above_the_rating_waits_until_the_rating_is_there(client, past, clock, caller):  # noqa: F811
+    past(_filed("hard", "2026-12-01T12:00"), _filed("easy", "2026-12-02T12:00"), ratings={"hard": 1500}, rating=1499.9)
+    unrated = {"caller": caller, "steps": ("hint", "right")}
+    assert _back(_day(client, **unrated)) == ["easy"]
+    clock("2026-12-18T12:00")
+    puzzle_rating.update_state(lambda state: state.update(rating=1500.0))
+    assert _back(_day(client, **unrated)) == ["hard"]
 
 
 @pytest.mark.parametrize("caller", ["web", "mcp"])

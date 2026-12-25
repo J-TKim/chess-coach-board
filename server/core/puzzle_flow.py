@@ -49,7 +49,10 @@ def returning_puzzle(state: dict) -> Optional[dict]:
         for puzzle_id, attempts in before.items()
         if attempts and not attempts[-1]["ok"] and (puzzle_id in answered or puzzle_id not in dealt)
     }
-    known = {puzzle["id"]: puzzle for puzzle in puzzles_mod._merged_pool() if puzzle.get("id") in missed_on}
+    known = {
+        puzzle["id"]: puzzle for puzzle in puzzles_mod._merged_pool()
+        if puzzle.get("id") in missed_on and puzzle["rating"] <= state["rating"]
+    }
     due = sorted(
         (puzzle_id for puzzle_id in known
          if puzzle_mistakes._add_days(missed_on[puzzle_id], puzzle_mistakes._REVIEW_GAP) <= today),

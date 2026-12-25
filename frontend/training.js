@@ -490,6 +490,7 @@ function clearCard() {
   ground.setAutoShapes([]);
   $("board-overlay").replaceChildren();
   $("pz-quiz-result").replaceChildren();
+  $("pz-repeat").textContent = "";
   $("pz-rating-change").textContent = "";
   $("pz-status").textContent = "";
   $("pz-step").textContent = "";
@@ -2526,6 +2527,7 @@ function capturePrevPuzzle() {
     answer: $("pz-answer").textContent,
     sentencesHTML: $("pz-sentences").innerHTML,
     betterHidden: $("pz-endgame-show").hidden,
+    repeat: $("pz-repeat").textContent,
     ratingChange: $("pz-rating-change").textContent,
     themeHTML: $("pz-theme").innerHTML,
     replayHidden: $("pz-replay").hidden,
@@ -2578,6 +2580,7 @@ function restorePrevPuzzle() {
   $("pz-sentences").innerHTML = s.sentencesHTML;
   offerLesson(puzzleData._lesson);
   $("pz-endgame-show").hidden = s.betterHidden;
+  $("pz-repeat").textContent = s.repeat;
   $("pz-rating-change").textContent = s.ratingChange;
   $("pz-theme").innerHTML = s.themeHTML;
   $("pz-replay").hidden = s.replayHidden;
@@ -2675,11 +2678,11 @@ function finishPuzzle(kind, ratingSummary, yourMove, revealedLine, repeat) {
       updatePuzzleStats(applied.rating_after, applied.streak);
     } else if (ratingSummary || puzzleMissRating) {
       const su = ratingSummary || puzzleMissRating;
-      ratingChange.textContent = "(unrated)";
+      if (!repeat) ratingChange.textContent = "(unrated)";
       updatePuzzleStats(su.rating_after, su.streak);
     }
-    if (repeat) ratingChange.textContent = repeat;
   }
+  $("pz-repeat").textContent = repeat ?? "";
 
   // Session pips track curated-tactic outcomes only (mistake puzzles are unrated practice).
   if (!isMine) recordPuzzleResult(solved && !puzzleFailed);

@@ -456,7 +456,8 @@ for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
   await finish(page);
   assert.equal(text(page.$("pz-rating-change")), "1200 → 1190 (-10)");
 }
-// A puzzle that came back after a miss moves no rating. The day of the miss stands there instead, at the end of the card only.
+// A puzzle that came back after a miss moves no rating, so nothing stands there. The day of the miss stands above the solution, at
+// the end of the card only. It is still there after a look back and after a reload.
 {
   const note = "You missed this one on Jan 2.", unrated = { rated: false, rating_before: 1200, rating_after: 1200, delta: 0, streak: 0 };
   const back = {
@@ -466,17 +467,21 @@ for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
     },
     [done + "giveup"]: { ...answers[done + "giveup"], repeat: note },
   };
+  const notes = page => ["pz-repeat", "pz-rating-change"].map(id => text(page.$(id)));
   for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
     for (const missed of [false, true]) {
-      const page = await open("lichess", back);
+      const session = { chessAppSession: "1" };
+      const page = await open("lichess", back, { session });
       if (missed) await move(page, "d5", "b4");
       assert.doesNotMatch(text(page.document.body), /You missed this one/);
       await finish(page);
-      assert.equal(text(page.$("pz-rating-change")), note);
+      assert.deepEqual(notes(page), [note, ""]);
       await press(page, "pz-next", 1000);
-      assert.equal(text(page.$("pz-rating-change")), "");
+      assert.deepEqual(notes(page), ["", ""]);
       await press(page, "pz-prev", 1000);
-      assert.equal(text(page.$("pz-rating-change")), note);
+      assert.deepEqual(notes(page), [note, ""]);
+      page.window.fire("pagehide");
+      assert.deepEqual(notes(await start(back, { session, entry: page.history.state })), [note, ""]);
     }
   }
 }

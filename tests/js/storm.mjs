@@ -1083,14 +1083,15 @@ for (const [phone, ...way] of [
     "/api/puzzle/next": { ...position, id: "exercise", source: "lichess", your_rating: 1200 },
     "/api/puzzle/move": {
       correct: true, is_complete: true, rating: { rated: true, rating_before: 1200, rating_after: 1208, delta: 8, streak: 1 },
+      repeat: "You missed this one on Jan 2.",
     },
     "/api/puzzle/solution": url => url.endsWith("=exercise") ? queen.solution : mate.solution,
     "/api/puzzle/explain": (_, { id }) => ({ answer: `About ${id}.`, session_id: id, chat_fen: position.fen }),
   }, { phone });
   const { $, document } = page;
   const shown = () => [
-    "task-title", "pz-verdict", "pz-rating-change", "pz-answer", "pz-theme", "pz-explain-out", "pz-chat", "pz-next-label", "pz-storm",
-    "pz-storm-review", "pz-storm-browse",
+    "task-title", "pz-verdict", "pz-repeat", "pz-rating-change", "pz-answer", "pz-theme", "pz-explain-out", "pz-chat", "pz-next-label",
+    "pz-storm", "pz-storm-review", "pz-storm-browse",
   ].map(id => $(id).shown && (/storm/.test(id) || text($(id))));
   const solve = async () => {
     await page.press(document.querySelector('#today-train [data-source="lichess"]'));
@@ -1099,7 +1100,8 @@ for (const [phone, ...way] of [
     if (phone) await page.press("pz-confirm");
     await page.pass(1000);
   };
-  const solution = ["Tactics", "Right First try", "1200 → 1208 (+8)", "The solution", "", false, false, "Next card", false, false, false];
+  const solution = ["Tactics", "Right First try", "You missed this one on Jan 2.", "1200 → 1208 (+8)", "The solution", "", false, false,
+    "Next card", false, false, false];
   await solve();
   assert.deepEqual(shown(), solution);
   await page.press("pz-explain");
@@ -1112,8 +1114,8 @@ for (const [phone, ...way] of [
   await page.pass(1000);
   if (phone) await page.press(list(page)[0]);
   await page.pass(5000);
-  const { [7]: _, ...review } = shown();
-  assert.deepEqual(Object.values(review), ["Storm", "Missed You played White", "", "", "Theme: back rank mate", false, false, !phone, !phone, true]);
+  const { [8]: _, ...review } = shown();
+  assert.deepEqual(Object.values(review), ["Storm", "Missed You played White", "", "", "", "Theme: back rank mate", false, false, !phone, !phone, true]);
   await page.press("pz-explain");
   assert.equal(seen($("pz-explain-out")), "About mate.");
   for (const button of way) await page.press(button);
