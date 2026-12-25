@@ -84,7 +84,7 @@ async function start(changes = {}, options) {
   return page;
 }
 
-const views = ["today-view", "week-view", "history-col", "insights", "openings-view", "settings-view", "workspace"];
+const views = ["today-view", "week-view", "history-col", "insights", "add-games", "openings-view", "settings-view", "workspace"];
 // The place that is open: its view, its name as heading and as title of the window, and the tabs that are lit. A window that was
 // just opened on Today still has the name of the app alone.
 function place({ $, document }) {
@@ -96,6 +96,7 @@ const today = ["today-view", "Today", "Today"];
 const progress = ["week-view", "Progress", "Today"];
 const games = ["history-col", "Games", "Games"];
 const insights = ["insights", "Insights", "Games"];
+const pastePgn = ["add-games", "Paste PGN", "Games"];
 const openings = ["openings-view", "Openings", "Openings"];
 const settings = ["settings-view", "Settings", "Settings"];
 const safety = ["workspace", "Safety", "Today"];
@@ -333,11 +334,11 @@ for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["w
   assert.deepEqual([page.window.scrollY, focused(page)], [120, "week-link"], "Today is where it was left, whatever page was open");
 }
 
-// Insights is a page of Games. The list does not ask for it, and the page does.
+// Insights is a page of Games. The line in Games asks for the numbers of 30 days alone, and the page for all of its parts.
 {
   const page = await start();
   await page.press("tab-games");
-  assert.deepEqual(page.asked("/api/insights?days=30&time_class=all"), []);
+  assert.equal(page.asked("/api/insights?days=30&time_class=all").length, 1);
   assert.deepEqual(page.asked("/api/insights/progress?days=30&time_class=all"), []);
   scroll(page, 300);
   await page.press("games-insights");
@@ -400,18 +401,28 @@ for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["w
   assert.deepEqual(back(page), ["Games", "Back to Games"]);
 }
 
-// Without games Today offers to import one, and opens the form for it whatever source was open in Games before.
+// Without games Today offers to import one, and opens the form for it whatever source was open in Games before. Back leads to
+// Today, and the lit tab from the page of a source to Games.
 {
-  const page = await start({ "/api/history": { games: [], day: null } });
+  const page = await start({ "/api/history": { games: [], day: null } }, { phone: true });
   await page.press("tab-games");
+  await page.press("games-add");
   await page.press("mode-lichess");
+  assert.deepEqual(back(page), ["Add games", "Back to Add games"]);
   await page.press("tab-today");
   await page.press("tab-games");
-  assert.ok(page.$("lichess-form").shown, "the source that was open is open again");
+  assert.deepEqual(place(page), games);
   await page.press("tab-today");
   await page.press("today-import");
-  assert.deepEqual(place(page), games);
+  assert.deepEqual(place(page), pastePgn);
   assert.ok(page.$("paste-form").shown);
+  assert.deepEqual(back(page), ["Today", "Back to Today"]);
+  await page.press("tab-games");
+  assert.deepEqual(place(page), games);
+  await page.back();
+  assert.deepEqual(place(page), pastePgn);
+  await page.press("root-back");
+  assert.deepEqual(place(page), today);
 }
 
 // The filters of Insights are the same after the way through another place.

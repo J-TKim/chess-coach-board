@@ -23,14 +23,17 @@ from server import config
 from server.core import analysis_cache
 from server.core import chesscom
 from server.core import history
+from server.core import multipgn
 from server.core import power
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_endgame, puzzle_safety, puzzle_scan
 from server.core import session as session_mod
 from server.core.game_analysis import analyze_game as _analyze_game
+from server.core.game_analysis import resolve_player
 
 _lock = threading.Lock()
+_NO_GAME = {"white": None, "black": None, "side": None}
 _state: dict = {
     "status": "idle",
     "error": None,
@@ -44,6 +47,8 @@ _state: dict = {
     "total_games": 1,  # games in the current job
     "done_games": 0,  # games fully analysed + recorded so far
     "current_game": 1,  # 1-based index of the game being analysed now
+    "failed_games": 0,
+    **_NO_GAME,
 }
 
 
@@ -63,6 +68,12 @@ def status() -> dict:
         return dict(_state)
 
 
+def _names(pgn: str, player: str) -> dict:
+    headers = multipgn.headers_of(pgn)
+    white, black = (name if name != "?" else None for name in (headers.get("White"), headers.get("Black")))
+    return {"white": white or None, "black": black or None, "side": resolve_player(headers, player)}
+
+
 def _run(pgn: str, player: str, token: int) -> None:
     started = time.monotonic()
 
@@ -79,7 +90,7 @@ def _run(pgn: str, player: str, token: int) -> None:
     except Exception as exc:  # analysis failed — surface a friendly message, never crash the server
         with _lock:
             if token == _state["token"]:  # ignore if a newer job superseded us
-                _state.update(status="error", error=str(exc))
+                _state.update(status="error", error=str(exc), **_NO_GAME)
         return
     with _lock:
         if token != _state["token"]:
@@ -88,7 +99,7 @@ def _run(pgn: str, player: str, token: int) -> None:
     save(sess)
     with _lock:
         if token == _state["token"]:
-            _state.update(status="ready", error=None)
+            _state.update(status="ready", error=None, **_NO_GAME)
 
 
 def record(sess: session_mod.ReviewSession, *, if_missing: bool = False, metadata: dict | None = None) -> Optional[dict]:
@@ -177,12 +188,13 @@ def start(pgn: str, player: str = "auto") -> dict:
         result = show(cached)
         record(cached, if_missing=True)
         return result
+    names = _names(pgn, player)
     with _lock:
         _state["token"] += 1
         token = _state["token"]
         _state.update(
             status="pending", error=None, game_id=None, done=0, total=0, eta_seconds=None,
-            total_games=1, done_games=0, current_game=1,
+            total_games=1, done_games=0, current_game=1, failed_games=0, **names,
         )
     threading.Thread(
         target=_run, args=(pgn, player, token), name="chess-analyze", daemon=True
@@ -195,7 +207,7 @@ def show(sess: session_mod.ReviewSession) -> dict:
         _state["token"] += 1
         _state.update(
             status="ready", error=None, game_id=None, done=0, total=0, eta_seconds=None,
-            total_games=1, done_games=1, current_game=1,
+            total_games=1, done_games=1, current_game=1, failed_games=0, **_NO_GAME,
         )
         session_mod.set_session(sess)
         return dict(_state)
@@ -227,10 +239,11 @@ def _run_batch(
         return True
 
     for i, (pgn, side) in enumerate(zip(games, sides)):
+        names = _names(pgn, side)
         with _lock:
             if token != _state["token"]:
                 return  # superseded by a newer open
-            _state.update(current_game=i + 1, done=0, total=0, eta_seconds=None)
+            _state.update(current_game=i + 1, done=0, total=0, eta_seconds=None, **names)
         started = time.monotonic()
 
         def _progress(done: int, total: int, _started=started) -> None:
@@ -244,7 +257,7 @@ def _run_batch(
         except Exception as exc:
             with _lock:
                 if token == _state["token"]:
-                    _state.update(error=str(exc))
+                    _state.update(error=str(exc), failed_games=_state["failed_games"] + 1)
             continue
         with _lock:
             if token != _state["token"]:
@@ -254,9 +267,9 @@ def _run_batch(
     with _lock:
         if token == _state["token"]:
             if first_set:
-                _state.update(status="ready")
+                _state.update(status="ready", **_NO_GAME)
             else:  # every game failed: "ready" would show whatever game was open before
-                _state.update(status="error", error=_state.get("error") or "No game could be analysed.")
+                _state.update(status="error", error=_state.get("error") or "No game could be analysed.", **_NO_GAME)
 
 
 def start_batch(
@@ -269,7 +282,7 @@ def start_batch(
         token = _state["token"]
         _state.update(
             status="pending", error=None, game_id=None, done=0, total=0, eta_seconds=None,
-            total_games=len(games), done_games=0, current_game=1,
+            total_games=len(games), done_games=0, current_game=1, failed_games=0, **_NO_GAME,
         )
     threading.Thread(
         target=_run_batch, args=(games, sides, self_handle, platform, token, metadata),
