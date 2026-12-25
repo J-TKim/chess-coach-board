@@ -60,7 +60,7 @@ def board(tmp_path, monkeypatch):
 
     def engine_line(fen, move=None, **kwargs):
         calls.append(move)
-        swing = 2.0 if move == "e2e4" else 40.0
+        swing = 2.0 if move in ("e2e4", "d2d4") else 40.0
         return {"move": {"win_swing": swing, "better_move_san": "e4", "is_engine_best": move == "e2e4",
                          "refutation_line_san": ["e5"], "refutation_line_uci": ["e7e5"]}}
 
@@ -191,17 +191,17 @@ def test_a_cached_verdict_checks_the_move_without_the_engine(board, monkeypatch)
     client, calls = board
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     card = _next(client).json()
-    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"}).json()["is_complete"]
-    assert calls == ["e2e4"]
+    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"}).json()["is_complete"]
+    assert calls == ["d2d4"]
     state = puzzle_rating.load_state()
-    assert state["accepts"][pm.position_key(START)]["moves"]["e2e4"]["win_swing"] == 2.0
+    assert state["accepts"][pm.position_key(START)]["moves"]["d2d4"]["win_swing"] == 2.0
 
     puzzle_session.clear_current()
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     monkeypatch.setattr(puzzle_flow.lines, "engine_line", lambda *a, **k: pytest.fail("the engine was asked"))
     again = pm.next_mistake_puzzle(puzzle_rating.load_state(), today="2026-12-20")
     puzzle_session.set_current(again)
-    done = client.post("/api/puzzle/move", json={"id": again["id"], "uci": "e2e4"}).json()
+    done = client.post("/api/puzzle/move", json={"id": again["id"], "uci": "d2d4"}).json()
     assert done["correct"] and done["is_complete"]
 
 
@@ -221,26 +221,26 @@ def test_a_complete_entry_rejects_an_unlisted_move_without_the_engine(board, mon
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     card = _next(client).json()
     state = puzzle_rating.load_state()
-    pm.remember_verdict(state, {"fen": START, "accept_swing": 5.0}, "e2e4",
-                        {"win_swing": 0.0, "better_move_san": "e4", "is_engine_best": True})
+    pm.remember_verdict(state, {"fen": START, "accept_swing": 5.0}, "d2d4",
+                        {"win_swing": 0.0, "better_move_san": "e4", "is_engine_best": False})
     state["accepts"][pm.position_key(START)]["complete"] = True
     puzzle_rating.save_state(state)
     monkeypatch.setattr(puzzle_flow.lines, "engine_line", lambda *a, **k: pytest.fail("the engine was asked"))
     res = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "h2h3"}).json()
     assert res["correct"] is False and res["can_retry"] and res["refutation_uci"] == []
-    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"}).json()["is_complete"]
+    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"}).json()["is_complete"]
 
 
 def test_a_changed_threshold_invalidates_the_stored_verdicts(board, monkeypatch):
     client, calls = board
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     state = puzzle_rating.load_state()
-    pm.remember_verdict(state, {"fen": START, "accept_swing": 9.0}, "e2e4", {"win_swing": 2.0})
+    pm.remember_verdict(state, {"fen": START, "accept_swing": 9.0}, "d2d4", {"win_swing": 2.0})
     state["accepts"][pm.position_key(START)]["complete"] = True
     puzzle_rating.save_state(state)
     card = _next(client).json()
-    client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"})
-    assert calls == ["e2e4"]
+    client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"})
+    assert calls == ["d2d4"]
 
 
 def test_a_move_that_needs_the_engine_says_so_when_there_is_none(board, monkeypatch):
@@ -248,7 +248,7 @@ def test_a_move_that_needs_the_engine_says_so_when_there_is_none(board, monkeypa
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
     card = _next(client).json()
     monkeypatch.setattr(rp, "_has_engine", lambda: False)
-    res = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"})
+    res = client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"})
     assert res.status_code == 409 and res.json()["needs_engine"] is True
     assert calls == []
     assert puzzle_rating.load_state()["practiced"] == {}
@@ -1095,7 +1095,7 @@ def test_an_attempt_saved_while_the_engine_checks_a_move_is_kept(board, monkeypa
                          "refutation_line_san": [], "refutation_line_uci": []}}
 
     monkeypatch.setattr(puzzle_flow.lines, "engine_line", engine_line)
-    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "e2e4"}).json()["is_complete"]
+    assert client.post("/api/puzzle/move", json={"id": card["id"], "uci": "d2d4"}).json()["is_complete"]
     practiced = puzzle_rating.load_state()["practiced"]
     assert set(practiced) == {"other:white:1", "g1:white:1"}
 
@@ -1258,7 +1258,6 @@ def test_an_answered_own_card_says_what_the_move_does(board, monkeypatch, moves,
     puzzle_rating.save_state({**puzzle_rating.load_state(), "practiced": {}})
     card_id, _ = _own_card(client, monkeypatch, moves, best, pgn)
     uci = position.parse_san(best).uci()
-    _verdict(uci, drop=2.0, fen=position.fen())
     solved = _move(client, card_id, uci).json()
     assert solved["is_complete"] and solved["story"] == [story]
 
@@ -1281,6 +1280,66 @@ def test_a_card_without_a_playable_best_move_has_no_sentence(board, monkeypatch,
     shown = client.post("/api/puzzle/giveup", json={"id": card_id}).json()
     assert shown == {"solution_uci": [best_uci] if best_uci else [], "solution_san": [], "turned": None, "story": [],
                      "lesson": None}
+
+
+# --- the better move of the card -----------------------------------------------------------------
+
+# The review names the better move. A check of the same move is another search and may rate it lower.
+@pytest.mark.parametrize("check", ["refused-it-before", "never-listed-it", "would-refuse-it", "has-no-engine"])
+def test_the_better_move_a_card_shows_is_right_whatever_a_check_says(board, monkeypatch, check):
+    client, calls = board
+    _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]))
+    card_id = _next(client).json()["id"]
+    if check == "refused-it-before":
+        _verdict("e2e4", drop=9.2, fen=START)
+    elif check == "never-listed-it":
+        _verdict("d2d4", drop=0.0, fen=START)
+        puzzle_rating.update_state(lambda state: state["accepts"][pm.position_key(START)].update(complete=True))
+    elif check == "would-refuse-it":
+        monkeypatch.setattr(puzzle_flow.lines, "engine_line", lambda fen, move: {"move": {
+            "win_swing": 9.2, "better_move_san": "d4", "is_engine_best": False,
+            "refutation_line_san": ["e5"], "refutation_line_uci": ["e7e5"]}})
+    else:
+        set_engine(monkeypatch, "missing")
+    stored = puzzle_rating.load_state()["accepts"]
+    answer = _move(client, card_id, "e2e4")
+    assert (answer.status_code, answer.json()) == (200, {
+        "correct": True, "is_complete": True, "source": "your_games", "win_swing": 0.0, "better_move_san": "e4",
+        "is_engine_best": True, "turned": None, "story": ["Your pawn goes to e4."], "lesson": None,
+    })
+    assert [(attempt["ok"], attempt["played"]) for attempt in _practiced(card_id)] == [(True, "e2e4")]
+    assert puzzle_rating.load_state()["accepts"] == stored
+    assert calls == []
+
+
+@pytest.mark.parametrize("place", ["tactics", "opening", "mcp"])
+def test_the_better_move_is_right_wherever_the_card_is_served(board, monkeypatch, place):
+    client, _ = board
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
+    _history(monkeypatch, _opened("g1", INSIDE, "a2a3"))
+    _verdict("e2e4", drop=9.2, fen=START)
+    puzzle_rating.update_state(lambda state: state["practiced"].update(
+        {"g1:white:5": {"history": [{"at": "2026-12-09T10:00", "ok": False}]}}))
+    if place == "mcp":
+        assert mcp_server.next_puzzle(source="your_games")["id"] == "g1:white:5"
+        answer = mcp_server.solve_puzzle("e4")
+        assert answer["outcome"] == "solved_first_try"
+    else:
+        card = (client.get("/api/puzzle/next") if place == "tactics" else _next_in(client)).json()
+        assert (card["source"], card["id"]) == ("your_games", "g1:white:5")
+        answer = _move(client, card["id"], "e2e4").json()
+    assert answer["correct"] and answer["is_complete"]
+    assert _practiced("g1:white:5")[-1]["ok"] is True
+
+
+def test_a_card_that_knows_no_better_move_leaves_every_move_to_the_check(board, monkeypatch):
+    client, calls = board
+    _history(monkeypatch, _record("g1", [{**_mistake(1, "a2a3"), "best_uci": None, "best_san": None}]))
+    card_id = _next(client).json()["id"]
+    assert [_move(client, card_id, uci).json()["correct"] for uci in ("h2h3", "e2e4")] == [False, True]
+    assert calls == ["h2h3", "e2e4"]
 
 
 # --- the reply that punishes a wrong try ---------------------------------------------------------
@@ -1465,7 +1524,7 @@ def test_after_the_step_the_tries_go_on_as_before(board, monkeypatch, reply):
     stored = _practiced(card_id)
     assert _move(client, card_id, "d2d4").json() == TAKEN
     assert _move(client, card_id, "e2e4").json() == {
-        "correct": True, "is_complete": True, "source": "your_games", "win_swing": 2.0, "better_move_san": "e4",
+        "correct": True, "is_complete": True, "source": "your_games", "win_swing": 0.0, "better_move_san": "e4",
         "is_engine_best": True, "turned": None, "story": ["Your pawn goes to e4."], "lesson": None}
     assert _practiced(card_id) == stored and len(stored) == 1 and stored[0]["ok"] is False
     # A missed card comes back tomorrow, so the step comes at most once a day.

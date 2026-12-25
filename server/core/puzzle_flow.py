@@ -170,6 +170,10 @@ def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
 
 
 def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
+    if uci == puzzle.get("best_uci"):
+        return puzzle_mistakes._verdict({
+            "win_swing": 0.0, "better_move_san": puzzle.get("best_san"), "is_engine_best": True,
+        })
     state = puzzle_rating.load_state()
     verdict = puzzle_mistakes.cached_verdict(state, puzzle, uci)
     if verdict is not None:
@@ -268,10 +272,11 @@ def _story(puzzle: dict, token: Optional[str]) -> list[str]:
 def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
     """Validate one move for a 'from your games' deck card.
 
-    A card whose position has a stored verdict on the move is checked by lookup, with no engine;
-    otherwise the live check runs (any move whose win% drop is under the game's inaccuracy
-    threshold passes) and its verdict is stored. UNRATED, never touches Glicko. A first-try solve
-    with no hint is filed as a correct attempt; a retry, a hint or a reveal files a miss.
+    The better move that the card shows always passes. Any other move is checked by lookup, with no
+    engine, if the position has a stored verdict on it; otherwise the live check runs (any move whose
+    win% drop is under the game's inaccuracy threshold passes) and its verdict is stored. UNRATED,
+    never touches Glicko. A first-try solve with no hint is filed as a correct attempt; a retry, a
+    hint or a reveal files a miss.
     """
     puzzle = prog.puzzle
     puzzle.pop("reply", None)
