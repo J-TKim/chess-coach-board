@@ -173,9 +173,9 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
     { source: "your_games", day: "your_games", title: "From your games", kind: "solve", engine: true },
     { source: "endgame", day: "endgame", title: "Endgames", kind: "solve", engine: true },
   ]);
-  const buttons = document.querySelectorAll("#today-view [data-source]");
+  const buttons = document.querySelectorAll("#today-view [data-source]").filter(button => button.shown);
   assert.deepEqual(buttons.map(button => button.dataset.source), ["safety", "scan", "lichess", "lines", "your_games", "endgame"]);
-  assert.ok(buttons.every(button => button.shown && !button.disabled));
+  assert.ok(buttons.every(button => !button.disabled));
   assert.equal(text($("today-next-title")), "Safety");
   assert.deepEqual(document.querySelectorAll(".finished button").map(text), ["Tactic or not?", "Tactics"], "Tactics reads the day of `tactics`");
   assert.deepEqual(document.querySelectorAll(".tile .name").map(text), ["Line vision", "From your games", "Endgames"]);
@@ -186,6 +186,7 @@ const old = (id, changes) => ({ version: 1, id, parent: null, root: "train", kin
   for (const [source, choice] of [
     ["lichess", { known: true, available: true, title: "Tactics", kind: "solve" }],
     ["lines", { known: true, available: true, title: "Line vision", kind: "drill" }],
+    ["books", { known: true, available: false, title: "Books", kind: "solve" }],
     ["gone", { known: false, available: false, title: "Exercise", kind: "solve" }],
   ]) assert.deepEqual(plain(page.api.trainingChoice(source)), { source, ...choice });
 }

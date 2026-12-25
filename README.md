@@ -109,7 +109,7 @@ Python and `"args"` to `["-m", "server.mcp_server"]`.
 
 | Menu | What is there |
 | --- | --- |
-| **Today** | Your next exercise, the other exercises, **Storm** and your last game. At the top are your training streak and how many exercises you have finished today. Press them to open **Progress**, your last 7 training days |
+| **Today** | Your next exercise, the other exercises, **Storm**, **Books** if you have added problems of your own, and your last game. At the top are your training streak and how many exercises you have finished today. Press them to open **Progress**, your last 7 training days |
 | **Games** | Open a game to review it, or press **Add games** for new ones. The button **Insights** shows your results and where you lose the most win chance |
 | **Openings** | Your results by opening position, and opening mistakes you repeat |
 | **Settings** | Accounts, coaching, exercises, **Phone** (the app on a phone or tablet), engine and AI, version and data folder |
@@ -201,6 +201,7 @@ quiet move that makes a threat. A half-move is one move by one side.
 | **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | None of your moves gives the win or the draw away, at the first try |
 | **Line vision** | Read the next 3 to 7 half-moves of a game without seeing them on the board, then show the first move of the tactic that follows | Lichess puzzle database and the games its puzzles come from | The right start and target square |
 | **Storm** | Solve as many puzzles as you can in three minutes | Lichess puzzle database | See below |
+| **Books** | Solve problems from your own books or courses, chapter by chapter | A file you add yourself, see below | Every move, without a wrong try or a hint |
 
 **From your games** and **Endgames** need Stockfish. **Tactic or not?** needs it only for a move that is not in the stored
 solution. The exercises from your own games need reviewed games first.
@@ -212,14 +213,17 @@ solution. The exercises from your own games need reviewed games first.
 - **Daily goal.** The goal is 10 cards per exercise, or fewer if there are not enough cards. In **From your games** it is the
   cards that are due plus up to 10 new ones, at most 30. In **Endgames** it is the number of cards that are ready that day, at
   most 10; an ending from a game that was reviewed today counts from the next day. A check mark on **Today** marks a finished
-  exercise. If there are cards left after the goal, **More cards** lets you go on. A training day starts at 3 AM.
+  exercise. If there are cards left after the goal, **More cards** lets you go on. **Books** has no goal. A training day starts
+  at 3 AM.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
 - **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
   after two right first tries in a row, at least three days apart. In **Tactics** a missed puzzle comes back after three days at
   the earliest, at most 4 of the first 10 puzzles of a day, until you solve it at the first try. Puzzles above your rating wait
-  until your rating is there. All others come only once as long as there are new ones.
-- **Why a move fails.** After a wrong move in **Tactics** the board plays the opponent's best answer, with a red arrow and a
-  short sentence. Then both moves go back, and a clue says what to look for. A tap ends it sooner. It needs Stockfish.
+  until your rating is there. All others come only once as long as there are new ones. In **Books** a missed problem comes back
+  at the end of its chapter.
+- **Why a move fails.** After a wrong move in **Tactics** and **Books** the board plays the opponent's best answer, with a red
+  arrow and a short sentence. Then both moves go back, and a clue says what to look for. A tap ends it sooner. It needs
+  Stockfish.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
 - **Confirm.** On a touch screen, an answer or a move counts only after you press **Confirm**, so a slip of the finger does no
@@ -229,8 +233,8 @@ solution. The exercises from your own games need reviewed games first.
   between the positions. **Next card** goes on.
 - **Keys:** `1` and `2` press the left and the right answer button, `Enter` goes to the next card, `←` and `→` step through the
   line after your answer.
-- **Explain why** asks the AI for the idea behind the solution. You find it in **Tactics** and **From your games**, on
-  **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
+- **Explain why** asks the AI for the idea behind the solution. You find it in **Tactics**, **From your games** and **Books**,
+  on **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
 
 **Your puzzle rating** changes only with **Tactics**, and not with a missed puzzle that came back. It uses Glicko-2, a rating
 system that also tracks how certain the rating is, and starts at 1500. The puzzles are about 200 points easier than your
@@ -246,6 +250,35 @@ turn. With 5 or fewer right it goes the other way.
 **Storm** adds 5 seconds for every five solved in a row and takes 8 seconds for a wrong move. A move counts at once, on a touch
 screen too. **Exit** asks before it ends the run. After the run you can go through its puzzles, the missed ones first. Storm is
 unrated and keeps your best score. The training streak counts the days on which you finished a card or started a Storm.
+
+**Books** stands under **Storm** as soon as you have added problems of your own. It takes the problems of a chapter in order.
+After the last one it brings back those you missed, until you have solved each of them at the first try. Press the name of the
+chapter at the top to see all chapters and to change to another one. Books has no rating, and **Progress** does not show it.
+
+<details>
+<summary>Your own problems for Books</summary>
+
+Put a file `books.jsonl` into the folder `puzzles` in your [data folder](#settings-and-data). Every line is one problem, and
+the order of the lines is the order on the screen:
+
+```json
+{"id": "forks-1", "book": "My first book", "chapter": "Forks", "fen": "r3k3/8/8/3N4/8/8/8/6K1 w - - 0 1", "moves": ["d5c7", "e8d7", "c7a8"]}
+```
+
+| Key | What it holds |
+| --- | --- |
+| `id` | A name that no other line has. Your answers are stored under it, so keep it |
+| `book`, `chapter` | The two titles in the list of chapters |
+| `fen` | The position as text. The side to move solves the problem |
+| `moves` | The solution: your move, their reply, your next move and so on. The last move is yours. A reply may stand at the end only if it ends the game, for example with stalemate |
+| `also` | Optional. One list for each of your moves, with other moves that are just as good: `[["d5b6"], []]`. Such a move solves the problem. A last move that mates needs no list, every mate counts |
+| `wins` | Optional, in the same form: moves that still win, but by less. They are taken back and do not count as a miss |
+| `goal` | Optional: `win` or `draw`. With `win` the board can also say that a wrong move gave the win away |
+
+Moves are written as start and target square, with a `q` at the end for a new queen (`a7a8q`). The board makes only queens. A
+line that cannot be used is left out. The terminal window of the app, or `launch.log` of the macOS app, names the line and the
+reason.
+</details>
 
 **Progress** shows how many exercises you finished on each of your last 7 training days, how often you were right on the first
 try, and your puzzle rating. Press a day to see its cards. **All numbers** has the rest, for example your best streaks and the
@@ -420,7 +453,7 @@ file and your colour (`white`, `black` or `auto`): `uv run python scripts/run_we
 | `build` | Writes a report on what costs you most to `insights/` in the data folder |
 | `retag` | Adds the mistake tags to games from older versions |
 | `import-review-cache <folder>` | Imports reviews saved as JSON files |
-| `attempts` | Prints your answers as JSON, except those in **Tactics** and **Storm**. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
+| `attempts` | Prints your answers as JSON, except those in **Tactics**, **Storm** and **Books**. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
 | `explain --fen "<FEN>" e4 e5` | Says what each move does, without the engine. FEN is the text form of a position |
 
 ```bash

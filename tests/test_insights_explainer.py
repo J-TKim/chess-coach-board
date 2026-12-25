@@ -393,6 +393,10 @@ SENTENCES = [
                  "You take the bishop on e6 with check.", "White takes your bishop on e6 with check.", id="capture-checks"),
     pytest.param(SMOTHERED.replace("5r1k", "6rk"), "h6f7",
                  "Your knight goes to f7. Checkmate.", "White's knight goes to f7. Checkmate.", id="mate"),
+    pytest.param("7k/8/5K2/8/8/8/8/6Q1 w - - 0 1", "g1g6",
+                 "Your queen goes to g6. Stalemate.", "White's queen goes to g6. Stalemate.", id="stalemate"),
+    pytest.param("8/8/8/8/8/3q4/R7/k1K5 b - - 0 1", "a1a2",
+                 "You take the rook on a2. Stalemate.", "Black takes your rook on a2. Stalemate.", id="capture-stalemates"),
     pytest.param("4k2r/8/8/8/8/8/8/4K2R w Kk - 0 1", "e1g1", "You castle.", "White castles.", id="castling"),
     pytest.param(CHECK_ON_F8, "e1g1", "You castle with check.", "White castles with check.", id="castling-checks"),
     pytest.param("8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q",
@@ -734,6 +738,34 @@ def test_a_shown_line_starts_at_its_board_and_stops_before_a_move_that_cannot_be
         "base": SMOTHERED, "ucis": ["b3g8", "f8g8"], "sans": ["Qg8+", "Rxg8"], "scenes": [{"label": "Queen to g8", "plies": 1}],
         "story": ["Your queen goes to g8 with check.", "Black takes your queen on g8."],
     }
+
+
+ROOK_GIVEN = "8/8/8/8/8/3q4/2R5/k1K5 w - - 0 1"
+
+
+def test_a_line_that_ends_when_they_leave_me_no_move_goes_on_to_that_move():
+    shown = _told(ROOK_GIVEN, "c2a2 a1a2")
+    assert shown["scenes"] == [{"label": "Rook to a2", "plies": 1}, {"label": "Stalemate", "plies": 2}]
+    assert shown["story"] == ["Your rook goes to a2 with check.", "Black takes your rook on a2. Stalemate."]
+
+
+def test_a_long_line_tells_the_stalemate_too():
+    shown = _told("8/8/8/8/8/2kq4/3R4/2K5 w - - 0 1", "d2c2 c3b3 c2b2 b3a3 b2a2 a3a2")
+    assert shown["scenes"] is None
+    assert (shown["story"][0], shown["story"][-1]) == (
+        "Your rook goes to c2 with check.", "At the end Black takes your rook on a2. Stalemate.",
+    )
+
+
+def test_a_line_that_leaves_two_kings_ends_there():
+    shown = _told("8/8/8/6k1/5r2/1K6/4N3/8 w - - 0 1", "e2f4 g5f4")
+    assert shown["scenes"] == [{"label": "Knight takes", "plies": 1}, {"label": "King takes", "plies": 2}]
+
+
+def test_a_line_that_goes_on_after_their_move_ends_with_mine():
+    # The king could still move, so their capture is nothing to stop at.
+    shown = _told("8/8/8/8/8/3r4/2R5/k1K5 w - - 0 1", "c2a2 a1a2")
+    assert shown["scenes"] == [{"label": "Rook to a2", "plies": 1}]
 
 
 LADDER = "8/8/8/4k3/7R/8/6R1/1K6 w - - 0 1"

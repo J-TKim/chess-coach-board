@@ -104,8 +104,13 @@ _MOTIF_TO_THEME: dict[str, Optional[str]] = {
 }
 
 
+def only_queens(own_moves: list[str]) -> bool:
+    return all(uci[4:] in ("", "q") for uci in own_moves)
+
+
 def _load_jsonl_gz(path: str) -> list[dict]:
-    """Parse a gzip-JSONL puzzle shard. Missing/corrupt -> [] (degrade); bad lines skipped."""
+    """Parse a gzip-JSONL puzzle shard. Missing/corrupt -> [] (degrade); bad lines and puzzles that
+    need another promotion than to a queen skipped."""
     out: list[dict] = []
     try:
         with gzip.open(path, "rt", encoding="utf-8") as fh:
@@ -114,9 +119,11 @@ def _load_jsonl_gz(path: str) -> list[dict]:
                 if not line:
                     continue
                 try:
-                    out.append(json.loads(line))
+                    puzzle = json.loads(line)
                 except json.JSONDecodeError:
                     continue
+                if only_queens(puzzle.get("moves", [])[1::2]):
+                    out.append(puzzle)
     except OSError:
         return []
     return out

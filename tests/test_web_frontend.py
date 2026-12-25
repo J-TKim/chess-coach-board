@@ -199,7 +199,7 @@ def test_the_task_header_has_a_top_line_and_a_sub_line():
     assert header.index('id="pz-quiz-day"') < header.index('class="sub-line"')
     assert 'class="task-header pine" hidden' in index
     name = header.split('class="task-name"', 1)[1].split('class="task-side"', 1)[0]
-    assert name.index('id="task-title"') < name.index('id="solve-difficulty"') < name.index('id="game-meta"')
+    assert name.index('id="task-title"') < name.index('id="solve-difficulty"') < name.index('id="book-chapters"') < name.index('id="game-meta"')
     below = header.split('class="sub-line"', 1)[1]
     assert below.index('id="review-meta"') < below.index('id="flag-index"') < below.index('id="win-chance"')
     # "Move 9 · Mistake 1 of 7": the dot is only there when both are.
@@ -414,14 +414,16 @@ def _frame(width: int, height: int, view: str, source: str = "", notch: int = 0)
     return {name: value("--" + name) for name in sizes if "--" + name in found}
 
 
-TASKS = [("drill", "scan"), ("solve", "lichess"), ("solve", "your_games"), ("solve", "endgame"), ("storm", ""), ("review", "")]
+TASKS = [
+    ("drill", "scan"), ("solve", "lichess"), ("solve", "your_games"), ("solve", "books"), ("solve", "endgame"), ("storm", ""), ("review", ""),
+]
 
 
 @pytest.mark.parametrize("view, source", TASKS)
 def test_the_board_stands_at_the_same_place_in_every_task(view, source):
     phone = _frame(393, 696, view, source)
     assert (phone["top-line"] + phone["sub-line"], phone["board-size"]) == (92, 393)
-    tall = view == "review" or source in ("lichess", "your_games")
+    tall = view == "review" or source in ("lichess", "your_games", "books")
     assert (phone["top-line"], phone["sub-line"]) == ((54, 38) if tall else (48, 44))
     assert phone["letters"] == 18 and phone["reserve"] == 193
 
@@ -617,7 +619,7 @@ def test_phone_puzzle_answers_precede_review_and_settings():
     index = _served_js("index.html")
     task = index.split('id="task-header"', 1)[1].split('id="pz-storm-summary"', 1)[0]
     slots = [
-        "solve-difficulty", "pz-source-badge", "pz-prev", "pz-quiz-day", "pz-first-try", "pz-track", "pz-more", "pz-position", "pz-undo",
+        "solve-difficulty", "book-chapters", "pz-source-badge", "pz-prev", "pz-quiz-day", "pz-first-try", "pz-track", "pz-more", "pz-position", "pz-undo",
         "pz-change", "pz-endgame-help", "pz-scenes", "pz-review-nav", "board", "pz-storm-hint", "pz-storm-browse", "pz-storm", "pz-storm-review",
         "pz-solve", "pz-ask", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-sure",
         "pz-lines", "pz-prompt", "pz-message", "pz-scan", "pz-safety", "pz-safety-safe", "pz-safety-unsafe", "pz-confirm",
@@ -648,7 +650,7 @@ def test_every_step_of_a_question_fills_the_same_space_under_the_board_of_a_phon
     assert ("min-height: min(100svh - env(safe-area-inset-top) - var(--top-line) - var(--sub-line) - var(--letters)"
             " - var(--board-size), 214px);") in space
     for width, height, drawn in ((393, 696, 193), (375, 560, 150)):
-        for view, source in TASKS[:4]:
+        for view, source in TASKS[:5]:
             frame = _frame(width, height, view, source)
             assert height - sum(frame[name] for name in ("top-line", "sub-line", "letters", "board-size")) == drawn
     assert "\n#pz-ask { position: relative; display: flex; flex-direction: column; }\n" in css
@@ -929,6 +931,61 @@ def test_difficulty_beside_the_title_leaves_the_cells_of_the_day_where_every_exe
     assert "  .difficulty .group { right: -10px; left: auto; transform: none; }\n" in laptop
 
 
+def test_the_row_of_books_looks_like_storm_and_moves_nothing_while_it_is_hidden():
+    rules = _rules(_served_js("styles.css"))
+    # Both rows have the same rules. A row of its own has only the place: 8px below Storm, and on a laptop the next line of the grid.
+    alone = [(media, name, text.strip()) for media, name, text in rules
+             if re.search("#pz-mode-books|#books-done", name) and not re.search("#pz-mode-storm|#train-bests", name)]
+    assert alone == [("", "#pz-mode-books", "margin-top: 8px;"), (LAPTOP, "#pz-mode-books", "grid-row: 5;")]
+    only_storm = [name for _, name, _ in rules if "#pz-mode-storm" in name and "#pz-mode-books" not in name]
+    assert only_storm == ["#pz-mode-storm:disabled", "#pz-mode-storm[hidden] ~ #today-last"]
+    # The last line of the grid takes the height that Last game and Insights need beside it, as the line of Storm did.
+    assert "grid-template: auto auto auto auto 1fr / var(--side)" in _declared("#today-view", LAPTOP)
+    assert "grid-area: 4 / 2;" in _declared("#pz-mode-storm, #pz-mode-books", LAPTOP)
+    assert "grid-area: 2 / 4 / 6 / 5;" in _declared("#today-insights", LAPTOP)
+    assert "margin-left: auto;" in _declared("#train-bests, #books-done")
+    index = _served_js("index.html")
+    icons = re.findall(r'id="pz-mode-(?:storm|books)".*?<svg class="icon[^"]*" viewBox="([^"]+)" aria-hidden="true">', index, re.S)
+    assert icons == ["0 0 24 24"] * 2
+    assert re.search('id="pz-mode-books"[^>]* hidden>', index), "nothing is shown before the count is known"
+
+
+def test_a_finished_chapter_has_the_check_mark_of_a_finished_exercise():
+    # In the header the yellow one of a finished day, beside the count. In the list the small green one.
+    assert "color: var(--butter);" in _declared("#pz-quiz-day .done")
+    assert "stroke: var(--action-deep);" in _declared(":is(#today-complete, #pz-quiz-day) .done path")
+    assert "display: inline-flex; align-items: center;" in _declared("#pz-quiz-day:has(.done)")
+    assert "color: var(--good);" in _declared(":is(.finished, .count) .done, #book-chapters .done")
+
+
+def test_the_name_of_a_long_chapter_ends_in_dots_and_its_list_shows_all_of_it():
+    # One line in the header, on the phone in the middle and on the laptop beside the title, which stays whole.
+    assert "text-overflow: ellipsis; white-space: nowrap;" in _declared("#book-chapter") and "overflow: hidden;" in _declared("#book-chapter")
+    assert "max-width: 100%;" in _declared("#book-chapters")
+    assert "grid-template-columns: auto minmax(0, 1fr);" in _declared('[data-source="books"] .task-name', LAPTOP)
+    assert "justify-self: end;" in _declared("#book-chapters", LAPTOP)
+    # The big button is never wider than with the longest name of an exercise.
+    assert "max-width: 8rem; text-overflow: ellipsis;" in _declared('[data-source="books"] #pz-next-label')
+    # In the list a long title breaks, and the count beside it stays whole. On a phone the list hangs in the middle of the page.
+    row, count, menu = (_declared("#book-chapters " + part) for part in ("button", "small", ".group"))
+    assert "width: 100%;" in row and "text-align: left;" in row and "height" not in row, "a button is 44px high everywhere"
+    assert "flex: none;" in count and "white-space: nowrap;" in count
+    assert "width: 22rem;" in menu and "height" not in menu and "overflow" not in menu.replace("overscroll", "")
+    assert "position: static;" in _declared("#book-chapters", PHONE)
+    assert "position: relative;" in _declared('[data-source="books"] .top-line', PHONE)
+    assert 'aria-pressed="true"], [aria-current]' in "".join(name for _, name, _ in _rules(_served_js("styles.css")) if name.startswith(".difficulty "))
+
+
+def test_books_asks_its_question_in_the_size_of_tactics():
+    # Its problems have no rating, but the question is as short as there.
+    rules = _rules(_served_js("styles.css"))
+    small = [(media, name) for media, name, text in rules if "puzzle-unrated" in name and "#pz-prompt-line" in name]
+    assert [media for media, _ in small] == [PHONE, LOW]
+    assert all(':not([data-source="endgame"], [data-source="books"])' in name for _, name in small)
+    low = next(name for media, name, _ in rules if media == LOW and '[data-source="lichess"]' in name)
+    assert '[data-source="books"]' in low
+
+
 def test_an_own_game_inside_tactics_has_one_name_in_the_header_of_a_phone():
     # The corner says "From your games". Opponent and date have no room beside it and stand below the answer.
     css = _served_js("styles.css")
@@ -986,6 +1043,11 @@ def test_header_after_the_answer_has_the_positions_and_the_way_to_more_cards():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_result_of_every_exercise():
     subprocess.run(["node", Path(__file__).parent / "js/results.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_books_from_its_row_on_today_to_the_last_chapter():
+    subprocess.run(["node", Path(__file__).parent / "js/books.mjs"], check=True, timeout=30)
 
 
 def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
@@ -1999,7 +2061,8 @@ def test_one_list_names_the_exercises_in_the_order_of_today():
         ("endgame", "endgame", "Endgames", "solve", "true"),
     ]
     main, training = _served_main_js(), _served_js("training.js")
-    assert "data-source=" not in _served_js("index.html")
+    # Books has a row of its own on Today. It is none of the exercises of the day.
+    assert re.findall(r'data-source="(\w+)"', _served_js("index.html")) == ["books"]
     for old in ("QUIZ_TITLES", "mountTodayPicker", "sources.set("):
         assert old not in training + main, old
     assert "for (const { source, title } of exercises) {" in _body(training, "function renderTrainStats(")
@@ -2250,7 +2313,7 @@ def test_today_draws_a_button_with_a_picture_for_every_exercise():
     index, training = _served_js("index.html"), _served_js("training.js")
     home = index.split('id="today-view"', 1)[1].split('id="week-view"', 1)[0]
     places = ["today-next", "today-continue", "today-next-board", "today-complete", "today-training-retry", "today-train", "train-engine",
-              "pz-mode-storm", "train-bests", "today-last", "today-review", "today-return", "today-insights"]
+              "pz-mode-storm", "train-bests", "pz-mode-books", "books-done", "today-last", "today-review", "today-return", "today-insights"]
     found = [home.index(f'id="{key}"') for key in places]
     assert found == sorted(found) and 'id="board"' not in home
     draw = _body(training, "export function renderExercises(")

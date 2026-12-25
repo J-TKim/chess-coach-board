@@ -5,7 +5,7 @@ from collections import Counter, defaultdict
 from itertools import pairwise
 
 from server import config
-from server.core import multipgn, puzzle_rating, puzzle_safety, puzzle_scan, session
+from server.core import multipgn, puzzle_books, puzzle_rating, puzzle_safety, puzzle_scan, session
 from server.insights import dataset, principles, stats, tactic_cards
 from server.insights.openings import ALL, SCORES
 
@@ -114,6 +114,8 @@ def with_drills(report):
     state = puzzle_rating.load_state(read_only=True)
     totals = defaultdict(Counter)
     for source in state.get("quizzes") or {}:
+        if source == puzzle_books.SOURCE:
+            continue
         for attempts in puzzle_scan.histories(state, source).values():
             for attempt in attempts:
                 if not isinstance(attempt.get("ok"), bool):

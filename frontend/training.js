@@ -71,6 +71,7 @@ let puzzleResults = [];
 export let puzzleGen = 0;
 let statGen = 0;
 let quizDayGen = 0;
+let chapterGen = 0;
 let cardQueue = Promise.resolve();
 let stormStarting = false;
 
@@ -108,6 +109,7 @@ let puzzleSource = lsGet(PZ_SOURCE_KEY) || "lichess"; // "lichess" curated tacti
 let branchRun = null;
 let puzzleDifficulty = null; // null | "easier" | "harder"
 let puzzleWeakness = false; // bias curated tactics toward the player's weak themes
+let bookChapter = null;
 // Follow-up chat after "Explain why": only exists once explain has run. Threads onto the
 // explanation's claude session so questions have its context.
 let puzzleChatSession = null; // claude -p session id from the explanation, for --resume
@@ -364,6 +366,9 @@ function recordPuzzleResult(ok) {
   renderPuzzlePips();
 }
 
+const checkMark = `<svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">` +
+  `<circle cx="12" cy="12" r="11.5" fill="currentColor" stroke="none"/><path d="m6.7 12 3.6 3.7 7.2-7.4"/></svg>`;
+
 export const exercises = [
   { source: "scan", day: "scan", title: "Tactic or not?", kind: "drill", engine: false },
   { source: "safety", day: "safety", title: "Safety", kind: "drill", engine: false },
@@ -374,6 +379,7 @@ export const exercises = [
 ];
 
 export function trainingChoice(source) {
+  if (source === "books") return { source, known: true, available: !!puzzleConfigCache?.books, title: "Books", kind: "solve" };
   const exercise = exercises.find(item => item.source === source);
   const available = !!exercise && (!exercise.engine || !!puzzleConfigCache?.has_engine);
   return { source, known: !!exercise, available, title: exercise?.title || "Exercise", kind: exercise?.kind || "solve" };
@@ -415,6 +421,7 @@ function lockCardInput(locked) {
   $("board").inert = locked;
   $("pz-solve").inert = locked;
   $("solve-difficulty").inert = locked;
+  $("book-chapters").inert = locked;
   $("pz-prev").inert = locked;
 }
 
@@ -496,6 +503,7 @@ function clearCard() {
   $("pz-step").textContent = "";
   $("pz-moves").replaceChildren();
   $("solve-difficulty").open = false;
+  $("book-chapters").open = false;
   $("solve-stats").open = false;
   if (!isQuizSource() && puzzleSource !== "endgame") $("pz-quiz-stats").hidden = true;
   $("board").classList.remove("shake");
@@ -518,7 +526,8 @@ export async function setPuzzleMode(on, opts = {}) {
   lockCardInput(false);
   document.body.classList.toggle("puzzle-mode", on);
   clearCard();
-  renderQuizDay(null);
+  $("book-chapters").hidden = true;
+  renderChapter(null);
   clearPrevPuzzle();
   if (stormShown) setStormMode(false);
   document.body.classList.remove("puzzle-unrated");
@@ -560,9 +569,9 @@ async function resumeCurrentPuzzle(expectedId, reloaded) {
   if (myGen !== puzzleGen) return true; // superseded; caller should not load another
   if (!cur?.active || cur.finished || !cur.fen || !cur.id) return false;
   if (expectedId != null && expectedId !== cur.id) return false;
-  if (puzzleSource === "your_games" && cur.source !== "your_games") return false;
+  if (["your_games", "books"].includes(puzzleSource) && cur.source !== puzzleSource) return false;
   const isMine = cur.source === "your_games";
-  if (cur.source && !isMine && cur.source !== "lichess") return false;
+  if (cur.source && !isMine && cur.source !== "lichess" && puzzleSource !== "books") return false;
   puzzleData = {
     id: cur.id,
     source: cur.source || "lichess",
@@ -575,6 +584,7 @@ async function resumeCurrentPuzzle(expectedId, reloaded) {
     ply: cur.ply,
     win_drop: cur.win_drop,
     games: cur.games,
+    chapter: cur.chapter,
     dates: cur.dates,
     badge: cur.badge,
     game_url: cur.game_url,
@@ -642,6 +652,7 @@ async function loadNextPuzzle(open) {
   if (src && src !== "lichess") q.set("source", src);
   if (puzzleDifficulty && src === "lichess") q.set("difficulty", puzzleDifficulty);
   if (puzzleWeakness && src === "lichess") q.set("weakness", "1");
+  if (bookChapter) q.set("chapter", bookChapter.id);
   if (branchRun) {
     q.set("side", branchRun.side);
     q.set("moves", branchRun.moves);
@@ -857,7 +868,7 @@ function renderLastMove(san) {
 function renderSolveControls(p) {
   const personal = isUnratedSource();
   document.body.classList.toggle("puzzle-unrated", personal);
-  if (p.source === "endgame") return;
+  if (["endgame", "books"].includes(p.source)) return;
   $("pz-source").hidden = false;
   const menu = $("solve-difficulty");
   menu.hidden = personal;
@@ -891,12 +902,64 @@ function renderQuizDay(day) {
   const cells = Math.min(goal || 0, 20);
   const el = $("pz-quiz-day");
   const of = (n) => n > goal ? n : `${n}/${goal}`;
-  if (!puzzleData) el.textContent = text.split(/ done| · /)[0];
-  else if (done == null) el.textContent = text;
+  if (bookChapter && done >= goal) el.innerHTML = checkMark + text;
+  else if (!puzzleData) el.textContent = text.split(/ done| · /)[0];
+  else if (done == null || bookChapter) el.textContent = text;
   else el.textContent = puzzleDone ? `${of(done)} done` : `Card ${of(card)}`;
   el.hidden = !el.textContent;
   $("pz-first-try").textContent = done && clean != null ? firstTry(day) : "";
   renderCells($("pz-track"), Math.floor(done / goal * cells), cells);
+}
+
+function renderChapter(chapter) {
+  bookChapter = chapter;
+  const { title = "Chapters", done, total } = chapter ?? {};
+  $("book-chapter").textContent = title;
+  $("book-chapters").querySelector("summary").setAttribute("aria-label", chapter ? "Chapter " + title : title);
+  renderQuizDay(total && { done, total, text: `${done} of ${total}` });
+}
+
+function settleChapter({ chapter, books, next_chapter }) {
+  if (!chapter) return;
+  puzzleData.chapter = chapter;
+  puzzleConfigCache.books = books;
+  if (next_chapter) puzzleData._onward = { kind: "chapter", ...next_chapter };
+  else if (next_chapter === null) puzzleData._onward = { kind: "home", title: "Today" };
+}
+
+function chapterButton(chapter) {
+  const { id, title, done, total } = chapter;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.innerHTML = `<span>${escapeHtml(title)}</span> ` + (done >= total ? checkMark : `<small>${done} of ${total}</small>`);
+  if (done >= total) button.setAttribute("aria-label", title + ", done");
+  if (id === bookChapter?.id) button.setAttribute("aria-current", "true");
+  button.addEventListener("click", () => {
+    if (!puzzleData || id !== bookChapter?.id) return openChapter(chapter);
+    $("book-chapters").open = false;
+    $("book-chapters").querySelector("summary").focus();
+  });
+  return button;
+}
+
+async function loadChapters() {
+  const gen = ++chapterGen;
+  const { books = [] } = await fetch("/api/puzzle/books").then((r) => r.json()).catch(() => ({}));
+  if (gen !== chapterGen) return;
+  const list = $("book-chapters").querySelector(".group");
+  list.innerHTML = books.length ? "" : "<p>Couldn't load the chapters.</p>";
+  for (const { title, chapters } of books) {
+    const heading = document.createElement("h2");
+    heading.textContent = title;
+    list.append(heading, ...chapters.map(chapterButton));
+  }
+  list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
+}
+
+function openChapter(chapter) {
+  renderChapter(chapter);
+  $("task-title").focus({ preventScroll: true });
+  loadNextPuzzle();
 }
 
 function settleDay(day, days) {
@@ -913,10 +976,10 @@ function renderNextCard() {
   const count = cards ? `${cards} ${cards === 1 ? "card" : "cards"}` : "";
   $("pz-next-label").textContent = title;
   $("pz-next-count").textContent = count && "Next · " + count;
-  if (count) $("pz-next").setAttribute("aria-label", `Next exercise, ${title}, ${count}`);
+  if (count) $("pz-next").setAttribute("aria-label", `Next ${kind === "chapter" ? kind : "exercise"}, ${title}, ${count}`);
   else $("pz-next").removeAttribute("aria-label");
   $("pz-more").hidden = !more;
-  $("task-header").classList.toggle("last-card", !!kind && kind !== "openings");
+  $("task-header").classList.toggle("last-card", !!kind && kind !== "openings" && puzzleSource !== "books");
 }
 
 async function lookAhead(days) {
@@ -953,6 +1016,7 @@ async function lookAhead(days) {
 function goOn() {
   const onward = puzzleData._onward;
   if (!onward) return loadNextPuzzle(puzzleData._open);
+  if (onward.kind === "chapter") return openChapter(onward);
   navigate(onward.kind, { source: onward.source, replace: !!onward.source });
 }
 
@@ -1262,7 +1326,7 @@ function isQuizSource() {
 }
 
 function isUnratedSource() {
-  if (!stormShown && (puzzleData?.source === "your_games" || puzzleSource === "endgame")) return true;
+  if (!stormShown && (puzzleData?.source === "your_games" || ["endgame", "books"].includes(puzzleSource))) return true;
   return isQuizSource() || (!stormShown && puzzleSource === "your_games");
 }
 
@@ -1737,6 +1801,18 @@ export async function onPuzzleMove(orig, dest) {
 
   if (isScan()) return scanMoveResult(res, dest, myGen);
 
+  if (res.still_wins) {
+    pzStatus(res.still_wins);
+    blinkSquare(dest, "part");
+    await sleep(440);
+    if (myGen !== puzzleGen) return;
+    chess.undo();
+    puzzleLastMove = previousMove;
+    renderPuzzleBoard(true);
+    puzzleBusy = false;
+    return;
+  }
+
   if (!res.correct) {
     // Wrong move: flash red and take it back, but DON'T reveal the solution — let them try again.
     // The first miss already cost the rating server-side; reflect that, but keep the board live.
@@ -1769,6 +1845,12 @@ export async function onPuzzleMove(orig, dest) {
     pzStatus("");
     const kind = puzzleFailed || puzzleHinted ? "part" : "ok";
     blinkSquare(dest, kind);
+    if (res.opponent_reply_uci) {
+      await sleep(280);
+      if (myGen !== puzzleGen) return;
+      playReply(res.opponent_reply_uci);
+    }
+    settleChapter(res);
     puzzleDone = true;
     renderPuzzleBoard(false);
     const revealedLine = puzzleData.source === "your_games" ? {
@@ -2587,7 +2669,10 @@ function restorePrevPuzzle() {
   ++puzzleGen; // become the current puzzle; supersede any in-flight handler
   prevPuzzleSnapshot = null; // single-level back; a later Next re-captures this one
   puzzleBusy = false;
-  if (puzzleData) s.data._open = puzzleData.id;
+  if (puzzleData) {
+    s.data._open = puzzleData.id;
+    if (puzzleSource === "books") s.data._onward = null;
+  }
   puzzleDone = true;
   puzzleData = s.data;
   renderQuizDay(puzzleData._day);
@@ -2685,6 +2770,7 @@ function focusNextAfterPointer(event) {
 function finishPuzzle(kind, ratingSummary, yourMove, revealedLine, repeat) {
   pzStatus("");
   $("solve-difficulty").open = false;
+  $("book-chapters").open = false;
   if (branchRun) {
     branchRun = { ...branchRun, done: branchRun.done + 1 };
     setRoute({ branch: branchRun });
@@ -2720,7 +2806,7 @@ function finishPuzzle(kind, ratingSummary, yourMove, revealedLine, repeat) {
   $("pz-repeat").textContent = repeat ?? "";
 
   // Session pips track curated-tactic outcomes only (mistake puzzles are unrated practice).
-  if (!isMine) recordPuzzleResult(solved && !puzzleFailed);
+  if (!isUnratedSource()) recordPuzzleResult(solved && !puzzleFailed);
 
   if (isMine) {
     $("pz-theme").innerHTML = escapeHtml(revealedLine?.turned || "");
@@ -2769,10 +2855,11 @@ async function showSolution() {
 
 export function refreshCatalogue() {
   if (!puzzleConfigCache?.enabled) return;
-  const { storm_high, storm_duration } = puzzleConfigCache;
+  const { storm_high, storm_duration, books } = puzzleConfigCache;
   $("storm-time").textContent = !Number.isFinite(storm_duration) ? "" :
     storm_duration % 60 ? fmtClock(storm_duration) : storm_duration / 60 + " min";
   $("train-bests").textContent = storm_high ? `Best ${storm_high} solved` : "";
+  $("books-done").textContent = books ? `${books.done} of ${books.total}` : "";
   if (!$("week-view").hidden) loadPuzzleStatCard(true);
 }
 
@@ -2923,6 +3010,7 @@ async function puzzleShowSolution() {
     puzzleData.source === "your_games" && line.length
       ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], turned: res.turned, story: res.story }
       : null;
+  settleChapter(res);
   finishPuzzle("bad", null, null, revealedLine, res.repeat);
   offerLesson(res.lesson);
 }
@@ -2969,10 +3057,10 @@ async function puzzleExplain() {
 async function puzzleHint() {
   if (!puzzleData || puzzleDone || puzzleBusy) return;
   const gen = puzzleGen;
-  const mine = puzzleData.source === "your_games";
+  const unrated = isUnratedSource();
   const counted = puzzleFailed || puzzleHinted;
   if (isCoarsePointer()) {
-    const question = "Show a hint?" + (counted ? "" : mine ? " This card will count as a miss." : " This card will be unrated.");
+    const question = "Show a hint?" + (counted ? "" : unrated ? " This card will count as a miss." : " This card will be unrated.");
     if (!await waitForConfirm({ button: $("pz-hint"), question }) || gen !== puzzleGen || puzzleDone || puzzleBusy) return;
   }
   let res;
@@ -2987,7 +3075,7 @@ async function puzzleHint() {
     if (puzzleBusy) return;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
     drawArrows();
-    pzStatus(`Move the piece on ${res.from_square}.` + (counted || mine ? "" : " This card is now unrated."));
+    pzStatus(`Move the piece on ${res.from_square}.` + (counted || unrated ? "" : " This card is now unrated."));
   } else if (!puzzleBusy) {
     pzStatus(res?.error || "Could not load a hint. Try again.");
   }
@@ -3003,6 +3091,7 @@ function syncSourceUI() {
   const scan = puzzleSource === "scan";
   const safety = puzzleSource === "safety";
   $("pz-controls").style.display = mine || scan || safety ? "none" : "";
+  $("book-chapters").hidden = puzzleSource !== "books";
   renderQuizDay(null);
   $("pz-quiz-stats").hidden = true;
   document.body.classList.toggle("puzzle-unrated", isUnratedSource());
@@ -3027,6 +3116,7 @@ async function refreshDeckStatus() {
 async function refreshQuizDay() {
   if (isQuizSource() || puzzleSource === "endgame") return;
   const gen = ++quizDayGen;
+  if (puzzleSource === "books") return renderChapter(puzzleData?.chapter ?? bookChapter);
   if (puzzleSource === "lichess" && puzzleData?.source === "your_games" && !puzzleDone) return renderQuizDay({ text: "From your games" });
   if (branchRun) {
     const { done, total } = branchRun;
@@ -3102,12 +3192,10 @@ export function renderExercises(days, next, empty = new Set()) {
   const box = $("today-train");
   const { total, modes } = drillProgress(days);
   const focused = box.contains(document.activeElement) && document.activeElement.dataset.source;
-  const check = `<svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">` +
-    `<circle cx="12" cy="12" r="11.5" fill="currentColor" stroke="none"/><path d="m6.7 12 3.6 3.7 7.2-7.4"/></svg>`;
   const shown = exercises.map((exercise, i) => ({ ...exercise, id: "pz-src-" + exercise.day, ...modes[i] }));
   const finished = next ? shown.filter(exercise => exercise.complete) : [];
   const names = finished.map(({ source, id, title }) =>
-    `<button type="button" id="${id}" data-source="${source}" aria-label="${escapeHtml(title)}, done">${check}${escapeHtml(title)}</button>`
+    `<button type="button" id="${id}" data-source="${source}" aria-label="${escapeHtml(title)}, done">${checkMark}${escapeHtml(title)}</button>`
   ).join("");
   const head = finished.length ? `<h2>Other exercises</h2><div class="finished">${names}</div>`
     : !next && total ? `<h2>Practise more</h2><span>First try</span>` : "";
@@ -3115,7 +3203,7 @@ export function renderExercises(days, next, empty = new Set()) {
     .map(({ source, id, title, available, day, target, complete }) => {
       const off = available ? "" : ` disabled aria-describedby="train-engine" title="${escapeHtml($("train-engine").textContent)}"`;
       const label = complete ? ` aria-label="${escapeHtml(title)}, done, first try ${day.clean}/${day.done}"` : "";
-      const count = !available ? "No Stockfish" : complete ? `${check}${day.clean}/${day.done}` :
+      const count = !available ? "No Stockfish" : complete ? `${checkMark}${day.clean}/${day.done}` :
         target == null ? "" : cardCount({ source, day, target }, empty);
       return `<button type="button" id="${id}" class="tile" data-source="${source}"${off}${label}>` +
         `<svg class="cover" aria-hidden="true"><use href="#cover-${source}"/></svg>` +
@@ -3244,10 +3332,12 @@ export function initTraining() {
   });
   $("pz-weakness").addEventListener("change", (e) => { puzzleWeakness = e.target.checked; loadNextPuzzle(); });
   const menu = $("solve-difficulty");
-  for (const details of [menu, $("solve-stats")]) {
+  const chapters = $("book-chapters");
+  for (const details of [menu, chapters, $("solve-stats")]) {
     details.addEventListener("toggle", () => { if (details.open) cancelAutoAdvance(); });
   }
-  for (const details of [menu, $("pz-endgame-help")]) closeFromOutside(details);
+  chapters.addEventListener("toggle", () => { if (chapters.open) loadChapters(); });
+  for (const details of [menu, chapters, $("pz-endgame-help")]) closeFromOutside(details);
   $("pz-easier").addEventListener("click", () => setPuzzleDifficulty("easier"));
   $("pz-harder").addEventListener("click", () => setPuzzleDifficulty("harder"));
   for (const id of ["pz-storm-start", "pz-storm-again"]) $(id).addEventListener("click", startStorm);

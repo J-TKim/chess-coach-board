@@ -45,6 +45,7 @@ ESCAPED = "escapes"
 AIMS = "aims at"
 OPENS = "opens an attack on"
 CHECKMATE = "Checkmate"
+STALEMATE = "Stalemate"
 ORDINALS = ("1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th")
 
 
@@ -503,6 +504,8 @@ def sentence(board, move, player, recapture_square=None):
         effect = effect_text(board, after, move, player)
     if after.is_checkmate():
         return f"{text}. {CHECKMATE}."
+    if after.is_stalemate():
+        return f"{text}. {STALEMATE}."
     if after.is_check():
         direct = board.is_castling(move) or move.to_square in after.checkers()
         return f"{text} with {'check' if direct else 'a discovered check'}."
@@ -536,8 +539,11 @@ def if_text(board, move):
 
 def scene_label(board, move, lost):
     piece = piece_name(board.piece_type_at(move.from_square)).capitalize()
-    if play(board, [move]).is_checkmate():
+    after = play(board, [move])
+    if after.is_checkmate():
         return CHECKMATE
+    if after.is_stalemate():
+        return STALEMATE
     if lost and board.is_capture(move):
         return f"{piece_name(board.piece_type_at(captured_square(board, move))).capitalize()} lost"
     if board.is_castling(move):
@@ -555,7 +561,7 @@ def take_back_square(board, move):
 def reply_text(board, move, reply_line, player):
     after = play(board, [move])
     if after.is_stalemate():
-        return f"Stalemate: {side_name(after.turn, None)} has no move left, so the game is a draw."
+        return f"{STALEMATE}: {side_name(after.turn, None)} has no move left, so the game is a draw."
     reply = legal_prefix(after, reply_line[:1])
     return answer_text(after, reply[0], player, take_back_square(board, move)) if reply else None
 
@@ -568,8 +574,16 @@ def shield_text(board, move, reply):
     return f"Your {shield} shields your {piece_labels(board, [move.from_square, reply.to_square])[reply.to_square]}."
 
 
+def line_plies(boards, moves):
+    last = len(moves) - 1
+    return [
+        ply for ply in range(len(moves))
+        if ply % 2 == 0 or ply == last and play(boards[ply], moves[ply:]).is_game_over()
+    ]
+
+
 def told_plies(boards, moves, first):
-    turns = range(1 if first else 0, len(moves), 2)
+    turns = range(1, len(moves), 2) if first else line_plies(boards, moves)
     if len(turns) > MAX_SCENES:
         return [turns[0], turns[-1]]
     if first:
@@ -600,7 +614,7 @@ def line_story(boards, moves, player, first):
 
 def shown_plies(boards, moves, first, lost):
     if not first:
-        return range(0, len(moves), 2)
+        return line_plies(boards, moves)
     last = len(moves) - 1
     return [
         ply for ply in range(len(moves))

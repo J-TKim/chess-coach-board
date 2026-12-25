@@ -24,7 +24,6 @@ from server.core import lichess
 from server.core import lifecycle
 from server.core import note_store
 from server.core import puzzle_flow
-from server.core import puzzle_lines
 from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_session
@@ -431,8 +430,8 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
         return {"error": "No active puzzle - call next_puzzle first."}
     if prog.finished:
         return {"error": "This puzzle is already finished - call next_puzzle for another."}
-    if prog.puzzle.get("source") == puzzle_lines.SOURCE:
-        return {"error": "Answer Line vision by tapping squares on the board."}
+    if prog.puzzle.get("source") not in (None, "your_games"):
+        return {"error": "Answer this card on the board."}
 
     tokens = [t for t in re.split(r"[,\s]+", moves.strip()) if t]
     if not tokens:
