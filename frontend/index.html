@@ -487,6 +487,7 @@
           <p id="settings-status" role="status"></p>
           <button type="button" id="settings-retry" class="secondary" hidden>Retry</button>
           <div id="settings-form" hidden>
+            <p id="set-saved" role="status"></p>
             <section class="set-panel" data-panel="accounts" aria-labelledby="settings-accounts" hidden>
               <form class="setting">
                 <label for="set-chesscom">Chess.com username</label>
@@ -592,7 +593,7 @@
                 </form>
                 <form class="setting">
                   <label for="set-lifetime">All-time games</label>
-                  <input id="set-lifetime" data-setting="profile_lifetime" type="text" pattern="[Aa][Ll][Ll]|[0-9]+"
+                  <input id="set-lifetime" data-setting="profile_lifetime" type="text" pattern="\s*([Aa][Ll][Ll]|[0-9]+)\s*"
                     title="all, 0 or a number" autocomplete="off" autocapitalize="none" />
                   <button class="primary" disabled>Save</button>
                   <p class="set-hint">“all” for your whole history, a number for that many games, 0 for none.</p>

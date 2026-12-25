@@ -1193,6 +1193,8 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
 :is(.set-hint, .set-reason):empty { margin: 0; }
 .set-hint b { color: var(--ink); }
 .set-reason.error { color: var(--error); }
+.set-check ~ .set-reason:not(:empty) { margin-bottom: 12px; }
+#set-saved { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .set-elsewhere { color: var(--ink); }
 .set-check {
   display: flex;
@@ -1320,7 +1322,7 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   [role="group"] > .set-hint { margin-top: 7px; }
   .setting { grid-template-columns: minmax(0, 1fr) 82px; gap: 7px 10px; }
   .setting > * { grid-column: 1 / -1; }
-  .setting > input { grid-column: 1; }
+  form.setting > input { grid-column: 1; }
   #settings-form .setting > .primary { grid-column: 2; }
   .setting :is(input:not([type="checkbox"], [type="range"]), select) { min-height: 52px; padding: 12px 14px; border-radius: 12px; }
   #settings-form .setting > .primary { min-height: 52px; border-radius: 12px; font: var(--control); }
