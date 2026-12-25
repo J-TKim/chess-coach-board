@@ -254,7 +254,7 @@ export function shapesOn(fen, side, shapes) {
 }
 
 export function betterMove() {
-  const node = timeline[cur];
+  const node = timeline[reviewedMoveNode()];
   const flagged = mistakes[node.mistake_index];
   const uci = node.best_uci || flagged?.explain?.best_line?.[0]?.uci;
   const san = node.best_san || flagged?.best_move_san;
@@ -273,8 +273,12 @@ function atMistakeAnchor() {
   return currentMistake >= 0 && cur === anchorNode;
 }
 
-function reviewedMoveNode() {
+export function reviewedMoveNode() {
   return coachNoteOpen() || atMistakeAnchor() ? cur : cur - 1;
+}
+
+function behindMistake() {
+  return !exploring && !!mistakes[timeline[cur - 1]?.mistake_index];
 }
 
 export function drawArrows() {
@@ -290,12 +294,12 @@ function boardShapes() {
   if (openingsMode || hiddenAnswerNode >= 0) return [];
   if (coachNoteOpen()) return coachShapes();
   const shapes = [];
-  if (!practicing && !exploring && !analyzing && atMistakeAnchor() && timeline[cur] && timeline[cur].move_uci) {
-    const played = arrowShape(timeline[cur].move_uci, "played");
+  if (!practicing && !exploring && !analyzing && (atMistakeAnchor() || behindMistake())) {
+    const played = arrowShape(timeline[reviewedMoveNode()].move_uci, "played");
     const best = betterMove();
     const better = best && arrowShape(best.uci, "green");
     if (chosenRow) return [chosenRow === "compare-played" ? played : better];
-    shapes.push(played);
+    if (atMistakeAnchor()) shapes.push(played);
     if (better && bestArrowOn !== false && !bestArrows.length) shapes.push(better);
   }
   if (bestArrowOn) shapes.push(...bestArrows);
@@ -349,7 +353,7 @@ function refreshBestMoves() {
   if (hiddenAnswerNode >= 0 || coachNoteOpen()) return;
   const myGen = searchGen;
   const fen = chess.fen();
-  if (bestArrowOn) deepenBestMoves(fen, myGen);
+  if (bestArrowOn && !behindMistake()) deepenBestMoves(fen, myGen);
   if (threatArrowOn) fetchThreats(fen, myGen);
 }
 
@@ -1034,8 +1038,9 @@ function reviewPlace() {
   if (exploring) return ["verdict", "reset"];
   if (!reviewReady) return ["analysis-progress"];
   if (atMistakeAnchor()) return ["compare", "next-mistake"];
-  if (cur !== anchorNode) return ["verdict", "reset"];
-  return mistakes.length ? ["verdict", "next-mistake"] : ["no-mistakes"];
+  const panel = behindMistake() ? "compare" : "verdict";
+  if (cur !== anchorNode) return [panel, "reset"];
+  return mistakes.length ? [panel, "next-mistake"] : ["no-mistakes"];
 }
 
 function updateNav() {
@@ -1056,7 +1061,7 @@ function updateNav() {
   $("flag-index").textContent = !reviewReady || inNote ? "" :
     atMistakeAnchor() ? `Mistake ${currentMistake + 1} of ${mistakes.length}` :
     `${mistakes.length || "No"} mistake${mistakes.length === 1 ? "" : "s"}`;
-  $("best-toggle").checked = bestArrowOn ?? ((!exploring || inNote) && atMistakeAnchor());
+  $("best-toggle").checked = bestArrowOn ?? (behindMistake() || ((!exploring || inNote) && atMistakeAnchor()));
   $("back").disabled = !exploring && (practicing || cur <= 0);
   $("fwd").disabled = practicing || exploring || cur >= timeline.length - 1;
   $("prev-mistake").disabled = practicing || !mistakes[previousMistake()];
