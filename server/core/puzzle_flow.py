@@ -16,6 +16,7 @@ from __future__ import annotations
 import sys
 import threading
 import time
+from datetime import date
 from typing import Optional
 
 import chess
@@ -30,27 +31,65 @@ from . import puzzle_rating
 from . import puzzles as puzzles_mod
 from .evaluation import MISTAKE_DROP
 
+TACTICS = "tactics"
 _AHEAD_LOCK = threading.Lock()
+
+
+def returning_puzzle(state: dict) -> Optional[dict]:
+    today = puzzle_rating._training_day()
+    histories: dict[str, list[dict]] = {}
+    for entry in state["history"]:
+        if not entry.get("theme"):
+            histories.setdefault(entry["id"], []).append({"at": entry["date"], "ok": entry["result"] == 1})
+    before = puzzle_mistakes.histories_before(histories, today)
+    answered = [puzzle_id for puzzle_id, attempts in histories.items() if attempts != before[puzzle_id]]
+    dealt = state["tactics_returned"].get(today, [])
+    missed_on = {
+        puzzle_id: puzzle_mistakes._day(attempts[-1]["at"])
+        for puzzle_id, attempts in before.items()
+        if attempts and not attempts[-1]["ok"] and (puzzle_id in answered or puzzle_id not in dealt)
+    }
+    known = {puzzle["id"]: puzzle for puzzle in puzzles_mod._merged_pool() if puzzle.get("id") in missed_on}
+    due = sorted(
+        (puzzle_id for puzzle_id in known
+         if puzzle_mistakes._add_days(missed_on[puzzle_id], puzzle_mistakes._REVIEW_GAP) <= today),
+        key=lambda puzzle_id: before[puzzle_id][-1]["at"],
+    )
+    missed = puzzle_mistakes.missed_today(due, dict.fromkeys(due, TACTICS))
+    _, chosen = puzzle_mistakes.next_place(TACTICS, (TACTICS,), missed, histories, today)
+    if not chosen:
+        return None
+    state["tactics_returned"] = {today: [*dealt, chosen]}
+    return {**puzzles_mod._with_side(known[chosen]), "returning": missed_on[chosen]}
+
+
+def returning_note(puzzle: dict) -> dict:
+    if not puzzle.get("returning"):
+        return {}
+    day = date.fromisoformat(puzzle["returning"])
+    return {"repeat": f"You missed this one on {day:%b} {day.day}."}
 
 
 def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
     """Apply one terminal outcome to the Glicko state at most once. Returns a rating summary.
 
     The single rule for whether an attempt is *rated*: the puzzle's RD is established
-    (`< PUZZLE_MAX_RD`), no hints were used, and it wasn't a hint/give-up reveal. Marks `prog.scored`
-    so a puzzle can move the rating only once.
+    (`< PUZZLE_MAX_RD`), it didn't come back after a miss, no hints were used, and it wasn't a
+    hint/give-up reveal. Marks `prog.scored` so a puzzle can move the rating only once.
     """
     puzzle = prog.puzzle
+    returning = bool(puzzle.get("returning"))
     state = puzzle_rating.load_state()
     rd_ok = float(puzzle.get("rd", 999)) < config.PUZZLE_MAX_RD
-    rated = rd_ok and prog.hints_used == 0 and not hinted_or_given
+    rated = rd_ok and not returning and prog.hints_used == 0 and not hinted_or_given
     summary = puzzle_rating.record_result(
         state,
         puzzle_id=puzzle.get("id", ""),
         puzzle_rating=float(puzzle.get("rating", 1500)),
         puzzle_rd=float(puzzle.get("rd", 60)),
-        themes=puzzle.get("themes", []),
+        themes=[] if returning else puzzle.get("themes", []),
         theme=puzzle.get("theme"),
+        returning=returning,
         score=score,
         rated=rated,
     )
@@ -140,6 +179,7 @@ def apply_solver_moves(prog, tokens: list[str]) -> dict:
         "failed": prog.failed,
         "rating": rating_summary,
         "opponent_replies": opponent_replies,
+        **(returning_note(prog.puzzle) if is_complete or prog.failed else {}),
     }
 
 

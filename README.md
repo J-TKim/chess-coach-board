@@ -215,8 +215,9 @@ solution. The exercises from your own games need reviewed games first.
   exercise. If there are cards left after the goal, **More cards** lets you go on. A training day starts at 3 AM.
 - **The first try counts.** You may go on after a wrong move, but the card counts as missed.
 - **Missed cards come back** from the next day on, a few per day. In **From your games** and **Endgames** a card is finished
-  after two right first tries in a row, at least three days apart. In **Tactics** each puzzle comes only once as long as there
-  are new ones.
+  after two right first tries in a row, at least three days apart. In **Tactics** a missed puzzle comes back after three days at
+  the earliest, at most 4 of the first 10 puzzles of a day, until you solve it at the first try. All others come only once as long
+  as there are new ones.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
 - **Confirm.** On a touch screen, an answer or a move counts only after you press **Confirm**, so a slip of the finger does no
@@ -229,13 +230,13 @@ solution. The exercises from your own games need reviewed games first.
 - **Explain why** asks the AI for the idea behind the solution. You find it in **Tactics** and **From your games**, on
   **Tactic or not?** cards with a tactic, and in the review after a **Storm**.
 
-**Your puzzle rating** changes only with **Tactics**. It uses Glicko-2, a rating system that also tracks how certain the rating
-is, and starts at 1500. The puzzles are about 200 points easier than your rating. The menu **Difficulty** makes the next ones
-easier or harder. **Train my weaknesses** in the same menu prefers the motifs you miss. By default, about 6 of 10 puzzles start
-with a quiet move (no check, no capture), 3 with a capture and 1 with a check. 4 of 10 are from the opening, 4 from the
-middlegame and 2 from the endgame. Without this mix most of them would start with a check. About one in five puzzles is a
-position from your own games, as long as such cards are waiting and you have not changed **Difficulty**. A small set of puzzles
-is included. The full set loads in the background after your first puzzle.
+**Your puzzle rating** changes only with **Tactics**, and not with a missed puzzle that came back. It uses Glicko-2, a rating
+system that also tracks how certain the rating is, and starts at 1500. The puzzles are about 200 points easier than your
+rating. The menu **Difficulty** makes the next ones easier or harder. **Train my weaknesses** in the same menu prefers the
+motifs you miss. By default, about 6 of 10 puzzles start with a quiet move (no check, no capture), 3 with a capture and 1 with
+a check. 4 of 10 are from the opening, 4 from the middlegame and 2 from the endgame. Without this mix most of them would start
+with a check. About one in five puzzles is a position from your own games, as long as such cards are waiting and you have not
+changed **Difficulty**. A small set of puzzles is included. The full set loads in the background after your first puzzle.
 
 **Line vision** starts with 4 half-moves. After ten cards with 8 or more right, the lines get longer or the tactics harder, in
 turn. With 5 or fewer right it goes the other way.

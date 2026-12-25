@@ -219,7 +219,8 @@ def puzzle_next(
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
     of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
     commas) serve only the positions of that opening branch. The resolved themes are echoed as
-    `trained_themes`.
+    `trained_themes`. Without a theme, a weakness or a difficulty, missed puzzles come back among the
+    first ten of the day.
     """
     if not config.PUZZLES_ENABLED:
         return _disabled()
@@ -264,7 +265,8 @@ def puzzle_next(
         themes = puzzles_mod.weakness_themes(state) or None
     else:
         themes = [t.strip() for t in theme.split(",") if t.strip()] if theme else None
-    puzzle = puzzles_mod.next_puzzle(
+    plain = not (themes or weakness or difficulty)
+    puzzle = (puzzle_flow.returning_puzzle(state) if plain else None) or puzzles_mod.next_puzzle(
         state["rating"] - 2 * puzzles_mod._BAND,
         themes=themes,
         exclude=state.get("seen_ids", []),
@@ -416,7 +418,9 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
                 score=1.0 if solved_clean else 0.0,
                 hinted_or_given=prog.hints_used > 0,
             )
-        return JSONResponse({"correct": True, "is_complete": True, "rating": summary})
+        return JSONResponse({
+            "correct": True, "is_complete": True, "rating": summary, **puzzle_flow.returning_note(prog.puzzle),
+        })
 
     # Correct but more to come: skip past the solver move + the forced opponent reply.
     prog.ply_index += 2
@@ -522,6 +526,7 @@ def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
     return JSONResponse({
         "solution_uci": moves[prog.ply_index:],
         "solution_san": puzzles_mod.solution_san(prog.puzzle),
+        **puzzle_flow.returning_note(prog.puzzle),
     })
 
 

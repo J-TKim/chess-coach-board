@@ -370,7 +370,8 @@ def next_puzzle(
         themes = puzzles_mod.weakness_themes(state) or None
     elif theme:
         themes = [t.strip() for t in theme.split(",") if t.strip()] or None
-    puzzle = puzzles_mod.next_puzzle(
+    plain = not (themes or weakness or difficulty)
+    puzzle = (puzzle_flow.returning_puzzle(state) if plain else None) or puzzles_mod.next_puzzle(
         state["rating"] - 2 * puzzles_mod._BAND,
         themes=themes,
         exclude=state.get("seen_ids", []),
@@ -417,9 +418,10 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
             verified solution line, and a verdict on each move the user tried) so you can explain
             WHY the solution works / why their move failed — narrate it yourself, don't re-derive.
 
-    Returns `{correct, is_complete, ...}`: on completion, the `rating` delta (curated) and, when
-    `explain`, a `coach_facts` string to ground your explanation. If the puzzle isn't finished
-    (a correct but non-final move), call `solve_puzzle` again with the next move.
+    Returns `{correct, is_complete, ...}`: on completion, the `rating` delta (curated), a `repeat`
+    note if the user missed this puzzle before and, when `explain`, a `coach_facts` string to ground
+    your explanation. If the puzzle isn't finished (a correct but non-final move), call
+    `solve_puzzle` again with the next move.
     """
     lifecycle.touch()
     if not config.PUZZLES_ENABLED:

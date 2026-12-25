@@ -162,6 +162,7 @@ def _default_state() -> dict:
         "deck_queue": {},
         "scan_queue": {},
         "safety_queue": {},
+        "tactics_returned": {},
         # Recently-served mistake-puzzle keys (capped), so consecutive picks/skips stay varied.
         "mistake_recent": [],
         # "Puzzle storm" timed-rush bests (P4). Unrated: only the personal highscore + best combo
@@ -303,6 +304,7 @@ def record_result(
     score: float,
     rated: bool,
     theme: Optional[str] = None,
+    returning: bool = False,
 ) -> dict:
     """Apply one puzzle outcome to the state in place and return a result summary.
 
@@ -350,6 +352,8 @@ def record_result(
     }
     if theme:
         entry["theme"] = theme
+    if returning:
+        entry["returning"] = True
     state["history"].append(entry)
 
     return {

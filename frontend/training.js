@@ -1743,7 +1743,7 @@ export async function onPuzzleMove(orig, dest) {
       turned: res.turned,
       story: res.story,
     } : null;
-    finishPuzzle(kind, res.rating, null, revealedLine);
+    finishPuzzle(kind, res.rating, null, revealedLine, res.repeat);
     offerLesson(res.lesson);
     puzzleBusy = false;
     return;
@@ -2644,7 +2644,7 @@ function focusNextAfterPointer(event) {
   if (event.detail) $("pz-next").focus({ preventScroll: true });
 }
 
-function finishPuzzle(kind, ratingSummary, yourMove, revealedLine) {
+function finishPuzzle(kind, ratingSummary, yourMove, revealedLine, repeat) {
   pzStatus("");
   $("solve-difficulty").open = false;
   if (branchRun) {
@@ -2678,6 +2678,7 @@ function finishPuzzle(kind, ratingSummary, yourMove, revealedLine) {
       ratingChange.textContent = "(unrated)";
       updatePuzzleStats(su.rating_after, su.streak);
     }
+    if (repeat) ratingChange.textContent = repeat;
   }
 
   // Session pips track curated-tactic outcomes only (mistake puzzles are unrated practice).
@@ -2884,7 +2885,7 @@ async function puzzleShowSolution() {
     puzzleData.source === "your_games" && line.length
       ? { base: puzzleData.solve_fen, ucis: line, sans: res.solution_san || [], turned: res.turned, story: res.story }
       : null;
-  finishPuzzle("bad", null, null, revealedLine);
+  finishPuzzle("bad", null, null, revealedLine, res.repeat);
   offerLesson(res.lesson);
 }
 
