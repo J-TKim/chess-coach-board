@@ -43,6 +43,10 @@
             <span id="today-done-count" hidden><span id="today-summary"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
           </button>
           <button type="button" id="insights-scope" aria-expanded="false" aria-controls="insights-filters" hidden><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <span id="games-tools" hidden>
+            <span class="desktop">Last 30 days</span>
+            <button type="button" id="games-add"><svg class="icon plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add games</button>
+          </span>
         </div>
       </header>
       <div id="route-message" role="status"></div>
@@ -123,39 +127,78 @@
         </details>
       </section>
 
-      <aside class="history-col" id="history-col" aria-labelledby="root-title" hidden>
+      <section id="history-col" aria-labelledby="root-title" hidden>
+        <div id="latest-game" class="pine" hidden>
+          <div>
+            <p id="latest-date"></p>
+            <h2 id="latest-title"></h2>
+            <p id="latest-facts"></p>
+            <p id="latest-rating"></p>
+            <p id="latest-reason"></p>
+          </div>
+          <svg class="art" viewBox="0 0 152 104" aria-hidden="true"><circle fill="#ffe39b" cx="98" cy="45" r="43"/><path fill="#62987b" d="M9 65h136L129 92H0Z"/><path fill="#afd3b8" d="M9 65h33l-6 12H5zm65 0h36l-7 12H67zM36 77h31l-7 15H31zm67 0h35l-9 15H95z"/><path fill="#39795f" d="M22 81h33l15-16H37zM65 92h54l20-17H83Z"/><g fill="#fffbed"><circle cx="39" cy="46" r="11"/><path d="M32 53h14c0 10 2 13 6 18q5 3 5 10H21q0-7 5-10c4-5 6-8 6-18"/></g><path d="M27 71h15" stroke="#91b499" stroke-width="2.3"/><g fill="#102f27"><path d="M70 83q1-13 8-16l3-26-8-7V16h11v9h7v-9h11v9h7v-9h11v18l-8 7 3 26q8 3 8 16z"/><rect x="66" y="81" width="60" height="11" rx="3"/></g><path d="M81 40h20M78 68h19M70 81h30" stroke="#83b19b" stroke-width="2.4"/></svg>
+          <button type="button" id="latest-open" class="butter">Review game <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          <button type="button" id="latest-add" class="butter">Add games <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          <div class="latest-cost">
+            <p id="latest-accuracy"></p>
+            <p id="latest-blunders"></p>
+          </div>
+          <div id="latest-progress">
+            <p></p>
+            <div class="bar"><span></span></div>
+          </div>
+        </div>
+        <div class="games-top">
+          <p id="games-totals" class="desktop"></p>
+          <button type="button" id="games-insights">
+            <span class="insights-name"><strong>Insights</strong> <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg><span id="games-line" class="mobile"></span></span>
+            <svg id="games-spark" class="mobile" viewBox="0 0 94 36" aria-hidden="true"></svg>
+            <svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+            <span id="games-cause" class="desktop" hidden>
+              <span>Share of the win chance you lost</span>
+              <span class="cause"><span></span><strong></strong></span>
+              <span class="bar" aria-hidden="true"><span></span></span>
+            </span>
+          </button>
+        </div>
         <div class="library">
-          <div class="game-sources">
-            <h2 class="desktop">Game source</h2>
-            <div class="seg" role="group" aria-label="Game source">
-              <button id="mode-normal" class="active" type="button" aria-pressed="true">My games</button>
-              <button id="mode-lichess" type="button" aria-pressed="false">Lichess</button>
-              <button id="mode-chesscom" type="button" aria-pressed="false">Chess.com</button>
-              <button id="mode-paste" type="button" aria-pressed="false">Paste PGN</button>
-              <button id="mode-supabase" type="button" aria-pressed="false">Cloud (Supabase)</button>
-            </div>
-            <form id="lichess-form" class="lichess-form" hidden>
-              <div class="lichess-row">
-                <label>Lichess username
-                  <input id="lichess-user" type="text" autocomplete="off" autocapitalize="none" />
-                </label>
-                <button type="submit">Load</button>
-              </div>
-              <button type="button" id="set-as-me" class="set-as-me"
-                title="Make this your account: used for 'My games', your profile, and auto-open on launch">
-                Set as my account
-              </button>
-            </form>
-            <form id="chesscom-form" class="lichess-form" hidden>
-              <div class="lichess-row">
+          <div class="library-head">
+            <h2 id="library-title">My games</h2>
+            <span class="desktop" aria-hidden="true">Result</span>
+            <span class="desktop" aria-hidden="true">Rating</span>
+            <span class="desktop" aria-hidden="true">Accuracy</span>
+            <span class="desktop" aria-hidden="true">Blunders</span>
+          </div>
+          <div id="history-status" role="status" class="hist-status" aria-atomic="true"></div>
+          <button type="button" id="history-retry" class="secondary" hidden>Retry</button>
+          <ol id="history-list" class="history" role="list" aria-labelledby="library-title"></ol>
+        </div>
+        <section id="game-preview" aria-labelledby="preview-title" hidden>
+          <header>
+            <h2 id="preview-title"></h2>
+            <span id="preview-result"></span>
+          </header>
+          <div id="preview-board" class="cg-wrap" aria-hidden="true"></div>
+          <div id="preview-mistake"></div>
+          <button type="button" id="preview-open" class="primary">Review game <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+        </section>
+      </section>
+
+      <section id="add-games" aria-labelledby="root-title" hidden>
+        <div class="sources pine">
+          <div>
+            <svg class="art" viewBox="0 0 166 112" aria-hidden="true"><rect fill="#d3e5cf" width="166" height="112" rx="14"/><path fill="#b4d1b7" d="M0 24h31V0h35v24h35V0h34v24h31v34h-31V24h-34v34H66V24H31v34H0zM31 58h35v34H31zm70 0h34v34h-34zM0 92h31v20H14a14 14 0 0 1-14-14zm66 0h35v20H66zm69 0h31v6a14 14 0 0 1-14 14h-17z"/><path fill="#ffe39b" d="M101 24h34v34h-34z"/><path fill="#84b398" d="M52 93h62l21-21H82z"/><g fill="#084c3b"><circle cx="83" cy="36" r="18"/><rect x="65" y="50" width="36" height="8" rx="4"/><path d="M70 57h26q0 16 12 23 6 4 6 13H52q0-9 6-13 12-7 12-23Z"/></g><path d="M66 51h20M58 80h27" stroke="#c9dfc8" stroke-width="2.6"/></svg>
+            <button type="button" id="mode-chesscom">Chess.com<span>Sync new games</span></button>
+            <form id="chesscom-form" class="source-form">
+              <div class="source-row">
                 <label>Chess.com username
                   <input id="chesscom-user" type="text" autocomplete="off" autocapitalize="none" />
                 </label>
                 <button type="submit">Load</button>
               </div>
-              <button type="button" id="chesscom-sync" class="set-as-me"
+              <button type="button" id="chesscom-sync"
                 title="Fetch your chess.com games and analyze any new games">
-                ⟳ Sync new games
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>Sync new games
               </button>
               <p id="chesscom-hint" class="chesscom-hint" hidden>
                 Chess.com can take a minute or two to publish a game you just finished, so a fresh game
@@ -163,8 +206,61 @@
                 <button type="button" id="chesscom-hint-paste" class="linklike">upload its PGN instead</button>.
               </p>
             </form>
-            <form id="supabase-form" class="lichess-form" hidden>
-              <div class="lichess-row">
+          </div>
+          <div>
+            <svg class="art" viewBox="0 0 166 112" aria-hidden="true"><rect fill="#ffe6aa" width="166" height="112" rx="14"/><circle cx="86" cy="57" r="45" fill="#fff9ed"/><path fill="#ddb263" d="M53 92h62l23-22H72z"/><g transform="translate(-9 -5) scale(1.44)"><g fill="#084c3b"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fffaf0" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fffaf0" stroke-width="2.2" stroke-linecap="round"/></g></svg>
+            <button type="button" id="mode-lichess">Lichess<span>Load by username</span></button>
+            <form id="lichess-form" class="source-form">
+              <div class="source-row">
+                <label>Lichess username
+                  <input id="lichess-user" type="text" autocomplete="off" autocapitalize="none" />
+                </label>
+                <button type="submit">Load</button>
+              </div>
+              <button type="button" id="set-as-me"
+                title="Make this your account: used for 'My games', your profile, and auto-open on launch">
+                Set as my account
+              </button>
+            </form>
+          </div>
+        </div>
+        <div id="source-games">
+          <h2 id="source-title" class="desktop"></h2>
+          <div id="source-status" role="status" class="hist-status" aria-atomic="true"></div>
+          <ol id="source-list" class="history" role="list" aria-labelledby="source-title"></ol>
+        </div>
+        <div id="local-sources">
+          <h2 id="other-sources">Other sources</h2>
+          <div>
+            <button type="button" id="mode-paste"><svg class="icon doc" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 12h8m-8 5h6"/></svg><span>Paste PGN<span>Game text or a .pgn file</span></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            <form id="paste-form" class="local-form">
+              <h2 class="desktop"><svg class="icon doc" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 12h8m-8 5h6"/></svg>Paste PGN</h2>
+              <button type="button" id="paste-upload"><svg class="icon upload" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Upload .pgn</button>
+              <input id="paste-file" type="file" accept=".pgn,.txt" hidden />
+              <label>Game text
+                <textarea id="paste-pgn" rows="5" autocomplete="off" spellcheck="false"
+                  placeholder="Paste one or more games, or upload a PGN file"></textarea>
+              </label>
+              <label>You played
+                <select id="paste-side">
+                  <option value="auto">Auto</option>
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                </select>
+              </label>
+              <label>Username (optional for multiple games)
+                <input id="paste-username" type="text" autocomplete="off" autocapitalize="none" />
+              </label>
+              <button type="submit" data-key="paste-analyze">Analyze</button>
+              <div id="paste-status" role="status" class="hist-status" aria-atomic="true"></div>
+              <p class="desktop">Drop a PGN file anywhere in Games to analyze it right away.</p>
+            </form>
+          </div>
+          <div>
+            <button type="button" id="mode-supabase"><svg class="icon cloud" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18.5a4.5 4.5 0 0 1-.9-8.91A6.6 6.6 0 0 1 18.47 9 4.8 4.8 0 0 1 18 18.5Z"/></svg><span>Cloud (Supabase)<span>Load saved games</span></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            <form id="supabase-form" class="local-form">
+              <h2 class="desktop"><svg class="icon cloud" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18.5a4.5 4.5 0 0 1-.9-8.91A6.6 6.6 0 0 1 18.47 9 4.8 4.8 0 0 1 18 18.5Z"/></svg>Cloud (Supabase)</h2>
+              <div class="source-row">
                 <select id="supabase-time-class" aria-label="Time class">
                   <option value="">Speed</option>
                   <option value="bullet">Bullet</option>
@@ -184,7 +280,7 @@
                   <option value="draw">Drew</option>
                 </select>
               </div>
-              <div class="lichess-row">
+              <div class="source-row">
                 <label>From
                   <input id="supabase-from" type="date" aria-label="Played on or after" />
                 </label>
@@ -197,39 +293,10 @@
               </label>
               <button type="submit">Load</button>
             </form>
-            <p class="desktop meta">Drop a PGN file anywhere in Games to analyze it right away.</p>
-          </div>
-          <div class="game-library">
-            <div class="library-head">
-              <h2 id="library-title">My games</h2>
-              <button type="button" id="games-insights" class="secondary">Insights</button>
-            </div>
-            <form id="paste-form" class="paste-form" hidden>
-              <label>Game text
-                <textarea id="paste-pgn" rows="5" autocomplete="off" spellcheck="false"
-                  placeholder="Paste one or more games, or upload a PGN file"></textarea>
-              </label>
-              <input id="paste-file" type="file" accept=".pgn,.txt" hidden />
-              <div class="paste-row">
-                <button type="button" id="paste-upload">Upload .pgn</button>
-                <label>You played
-                  <select id="paste-side">
-                    <option value="auto">Auto</option>
-                    <option value="white">White</option>
-                    <option value="black">Black</option>
-                  </select>
-                </label>
-              </div>
-              <label>Username (optional for multiple games)
-                <input id="paste-username" type="text" autocomplete="off" autocapitalize="none" />
-              </label>
-              <button type="submit" data-key="paste-analyze">Analyze</button>
-            </form>
-            <div id="history-status" role="status" class="hist-status" aria-atomic="true"></div>
-            <ol id="history-list" class="history group" role="list" aria-labelledby="library-title"></ol>
           </div>
         </div>
-      </aside>
+        <button type="button" id="add-accounts"><svg class="icon user" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.25"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>Manage accounts <svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </section>
 
       <section id="insights" class="insights" aria-labelledby="root-title" hidden>
         <div id="insights-filters" class="pine" role="group" aria-label="Insights filters" hidden>
@@ -293,312 +360,405 @@
       </section>
 
       <section id="openings-view" class="openings-view" aria-labelledby="root-title" hidden>
-        <div class="op-filters">
-          <select id="openings-class" title="Time class" aria-label="Openings time class">
-            <option value="all">All classes</option>
-            <option value="rapid" selected>Rapid</option>
-            <option value="blitz">Blitz</option>
-            <option value="bullet">Bullet</option>
-            <option value="classical">Classical</option>
-            <option value="correspondence">Correspondence</option>
-          </select>
-          <div id="openings-period" class="seg op-seg" role="group" aria-label="Openings period">
-            <button type="button" class="active" data-days="0" aria-pressed="true">All time</button>
-            <button type="button" data-days="30" aria-pressed="false">Last 30 days</button>
+        <div class="op-place pine">
+          <div class="op-head">
+            <div id="openings-side" class="switch" role="group" aria-label="Your colour">
+              <button type="button" data-side="white" data-key="openings-side-white" aria-pressed="true">White</button>
+              <button type="button" data-side="black" data-key="openings-side-black" aria-pressed="false">Black</button>
+            </div>
+            <div class="op-choice">
+              <details id="openings-filter">
+                <summary id="openings-choice"><span>Rapid · All time</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></summary>
+                <div class="group">
+                  <select id="openings-class" title="Time class" aria-label="Openings time class">
+                    <option value="all">All classes</option>
+                    <option value="rapid" selected>Rapid</option>
+                    <option value="blitz">Blitz</option>
+                    <option value="bullet">Bullet</option>
+                    <option value="classical">Classical</option>
+                    <option value="correspondence">Correspondence</option>
+                  </select>
+                  <select id="openings-period" title="Period" aria-label="Openings period">
+                    <option value="0" selected>All time</option>
+                    <option value="30">Last 30 days</option>
+                  </select>
+                </div>
+              </details>
+              <span id="openings-results"></span>
+            </div>
+            <div id="op-caption" aria-live="polite"></div>
           </div>
-          <div id="openings-side" class="seg op-seg" role="group" aria-label="Your colour">
-            <button type="button" class="active" data-side="white" aria-pressed="true">White</button>
-            <button type="button" data-side="black" aria-pressed="false">Black</button>
+          <div class="op-table">
+            <div class="op-above desktop"><span id="op-side"></span><span id="op-last"></span></div>
+            <div class="op-window"><div id="op-board" class="op-board" role="img" aria-labelledby="op-caption"></div></div>
+            <div class="op-steps">
+              <button type="button" id="op-start" aria-label="Back to start" disabled><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5.5 5v14m13-14-8 7 8 7"/></svg><span class="desktop">Start</span></button>
+              <button type="button" id="op-back" aria-label="Back one move" disabled><svg class="icon back" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span class="desktop">Back</span></button>
+              <div id="op-line" class="desktop" role="group" aria-label="Last moves"></div>
+            </div>
           </div>
         </div>
-        <div id="openings-scope" role="status"></div>
-        <div id="openings-status" role="status" class="op-status"></div>
-        <div id="openings-body" class="op-body"></div>
+        <div id="op-next" hidden>
+          <div class="op-next-head"><h2 id="op-heading"></h2><span id="op-others"></span><span class="op-score-label">Your score</span></div>
+          <div id="op-replies"></div>
+          <div class="op-go">
+            <button type="button" id="op-weakest" aria-pressed="false"><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            <button type="button" id="op-practise" class="primary"></button>
+          </div>
+        </div>
+        <div id="op-detail" class="group" hidden></div>
+        <div class="op-report">
+          <div id="openings-scope" role="status"></div>
+          <div id="openings-status" role="status" class="op-status"></div>
+          <div id="openings-body" class="op-body"></div>
+        </div>
       </section>
 
       <section id="settings-view" aria-labelledby="root-title" hidden>
-        <form id="settings-form" hidden>
-          <div class="set-tabs" role="tablist" aria-label="Settings">
-            <button type="button" class="set-tab-btn active" data-tab="account" role="tab" aria-selected="true">Account</button>
-            <button type="button" class="set-tab-btn" data-tab="coaching" role="tab" aria-selected="false">Coaching</button>
-            <button type="button" class="set-tab-btn" data-tab="puzzles" role="tab" aria-selected="false">Puzzles</button>
-            <button type="button" class="set-tab-btn" data-tab="phone" role="tab" aria-selected="false">Phone</button>
-            <button type="button" class="set-tab-btn" data-tab="system" role="tab" aria-selected="false">Engine &amp; AI</button>
-            <button type="button" class="set-tab-btn" data-tab="about" role="tab" aria-selected="false">About</button>
-          </div>
-          <div class="set-panel active" data-panel="account">
-            <label class="set-field">
-              <span class="set-label">Lichess username <span class="set-opt">(optional)</span></span>
-              <input id="set-username" type="text" autocomplete="off" placeholder="your Lichess handle" />
-              <span class="set-hint">Lets the app auto-open your latest game, and decides which side is
-                “you”, your <b>My games</b>, and your coaching profile.</span>
-            </label>
+        <div id="settings-list">
+          <button type="button" id="settings-accounts" data-group="accounts">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--board-dark)"/>
+              <path d="M20 12.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M15 24h10q0 7 3.5 10 4 3 4 8h-25q0-5 4-8 3.5-3 3.5-10" fill="var(--action)"/>
+              <path d="M12 34h10" stroke="var(--mint)" stroke-width="1.7"/>
+              <path d="M36 12.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M31 24h10q0 7 3.5 10 4 3 4 8h-25q0-5 4-8 3.5-3 3.5-10" fill="var(--surface)"/>
+              <path d="M34 34h10" stroke="var(--board-dark)" stroke-width="1.7"/>
+            </svg>
+            <span><strong>Accounts</strong> <span class="meta">Usernames and game sync</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-coaching" data-group="coaching">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--butter)"/>
+              <path d="M22 21h19q6 0 6 6v13h-5v6l-7-6H22q-6 0-6-6v-7q0-6 6-6" fill="var(--surface)"/>
+              <path d="M15 11h18q6 0 6 6v10q0 6-6 6H22l-8 7v-7q-5 0-5-6V17q0-6 6-6Z" fill="var(--action)"/>
+              <path d="M16 19h16m-16 6h10" stroke="var(--surface)" stroke-width="2.5" stroke-linecap="round"/>
+            </svg>
+            <span><strong>Coaching</strong> <span class="meta">Summaries, history and strictness</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-exercises" data-group="exercises">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--mint)"/>
+              <rect x="18" y="11" width="26" height="35" rx="4" transform="rotate(11 31 28)" fill="var(--board-dark)"/>
+              <rect x="11" y="10" width="27" height="35" rx="4" transform="rotate(-8 24 27)" fill="var(--surface)"/>
+              <g transform="translate(-3.8 7.9) scale(.45)">
+                <path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39zM48 61h32q6 0 6 6v2H42v-2q0-6 6-6" fill="var(--action-deep)"/>
+                <circle cx="56" cy="31" r="1.8" fill="var(--surface)"/>
+                <path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="var(--surface)" stroke-width="2.2" stroke-linecap="round"/>
+              </g>
+            </svg>
+            <span><strong>Exercises</strong> <span class="meta">Animations and puzzle choices</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-phone" data-group="phone">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--mint)"/>
+              <rect x="16" y="8" width="24" height="40" rx="5" fill="var(--action)"/>
+              <rect x="18.5" y="11" width="19" height="31" rx="2.5" fill="var(--surface)"/>
+              <path d="M19 17h6v6h-6zm12 0h6v6h-6zm-6 6h6v6h-6zm-6 6h6v6h-6zm12 0h6v6h-6z" fill="var(--board-dark)"/>
+              <path d="M25 45h6" stroke="var(--surface)" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+            <span><strong>Phone</strong> <span class="meta">Connect to the board over Wi-Fi</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-engine" data-group="engine">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--butter)"/>
+              <path d="M10 20h36M10 28h36M10 36h36M20 10v36M28 10v36M36 10v36" stroke="var(--action)" stroke-width="2.7" stroke-linecap="round"/>
+              <rect x="12.6" y="12.6" width="30.8" height="30.8" rx="6.4" fill="var(--action)"/>
+              <path d="M28 17q0 11 11 11-11 0-11 11 0-11-11-11 11 0 11-11" fill="var(--butter)"/>
+            </svg>
+            <span><strong>Engine and AI</strong> <span class="meta">Stockfish, AI model and API key</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+          <button type="button" id="settings-about" data-group="about">
+            <svg class="art" viewBox="0 0 56 56" aria-hidden="true">
+              <rect rx="14" width="56" height="56" fill="var(--board-dark)"/>
+              <path d="M14 43q0-5 5-8l1.5-10-4.5-4v-9h5v5h4v-5h6v5h4v-5h5v9l-4.5 4L37 35q5 3 5 8Z" fill="var(--action)"/>
+              <path d="M20 25h10m-12 11h12" stroke="var(--board-dark)" stroke-width="1.75"/>
+            </svg>
+            <span><strong>About</strong> <span class="meta">Version, updates and data folder</span></span>
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+        <div id="settings-body">
+          <header id="settings-group"><h2></h2> <p></p></header>
+          <p id="settings-status" role="status"></p>
+          <button type="button" id="settings-retry" class="secondary" hidden>Retry</button>
+          <div id="settings-form" hidden>
+            <section class="set-panel" data-panel="accounts" aria-labelledby="settings-accounts" hidden>
+              <form class="setting">
+                <label for="set-chesscom">Chess.com username</label>
+                <input id="set-chesscom" data-setting="chesscom_username" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Sync new games when the app starts <small>Reviews the Chess.com games that are not reviewed yet.</small></span>
+                  <input id="set-chesscom-sync" data-setting="chesscom_sync" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <form id="chesscom-sync-max-field" class="setting" hidden>
+                <label for="set-chesscom-sync-max">How many recent games to check</label>
+                <input id="set-chesscom-sync-max" data-setting="chesscom_sync_max" type="number" min="1" max="50" step="1" required
+                  autocomplete="off" inputmode="numeric" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <hr />
+              <form class="setting">
+                <label for="set-username">Lichess username</label>
+                <input id="set-username" data-setting="username" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <form class="setting">
+                <label for="set-token">Lichess token</label>
+                <input id="set-token" data-setting="lichess_token" type="password" autocomplete="off" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-hint">Optional. A personal access token raises the Lichess limit for loading games.</p>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <hr />
+              <form class="setting">
+                <label for="set-aliases">Other names that are you</label>
+                <input id="set-aliases" data-setting="aliases" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-hint">Separate names with commas. Write “chesscom:name” if a name belongs to one site only.</p>
+                <p class="set-reason" role="status"></p>
+              </form>
+            </section>
 
-            <label class="set-field">
-              <span class="set-label">Chess.com username <span class="set-opt">(optional)</span></span>
-              <input id="set-chesscom" type="text" autocomplete="off" placeholder="ChessComUsername" />
-              <span class="set-hint">Your recent Chess.com games are recognised as yours and folded into
-                one profile. Auto-sync (below) can also analyze new ones on launch.</span>
-            </label>
+            <section class="set-panel" data-panel="coaching" aria-labelledby="settings-coaching" hidden>
+              <div class="set-strip">
+                <div class="setting">
+                  <h3 id="how-strict">How strict?</h3>
+                  <div class="switch" role="group" aria-labelledby="how-strict">
+                    <button type="button" id="set-skill-own" aria-pressed="false">Set manually</button>
+                    <button type="button" id="set-skill-auto" aria-pressed="true">By game rating</button>
+                  </div>
+                  <div id="skill-manual" hidden>
+                    <input id="set-elo" data-setting="player_elo" type="range" min="400" max="2400" step="50" value="1200" aria-labelledby="how-strict" />
+                    <p><span>More forgiving</span> <span id="set-elo-label"></span> <span>Stricter</span></p>
+                  </div>
+                  <p id="skill-auto">The coach uses the game’s rating to set how strict to be.</p>
+                  <p class="set-reason" role="status"></p>
+                </div>
+              </div>
+              <h3 id="game-reviews">Game reviews</h3>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Write the full summary for every game <small>Uses your Claude subscription for each game.</small></span>
+                  <input id="set-coach-ai-auto" data-setting="coach_ai_auto" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Use my history <small>Coach can point out the mistakes that you repeat.</small></span>
+                  <input id="set-personalize" data-setting="personalize_history" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Remember summaries <small>A game keeps its summary, so it is not written again.</small></span>
+                  <input id="set-coach-ai-persist" data-setting="coach_ai_persist" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <hr />
+              <div class="setting">
+                <label for="set-profile-mode">Coaching memory</label>
+                <select id="set-profile-mode">
+                  <option value="balanced">Recent form and all time (recommended)</option>
+                  <option value="recent">Recent games only</option>
+                  <option value="all">My whole history</option>
+                  <option value="custom">Custom</option>
+                </select>
+                <p id="set-profile-hint" class="set-hint"></p>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div id="profile-windows" hidden>
+                <form class="setting">
+                  <label for="set-recent">Recent games</label>
+                  <input id="set-recent" data-setting="profile_recent" type="number" min="0" step="1" required autocomplete="off" inputmode="numeric" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-hint">How many of your latest games count as current form. 0 means all games.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <form class="setting">
+                  <label for="set-lifetime">All-time games</label>
+                  <input id="set-lifetime" data-setting="profile_lifetime" type="text" pattern="[Aa][Ll][Ll]|[0-9]+"
+                    title="all, 0 or a number" autocomplete="off" autocapitalize="none" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-hint">“all” for your whole history, a number for that many games, 0 for none.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+              </div>
+            </section>
 
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-chesscom-sync" type="checkbox" />
-                <span class="set-label">Auto-sync new Chess.com games on launch</span>
-              </span>
-              <span class="set-hint">On each launch, check your most recent Chess.com games and analyze any
-                not already reviewed. Off: fetch only when you press ⟳ Sync in the Games panel.</span>
-            </label>
+            <section class="set-panel" data-panel="exercises" aria-labelledby="settings-exercises" hidden>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Show animations <small>Movement when you solve or miss a puzzle. The result text always shows.</small></span>
+                  <input id="set-puzzle-animations" data-setting="puzzle_animations" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Start the next puzzle automatically <small>Only after you solve one. “Show solution” always waits.</small></span>
+                  <input id="set-puzzle-auto-advance" data-setting="puzzle_auto_advance" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+              <div class="setting">
+                <label class="set-check">
+                  <span>Mix in positions from my games <small>About 1 in 5 Tactics puzzles comes from a game that you reviewed.</small></span>
+                  <input id="set-puzzle-interleave" data-setting="puzzle_mistake_interleave" type="checkbox" role="switch" />
+                </label>
+                <p class="set-reason" role="status"></p>
+              </div>
+            </section>
 
-            <div id="chesscom-sync-max-field" class="set-field" hidden>
-              <span class="set-label">How many recent games to check</span>
-              <input id="set-chesscom-sync-max" type="number" min="1" max="50" step="1"
-                autocomplete="off" inputmode="numeric" />
-              <span class="set-hint">Already-reviewed games are skipped — if these are all analyzed
-                already, nothing new runs.</span>
-            </div>
-
-            <label class="set-field">
-              <span class="set-label">Other accounts <span class="set-opt">(optional)</span></span>
-              <input id="set-aliases" type="text" autocomplete="off" placeholder="my_other_lichess, another_handle" />
-              <span class="set-hint">Any additional handles that are also you (comma-separated) — they
-                fold into one profile. Pin one to a site with “chesscom:handle” if a name clashes.</span>
-            </label>
-
-            <label class="set-field">
-              <span class="set-label">Lichess token <span class="set-opt">(optional)</span></span>
-              <input id="set-token" type="password" autocomplete="off" placeholder="for higher rate limits" />
-              <span class="set-hint">A personal access token raises your Lichess fetch rate limit. Leave blank for anonymous access.</span>
-            </label>
-          </div>
-
-          <div class="set-panel" data-panel="coaching">
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-coach-ai-auto" type="checkbox" />
-                <span class="set-label">Auto-generate AI coach summary <span class="set-opt">(uses your Claude subscription)</span></span>
-              </span>
-              <span class="set-hint">Auto-write the fuller summary for every game, instead of pressing the
-                button under the board. The quick side-panel summary always shows.</span>
-            </label>
-
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-personalize" type="checkbox" />
-                <span class="set-label">Personalize AI coach with my history</span>
-              </span>
-              <span class="set-hint">Include your cross-game history so Coach can point out your recurring
-                patterns. Turn off to send fewer tokens.</span>
-            </label>
-
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-coach-ai-persist" type="checkbox" />
-                <span class="set-label">Remember AI coach summaries between sessions</span>
-              </span>
-              <span class="set-hint">On (default): a generated AI coach summary is saved with the game, so
-                reopening it later shows the saved text instead of spending Claude to regenerate. Use the
-                ⟳ on the summary to re-run it anyway. Off: summaries regenerate each time you reopen.</span>
-            </label>
-
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-skill-auto" type="checkbox" />
-                <span class="set-label">Auto-scale mistake sensitivity to each game's rating</span>
-              </span>
-              <span class="set-hint">On: reads each game's Elo from the PGN to decide how strict to be.
-                Turn off to set your own level.</span>
-            </label>
-
-            <div id="skill-manual" class="set-field" hidden>
-              <span class="set-label">Mistake sensitivity
-                <span class="set-opt" id="set-elo-label"></span></span>
-              <input id="set-elo" type="range" min="400" max="2400" step="50" value="1200" />
-              <div class="set-slider-ends"><span>More forgiving</span><span>Stricter</span></div>
-              <span class="set-hint">Higher flags subtler mistakes (and searches deeper); lower flags only
-                clearer blunders.</span>
-            </div>
-
-            <label class="set-field">
-              <span class="set-label">Coaching memory</span>
-              <select id="set-profile-mode">
-                <option value="balanced">Recent form + all-time (recommended)</option>
-                <option value="recent">Recent games only</option>
-                <option value="all">My whole history (weigh all equally)</option>
-                <option value="custom">Custom — set the windows below</option>
-              </select>
-              <span id="set-profile-hint" class="set-hint"></span>
-            </label>
-
-            <label class="set-field">
-              <span class="set-label">Recent-form window <span class="set-opt">(games)</span></span>
-              <input id="set-recent" type="text" autocomplete="off" inputmode="numeric" />
-              <span class="set-hint">How many of your most recent games count as "current form" (0 = all games).</span>
-            </label>
-            <label class="set-field">
-              <span class="set-label">Lifetime window <span class="set-opt">(all, 0, or a number)</span></span>
-              <input id="set-lifetime" type="text" autocomplete="off" />
-              <span class="set-hint">All-time view layered on top: "all" = whole history, a number = last N, 0 = off.</span>
-            </label>
-          </div>
-
-          <div class="set-panel" data-panel="puzzles">
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-puzzle-animations" type="checkbox" />
-                <span class="set-label">Show solve animations</span>
-              </span>
-              <span class="set-hint">The square flash, ripple and confetti on a solve (and the shake on a
-                miss). Turn off to see just the result text. It tells you whether you solved on the
-                first try, solved after a miss or viewed the solution.</span>
-            </label>
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-puzzle-auto-advance" type="checkbox" />
-                <span class="set-label">Auto-start the next puzzle</span>
-              </span>
-              <span class="set-hint">After you solve a puzzle, load the next one automatically (after a short
-                pause so the solve animation plays out) instead of waiting for the “Next puzzle” button.
-                Only fires on a solve — “Show solution” always waits. Turn off to advance manually.</span>
-            </label>
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-puzzle-interleave" type="checkbox" />
-                <span class="set-label">Mix in positions from my games</span>
-              </span>
-              <span class="set-hint">Every so often (about 1 in 5) a tactics puzzle is replaced by a
-                position from one of your own analysed games, so training keeps surfacing your real
-                weaknesses. Turn off to see curated tactics only. (The dedicated “From your games”
-                source is always available regardless.)</span>
-            </label>
-          </div>
-
-          <div class="set-panel" data-panel="phone">
-            <div id="phone-access" tabindex="-1"></div>
-          </div>
-
-          <div class="set-panel" data-panel="system">
-            <label class="set-field set-check">
-              <span class="set-check-row">
-                <input id="set-lan-access" type="checkbox" />
-                <span class="set-label">Allow other devices on my network to connect</span>
-              </span>
-              <span id="set-lan-hint" class="set-hint">Off (default): the board only answers requests
+            <section class="set-panel" data-panel="phone" aria-labelledby="settings-phone" hidden>
+              <div class="set-strip">
+                <div class="setting">
+                  <label class="set-check">
+                    <span>Allow other devices on my network to connect</span>
+                    <input id="set-lan-access" data-setting="web_host" type="checkbox" role="switch" />
+                  </label>
+                  <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                  <p class="set-reason" role="status"></p>
+                </div>
+              </div>
+              <div id="phone-access" tabindex="-1"></div>
+              <p id="set-lan-hint" class="set-hint">Off (default): the board only answers requests
                 from this computer (binds to 127.0.0.1). On: binds to 0.0.0.0 so phones, tablets and other
-                computers on your network can open the board too, after scanning the QR code under
-                <b>Phone</b> once. The connection is not encrypted, so only enable this on a network you
+                computers on your network can open the board too, after scanning the QR code once. The
+                connection is not encrypted, so only enable this on a network you
                 trust. <b>If this computer has a public IP (e.g. port forwarding, a cloud VM, or a direct
                 internet connection) the board can be reached from the entire internet</b>, not just your
                 network. Requires restarting the app to take effect.
-                <span id="set-lan-connect"></span></span>
-            </label>
+                <span id="set-lan-connect"></span></p>
+            </section>
 
-            <label class="set-field">
-              <span class="set-label">Stockfish path</span>
-              <input id="set-stockfish" type="text" autocomplete="off" />
-              <span id="set-sf-status" class="set-hint"></span>
-            </label>
-            <div class="set-field">
-              <span class="set-label">Local or custom AI model <span class="set-opt">(optional — use your own model instead of Claude)</span></span>
-              <span class="set-hint">Run the “why?” chat + AI coach on your own model instead
-                of your Claude subscription — <b>no <code>claude</code> CLI or login needed</b>. Connects
-                directly to anything with an OpenAI-compatible API: a local server (Ollama, LM Studio,
-                llama.cpp, a LiteLLM proxy) or a <b>hosted provider</b> (OpenRouter, Groq, Together,
-                Azure OpenAI, …) — for a hosted one, paste its <b>API key</b> below. <b>For a local
-                server</b> (Ollama, LM Studio, llama.cpp, LiteLLM, …) just click <b>Detect models</b>.
-                For anything else, fill in the URL (and model) by hand. Leave the URL blank to use
-                Claude.</span>
-              <div class="set-llm-row">
-                <button type="button" id="set-ollama-detect" class="linklike">Detect models</button>
-                <span id="set-ollama-status" class="set-hint"></span>
+            <section class="set-panel" data-panel="engine" aria-labelledby="settings-engine" hidden>
+              <form class="setting">
+                <label for="set-stockfish">Stockfish path</label>
+                <input id="set-stockfish" data-setting="stockfish_path" type="text" autocomplete="off" autocapitalize="none" />
+                <button class="primary" disabled>Save</button>
+                <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                <p id="set-sf-status" class="set-hint"></p>
+                <p class="set-reason" role="status"></p>
+              </form>
+              <hr />
+              <div role="group" aria-labelledby="own-model">
+                <div class="set-head">
+                  <h3 id="own-model">My own AI model</h3>
+                  <button type="button" id="set-ollama-detect" class="linklike">Detect models</button>
+                </div>
+                <p class="set-hint">Optional. Coach then answers with your own model instead of Claude: anything with an
+                  OpenAI-compatible API, on this computer (Ollama, LM Studio, llama.cpp, LiteLLM) or hosted (OpenRouter, Groq,
+                  Together, Azure OpenAI). For a server on this computer, press <b>Detect models</b>. Leave the address
+                  empty to use Claude.</p>
+                <p id="set-ollama-status" class="set-hint" role="status"></p>
+                <form class="setting">
+                  <label for="set-local-llm-url">Address</label>
+                  <input id="set-local-llm-url" data-setting="local_llm_base_url" type="text" autocomplete="off" autocapitalize="none"
+                    placeholder="http://localhost:11434" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <div id="set-ollama-pick-row" class="setting" hidden>
+                  <label for="set-ollama-model-select">Detected</label>
+                  <select id="set-ollama-model-select"></select>
+                </div>
+                <form class="setting">
+                  <label for="set-local-llm-model">Model</label>
+                  <input id="set-local-llm-model" data-setting="local_llm_model" type="text" autocomplete="off" autocapitalize="none"
+                    placeholder="e.g. qwen2.5-coder" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <form class="setting">
+                  <label for="set-local-llm-key">API key</label>
+                  <input id="set-local-llm-key" data-setting="local_llm_api_key" type="password" autocomplete="off" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-hint">Only for hosted providers. A server on this computer needs none.</p>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <div id="set-llm-key-header-row" class="setting" hidden>
+                  <label for="set-local-llm-key-header">How the key is sent</label>
+                  <select id="set-local-llm-key-header" data-setting="local_llm_api_key_header">
+                    <option value="">Automatic (Bearer, or api-key for Azure)</option>
+                    <option value="bearer">Authorization: Bearer</option>
+                    <option value="api-key">api-key (Azure OpenAI)</option>
+                  </select>
+                  <p class="set-elsewhere" hidden>Change this on your computer.</p>
+                  <p class="set-reason" role="status"></p>
+                </div>
               </div>
-              <label class="set-sub">
-                <span class="set-sub-label">URL</span>
-                <input id="set-local-llm-url" type="text" autocomplete="off" placeholder="http://localhost:11434" />
-              </label>
-              <label class="set-sub" id="set-ollama-pick-row" hidden>
-                <span class="set-sub-label">Detected</span>
-                <select id="set-ollama-model-select"></select>
-              </label>
-              <label class="set-sub">
-                <span class="set-sub-label">Model</span>
-                <input id="set-local-llm-model" type="text" autocomplete="off" placeholder="e.g. qwen2.5-coder" />
-              </label>
-              <label class="set-sub">
-                <span class="set-sub-label">API key</span>
-                <input id="set-local-llm-key" type="password" autocomplete="off"
-                  placeholder="only for hosted providers (a local server needs none)" />
-              </label>
-              <label class="set-sub" id="set-llm-key-header-row" hidden>
-                <span class="set-sub-label">Send as</span>
-                <select id="set-local-llm-key-header">
-                  <option value="">Automatic (Bearer, or api-key for Azure)</option>
-                  <option value="bearer">Authorization: Bearer</option>
-                  <option value="api-key">api-key (Azure OpenAI)</option>
-                </select>
-              </label>
-            </div>
-
-            <div class="set-field">
-              <span class="set-label">Claude API key <span class="set-opt">(optional — pay per token instead of using a subscription)</span></span>
-              <span class="set-hint">By default the AI coach runs on the <code>claude</code> CLI with
-                your <b>Claude subscription</b>, at no extra cost. If you'd rather use an
-                <b>Anthropic API key</b> (from <code>console.anthropic.com</code>), paste it here and
-                no CLI or login is needed. <b>This bills your Anthropic account per token</b>, so only
-                do it if you actually want that; a subscription is cheaper for normal use. The key is
-                stored on this computer only, and is never sent to devices that open the board over
-                your network.</span>
-              <label class="set-sub">
-                <span class="set-sub-label">API key</span>
-                <input id="set-anthropic-key" type="password" autocomplete="off" placeholder="sk-ant-…" />
-              </label>
-              <label class="set-sub">
-                <span class="set-sub-label">Model</span>
-                <select id="set-anthropic-model">
-                  <option value="claude-opus-5">Claude Opus 5 — most capable ($5 / $25 per 1M tokens)</option>
-                  <option value="claude-sonnet-5">Claude Sonnet 5 — balanced ($2 / $10)</option>
-                  <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest ($1 / $5)</option>
-                </select>
-              </label>
-              <span id="set-ai-backend" class="set-hint"></span>
-            </div>
-          </div>
-
-          <div class="set-panel" data-panel="about">
-            <div class="set-field">
-              <span class="set-label">Version</span>
-              <span class="set-hint" id="set-version">Chess Coach Board</span>
-              <div class="set-llm-row">
-                <button type="button" id="set-check-update" class="linklike">Check for updates</button>
-                <span id="set-update-status" class="set-hint"></span>
+              <hr />
+              <div role="group" aria-labelledby="claude-model">
+                <h3 id="claude-model">Claude</h3>
+                <p class="set-hint">Without a key, Coach runs on the <code>claude</code> CLI with your Claude subscription, at no extra
+                  cost. With an Anthropic API key (from <code>console.anthropic.com</code>) no CLI or login is needed, but
+                  <b>it bills your Anthropic account per token</b>. The key is stored on this computer only, and is never sent to
+                  devices that open the board over your network.</p>
+                <form class="setting">
+                  <label for="set-anthropic-key">API key</label>
+                  <input id="set-anthropic-key" data-setting="anthropic_api_key" type="password" autocomplete="off" />
+                  <button class="primary" disabled>Save</button>
+                  <p class="set-reason" role="status"></p>
+                </form>
+                <div class="setting">
+                  <label for="set-anthropic-model">Model</label>
+                  <select id="set-anthropic-model" data-setting="anthropic_model">
+                    <option value="claude-opus-5">Claude Opus 5 — most capable ($5 / $25 per 1M tokens)</option>
+                    <option value="claude-sonnet-5">Claude Sonnet 5 — balanced ($2 / $10)</option>
+                    <option value="claude-haiku-4-5">Claude Haiku 4.5 — cheapest ($1 / $5)</option>
+                  </select>
+                  <p class="set-reason" role="status"></p>
+                </div>
               </div>
-              <span class="set-hint" id="set-update-detail"></span>
-            </div>
-            <div class="set-field">
-              <span class="set-label">Data folder</span>
-              <span class="set-hint">Your games, analysis cache, puzzle progress and this settings
-                file live here. Updates never touch it.</span>
-              <input id="set-data-dir" type="text" readonly />
-            </div>
+              <p id="set-ai-backend" class="set-hint"></p>
+            </section>
+
+            <section class="set-panel" data-panel="about" aria-labelledby="settings-about" hidden>
+              <div class="set-head">
+                <h3>Version</h3>
+                <span id="set-version">Chess Coach Board</span>
+              </div>
+              <button type="button" id="set-check-update" class="secondary">Check for updates</button>
+              <p id="set-update-status" class="set-hint" role="status"></p>
+              <p id="set-update-detail" class="set-hint"></p>
+              <hr />
+              <div class="setting">
+                <label for="set-data-dir">Data folder</label>
+                <input id="set-data-dir" type="text" readonly />
+                <p class="set-hint">Your games, analysis cache, puzzle progress and this settings file live here. Updates never touch it.</p>
+              </div>
+            </section>
           </div>
-        </form>
-        <div class="set-actions">
-          <p id="settings-status" role="status"></p>
-          <button type="button" id="settings-retry" class="secondary" hidden>Retry</button>
-          <button type="submit" id="settings-save" class="primary" form="settings-form" hidden>Save</button>
         </div>
       </section>
 
       <header id="task-header" class="task-header pine" hidden>
         <div class="top-line">
-          <button id="task-back" aria-label="Back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><span></span></button>
+          <button id="task-back" aria-label="Back"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg><svg class="icon leave" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H4v16h6m5-13 5 5-5 5m4.5-5H9"/></svg><span></span></button>
           <div class="task-name">
             <h1 id="task-title" tabindex="-1"></h1>
             <details class="difficulty status" id="solve-difficulty" hidden>
               <summary>Difficulty <span id="solve-level"></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg></summary>
               <div class="group">
-                <button type="button" id="pz-easier" aria-pressed="false">◂ Easier</button>
-                <button type="button" id="pz-harder" aria-pressed="false">Harder ▸</button>
+                <button type="button" id="pz-easier" aria-pressed="false">Easier</button>
+                <button type="button" id="pz-harder" aria-pressed="false">Harder</button>
                 <label class="pz-weakness" title="Bias puzzles toward the tactics you miss most (from your games + your puzzle history)">
                   <input type="checkbox" id="pz-weakness" /> Train my weaknesses
                 </label>
@@ -635,7 +795,7 @@
           </div>
           <div class="position-info" id="pz-storm-info" hidden>
             <h2 id="pz-storm-side" aria-live="polite" hidden></h2>
-            <div class="pz-storm-results" id="pz-storm-results"></div>
+            <ol class="pz-storm-marks" id="pz-storm-results" aria-label="Last results, oldest first"></ol>
           </div>
           <div class="review-place"><span id="coach-mark" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7.5 18H6a3.5 3.5 0 0 1-3.5-3.5v-8A3.5 3.5 0 0 1 6 3h12a3.5 3.5 0 0 1 3.5 3.5v8A3.5 3.5 0 0 1 18 18h-5l-5.5 3.5V18ZM7.5 8.5h9m-9 4h5"/></svg>Coach · </span><span id="review-meta"></span><span id="flag-index" role="status"></span></div>
           <div id="win-chance"></div>
@@ -653,12 +813,72 @@
                on the square a move landed on, so the verdict is readable on the board itself. -->
           <div id="move-badge-layer" class="move-badge-layer" aria-hidden="true"></div>
         </div>
+        <p class="pz-storm-hint" id="pz-storm-hint" hidden>A move counts as soon as you choose a destination.</p>
+        <div class="pz-storm-browse" id="pz-storm-browse" role="group" aria-label="Run puzzles" hidden>
+          <button type="button" id="pz-storm-prev" class="secondary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>Previous</button>
+          <button type="button" id="pz-storm-next" class="primary" aria-describedby="pz-verdict">Next puzzle<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+        </div>
       </section>
 
       <!-- Puzzle mode: a single slim rail beside the board (the dense 3-column analysis layout is
            hidden in puzzle mode). The prompt card is the hero; the result block replaces it in
            place after solving. Shown only when body.puzzle-mode is set. -->
       <aside class="puzzle-rail" id="puzzle-rail" hidden>
+        <div class="pz-storm" id="pz-storm" hidden>
+          <div class="pz-storm-intro" id="pz-storm-intro" hidden>
+            <div class="pz-storm-scene">
+              <svg class="pz-storm-art" aria-hidden="true"><use href="#storm-art"/></svg>
+              <dl class="pz-storm-figures" id="pz-storm-bests" hidden></dl>
+            </div>
+            <h2 id="pz-storm-goal"></h2>
+            <ul class="pz-storm-rules">
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4m-2 0v3m6.1 2L20 5.1M8.7 13.5h6.6M12 10.2v6.6"/><circle cx="12" cy="13.5" r="8.25"/></svg>Combos earn extra time.</li>
+              <li><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2h4m-2 0v3m6.1 2L20 5.1M8.7 13.5h6.6"/><circle cx="12" cy="13.5" r="8.25"/></svg>A wrong move costs time.</li>
+            </ul>
+            <button type="button" id="pz-storm-start" class="primary"><span>Start</span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          </div>
+
+          <div class="pz-storm-run" id="pz-storm-run" hidden>
+            <div class="pz-storm-time">
+              <span id="pz-storm-clock" class="pz-storm-clock" role="timer" aria-label="Time remaining"></span>
+              <span>left</span>
+              <span id="pz-storm-bonus" role="status"></span>
+              <div class="bar" aria-hidden="true"><span id="pz-storm-bar"></span></div>
+            </div>
+            <dl class="pz-storm-figures">
+              <div><dt>Solved</dt><dd id="pz-storm-score"></dd></div>
+              <div><dt>Combo</dt><dd id="pz-storm-combo"></dd></div>
+            </dl>
+            <div class="pz-storm-last">
+              <h2>Last results</h2>
+              <ol class="pz-storm-marks" aria-label="Last results, oldest first"></ol>
+            </div>
+          </div>
+
+          <div class="pz-storm-result" id="pz-storm-result" hidden>
+            <div class="pz-storm-record">
+              <h2 id="pz-storm-outcome" tabindex="-1"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 3.5h11V9a5.5 5.5 0 0 1-11 0zm0 2h-4v1A5.5 5.5 0 0 0 7 12m10.5-6.5h4v1A5.5 5.5 0 0 1 17 12m-5 2.5v6M8 21h8"/></svg><span></span></h2>
+              <p id="pz-storm-record"></p>
+            </div>
+            <p class="pz-storm-total"><strong id="pz-storm-solved"></strong> solved</p>
+            <dl class="pz-storm-tally">
+              <div><dt>Best combo</dt><dd id="pz-storm-best-combo"></dd></div>
+              <div><dt>Misses</dt><dd id="pz-storm-misses"></dd></div>
+            </dl>
+            <button type="button" id="pz-storm-again" class="butter"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 4.5V11h6.4M3.6 11a8.3 8.3 0 1 1 1.8 6.4"/></svg><span>Play again</span></button>
+          </div>
+        </div>
+
+        <section class="pz-storm-review" id="pz-storm-review" aria-labelledby="pz-storm-review-title" hidden>
+          <div class="pz-storm-review-head">
+            <h2 id="pz-storm-review-title">Run puzzles</h2>
+            <span id="pz-storm-order">Misses first</span>
+            <button type="button" id="pz-storm-earlier" aria-label="Previous group" title="Previous group" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+            <button type="button" id="pz-storm-later" aria-label="Next group" title="Next group" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+          </div>
+          <div class="pz-storm-review-list" id="pz-storm-review-list"></div>
+        </section>
+
         <!-- Everything below (down to the stat card) is the per-puzzle "Solve" trainer; hidden as a
              block while a storm run is on so the scoreboard becomes the single focal point. -->
         <div id="pz-solve" class="answers">
@@ -731,10 +951,10 @@
             <form id="pz-chat-form" class="chat-form">
               <input id="pz-chat-input" type="text" autocomplete="off"
                 placeholder="Ask a follow-up…" aria-label="Ask a follow-up question" />
-              <button type="submit" id="pz-chat-send" aria-label="Send" title="Send">→</button>
+              <button type="submit" id="pz-chat-send" aria-label="Send" title="Send"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
             </form>
           </div>
-          <a href="#" id="pz-replay" class="pz-replay" hidden>↩ replay in full game</a>
+          <a href="#" id="pz-replay" class="pz-replay" hidden><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 4-5 5 5 5M3 9h11.5a6 6 0 0 1 0 12H10"/></svg>Replay in full game</a>
         </div>
 
         <div class="source" id="pz-game-source" hidden></div>
@@ -746,10 +966,9 @@
               <summary>
                 Stats
                 <span id="pz-rating" hidden>Puzzle rating <b></b></span>
-                <span class="chevron" aria-hidden="true">›</span>
               </summary>
               <div class="pz-stats">
-                <span class="pz-daily" id="pz-daily" hidden></span>
+                <span class="pz-daily" id="pz-daily" hidden><svg class="icon flame" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M11.5 2c1 5-4.7 6.6-3.1 11.1-1.6-.6-2.7-2.1-2.9-3.9C1.2 15.6 5.6 22 12 22c5.1 0 8.4-3.6 8.4-8.1 0-3-1.5-5.6-3.2-7.1.1 1.6-.2 2.9-1.1 3.9C16.8 7.1 14.4 3.8 11.5 2Z"/></svg><span id="pz-daily-days"></span></span>
                 <span class="pz-streak" id="pz-streak"></span>
               </div>
               <div class="muted" id="solve-stats-status" role="status" hidden></div>
@@ -766,28 +985,9 @@
         <div class="pz-statcard" id="pz-quiz-stats" hidden></div>
         </div><!-- /#pz-solve -->
 
-        <!-- Storm (timed rush) scoreboard: the hero while a run is on. Hidden in Solve mode. -->
-        <div class="pz-storm" id="pz-storm" hidden>
-          <div class="pz-storm-line">
-            <div class="pz-storm-time">
-              <span id="pz-storm-clock" class="pz-storm-clock" role="timer" aria-label="Time remaining"></span>
-              <span id="pz-storm-bonus" role="status"></span>
-            </div>
-            <span class="pz-storm-count"><b id="pz-storm-score">0</b> Solved</span>
-            <span class="pz-storm-count"><b id="pz-storm-combo">0</b> Combo</span>
-          </div>
-          <div id="pz-storm-msg" role="status"></div>
-          <button type="button" id="pz-storm-start" class="primary">Start storm</button>
-          <dl id="pz-storm-bests" class="pz-storm-bests group"></dl>
-
-          <!-- Post-run review: shown on the game-over card so the rush turns into study time. Each
-               row opens that puzzle on the board with the AI coach; "Summarize" recaps the misses. -->
-          <div class="pz-storm-review" id="pz-storm-review" hidden>
-            <h2>Run review</h2>
-            <button type="button" id="pz-storm-summary-btn" class="pz-explain" hidden>Summarize my run</button>
-            <div class="pz-explain-out" id="pz-storm-summary-out" role="status" hidden></div>
-            <div class="pz-storm-review-list group" id="pz-storm-review-list"></div>
-          </div>
+        <div class="pz-storm-summary" id="pz-storm-summary" hidden>
+          <button type="button" id="pz-storm-summary-btn" class="pz-explain" hidden>Summarize my run</button>
+          <div class="pz-explain-out" id="pz-storm-summary-out" role="status" hidden></div>
         </div>
       </aside>
 
@@ -875,7 +1075,7 @@
           </details>
           <details id="review-moves" data-tab="moves">
             <summary>Move list</summary>
-            <button id="movelist-expand" type="button" class="movelist-expand">Show all ▾</button>
+            <button id="movelist-expand" type="button" class="movelist-expand" aria-expanded="false">Show all</button>
             <ol id="movelist" class="movelist compact"></ol>
           </details>
           <details data-tab="moves">
@@ -904,7 +1104,7 @@
               <form id="chat-form" class="chat-form">
                 <input id="chat-input" type="text" autocomplete="off"
                   placeholder="e.g. why is this bad? · what should I do here?" />
-                <button type="submit" id="chat-send" aria-label="Send" title="Send">→</button>
+                <button type="submit" id="chat-send" aria-label="Send" title="Send"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg></button>
               </form>
             </div>
           </details>
@@ -949,6 +1149,7 @@
       <symbol id="cover-lichess" viewBox="0 0 100 88" overflow="visible"><path fill="#c9dfc8" d="M-150-20h400v128h-400z"/><path fill="#accdb3" d="M-150 64H9L94-20h156v128h-400z"/><path fill="#ffe39b" d="M-40 94 78-24h33L-7 94z"/><path fill="#80aa90" d="M28 74h44l14-14H42z"/><g fill="#084c3b"><circle cx="20" cy="26" r="5"/><circle cx="50" cy="15" r="5"/><circle cx="80" cy="26" r="5"/><path d="m20 26 19 12 11-23 11 23 19-12-13 25H33zm17 27h26q0 8 5 14H32q5-6 5-14"/><rect x="32" y="50" width="36" height="7" rx="3.5"/><path d="M32 66h36q6 0 6 6v2H26v-2q0-6 6-6"/></g><path d="M33 51h21M30 67h25" stroke="#c9dfc8" stroke-width="2"/></symbol>
       <symbol id="cover-your_games" viewBox="0 0 133 88" overflow="visible"><path fill="#ffe6aa" d="M-150-20h433v128h-433z"/><rect x="43" y="14" width="59" height="66" rx="6" transform="rotate(15 71 50)" fill="#edbf65"/><g transform="rotate(10 70 44)"><rect x="42" y="11" width="58" height="68" rx="6" fill="#91b296"/><path d="M86 23h14M86 33h14M86 43h14M86 53h14M86 63h14" stroke="#65937a" stroke-width="2"/></g><rect x="33" y="10" width="60" height="70" rx="6" transform="rotate(-8 63 45)" fill="#fffaf0"/><g fill="#084c3b"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fffaf0" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fffaf0" stroke-width="2.2" stroke-linecap="round"/></symbol>
       <symbol id="cover-endgame" viewBox="0 0 100 88" overflow="visible"><path fill="#9fc6ac" d="M-150-20h400v128h-400z"/><circle cx="33" cy="34" r="21" fill="#ffe39b"/><path fill="#80aa90" d="M-150 50h400v58h-400z"/><path fill="#65947d" d="M16 65h27l19-15H35zm25 9h44l23-20H65z"/><g fill="#084c3b"><circle cx="29.5" cy="40" r="8.5"/><path d="M25 46h9q0 7 5 12h-19q5-5 5-12M21 58h17q5 0 5 6v1H16v-1q0-6 5-6"/></g><path d="M20 58h12" stroke="#9fc6ac" stroke-width="1.7"/><path d="M63 15v16m-6-10h12" stroke="#fffbee" stroke-width="4.5" stroke-linecap="round"/><path fill="#fffbee" d="M49 49C31 30 47 23 56 31Q63 20 70 31C79 23 95 30 77 49zm2 5h24q0 8 6 13H45q6-5 6-13"/><rect x="47" y="47" width="32" height="7.5" rx="3.75" fill="#fffbee"/><path fill="#fffbee" d="M47 66h32q6 0 6 6v2H41v-2q0-6 6-6"/><path d="M62 47.5h15M56 66.5h24M63 45Q64 34 70 31M63 45Q62 34 56 31" stroke="#8db99f" fill="none" stroke-width="2"/></symbol>
+      <symbol id="storm-art" viewBox="0 0 320 224"><path fill="#57977b" d="M51 68h70v16H51zm-18 32h78v16H33zm17 32h61v16H50zm31 32h57v16H81zM17 116h16v16H17zm18-48h16V52H35zm30 80h16v16H65zm-32 16h16v16H33z"/><path fill="#cdebdd" d="M67 84h54v16H67zm14 31h39v16H81zM51 100h16v16H51z"/><g transform="rotate(13 183 126)"><rect x="176" y="15" width="14" height="29" fill="#edbf65"/><rect x="162" y="9" width="42" height="14" rx="5" fill="#ffe39b"/><path d="M239 65l14-16" fill="none" stroke="#edbf65" stroke-width="10"/><path d="m248 43 12 11" fill="none" stroke="#ffe39b" stroke-width="10" stroke-linecap="round"/><circle cx="183" cy="126" r="89" fill="#edbf65"/><circle cx="183" cy="123" r="89" fill="#ffe39b"/><circle cx="183" cy="123" r="74" fill="#fff9e4"/><path d="M183 56v10m0 114v10m-67-67h10m114 0h10" stroke="#286854" stroke-width="5" stroke-linecap="round"/><path d="M149.5 65l3 5m61 106 3 5m-91.5-91.5 5 3m106 61 5 3m0-67-5 3m-106 61-5 3m91.5-91.5-3 5m-61 106-3 5" stroke="#91b296" stroke-width="4" stroke-linecap="round"/></g><g transform="translate(291 48) scale(-1.69 1.69)"><g fill="#075844"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fff9e4" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fff9e4" stroke-width="2.2" stroke-linecap="round"/></g></symbol>
     </svg>
 
     <div id="firstrun" class="firstrun-overlay" role="dialog" aria-modal="true" aria-label="Welcome" hidden>
@@ -965,6 +1166,14 @@
         </label>
         <button type="submit">Continue</button>
       </form>
+    </div>
+
+    <div id="storm-exit" class="firstrun-overlay" role="dialog" aria-modal="true" aria-labelledby="storm-exit-title" hidden>
+      <div class="firstrun-card">
+        <h2 id="storm-exit-title">End this run?</h2>
+        <button type="button" id="storm-exit-keep" class="primary">Keep playing</button>
+        <button type="button" id="storm-exit-end" class="secondary">End run</button>
+      </div>
     </div>
 
     <script type="module" src="/main.js"></script>

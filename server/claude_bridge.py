@@ -31,7 +31,7 @@ from server.core.evaluation import time_control_clock
 from server.core.session import format_seconds
 from server.insights import dataset
 from server.insights import explainer
-from server.insights.tagger import legal_prefix
+from server.insights.tagger import legal_prefix, play
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 _MCP_CONFIG = _REPO_ROOT / ".mcp.json"
@@ -484,11 +484,11 @@ _APP_HELP = (
     "streak, the last game, and \"Progress\" with the last 7 days and \"All numbers\". "
     "The goal is 10 cards a day per exercise. In \"From your games\" it is the cards that are due "
     "plus up to 10 new ones, at most 30. Only the first try counts.\n"
-    "- Games: tabs for \"My games\" (past analyses), \"Lichess\" and \"Chess.com\" (fetch recent games by "
-    "username), \"Paste PGN\" (paste text or Upload a .pgn file; also works for Chess.com exports, which "
-    "are split and analysed as a batch) and \"Cloud (Supabase)\". The button \"Insights\" opens "
+    "- Games: \"My games\" lists the past analyses, newest first. The button \"Insights\" opens "
     "results and what cost the most win chance, each cause with its moves and an exercise, then "
-    "\"Last session\" and \"More ways to look at it\".\n"
+    "\"Last session\" and \"More ways to look at it\". \"Add games\" has \"Chess.com\" and \"Lichess\" "
+    "(fetch recent games by username), \"Paste PGN\" (paste text or Upload a .pgn file; also works for "
+    "Chess.com exports, which are split and analysed as a batch) and \"Cloud (Supabase)\".\n"
     "- Openings: results by opening position, and opening mistakes that repeat.\n"
     "- Game review: the board is oriented to the reviewed player. Above it stand the move, the number of the "
     "mistake and the win chance; below it the move the user played with its judgement, the better move, and the "
@@ -505,23 +505,24 @@ _APP_HELP = (
     "summary\" under Full summary writes an end-of-game summary.\n"
     "- Move notes: \"My note\" below the graph takes the reason for any of the user's own moves "
     "(\"Why did you play this?\"), Line facts shows the best line, the line after the move, material, and why, and "
-    "\"Check my reasoning\" has Coach check the note against those facts; notes and feedback are "
-    "saved.\n"
+    "\"Check my reasoning\" has Coach check the note against those facts, and a move it plans next after the "
+    "opponent's best reply; notes and feedback are saved.\n"
     "- Coach notes: a note the coach wrote about a move opens by itself with the game or its mistake. \"Next\" and ‹ go "
     "through its steps while the board plays the moves, × goes back to the game, \"Show\" above the board or, on a "
     "computer, \"Coach's lesson\" opens it again. The tool save_coach_note writes them, not this chat.\n"
     "- Under Review tools, the button Review …'s side (with the opponent's name) re-analyses the same "
     "game from the opponent's perspective, and \"Open this game on\" Lichess or Chess.com leads to the original.\n"
-    "- Settings: Account (Lichess and Chess.com usernames, other accounts, Lichess token, auto-sync of "
-    "new Chess.com games on launch), Coaching (mistake sensitivity, AI coach summary, personalisation), "
-    "Puzzles, Phone, Engine & AI (network access, Stockfish, AI model or API key) and About (version, "
-    "data folder).\n"
+    "- Settings has six groups: Accounts (Chess.com and Lichess usernames, other names, Lichess token, auto-sync "
+    "of new Chess.com games on launch), Coaching (how strict, AI coach summary, personalisation, coaching "
+    "memory), Exercises (animations, next puzzle, positions from the user's games), Phone (network access, QR "
+    "code), Engine and AI (Stockfish, AI model or API key) and About (version, updates, data folder). A switch "
+    "or a choice is saved at once, a text with the \"Save\" button beside it.\n"
     "- Settings → Phone (on the computer): use this board on a phone or tablet on the same "
     "Wi-Fi. It shows a QR code to scan with the phone's camera; scanning pairs the phone (the address alone "
-    "is refused), and it stays paired when the app restarts. \"New pairing key\" there "
+    "is refused), and it stays paired when the app restarts. \"New key\" there "
     "replaces the key, and every paired phone then has to scan the new code. It needs "
-    "network access: Settings → Engine & AI → \"Allow other devices on my network to connect\" "
-    "(or \"Turn on\" in Settings → Phone), then restart the app. Only turn it on on a "
+    "network access: turn on \"Allow other devices on my network to connect\" "
+    "in Settings → Phone, then restart the app. Only turn it on on a "
     "network you trust (e.g. home Wi-Fi). On the phone the board uses a phone layout with the menu at the "
     "bottom.\n"
     "- If the phone can't connect (same list as \"Problems connecting?\" in Settings → Phone): the "
@@ -603,9 +604,8 @@ def _phone_access_facts() -> str:
     then = f" The board will then be at {url}, but typing the address alone is refused." if url else ""
     return (
         "PHONE ACCESS RIGHT NOW: OFF (only this computer can open the board). To use a phone: open "
-        "Settings → Phone → Turn on (or Settings → Engine & AI → \"Allow other devices on my network to "
-        "connect\"), restart the app, open Settings → Phone again and scan the QR code with a phone on the "
-        "same Wi-Fi." + then
+        "Settings → Phone, turn on \"Allow other devices on my network to connect\", restart the app, "
+        "open Settings → Phone again and scan the QR code with a phone on the same Wi-Fi." + then
     )
 
 
@@ -1437,20 +1437,23 @@ def _move_facts_text(facts: dict, label: str, *, with_best: bool) -> list[str]:
     return out
 
 
-def _engine_move_facts(fen: str, uci: str, label: str, threshold: float, *, with_best: bool) -> list[str]:
+def _engine_move_facts(
+    fen: str, uci: str, label: str, threshold: float, *, with_best: bool
+) -> tuple[list[str], list[dict]]:
     info = lines.engine_line(fen, move=uci, settle_material=True, persist=True)
     mv = info.get("move")
     if not mv:
-        return [f"- {label}: {info.get('error') or 'no engine verdict'}."]
+        return [f"- {label}: {info.get('error') or 'no engine verdict'}."], []
     better = "the engine's top choice" if mv["is_engine_best"] else f"the engine prefers {mv['better_move_san']}"
     head = (
         f"- {label}: {mv['classification']}, win {mv['win_before']}% -> {mv['win_after']}% at depth {info['depth']} "
         f"(eval after it {mv['eval_after']}); {better} (eval {info['eval']})."
     )
-    return [head] + _move_facts_text(explainer.engine_facts(fen, info, threshold), label, with_best=with_best)
+    facts = explainer.engine_facts(fen, info, threshold)
+    return [head] + _move_facts_text(facts, label, with_best=with_best), facts["played_line"]
 
 
-def _played_move_facts(sess, node: dict, threshold: float) -> list[str]:
+def _played_move_facts(sess, node: dict, threshold: float) -> tuple[list[str], list[dict]]:
     label = _move_label(node)
     review = next((m for m in sess.mistakes if m.ply == node["ply"]), None)
     if review is None:
@@ -1464,7 +1467,8 @@ def _played_move_facts(sess, node: dict, threshold: float) -> list[str]:
         f"it {lines.eval_str_from_signed_cp(round(review.eval_after))}); the engine's best move was "
         f"{review.best_move_san} (win {review.win_before}%)."
     )
-    return [head] + _move_facts_text(explainer.review_facts(sess, review, threshold), label, with_best=True)
+    facts = explainer.review_facts(sess, review, threshold)
+    return [head] + _move_facts_text(facts, label, with_best=True), facts["played_line"]
 
 
 def _tried_line_facts(board: chess.Board, node: dict, tried: list[list[str]], threshold: float) -> list[str]:
@@ -1477,41 +1481,66 @@ def _tried_line_facts(board: chess.Board, node: dict, tried: list[list[str]], th
         if moves[0].uci() == node["move_uci"]:
             continue
         try:
-            out += _engine_move_facts(node["fen"], moves[0].uci(), board.san(moves[0]), threshold, with_best=False)
+            out += _engine_move_facts(node["fen"], moves[0].uci(), board.san(moves[0]), threshold, with_best=False)[0]
         except Exception:
             continue
     return out
 
 
-def _legal_in(positions: tuple[chess.Board, ...], token: str) -> tuple[chess.Board, chess.Move] | None:
-    for position in positions:
-        try:
-            return position, position.parse_san(token)
-        except ValueError:
-            continue
+def _moves_named(position: chess.Board, token: str) -> list[chess.Move]:
+    try:
+        return [position.parse_san(token)]
+    except chess.AmbiguousMoveError:
+        piece = chess.Piece.from_symbol(token[0]).piece_type
+        square = chess.parse_square(_san_key(token)[-2:])
+        return [move for move in position.legal_moves if move.to_square == square and position.piece_type_at(move.from_square) == piece]
+    except ValueError:
+        return []
+
+
+def _legal_in(positions: dict[str, chess.Board], token: str) -> tuple[str, list[chess.Move]] | None:
+    for place, position in positions.items():
+        moves = _moves_named(position, token)
+        if moves:
+            return place, moves
     return None
 
 
-def _named_move_facts(board: chess.Board, after: chess.Board, note: str, known: tuple[set[str], set[str]], threshold: float, played: str) -> list[str]:
+def _named_move_facts(
+    board: chess.Board, line: list[dict], note: str, known: tuple[set[str], set[str]], threshold: float
+) -> list[str]:
+    played, *replies = line[:2]
+    after = play(board, [chess.Move.from_uci(played["uci"])])
+    positions = {"here": board, f"after {played['san']}": after}
+    for reply in replies:
+        positions[f"after {played['san']} {reply['san']}"] = play(after, [chess.Move.from_uci(reply["uci"])])
+    unanswered = {}
+    if any(after.legal_moves) and not after.is_check():
+        opponent = chess.COLOR_NAMES[after.turn].capitalize()
+        unanswered[f"after {played['san']} with {opponent}'s move left out"] = play(after, [chess.Move.null()])
     known_sans, known_squares = known
     tokens = [token for token in dict.fromkeys(_SAN_TOKEN.findall(note)) if _san_key(token) not in known_sans]
     tokens += [square for square in _square_tokens(note) if square not in known_squares]
     out, calls = [], 0
     for token in tokens:
-        found = _legal_in((board, after), token)
+        found = _legal_in(positions, token)
         if found is None:
-            if _SAN_TOKEN.fullmatch(token):
-                out.append(f"- {token}: not a legal move here or after {played}.")
+            if _legal_in(unanswered, token):
+                stopped = "".join(f", but the best reply {reply['san']} stops it" for reply in replies)
+                out.append(f"- {token}: a possible next move after {played['san']}{stopped}.")
+            elif _SAN_TOKEN.fullmatch(token):
+                *places, last = [*positions, *unanswered]
+                out.append(f"- {token}: not a legal move {', '.join(places)} or {last}.")
             continue
-        if calls == _NOTE_NAMED_MOVES:
-            continue
-        calls += 1
-        position, move = found
-        label = position.san(move) if position is board else f"{position.san(move)} (after {played})"
-        try:
-            out += _engine_move_facts(position.fen(), move.uci(), label, threshold, with_best=False)
-        except Exception:
-            continue
+        place, moves = found
+        position = positions[place]
+        for move in moves[:_NOTE_NAMED_MOVES - calls]:
+            calls += 1
+            label = position.san(move) if position is board else f"{position.san(move)} ({place})"
+            try:
+                out += _engine_move_facts(position.fen(), move.uci(), label, threshold, with_best=False)[0]
+            except Exception:
+                continue
     return out
 
 
@@ -1546,20 +1575,22 @@ def _square_facts(board: chess.Board, note: str) -> list[str]:
 def _note_facts(sess, ply: int, note: str, tried: list[list[str]]) -> str:
     node = sess.timeline[ply - 1]
     board = chess.Board(node["fen"])
-    after = board.copy(stack=False)
-    after.push(chess.Move.from_uci(node["move_uci"]))
     threshold = dataset.thresholds_of(sess)[1]
-    out = [f"The position before {_move_label(node)}, decoded:", _piece_list(board), "The move played:"]
-    out += _played_move_facts(sess, node, threshold)
+    played, line = _played_move_facts(sess, node, threshold)
+    out = [f"The position before {_move_label(node)}, decoded:", _piece_list(board), "The move played:"] + played
     tried_out = _tried_line_facts(board, node, tried, threshold)
     if tried_out:
         out += ["Lines the player tried on the board from this position:"] + tried_out
-    named = _named_move_facts(board, after, note, _fact_tokens("\n".join(out)), threshold, node["move_san"])
+    named = _named_move_facts(board, line, note, _fact_tokens("\n".join(out)), threshold)
     if named:
         out += ["Moves the note names:"] + named
     squares = _square_facts(board, note)
     if squares:
         out += ["Squares the note names, in the position before the move:"] + squares
+    after = play(board, [chess.Move.from_uci(node["move_uci"])])
+    changed = [fact for fact in _square_facts(after, note) if fact not in squares]
+    if changed:
+        out += [f"The same squares after {node['move_san']}, where that changes something:"] + changed
     return "\n".join(out)
 
 
@@ -1574,6 +1605,8 @@ def _note_prompt(node: dict, note: str, facts: str, catalog: list[dict], misses:
         "and python-chess; trust them and do not recompute or invent lines.",
         "Rules:",
         "- Discuss only moves and squares that appear in the facts. Never name any other move or square.",
+        "- A move the note names can be a plan for the player's next move, after the opponent has answered. "
+        "The facts say where each named move was tried; never say more than that about where it can be played.",
         "- Write in the language the note is written in.",
         "- The player reads this on a phone: write at most about 6 short lines, in this order: what the "
         "reason got right; what it missed; the move to remember, with its piece name and purpose (**bold** "

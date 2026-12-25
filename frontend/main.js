@@ -28,7 +28,9 @@ import {
   cardCount,
   drillProgress,
   exercises,
+  fitStormReview,
   initTraining,
+  leaveStorm,
   nextExercise,
   refreshCatalogue,
   refreshDrillSource,
@@ -102,16 +104,26 @@ let chatGen = 0; // bumped on each game open; invalidates an in-flight restoreCh
 
 // History panel + progressive (navigate-while-analyzing) open.
 export let analyzing = false; // true during phase 1: provisional PGN timeline, no engine evals yet
-let historyMode = "normal"; // "normal" (local games) | "lichess" | "chesscom" | "paste"
+let sourceMode = "";
 let myPlayerId = ""; // configured user's id, for inferring side on lichess lookups
 let pollTimer = null; // analysis-status poller
-let batchInfo = null; // {total, self_handle, lastDone} while a multi-game upload is analyzing
+let analysisState = null;
+let analysisNote = "";
+let batchInfo = null; // {self_handle} while a multi-game upload is analyzing
 const LICHESS_PAGE = 5; // initial count + how many more each "Load more"
 let historyMessage = "Loading…";
+let historyLoaded = false;
+let selectedGame = "";
+let previewBoard = null;
 let sourceMessage = "";
 let historyGames = []; // all rows from the last /api/history fetch
 let historyCount = 10; // how many to show now ("Show more" grows it)
 const HISTORY_PAGE = 10; // initial count + how many more each "Show more"
+const HISTORY_FAILED = "Could not load history.";
+const NO_SAVED_PGN = "No PGN was saved. Import the game again to review it.";
+const PAWN = '<svg class="icon" viewBox="0 0 24 24"><path d="M5 20q0-2 2.5-3.5c2.4-1.4 2.6-4.1 2.6-5.5A4.38 4.38 0 1 1 14 11c0 1.4.1 4.1 2.5 5.5Q19 18 19 20v1H5Z"/><path d="M8.4 11.6h7.2"/></svg>';
+const SOURCES = ["chesscom", "lichess", "paste", "supabase"];
+const SOURCE_TITLES = { chesscom: "Chess.com games", lichess: "Lichess games", supabase: "Cloud games" };
 let supabaseGames = [];
 let supabaseTotal = 0;
 const SUPABASE_PAGE = 20;
@@ -146,13 +158,6 @@ let coachAiAuto = false;
 let coachAiToken = 0;
 // Whether chat questions inject the cross-game coaching profile (a Settings option, default on).
 export let personalizeHistory = true;
-// Network-access checkbox state when the Settings panel was opened, so Save can tell whether it
-// changed and warn that a restart is needed for a bind-address change to actually take effect.
-let initialLanAccess = false;
-let settingsWebPort = 8765; // last-known port, for the LAN-access hint text
-let llmKeyHidden = false;
-let anthropicKeyHidden = false;
-let settingsLanIp = null; // this computer's LAN address (from /api/settings), for the same hint
 
 export function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
 export function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
@@ -219,24 +224,29 @@ export function arrowShape(uci, brush) {
   return { orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush };
 }
 
-export function moveDirection(uci) {
-  const [from, to] = [uci.slice(0, 2), uci.slice(2, 4)].map((square) => squareXY(square, orient));
+export function moveDirection(uci, side = orient) {
+  const [from, to] = [uci.slice(0, 2), uci.slice(2, 4)].map((square) => squareXY(square, side));
   const right = (parseFloat(to.left) - parseFloat(from.left)) / 12.5;
   const down = (parseFloat(to.top) - parseFloat(from.top)) / 12.5;
   return { squares: Math.hypot(right, down), turn: (Math.atan2(right, -down) * 180) / Math.PI };
 }
 
-function drawnShape({ orig, dest, brush, modifiers }) {
+function drawnShape({ orig, dest, brush, modifiers }, position = chess, view = orient) {
   if (!dest) {
     const ring = (name) => `<circle class="ring ${name}" cx="50" cy="50" r="44"/>`;
     return { orig, customSvg: { html: ring("edge") + ring(brush) } };
   }
-  const { squares, turn } = moveDirection(orig + dest);
+  const { squares, turn } = moveDirection(orig + dest, view);
   const side = (modifiers?.lineWidth ?? 14) / 2;
-  const tip = (chess.get(dest) ? 86 : 50) - 100 * squares;
+  const tip = (position.get(dest) ? 86 : 50) - 100 * squares;
   const neck = tip + 30;
   const path = `M${50 - side} 20V${neck}H${40 - side}L50 ${tip}L${60 + side} ${neck}H${50 + side}V20Z`;
   return { orig, dest, customSvg: { html: `<path class="arrow ${brush}" d="${path}" transform="rotate(${turn} 50 50)"/>` } };
+}
+
+export function shapesOn(fen, side, shapes) {
+  const position = fen === "start" ? new Chess() : new Chess(fen);
+  return shapes.map((shape) => drawnShape(shape, position, side));
 }
 
 export function betterMove() {
@@ -272,7 +282,7 @@ export function drawArrows() {
   ground.state.dom.bounds.clear();
   // autoShapes (not setShapes): app-managed annotations that survive piece press/drag and
   // only change when we redraw — so the played-move arrow stays until you actually move.
-  ground.setAutoShapes(boardShapes().map(drawnShape));
+  ground.setAutoShapes(boardShapes().map((shape) => drawnShape(shape)));
 }
 
 function boardShapes() {
@@ -1021,7 +1031,8 @@ function toggleMoveList() {
   if (!ol) return;
   const expanded = ol.classList.toggle("expanded");
   ol.classList.toggle("compact", !expanded);
-  $("movelist-expand").textContent = expanded ? "Collapse ▴" : "Show all ▾";
+  $("movelist-expand").textContent = expanded ? "Collapse" : "Show all";
+  $("movelist-expand").setAttribute("aria-expanded", expanded);
   highlightCurrentMove();
 }
 
@@ -1085,7 +1096,7 @@ export const escapeHtml = (s) =>
 
 // Themes that describe a puzzle's length/format/phase/outcome, not a tactical motif — mirrors
 // `_STORM_NON_MOTIF_THEMES` in claude_bridge.py so a review row labels the real motif (fork/pin/…)
-// rather than "middlegame". Falls back to the raw themes when nothing tactical is tagged.
+// rather than "middlegame". Falls back to the length of the mate, then to the raw themes, when nothing tactical is tagged.
 const NON_MOTIF_THEMES = new Set([
   "oneMove", "short", "long", "veryLong", "master", "masterVsMaster", "superGM",
   "opening", "middlegame", "endgame",
@@ -1093,8 +1104,14 @@ const NON_MOTIF_THEMES = new Set([
   "crushing", "advantage", "equality", "mate",
 ]);
 export function motifThemes(themes) {
-  const t = (themes || []).filter((x) => x && !NON_MOTIF_THEMES.has(x) && !/^mateIn\d/.test(x));
-  return t.length ? t : (themes || []).filter((x) => x && !/^mateIn\d/.test(x));
+  const named = (themes || []).filter(Boolean);
+  const mates = named.filter((x) => /^mateIn\d/.test(x));
+  const motifs = named.filter((x) => !NON_MOTIF_THEMES.has(x) && !mates.includes(x));
+  return [motifs, mates, named].find((list) => list.length) ?? [];
+}
+
+export function themeName(theme) {
+  return theme.replace(/[A-Z]+\d*|\d+/g, (part) => " " + part.toLowerCase());
 }
 
 // Minimal, safe markdown → HTML: escape first, then bold / italic / code / lists / paragraphs.
@@ -1270,7 +1287,8 @@ export function syncQuickSummary() {
   // AI summary present: default to collapsed, expandable on demand.
   toggle.hidden = false;
   el.hidden = !quickSummaryUserExpanded;
-  toggle.textContent = quickSummaryUserExpanded ? "▾ Hide quick summary" : "▸ Show quick summary";
+  toggle.textContent = quickSummaryUserExpanded ? "Hide quick summary" : "Show quick summary";
+  toggle.setAttribute("aria-expanded", quickSummaryUserExpanded);
 }
 
 // Claude-written summary (board column, bottom). The card shows its state; the button offers
@@ -1298,12 +1316,12 @@ function setCoachAI(state, text) {
   } else {
     el.hidden = false;
     el.className = "coach-ai";
-    // Render bold / italics / lists / paragraphs (same safe markdown as the chat answers). The ⟳
+    // Render bold / italics / lists / paragraphs (same safe markdown as the chat answers). The
     // button re-runs the summary on demand (spends Claude) — handy if it's a stale saved one.
     el.innerHTML =
       `<span class="coach-ai-tag">AI coach` +
       `<button id="coach-ai-refresh" class="coach-ai-refresh" type="button" ` +
-      `title="Regenerate this summary (uses your Claude subscription)" aria-label="Regenerate summary">⟳</button>` +
+      `title="Regenerate this summary (uses your Claude subscription)" aria-label="Regenerate summary"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg></button>` +
       `</span>${renderMarkdown(text)}`;
     const rb = $("coach-ai-refresh");
     if (rb) rb.addEventListener("click", () => fetchCoachAI(true));
@@ -1372,14 +1390,29 @@ const roots = { home: "today-view", games: "history-col", openings: "openings-vi
 const pages = {
   progress: { root: "home", view: "week-view", title: "Progress" },
   insights: { root: "games", view: "insights", title: "Insights" },
+  add: { root: "games", view: "add-games", title: "Add games" },
+  chesscom: { root: "games", view: "add-games", title: "Chess.com" },
+  lichess: { root: "games", view: "add-games", title: "Lichess" },
+  paste: { root: "games", view: "add-games", title: "Paste PGN" },
+  supabase: { root: "games", view: "add-games", title: "Cloud" },
+  accounts: { root: "settings", view: "settings-view", title: "Accounts" },
+  coaching: { root: "settings", view: "settings-view", title: "Coaching" },
+  exercises: { root: "settings", view: "settings-view", title: "Exercises" },
+  phone: { root: "settings", view: "settings-view", title: "Phone" },
+  engine: { root: "settings", view: "settings-view", title: "Engine and AI" },
+  about: { root: "settings", view: "settings-view", title: "About" },
 };
+const oldGroups = { account: "accounts", puzzles: "exercises", system: "engine" };
 const titles = { home: "Today", games: "Games", openings: "Openings", settings: "Settings", review: "Game review", storm: "Storm" };
+const adding = page => page?.view === pages.add.view;
+const pageTitle = page => adding(page) && !isPhone() ? pages.add.title : page.title;
 const entries = new Map();
 const lastRoot = new Map();
 let route;
 let navGen = 0;
 let positionGen = 0;
 let historyGen = 0;
+let summaryGen = 0;
 let sessionQueue = Promise.resolve();
 let sessionGen = 0;
 let liveReview = null;
@@ -1399,12 +1432,14 @@ let restoring = false;
 
 function subPage({ kind, source }) {
   const page = pages[source];
-  return page?.root === kind ? page : undefined;
+  return page?.root === kind && (kind !== "settings" || isPhone()) ? page : undefined;
 }
 
 function savedRoute(value) {
   const place = name => name === "train" ? "home" : name;
-  return value && { ...value, root: place(value.root), kind: place(value.kind) };
+  return value && {
+    ...value, root: place(value.root), kind: place(value.kind), source: oldGroups[value.source] ?? value.source,
+  };
 }
 
 function descriptor(kind, opts = {}) {
@@ -1459,7 +1494,7 @@ function captureOffsets() {
   if (!route || restoring) return;
   const state = entries.get(route.id);
   state.y = window.scrollY;
-  const host = $(roots[route.kind] || "workspace");
+  const host = $(subPage(route)?.view || roots[route.kind] || "workspace");
   state.offsets = [...host.querySelectorAll(".chat-messages, #movelist, #mistakes, #paste-pgn, #note-text")]
     .map(el => [el.id, el.scrollLeft, el.scrollTop]);
 }
@@ -1471,12 +1506,7 @@ function remember() {
   state.focus = focusKey || state.focus;
   const page = subPage(route);
   if (route.kind === route.root && !page) lastRoot.set(route.root, state);
-  if (route.kind === "games") {
-    state.games = { mode: historyMode, count: historyCount,
-      filters: [...$("history-col").querySelectorAll("form input:not([type=file]), form select")].map(el => [el.id, el.value]),
-      supabaseGames, supabaseTotal, remote: remoteRows, status: sourceMessage,
-      chesscomHint: !$("chesscom-hint").hidden };
-  }
+  if (route.kind === "games") state.games = gamesState(page);
   if (route.kind === "openings" || page === pages.insights) state.report = reportState(route.kind);
   if (puzzleMode && route.kind !== "storm") state.snapshot = trainingSnapshot();
   if (route.kind === "review" && reviewReady) {
@@ -1490,29 +1520,48 @@ function remember() {
   }
 }
 
+function gamesState(page) {
+  if (adding(page)) {
+    return { mode: sourceMode,
+      filters: [...$("add-games").querySelectorAll("form input:not([type=file]), form select")].map(el => [el.id, el.value]),
+      supabaseGames, supabaseTotal, remote: remoteRows, status: sourceMessage,
+      chesscomHint: !$("chesscom-hint").hidden };
+  }
+  if (!page) analysisNote = "";
+  return { count: historyCount, selected: selectedGame };
+}
+
 function restoreGames(saved) {
-  if (!saved) return;
-  activateTab(saved.mode);
-  for (const [id, value] of saved.filters) $(id).value = value;
-  historyCount = saved.count;
-  if (historyMode === "normal") {
+  const page = subPage(route);
+  if (adding(page)) restoreSources(saved);
+  else if (!page) {
+    if (saved) {
+      historyCount = saved.count;
+      selectedGame = saved.selected;
+    }
     renderMyGames();
-    return;
   }
-  if (historyMode === "paste") {
-    updatePasteHint();
-    return;
+}
+
+function restoreSources(saved) {
+  sourceMode = saved?.mode || "";
+  clearChesscomHint();
+  placeSourceStatus();
+  clearSourceRows();
+  if (saved) {
+    for (const [id, value] of saved.filters) $(id).value = value;
+    if (sourceMode === "supabase") {
+      supabaseGames = saved.supabaseGames;
+      supabaseTotal = saved.supabaseTotal;
+      renderSupabaseGames();
+    } else if (saved.remote) {
+      renderRemote(saved.remote);
+    }
+    $("chesscom-hint").hidden = !saved.chesscomHint;
   }
-  if (historyMode === "supabase") {
-    supabaseGames = saved.supabaseGames;
-    supabaseTotal = saved.supabaseTotal;
-    renderSupabaseGames();
-  } else if (saved.remote) {
-    renderRemote(saved.remote);
-  }
-  if (historyMode === "lichess") reflectSetAsMe();
-  if (historyMode === "chesscom") $("chesscom-hint").hidden = !saved.chesscomHint;
-  sourceFeedback(saved.status || ($("history-list").childElementCount ? "" : "Select Load to see matching games."));
+  reflectSetAsMe();
+  updatePasteHint();
+  sourceFeedback(saved?.status || (sourceMode || SOURCE_TITLES[route.source] ? sourceHint() : ""));
 }
 
 function finishEntry(gen, state, actions = userActions) {
@@ -1551,15 +1600,18 @@ function showRoute() {
     if (tab.dataset.root === selected) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
-  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key || !!page;
-  for (const other of Object.values(pages)) $(other.view).hidden = other !== page;
+  const view = page?.view ?? roots[kind];
+  for (const id of [...Object.values(roots), ...Object.values(pages).map(other => other.view)]) $(id).hidden = id !== view;
+  $("games-tools").hidden = kind !== "games" || !!page;
   $("root-header").hidden = task;
   const back = $("root-back");
   back.hidden = !page;
   if (page) {
-    const place = cause ? page.title : titles[entries.get(route.parent)?.tab || root];
+    const from = entries.get(route.parent);
+    const place = cause ? page.title : from?.page || titles[from?.tab || root];
     back.querySelector("span").textContent = place;
     back.setAttribute("aria-label", "Back to " + place);
+    if (adding(page)) showSources();
   }
   $("today-date").hidden = $("week-link").hidden = kind !== "home" || !!page;
   $("insights-scope").hidden = page !== pages.insights;
@@ -1568,36 +1620,47 @@ function showRoute() {
   $("puzzle-rail").hidden = kind === "review" || !task;
   document.querySelector(".side-col").hidden = kind !== "review";
   $("game-meta").hidden = kind !== "review";
-  const title = cause || page?.title || titles[kind] || trainingChoice(source).title;
+  const title = cause || (page ? pageTitle(page) : titles[kind] || trainingChoice(source).title);
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
   labelBack();
+  if (kind === "settings") showSettingsGroup();
 }
 
 export function labelBack(today = (entries.get(route.parent) ?? { tab: route.root }).tab === "home") {
-  $("task-back").querySelector("span").textContent = today ? "Today" : "Back";
-  $("task-back").setAttribute("aria-label", today ? "Back to Today" : "Back");
+  const back = $("task-back");
+  back.querySelector("span").textContent = stormRunning ? "Exit" : today ? "Today" : "Back";
+  back.setAttribute("aria-label", stormRunning ? "Exit" : today ? "Back to Today" : "Back");
+  if (stormRunning) back.setAttribute("aria-haspopup", "dialog");
+  else back.removeAttribute("aria-haspopup");
 }
 
 function goBack() {
   if (closeStormReview()) return;
+  if (stormRunning) return leaveStorm();
   if (entries.has(route.parent)) history.back();
   else navigate(route.root, { replace: true, source: route.cause && route.source });
 }
 
 export function navigate(kind, opts = {}) {
+  if (kind === "settings" && puzzleMode) opts = { source: "exercises", ...opts };
   const page = subPage(opts.entry || { kind, source: opts.source });
   const left = subPage(route);
   if (!opts.entry && !opts.replace && kind === route.kind && Object.hasOwn(roots, kind)) {
     if (page === left && opts.cause === route.cause) {
       if (kind === "home") refreshDrillProgress();
+      if (kind === "settings" && opts.source && opts.source !== settingsGroup()) {
+        setRoute({ source: opts.source });
+        showRoute();
+      }
       return;
     }
     if (!page && entries.get(route.parent)?.tab === kind) return goBack();
   }
   const gen = ++navGen;
   if (!opts.prepared) remember();
-  if (route.kind === "settings") leaveSettings();
+  const withinSettings = kind === "settings" && route.kind === "settings";
+  if (route.kind === "settings" && !withinSettings) leaveSettings();
   closeModal();
   const leavingWeek = left === pages.progress;
   if (leavingWeek) $("week-full").hidePopover?.();
@@ -1624,6 +1687,7 @@ export function navigate(kind, opts = {}) {
   if (!opts.pop) history[opts.replace ? "replaceState" : "pushState"](route, "", "/");
   const state = entries.get(route.id) || (kind === route.root && !page && !opts.reset ? { ...lastRoot.get(kind) } : {});
   if (kind === route.root && !page) state.tab = kind;
+  if (page) state.page = pageTitle(page);
   const actions = userActions;
   entries.set(route.id, state);
   if (opts.pop && outgoing?.parent === route.id && outgoing.returnKey) state.focus = outgoing.returnKey;
@@ -1631,7 +1695,7 @@ export function navigate(kind, opts = {}) {
   restoring = true;
   $("route-message").textContent = opts.message || "";
   showRoute();
-  if (page === pages.progress || kind === "settings") {
+  if (page === pages.progress || (kind === "settings" && !withinSettings)) {
     state.focus = "root-title";
     state.y = 0;
   }
@@ -1639,7 +1703,7 @@ export function navigate(kind, opts = {}) {
     if ($("today-date").dateTime) renderWeek($("today-date").dateTime);
     refreshCatalogue();
   }
-  if (withinHome) {
+  if (withinHome || withinSettings) {
     if (leavingWeek) {
       state.focus = "week-link";
       const link = $("week-link");
@@ -1656,7 +1720,6 @@ export function navigate(kind, opts = {}) {
     refreshDrillProgress();
     loadTodayCauses();
   }
-  if (kind === "settings") activateSettingsTab(puzzleMode ? "puzzles" : "account");
   if (kind === "review") {
     $("workspace").inert = true;
     $("workspace").style.visibility = "hidden";
@@ -1697,6 +1760,12 @@ export function navigate(kind, opts = {}) {
       } else if (restoring) finishEntry(gen, state, actions);
     });
   }
+  if (kind === "games" && !page) {
+    loadHistory();
+    checkAnalysis();
+    loadGamesSummary();
+  }
+  if (adding(page) && !opts.entry) openSource(route.source);
   return gen;
 }
 
@@ -1981,14 +2050,9 @@ function renderLastGame(failed = false) {
   $("today-import").hidden = failed || !!game;
   $("recent-status").textContent = failed ? "Could not load games." : game ? "" : "No games to review yet.";
   if (game) {
-    const white = game.reviewed_side === "white";
-    const { before, after } = game.rating ?? {};
-    const result = resultClass(game.player_result);
-    $("today-opponent").textContent = (white ? game.black : game.white) || "Opponent";
-    $("today-game-meta").textContent = [white ? "White" : "Black", timeControl(game.pgn), result && result[0].toUpperCase() + result.slice(1)]
-      .filter(Boolean).join(" · ");
-    $("today-game-rating").textContent = after == null ? "" : before == null ? after :
-      sessionRating({ start: before, end: after, change: after - before });
+    $("today-opponent").textContent = gameTitle(game, game.reviewed_side, isMine(game));
+    $("today-game-meta").textContent = gameFacts(game);
+    $("today-game-rating").textContent = ratingText(game.rating, true);
   }
   renderReview();
 }
@@ -2220,7 +2284,7 @@ function showBanner(banner, lead, more, { err = false, open = !isPhone(), action
   banner.innerHTML =
     `<details class="sb-msg"${open ? " open" : ""}><summary><b>${lead}</b><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 9l7 7 7-7"/></svg></summary>` +
     `<div class="sb-more">${more}</div></details>${action}` +
-    `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss">×</button>`;
+    `<button class="sb-x" type="button" aria-label="Dismiss" title="Dismiss"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M6 18 18 6"/></svg></button>`;
   banner.querySelector(".sb-x").addEventListener("click", () => {
     banner.hidden = true;
     if (onDismiss) onDismiss();
@@ -2528,13 +2592,9 @@ async function syncChesscom(quiet, gen = sourceIntent("Syncing Chess.com games�
   }
   const n = res.new_games;
   clearChesscomHint(); // new games arrived — the "chess.com is slow" advice no longer applies
-  batchInfo = { total: n, self_handle: res.self_handle, lastDone: -1 };
+  batchInfo = { self_handle: res.self_handle };
   if (!quiet) sourceFeedback(`Syncing ${n} new Chess.com game${n === 1 ? "" : "s"} into My games.`);
-  beginProvisional(
-    res.first_pgn,
-    res.first_side,
-    `Syncing ${n} new chess.com game${n === 1 ? "" : "s"}… you can step through this one now.`
-  );
+  beginProvisional(res.first_pgn, res.first_side);
   startPolling();
   return true;
 }
@@ -2557,12 +2617,14 @@ async function saveIdentity(lichess, chesscom) {
 
 // Persist the configured username server-side (unified identity) and reflect it locally.
 async function saveUsername(username) {
+  const saving = settingsQueue.then(() => fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username }),
+  }));
+  settingsQueue = saving.catch(() => {});
   try {
-    const response = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username }),
-    });
+    const response = await saving;
     if (!response.ok) return false;
     appUsername = username;
     $("lichess-user").placeholder = appUsername;
@@ -2593,13 +2655,13 @@ async function autoOpenLatest(username, mode = "lichess") {
     if (gen !== navGen || actions !== userActions || modal()) return;
   } catch (_) {
     if (gen !== navGen || actions !== userActions || modal()) return;
-    $("route-message").textContent = `Could not reach ${lichess ? "Lichess" : "Chess.com"} — pick a game from the Games panel.`;
+    $("route-message").textContent = `Could not reach ${lichess ? "Lichess" : "Chess.com"} — pick a game from Games.`;
     return;
   }
   if (data.error || !(data.games || []).length) {
     $("route-message").textContent = data.error
       ? data.error
-      : `No ${label} games found for ${username} — pick one from the Games panel.`;
+      : `No ${label} games found for ${username} — pick one from Games.`;
     return;
   }
   const g = data.games[0];
@@ -2663,7 +2725,10 @@ function setAnalyzingUI(on) {
 
 function renderProgress(st) {
   const fill = $("analysis-progress-fill");
-  const label = $($("workspace").inert ? "route-message" : "analysis-progress-label");
+  drawProgress(st, $($("workspace").inert ? "route-message" : "analysis-progress-label"), fill);
+}
+
+function drawProgress(st, label, fill) {
   // Multi-game batch: prefix the per-game bar with "Game k of N".
   const multi = st && (st.total_games || 1) > 1;
   const prefix = multi ? `Game ${st.current_game} of ${st.total_games} · ` : "";
@@ -2805,7 +2870,7 @@ async function openGame(pgn, side) {
 export async function openGameAt(gameId, side, node, { practice = false } = {}) {
   const gen = ++navGen;
   const card = puzzleGen;
-  const opener = openingsMode && $("openings-body").querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
+  const opener = openingsMode && $("openings-view").querySelector(`[data-key="${CSS.escape(focusKey)}"]`);
   if (openingsMode) restoring = false;
   let games = [];
   try {
@@ -2828,7 +2893,7 @@ export async function openGameAt(gameId, side, node, { practice = false } = {}) 
 // Analyze a multi-game PGN (e.g. a Chess.com export): the backend splits + analyzes each game in
 // the background and records them to "My games"; we show the first game while the rest run.
 async function openBatch(pgnText, side, username) {
-  const gen = sourceIntent("Starting batch analysis…");
+  const gen = pasteIntent("Starting batch analysis…");
   let res;
   try {
     res = await sessionRequest(gen, () => fetch("/api/analyze-batch", {
@@ -2839,16 +2904,14 @@ async function openBatch(pgnText, side, username) {
     if (gen !== navGen) return;
   } catch (_) {
     if (gen !== navGen) return;
-    $("history-status").textContent = "Could not start analysis.";
+    $("paste-status").textContent = "Could not start analysis.";
     return;
   }
   if (res?.error || !res?.total_games || !res.first_pgn) {
-    $("history-status").textContent = res?.error || "No valid games found in that PGN.";
+    $("paste-status").textContent = res?.error || "No valid games found in that PGN.";
     return;
   }
-  batchInfo = { total: res.total_games, self_handle: res.self_handle, lastDone: -1 };
-  const who = res.self_handle ? ` as ${res.self_handle}` : "";
-  $("history-status").textContent = `Analyzing ${res.total_games} games${who} → they'll appear in My games.`;
+  batchInfo = { self_handle: res.self_handle };
   beginProvisional(res.first_pgn, res.first_side);
   startPolling();
 }
@@ -2858,10 +2921,13 @@ function watchBackground(version) {
   startPolling(-1);
 }
 
-function startPolling(gen = navGen) {
+function startPolling(gen = navGen, first = null) {
   const version = sessionGen;
   let fetching = false;
+  let doneGames;
   stopPolling();
+  analysisNote = "";
+  showAnalysis(first);
   pollTimer = setInterval(async () => {
     if (fetching) return;
     fetching = true;
@@ -2874,34 +2940,54 @@ function startPolling(gen = navGen) {
     fetching = false;
     if (version !== sessionGen) return;
     if (!st?.status || st.status === "idle") st = { status: "error", error: "Analysis is no longer active." };
-    if (gen !== navGen) {
-      if (st.status === "ready" || st.status === "error") {
-        stopPolling();
-        loadHistory();
-        refreshReturn(version);
-      }
+    const watched = gen === navGen;
+    // Batch: surface each finished game in "My games" as it lands.
+    if (st.total_games > 1 && st.done_games !== doneGames) {
+      doneGames = st.done_games;
+      loadHistory();
+    }
+    if (st.status === "pending") {
+      showAnalysis(st);
+      if (watched) renderProgress(st); // pending: advance the bar / ETA
       return;
     }
-    // Batch: surface each finished game in "My games" as it lands.
-    if (batchInfo && st.done_games != null && st.done_games !== batchInfo.lastDone) {
-      batchInfo.lastDone = st.done_games;
-      if (historyMode === "normal") loadHistory();
-    }
-    if (st.status === "ready") {
-      stopPolling();
-      onAnalysisReady();
-    } else if (st.status === "error" && (!batchInfo || (st.total_games || 1) === 1)) {
-      // A single-game failure is terminal; in a batch we keep going (error is just the last note).
-      stopPolling();
-      onAnalysisError(st.error);
-    } else {
-      renderProgress(st); // pending: advance the bar / ETA
-    }
+    stopPolling();
+    if (st.status === "ready") analysisNote = analyzedNote(st);
+    else if (!watched) analysisNote = st.error || "Analysis failed.";
+    batchInfo = null;
+    if (!watched) {
+      loadHistory();
+      refreshReturn(version);
+    } else if (st.status === "ready") onAnalysisReady();
+    else onAnalysisError(st.error);
   }, 800);
 }
 function stopPolling() {
   if (pollTimer) clearInterval(pollTimer);
   pollTimer = null;
+  analysisState = null;
+}
+
+async function checkAnalysis() {
+  const version = sessionGen;
+  const st = await fetch("/api/analysis-status").then((r) => r.json()).catch(() => null);
+  if (st?.status === "pending" && version === sessionGen && !pollTimer) startPolling(-1, st);
+}
+
+function showAnalysis(st) {
+  const changed = !analysisState !== !st;
+  analysisState = st;
+  if (changed) renderMyGames();
+  else renderLatest();
+}
+
+function analyzedNote(st) {
+  const total = st.total_games;
+  if (!batchInfo && total === 1) return "";
+  const failed = st.failed_games || 0;
+  const who = batchInfo?.self_handle ? ` as ${batchInfo.self_handle}` : "";
+  const note = `Analyzed ${failed ? `${total - failed} of ` : ""}${total} game${total === 1 ? "" : "s"}${who}.`;
+  return failed ? `${note} ${st.error}` : note;
 }
 
 async function refreshReturn(version) {
@@ -2995,15 +3081,7 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
     finishEntry(gen, state);
     return;
   }
-  if (batchInfo) {
-    // Whole upload done: surface every game in "My games".
-    const n = batchInfo.total;
-    const who = batchInfo.self_handle ? ` as ${batchInfo.self_handle}` : "";
-    batchInfo = null;
-    loadHistory(`Analyzed ${n} game${n === 1 ? "" : "s"}${who}.`);
-  } else {
-    loadHistory(); // the just-analyzed game now appears in the list
-  }
+  loadHistory(); // the just-analyzed game now appears in the list
 }
 
 function onAnalysisError(msg, reload) {
@@ -3037,14 +3115,16 @@ function onAnalysisError(msg, reload) {
 }
 
 // --- history / lichess panel ---------------------------------------------
-// `resetPaging` collapses back to the first page + scrolls to top; callers pass it only on a
-// genuine identity change. The default preserves how far the user paged/scrolled, so refreshing
+// Preserves how far the user paged/scrolled, so refreshing
 // the list after opening/analyzing a game doesn't force them to press "Show more" and re-scroll
 // to find an older game they were looking at.
-async function loadHistory(doneMsg, { resetPaging = false } = {}) {
+async function loadHistory() {
   const seq = ++historyGen;
   loadTodayCauses();
-  if (historyMode === "normal" && !historyGames.length) $("history-status").textContent = "Loading…";
+  if (historyMessage === HISTORY_FAILED) {
+    historyMessage = "Loading…";
+    renderMyGames();
+  }
   let data;
   try {
     data = await fetch("/api/history").then(r => r.ok ? r.json() : null);
@@ -3052,28 +3132,28 @@ async function loadHistory(doneMsg, { resetPaging = false } = {}) {
   } catch (_) {
     if (seq !== historyGen) return;
     renderLastGame(true);
-    historyMessage = "Could not load history. Select My games to retry.";
-    if (historyMode === "normal") $("history-status").textContent = historyMessage;
+    historyMessage = HISTORY_FAILED;
+    renderMyGames();
     return;
   }
   if (seq !== historyGen) return;
+  historyLoaded = true;
   myPlayerId = data.player_id || "";
   historyGames = data.games || [];
   refreshDrillSource();
-  if (resetPaging) {
-    historyCount = HISTORY_PAGE;
-  } else {
-    // Keep the current page count (clamped to the list) so an expanded list stays expanded.
-    historyCount = Math.min(Math.max(historyCount, HISTORY_PAGE), Math.max(historyGames.length, HISTORY_PAGE));
-  }
+  // Keep the current page count (clamped to the list) so an expanded list stays expanded.
+  historyCount = Math.min(Math.max(historyCount, HISTORY_PAGE), Math.max(historyGames.length, HISTORY_PAGE));
   renderLastGame();
-  historyMessage = historyGames.length ? doneMsg || "" : "No analyzed games yet. Choose a source or paste a PGN.";
-  if (historyMode === "normal") renderMyGames();
+  historyMessage = analysisNote;
+  renderMyGames();
   if (subPage(route) === pages.insights) loadInsights();
 }
 
 function renderMyGames() {
+  renderLatest();
+  renderSpark();
   $("history-status").textContent = historyMessage;
+  $("history-retry").hidden = historyMessage !== HISTORY_FAILED;
   const remaining = historyGames.length - historyCount;
   renderHistory(historyGames.slice(0, historyCount), "normal", "", remaining > 0 && {
     label: `Show more (${remaining})`,
@@ -3082,25 +3162,136 @@ function renderMyGames() {
       renderMyGames();
     },
   });
+  selectGame();
+}
+
+function setLine(id, value) {
+  $(id).textContent = value;
+  $(id).hidden = !value;
+}
+
+function latestGame() {
+  return analysisState ? undefined : historyGames.find(isMine) || historyGames[0];
+}
+
+function renderLatest() {
+  const st = analysisState;
+  const g = latestGame();
+  const empty = historyLoaded && !st && !g;
+  $("latest-game").hidden = !st && !empty && (!g || !isPhone());
+  const day = g && gameDate(g.date);
+  setLine("latest-date", g ? "Last game" + (day ? " · " + day : "") : "");
+  setLine("latest-title", st ? gameTitle(st, st.side) : g ? gameTitle(g, g.reviewed_side, isMine(g)) : "");
+  setLine("latest-facts", g ? gameFacts(g) : "");
+  setLine("latest-rating", ratingText(g?.rating, true));
+  setLine("latest-reason", empty ? "No analyzed games yet. Choose a source or paste a PGN." : g && !canReview(g) ? NO_SAVED_PGN : "");
+  setLine("latest-blunders", blunderText(g));
+  $("latest-accuracy").innerHTML = g?.accuracy == null ? "" : `<strong>${accuracyText(g)}</strong> accuracy`;
+  $("latest-accuracy").hidden = g?.accuracy == null;
+  $("latest-open").hidden = !g || !canReview(g);
+  $("latest-add").hidden = !empty;
+  $("latest-progress").hidden = !st;
+  if (st) drawProgress(st, $("latest-progress").querySelector("p"), $("latest-progress").querySelector(".bar > span"));
+}
+
+function renderSpark() {
+  const first = new Date(Date.now() - 30 * 864e5).toISOString().slice(0, 10);
+  const rated = historyGames.filter(g => isMine(g) && g.rating?.after != null && String(g.date).replaceAll(".", "-") >= first);
+  const points = rated.filter(g => g.speed === rated[0].speed).map(g => g.rating.after).reverse();
+  const svg = $("games-spark");
+  svg.replaceChildren();
+  if (points.length < 2) return;
+  const low = Math.min(...points);
+  const range = Math.max(...points) - low || 1;
+  const line = points.map((rating, i) => [
+    Math.round(5 + (84 * i) / (points.length - 1)), Math.round(30 - (24 * (rating - low)) / range),
+  ]);
+  const path = line.map(at => at.join(" ")).join(" ");
+  svg.innerHTML = `<path d="M${path}V34H5Z" fill="currentColor" opacity=".1"/>` +
+    `<path d="M${path}" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round"/>` +
+    line.slice(line.length > 8 ? -1 : 0).map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="currentColor"/>`).join("");
+}
+
+async function loadGamesSummary() {
+  const seq = ++summaryGen;
+  const read = part => fetch(`/api/insights${part}?days=30&time_class=all`).then(r => r.ok ? r.json() : null).catch(() => null);
+  const data = await read("");
+  if (seq !== summaryGen) return;
+  const count = data?.games == null ? "" : `${data.games} game${data.games === 1 ? "" : "s"}`;
+  $("games-line").textContent = joined([count, "Last 30 days"]);
+  const { win, loss, draw } = data?.results || {};
+  const results = `${win} won · ${loss} lost` + (draw ? ` · ${draw} drawn` : "");
+  $("games-totals").innerHTML = (count && `<strong>${count}</strong>`) + (data?.games ? ` <span>${results}</span>` : "") +
+    (data?.avg_accuracy == null ? "" : ` <span><b>${data.avg_accuracy.toFixed(1)}%</b> average accuracy</span>`);
+  const costs = data?.games && !isPhone() ? await read("/importance") : null;
+  if (seq !== summaryGen) return;
+  const cause = costs?.causes?.[0];
+  const box = $("games-cause");
+  box.hidden = !cause;
+  if (!cause) return;
+  box.querySelector(".cause > span").textContent = causeName(cause.key);
+  box.querySelector(".cause > strong").textContent = cause.share + "%";
+  box.querySelector(".bar > span").style.width = cause.share + "%";
+}
+
+function selectGame(key) {
+  if (key) selectedGame = key;
+  const games = isPhone() || $("history-col").hidden ? [] : historyGames.slice(0, historyCount).filter(canReview);
+  const g = games.find(g => gameKey(g) === selectedGame) || games[0];
+  for (const row of $("history-list").querySelectorAll("button[aria-pressed]")) {
+    row.setAttribute("aria-pressed", String(row.dataset.key === gameKey(g)));
+  }
+  $("game-preview").hidden = !g;
+  if (g) renderGamePreview(g);
+}
+
+function renderGamePreview(g) {
+  const { worst, reviewed_side: side } = g;
+  $("preview-title").textContent = gameTitle(g, side, isMine(g));
+  $("preview-result").textContent = joined([sideWord(side), resultWord(g.player_result)]);
+  $("preview-board").hidden = !worst;
+  $("preview-mistake").innerHTML = !worst ? "<p>No mistake to show.</p>" :
+    `<p><strong>Move ${worst.move_number} · ${resultWord(worst.classification)}</strong></p>` +
+    `<p>Win chance <strong>${Math.round(worst.win_before)}% → ${Math.round(worst.win_after)}%</strong></p>`;
+  $("preview-open").onclick = () => openGame(g.pgn, side);
+  if (!worst) return;
+  previewBoard ??= Chessground($("preview-board"), { viewOnly: true, coordinates: false, animation: { enabled: false } });
+  const arrows = [worst.best_uci && arrowShape(worst.best_uci, "green"), worst.uci && arrowShape(worst.uci, "played")];
+  previewBoard.set({ fen: worst.fen, orientation: side, drawable: { autoShapes: shapesOn(worst.fen, side, arrows.filter(Boolean)) } });
+  previewBoard.redrawAll();
 }
 
 function sourceFeedback(message) {
   sourceMessage = message;
-  $("history-status").textContent = message;
+  $("source-status").textContent = message;
 }
 
-function placeHistoryStatus(after) {
-  const status = $("history-status");
+function sourceHint() {
+  return $("source-list").childElementCount ? "" : "Select Load to see matching games.";
+}
+
+function placeSourceStatus(after) {
+  const status = $("source-status");
   if (after) after.after(status);
-  else if (status.closest("li")) $("history-list").before(status);
+  else if (status.closest("li")) $("source-list").before(status);
   return status;
 }
 
 function sourceIntent(message = "", after) {
   restoring = false;
   sourceMessage = "";
-  const status = placeHistoryStatus(after);
-  status.textContent = message;
+  placeSourceStatus(after).textContent = message;
+  updatePasteHint();
+  return ++navGen;
+}
+
+function pasteIntent(message = "") {
+  restoring = false;
+  if ($("source-status").textContent !== sourceMessage) {
+    placeSourceStatus();
+    sourceFeedback(sourceHint());
+  }
+  $("paste-status").textContent = message;
   return ++navGen;
 }
 
@@ -3109,7 +3300,8 @@ function clearSourceRows() {
   remoteRows = null;
   supabaseGames = [];
   supabaseTotal = 0;
-  $("history-list").replaceChildren();
+  $("source-list").replaceChildren();
+  $("source-title").textContent = SOURCE_TITLES[sourceMode] || "";
 }
 
 function renderRemote(data) {
@@ -3122,9 +3314,13 @@ function renderRemote(data) {
 }
 
 async function loadSourcePage(mode, label, query, append, render) {
-  const pager = append && $("history-list").querySelector(".load-more");
+  const pager = append && $("source-list").querySelector(".load-more");
   const gen = sourceIntent(`Loading from ${label}…`, pager);
-  if (!append) clearSourceRows();
+  if (!append) {
+    sourceMode = mode;
+    clearSourceRows();
+    $("source-status").scrollIntoView({ block: "nearest" });
+  }
   let data;
   try {
     data = await fetch(`/api/${mode}/games?` + query).then(r => r.json());
@@ -3134,7 +3330,7 @@ async function loadSourcePage(mode, label, query, append, render) {
     sourceFeedback(data?.error || `Could not reach ${label}. Try again.`);
     return;
   }
-  placeHistoryStatus().textContent = "";
+  placeSourceStatus().textContent = "";
   render(data);
 }
 
@@ -3200,32 +3396,31 @@ async function openSupabaseGame(gameId, row) {
     if (gen !== navGen) return;
   } catch (_) {
     if (gen !== navGen) return;
-    $("history-status").textContent = "Could not reach Supabase.";
+    $("source-status").textContent = "Could not reach Supabase.";
     return;
   }
   if (res?.error || typeof res?.analysed !== "boolean" || (res.analysed && !res.pgn)) {
-    $("history-status").textContent = res?.error || "Could not open this game.";
+    $("source-status").textContent = res?.error || "Could not open this game.";
     return;
   }
   if (!res.analysed) {
-    showNotAnalysed(res.pgn, res.side);
+    showNotAnalysed(res.pgn, res.side, row);
     return;
   }
-  $("history-status").textContent = "";
+  $("source-status").textContent = "";
   batchInfo = null;
   stopPolling();
   beginProvisional(res.pgn, res.side);
   onAnalysisReady();
 }
 
-function showNotAnalysed(pgn, side) {
-  const status = $("history-status");
+function showNotAnalysed(pgn, side, row) {
+  const status = $("source-status");
   status.textContent = "Not analysed yet. " + (pgn ? "" : "No PGN available for this game.");
   if (!pgn) return;
-  const row = status.previousElementSibling;
   const btn = document.createElement("button");
   btn.type = "button";
-  btn.className = "set-as-me";
+  btn.className = "primary";
   btn.textContent = "Analyze";
   btn.addEventListener("click", () => {
     focusKey = row.dataset.key;
@@ -3243,78 +3438,102 @@ function remoteResult(result, side) {
   return (result === "1-0") === (side === "white") ? "win" : "loss";
 }
 
+const resultWord = (result) => result ? result[0].toUpperCase() + result.slice(1) : "";
+const sideWord = (side) => (side === "white" ? "White" : side === "black" ? "Black" : "");
+const joined = (parts) => parts.filter(Boolean).join(" · ");
+const isMine = (g) => !!(g.is_me || (myPlayerId && g.player_id === myPlayerId));
+const canReview = (g) => !!(g.has_pgn && g.pgn);
+const accuracyText = (g) => g.accuracy.toFixed(1) + "%";
+
+function gameKey(g, mode = "normal", side = g?.reviewed_side) {
+  return g && mode + "-" + (g.game_id || reviewId(g.pgn || "")) + "-" + side;
+}
+
+function gameTitle({ white, black }, side, mine = true) {
+  if (!mine || !sideWord(side)) return `${white || "?"} vs ${black || "?"}`;
+  return (side === "white" ? black : white) || "Opponent";
+}
+
+function gameDate(value) {
+  const day = shortGameDate(value);
+  const year = String(value).slice(0, 4);
+  return day && year !== String(new Date().getFullYear()) ? `${day}, ${year}` : day;
+}
+
+function gamePace(g) {
+  return timeControl(g.pgn) || (g.speed && g.speed !== "unknown" ? resultWord(g.speed) : "");
+}
+
+function gameFacts(g) {
+  return joined([sideWord(g.reviewed_side), gamePace(g), resultWord(g.player_result)]);
+}
+
+function ratingText(rating, withChange = false) {
+  const { before, after } = rating ?? {};
+  if (after == null) return "";
+  if (before == null) return String(after);
+  return withChange ? sessionRating({ start: before, end: after, change: after - before }) : `${before} → ${after}`;
+}
+
+function blunderText(g) {
+  const n = g?.counts?.blunder;
+  return n ? `${n} blunder${n === 1 ? "" : "s"}` : "";
+}
+
 function historyRow(g, mode, who) {
   const local = mode === "normal";
   const cloud = mode === "supabase";
   const side = local ? g.reviewed_side : cloud ? g.color : sideForUser(g, who);
-  const color = side === "white" ? "White" : side === "black" ? "Black" : "";
-  const mine = local && (g.is_me || (myPlayerId && g.player_id === myPlayerId));
-  const title = cloud ? g.opponent : !color ? `${g.white || "?"} vs ${g.black || "?"}` :
-    side === "white" ? g.black : g.white;
+  const color = sideWord(side);
+  const title = cloud ? g.opponent || "Opponent" : gameTitle(g, side, !local || isMine(g));
   const result = local ? resultClass(g.player_result) : cloud ? resultClass(g.result) : remoteResult(g.result, side);
-  const speed = cloud ? g.time_class : g.speed;
-  const date = cloud ? g.played_at?.slice(0, 10) : g.date;
-  const line = parts => parts.filter(Boolean).join(" · ");
-  const tc = timeControl(g.pgn);
-  const cloudTime = cloud && !tc && formatTimeControl(g.time_control);
-  const meta = line([mine && color ? "You as " + color : color, tc, speed !== "unknown" && speed, date]);
-  const compact = line([color, tc || cloudTime, shortGameDate(date)]);
-  const details = [];
-  if (g.accuracy != null) details.push(`${g.accuracy}% accuracy`);
+  const pace = cloud ? timeControl(g.pgn) || formatTimeControl(g.time_control) || resultWord(g.time_class) : gamePace(g);
+  const meta = joined([color, pace, gameDate(cloud ? g.played_at?.slice(0, 10) : g.date)]);
+  const rating = local ? ratingText(g.rating) : "";
+  const numbers = [];
+  if (g.accuracy != null) numbers.push(`<span class="accuracy">${accuracyText(g)}<span> accuracy</span></span>`);
   const blunders = g.counts?.blunder;
-  if (blunders) details.push(`${blunders} blunder${blunders === 1 ? "" : "s"}`);
-  if (cloud && !g.has_session) details.push("Not analysed yet");
-  if (!local && !cloud && !result && g.result && g.result !== "*") details.push(g.result);
+  if (blunders != null) {
+    numbers.push(`<span class="blunders${blunders ? "" : " desktop"}">${blunders}<span> blunder${blunders === 1 ? "" : "s"}</span></span>`);
+  }
+  if (cloud && !g.has_session) numbers.push("<span>Not analysed yet</span>");
+  if (!local && !cloud && !result && g.result && g.result !== "*") numbers.push(`<span>${escapeHtml(g.result)}</span>`);
+  const disabled = !cloud && (local ? !canReview(g) : !g.pgn);
+  const reason = disabled && (local ? NO_SAVED_PGN : "No PGN available for this game.");
 
-  const disabled = !cloud && (!g.pgn || (local && !g.has_pgn));
   const li = document.createElement("li");
-  if (mine) li.className = "mine";
+  li.hidden = local && isPhone() && g === latestGame();
   const row = document.createElement(disabled ? "div" : "button");
-  row.className = "game";
+  row.className = "past-game" + (disabled ? " unavailable" : "");
   row.innerHTML =
-    (color ? `<span class="disk ${side}" aria-hidden="true"></span>` : "") +
-    `<span class="opponent"><strong>${escapeHtml(title || "Opponent")}</strong></span>`;
-  const opponent = row.querySelector(".opponent");
-  const addSpan = (parent, className, text) => {
-    const span = document.createElement("span");
-    span.className = className;
-    span.textContent = text;
-    parent.append(span);
-    return span;
-  };
-  if (meta || cloudTime) {
-    const full = addSpan(opponent, "meta full-meta", meta);
-    if (cloudTime) addSpan(full, "mobile", (meta ? " · " : "") + cloudTime);
-  }
-  if (!disabled && compact) {
-    addSpan(opponent, "meta mobile", compact).setAttribute("aria-hidden", "true");
-  }
-  if (g.opening || details.length) {
-    const description = addSpan(opponent, "meta game-details", "");
-    if (g.opening) addSpan(description, "opening", g.opening);
-    if (details.length) addSpan(description, "summary", (g.opening ? " · " : "") + line(details));
-  }
-  if (result) addSpan(row, "result " + result, result[0].toUpperCase() + result.slice(1));
-  if (disabled) {
-    row.classList.add("unavailable");
-    addSpan(opponent, "reason", local
-      ? "No PGN was saved. Import the game again to review it."
-      : "No PGN available for this game.");
-  } else {
+    (color ? `<span class="piece ${side}" aria-hidden="true">${PAWN}</span>` : "") +
+    `<span class="opponent"><strong>${escapeHtml(title)}</strong> <span class="meta">${escapeHtml(meta)}` +
+    (g.opening ? `<span class="desktop">${meta ? " · " : ""}${escapeHtml(g.opening)}</span>` : "") + "</span>" +
+    (reason ? ` <span class="reason">${reason}</span>` : "") + "</span> " +
+    (result ? `<span class="result ${result}">${resultWord(result)}</span> ` : "") +
+    (rating ? `<span class="rating">${rating}</span> ` : "") +
+    (numbers.length ? `<span class="numbers">${numbers.join(" ")}</span>` : "");
+  if (!disabled) {
     row.type = "button";
-    row.dataset.key = mode + "-" + (g.game_id || reviewId(g.pgn || title)) + "-" + side;
-    row.insertAdjacentHTML("beforeend", '<span class="chevron" aria-hidden="true">›</span>');
-    row.addEventListener("click", () => {
-      if (cloud) openSupabaseGame(g.game_id, row);
-      else openGame(g.pgn, side);
-    });
+    row.dataset.key = gameKey(g, mode, side);
+    const open = () => cloud ? openSupabaseGame(g.game_id, row) : openGame(g.pgn, side);
+    if (local && !isPhone()) {
+      row.setAttribute("aria-pressed", "false");
+      row.insertAdjacentHTML("beforeend", '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>');
+      row.addEventListener("click", () => row.getAttribute("aria-pressed") === "true" ? open() : selectGame(row.dataset.key));
+      row.addEventListener("keydown", (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        open();
+      });
+    } else row.addEventListener("click", open);
   }
   li.append(row);
   return li;
 }
 
 function renderHistory(games, mode, who, more) {
-  const list = $("history-list");
+  const list = $(mode === "normal" ? "history-list" : "source-list");
   const active = list.contains(document.activeElement) ? document.activeElement : null;
   const previous = list.childElementCount - 1;
   list.replaceChildren(...games.map(g => historyRow(g, mode, who)));
@@ -3335,7 +3554,7 @@ function renderHistory(games, mode, who, more) {
   if (!active) return;
   const buttons = [...list.querySelectorAll("button")];
   if (active.classList.contains("load-more")) {
-    const next = [...list.children].slice(previous).find(li => li.firstElementChild.matches("button"));
+    const next = [...list.children].slice(previous).find(li => !li.hidden && li.firstElementChild.matches("button"));
     (next?.firstElementChild || buttons.at(-1))?.focus();
   } else {
     buttons.find(button => button.dataset.key === active.dataset.key)?.focus({ preventScroll: true });
@@ -3375,26 +3594,19 @@ function pgnHeaders(pgn) {
   }
 }
 
-// Just the tab chrome (active button + which form/list is shown), no data fetch.
-function activateTab(mode) {
-  historyMode = mode;
-  clearChesscomHint(); // leaving/returning to a tab resets the rapid-refresh detector
-  const list = $("history-list");
-  placeHistoryStatus();
-  clearSourceRows();
-  sourceFeedback("");
-  const titles = {
-    normal: "My games", lichess: "Lichess games", chesscom: "Chess.com games",
-    paste: "Paste PGN", supabase: "Cloud games",
-  };
-  for (const key of Object.keys(titles)) {
-    const button = $("mode-" + key);
-    button.classList.toggle("active", key === mode);
-    button.setAttribute("aria-pressed", String(key === mode));
-    if (key !== "normal") $(key + "-form").hidden = key !== mode;
+function showSources() {
+  const phone = isPhone();
+  const source = SOURCES.includes(route.source) ? route.source : "add";
+  const list = !phone || (source !== "add" && source !== "paste");
+  for (const key of SOURCES) {
+    const form = $(key + "-form");
+    $("mode-" + key).hidden = !phone || source !== "add";
+    form.hidden = phone && source !== key;
+    form.parentElement.hidden = form.hidden && source !== "add";
   }
-  $("library-title").textContent = titles[mode];
-  list.hidden = mode === "paste";
+  for (const id of ["other-sources", "add-accounts"]) $(id).hidden = phone ? source !== "add" : id === "other-sources";
+  for (const id of ["source-title", "source-status", "source-list"]) $(id).hidden = !list;
+  $(phone ? "add-accounts" : "local-sources").before($("source-games"));
 }
 
 // Update the "Set as my account" button to reflect whether `who` (lowercased) is already you.
@@ -3424,45 +3636,6 @@ const PROFILE_PRESETS = {
   },
 };
 
-// The two Advanced number fields are the source of truth; the dropdown is a convenience that
-// fills them. Match the current field values to a preset (or "custom" for any other combination).
-function profileModeFromFields() {
-  const r = $("set-recent").value.trim();
-  const l = $("set-lifetime").value.trim().toLowerCase() || "all"; // blank lifetime == "all"
-  for (const [mode, p] of Object.entries(PROFILE_PRESETS)) {
-    if (r === p.recent && l === p.lifetime) return mode;
-  }
-  return "custom";
-}
-
-// Picking a named preset writes its windows into the Advanced fields.
-function applyProfilePreset() {
-  const p = PROFILE_PRESETS[$("set-profile-mode").value];
-  if (p) {
-    $("set-recent").value = p.recent;
-    $("set-lifetime").value = p.lifetime;
-  }
-  updateProfileHint();
-}
-
-// Editing a window by hand flips the dropdown to the matching preset (or "Custom").
-function syncProfileModeFromFields() {
-  $("set-profile-mode").value = profileModeFromFields();
-  updateProfileHint();
-}
-
-function updateProfileHint() {
-  const mode = $("set-profile-mode").value;
-  $("set-profile-hint").textContent = PROFILE_PRESETS[mode]
-    ? PROFILE_PRESETS[mode].hint
-    : "Using your own window sizes from the fields below.";
-}
-
-// Mistake sensitivity: a checkbox auto-scales it to each game's PGN rating (default on). Unchecking
-// reveals a slider whose value is a representative Elo (stored as `player_elo`; blank = Auto). The
-// tier label tracks the same casual/intermediate/advanced/master bands the backend tunes against.
-const SKILL_DEFAULT_ELO = "1200"; // where the slider starts when first switching to manual
-
 // Named levels along the slider. Each entry is [minimum Elo, label]; the label shown is the highest
 // tier whose minimum the value has reached. Anchors: Beginner 400, Intermediate 1200, Advanced 1800,
 // Master 2300, with in-between levels so every slider stop reads as a recognisable strength.
@@ -3485,187 +3658,280 @@ function eloTier(elo) {
   return label;
 }
 
-// Show/hide the "how many recent games to check" field to match the auto-sync checkbox.
-function updateChesscomSyncUI() {
+let settingsGen = 0;
+let settingsQueue = Promise.resolve();
+let openedGroup = null;
+const storedSettings = {};
+const settingsTurns = new Map();
+
+function settingsGroup() {
+  if (pages[route.source]?.root === "settings") return route.source;
+  return isPhone() ? "" : "accounts";
+}
+
+function showSettingsGroup() {
+  const group = settingsGroup();
+  $("settings-list").hidden = !!group && isPhone();
+  $("settings-body").hidden = !group;
+  for (const row of document.querySelectorAll("#settings-list button")) {
+    const open = row.dataset.group === group;
+    if (open) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
+    if (!open) continue;
+    $("settings-group").querySelector("h2").textContent = row.querySelector("strong").textContent;
+    $("settings-group").querySelector("p").textContent = row.querySelector(".meta").textContent;
+  }
+  for (const panel of document.querySelectorAll(".set-panel")) panel.hidden = panel.dataset.panel !== group;
+  if (group === openedGroup) return;
+  openedGroup = group;
+  closePhoneAccess();
+  if (group === "phone") openPhoneAccess();
+}
+
+function leaveSettings() {
+  settingsGen++;
+  openedGroup = null;
+  closePhoneAccess();
+}
+
+function takeSettings({ settings, secrets_hidden }) {
+  for (const { dataset, type } of document.querySelectorAll("#settings-form [data-setting]")) {
+    const key = dataset.setting;
+    storedSettings[key] = type === "password" ? !!settings[key] || secrets_hidden.includes(key) : settings[key];
+  }
+}
+
+function saveButton(input) {
+  return input.closest("form").querySelector("button");
+}
+
+function showSaveButton(input, word) {
+  const button = saveButton(input);
+  const changed = input.value.trim() !== input.defaultValue;
+  const kept = input.type === "password" && storedSettings[input.dataset.setting];
+  button.textContent = word ?? (kept && !changed ? "Saved" : "Save");
+  button.disabled = word === "Saving…" || !changed;
+  button.classList.toggle("saved", button.textContent === "Saved");
+}
+
+function offerRemoval(input) {
+  if (input.value || !isLocalPage() || !storedSettings[input.dataset.setting]) return;
+  const button = saveButton(input);
+  button.textContent = "Remove";
+  button.disabled = false;
+  button.classList.remove("saved");
+}
+
+function drawField(input, sent) {
+  const stored = storedSettings[input.dataset.setting];
+  const typed = input.value.trim();
+  const untouched = typed === (sent ?? input.defaultValue);
+  if (input.type === "password") input.placeholder = stored ? "Saved" : "";
+  else input.defaultValue = stored;
+  if (untouched) input.value = input.defaultValue;
+  showSaveButton(input, sent !== undefined && untouched ? "Saved" : undefined);
+}
+
+function drawChoice(select, stored) {
+  const value = stored || select.options[0].value;
+  if (![...select.options].some(option => option.value === value)) select.add(new Option(`${value} (custom)`, value));
+  select.value = value;
+}
+
+function drawSetting(control, sent) {
+  const stored = storedSettings[control.dataset.setting];
+  if (control.closest("form")) drawField(control, sent);
+  else if (control.id === "set-lan-access") control.checked = !["", "127.0.0.1", "localhost", "::1"].includes(stored.trim().toLowerCase());
+  else if (control.type === "checkbox") control.checked = stored;
+  else if (control.type === "range") showStrictness(stored);
+  else drawChoice(control, stored);
+}
+
+function showStrictness(elo) {
+  $("set-skill-own").setAttribute("aria-pressed", String(!!elo));
+  $("set-skill-auto").setAttribute("aria-pressed", String(!elo));
+  $("skill-manual").hidden = !elo;
+  $("skill-auto").hidden = !!elo;
+  if (elo) $("set-elo").value = elo;
+  const shown = parseInt($("set-elo").value, 10);
+  $("set-elo-label").textContent = `${eloTier(shown)} · ~${shown} Elo`;
+}
+
+function chooseStrictness(button, elo) {
+  if (button.getAttribute("aria-pressed") === "true") return;
+  showStrictness(elo);
+  saveSettings({ player_elo: elo }, $("set-elo"));
+}
+
+function drawProfile() {
+  const { profile_recent, profile_lifetime } = storedSettings;
+  const typed = [$("set-recent"), $("set-lifetime")].some(input => input.value.trim() !== input.defaultValue);
+  const preset = Object.keys(PROFILE_PRESETS).find(mode =>
+    PROFILE_PRESETS[mode].recent === profile_recent && PROFILE_PRESETS[mode].lifetime === profile_lifetime);
+  $("set-profile-mode").value = (!typed && preset) || "custom";
+  showDependentRows();
+}
+
+function chooseProfile() {
+  const preset = PROFILE_PRESETS[$("set-profile-mode").value];
+  if (preset) {
+    for (const input of [$("set-recent"), $("set-lifetime")]) input.value = input.defaultValue;
+    saveSettings({ profile_recent: preset.recent, profile_lifetime: preset.lifetime }, $("set-profile-mode"));
+  }
+  showDependentRows();
+}
+
+function showDependentRows() {
+  const preset = PROFILE_PRESETS[$("set-profile-mode").value];
+  $("profile-windows").hidden = !!preset;
+  $("set-profile-hint").textContent = preset ? preset.hint : "Using your own window sizes from the fields below.";
   $("chesscom-sync-max-field").hidden = !$("set-chesscom-sync").checked;
+  $("set-llm-key-header-row").hidden = !storedSettings.local_llm_api_key && !$("set-local-llm-key").value.trim();
 }
 
-// The warning text is static in index.html; once the box is checked, append where the board will
-// be reachable so the user knows exactly what to type on their phone.
-function updateLanHint() {
-  const host = settingsLanIp || "<this computer's LAN IP>";
-  $("set-lan-connect").textContent = $("set-lan-access").checked
-    ? `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at http://${host}:${settingsWebPort}, but other devices must scan the code to pair first).`
-    : "";
-}
-
-// The "Send key as" picker only matters once there's a key to send (a local server needs none),
-// so keep it out of the way until the key field has something in it.
-function updateLlmKeyUI() {
-  const hasKey = llmKeyHidden || !!$("set-local-llm-key").value.trim();
-  $("set-llm-key-header-row").hidden = !hasKey;
-}
-
-// Three backends can answer the "why?" chat, so spell out which one the current fields select
-// (the custom URL wins over an API key, matching claude_bridge._byo_backend).
-function updateAiBackendHint() {
-  const url = $("set-local-llm-url").value.trim();
-  const key = anthropicKeyHidden || !!$("set-anthropic-key").value.trim();
-  const el = $("set-ai-backend");
-  if (!el) return;
-  if (url) {
-    el.textContent = key
-      ? "Now using: your own model at the URL above. It takes precedence — clear the URL to use the Claude API key instead."
-      : "Now using: your own model at the URL above.";
-  } else if (key) {
-    el.textContent = "Now using: the Anthropic API with your key (billed per token).";
-  } else {
-    el.textContent = "Now using: your Claude subscription via the `claude` CLI (no extra cost).";
-  }
-}
-
-// Show/hide the slider to match the checkbox and refresh the readout.
-function updateSkillUI() {
-  const auto = $("set-skill-auto").checked;
-  $("skill-manual").hidden = auto;
-  if (!auto) {
-    const elo = parseInt($("set-elo").value, 10);
-    $("set-elo-label").textContent = `${eloTier(elo)} · ~${elo} Elo`;
-  }
+function showEngineAndAi(stockfishOk) {
+  $("set-sf-status").textContent = stockfishOk
+    ? "Stockfish engine found ✓"
+    : "Stockfish not found — analysis won't run until this points at the engine.";
+  const key = storedSettings.anthropic_api_key;
+  $("set-ai-backend").textContent = storedSettings.local_llm_base_url
+    ? "Now using: your own model at the address above." +
+      (key ? " It takes precedence — clear the address to use the Claude API key instead." : "")
+    : key
+      ? "Now using: the Anthropic API with your key (billed per token)."
+      : "Now using: your Claude subscription via the `claude` CLI (no extra cost).";
 }
 
 let dialogGen = 0;
-let settingsGen = 0;
 
 function modal() {
   return document.querySelector(".firstrun-overlay:not([hidden])");
 }
 
-function showModal(dialog) {
+export function showModal(dialog) {
   dialog.hidden = false;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = true;
   dialog.querySelector("button, input").focus();
 }
 
-function closeModal() {
+export function closeModal() {
   dialogGen++;
   const dialog = modal();
   if (!dialog) return;
   dialog.hidden = true;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = false;
-  $("root-title").focus({ preventScroll: true });
+  $(route.kind === "storm" ? "task-back" : "root-title").focus({ preventScroll: true });
 }
 
 async function loadSettings() {
   const gen = settingsGen;
   $("settings-status").textContent = "Loading…";
-  $("settings-form").hidden = $("settings-save").hidden = $("settings-retry").hidden = true;
+  $("settings-form").hidden = $("settings-retry").hidden = true;
+  await settingsQueue;
   const data = await fetch("/api/settings").then((r) => r.json()).catch(() => null);
   if (gen !== settingsGen) return;
-  const s = data?.settings;
-  $("settings-status").textContent = s ? "" : "Could not load settings.";
-  $("settings-form").hidden = $("settings-save").hidden = !s;
-  $("settings-retry").hidden = !!s;
-  if (!s) return;
-  $("set-username").value = s.username || "";
-  $("set-chesscom").value = s.chesscom_username || "";
-  $("set-chesscom-sync").checked = s.chesscom_sync !== false; // auto-sync new games (default on)
-  $("set-chesscom-sync-max").value = s.chesscom_sync_max || "5";
-  updateChesscomSyncUI();
-  $("set-aliases").value = s.aliases || "";
-  $("set-token").value = s.lichess_token || "";
-  // Opened from another device: the saved token isn't sent here, and a blank field keeps it.
-  $("set-token").placeholder = data.lichess_token_hidden
-    ? "saved (hidden on other devices)"
-    : "for higher rate limits";
-  // Coaching memory: load the raw windows into the Advanced fields, then point the
-  // dropdown at whichever preset they match (or "Custom" for any other combination).
-  $("set-recent").value = s.profile_recent || "";
-  $("set-lifetime").value = s.profile_lifetime || "";
-  syncProfileModeFromFields();
-  // Mistake sensitivity: a stored rating means manual (slider shown); blank means auto-scale.
-  const elo = (s.player_elo || "").trim();
-  $("set-skill-auto").checked = !elo;
-  $("set-elo").value = elo || SKILL_DEFAULT_ELO;
-  updateSkillUI();
-  const lan = (s.web_host || "").trim().toLowerCase();
-  $("set-lan-access").checked = !["", "127.0.0.1", "localhost", "::1"].includes(lan);
-  initialLanAccess = $("set-lan-access").checked;
-  settingsWebPort = data.web_port || settingsWebPort;
-  settingsLanIp = data.lan_ip || null;
-  updateLanHint();
-  $("set-stockfish").value = s.stockfish_path || "";
-  $("set-local-llm-url").value = s.local_llm_base_url || "";
-  $("set-local-llm-model").value = s.local_llm_model || "";
-  $("set-local-llm-key").value = s.local_llm_api_key || "";
-  // Same deal as the Lichess token: a saved key isn't sent to other devices, and a blank field
-  // there keeps it. Locally, blank really means "no key" (a local server needs none).
-  llmKeyHidden = !!data.local_llm_api_key_hidden;
-  $("set-local-llm-key").placeholder = llmKeyHidden
-    ? "saved (hidden on other devices)"
-    : "only for hosted providers (a local server needs none)";
-  const keyHeader = (s.local_llm_api_key_header || "").trim();
-  const keySel = $("set-local-llm-key-header");
-  // A custom header name (set via env or a hand-edited settings.json) isn't one of the presets;
-  // add it as an option so saving from the panel round-trips it instead of silently dropping it.
-  if (keyHeader && !Array.from(keySel.options).some((o) => o.value === keyHeader)) {
-    keySel.add(new Option(`${keyHeader} (custom)`, keyHeader));
-  }
-  keySel.value = keyHeader;
-  updateLlmKeyUI();
-  anthropicKeyHidden = !!data.anthropic_api_key_hidden;
-  $("set-anthropic-key").value = s.anthropic_api_key || "";
-  $("set-anthropic-key").placeholder = anthropicKeyHidden
-    ? "saved (hidden on other devices)"
-    : "sk-ant-…";
-  const modelSel = $("set-anthropic-model");
-  const storedModel = (s.anthropic_model || "").trim() || "claude-opus-5";
-  // A model set by hand (env / settings.json) may not be one of the listed options: keep it rather
-  // than silently switching the user to the default on the next save.
-  if (!Array.from(modelSel.options).some((o) => o.value === storedModel)) {
-    modelSel.add(new Option(`${storedModel} (custom)`, storedModel));
-  }
-  modelSel.value = storedModel;
-  updateAiBackendHint();
-  // About tab: version, where the data lives, and a clean slate for the update check.
+  const loaded = !!data?.settings;
+  $("settings-status").textContent = loaded ? "" : "Could not load settings.";
+  $("settings-form").hidden = !loaded;
+  $("settings-retry").hidden = loaded;
+  if (!loaded) return;
+  takeSettings(data);
+  for (const control of document.querySelectorAll("#settings-form [data-setting]")) drawSetting(control);
+  for (const reason of document.querySelectorAll("#settings-form .set-reason")) reason.textContent = "";
+  drawProfile();
+  showEngineAndAi(data.stockfish_ok);
   $("set-version").textContent = `Chess Coach Board v${data.current_version || "?"}`;
   $("set-data-dir").value = data.data_dir || "";
-  $("set-update-status").textContent = "";
-  $("set-update-detail").textContent = "";
-  $("set-ollama-status").textContent = "";
-  $("set-ollama-pick-row").hidden = true; // picker only appears after a successful Detect
-  $("set-coach-ai-auto").checked = !!s.coach_ai_auto; // auto-generate per game (default off)
-  $("set-coach-ai-persist").checked = s.coach_ai_persist !== false; // remember summaries (default on)
-  $("set-personalize").checked = s.personalize_history !== false; // personalize chat (default on)
-  $("set-puzzle-animations").checked = s.puzzle_animations !== false; // solve animations (default on)
-  $("set-puzzle-auto-advance").checked = s.puzzle_auto_advance === true; // auto-next after solve (default off)
-  $("set-puzzle-interleave").checked = s.puzzle_mistake_interleave !== false; // mix in own-game mistakes (default on)
-  $("set-sf-status").textContent = data.stockfish_ok
-    ? "Stockfish engine found ✓"
-    : "Stockfish not found — analysis won't run until this points at the engine.";
+  for (const id of ["set-update-status", "set-update-detail", "set-ollama-status"]) $(id).textContent = "";
+  $("set-ollama-pick-row").hidden = true;
 }
 
-function leaveSettings() {
-  settingsGen++;
-  closePhoneAccess();
+function showReason(control, text, failed = false) {
+  const reason = control.closest(".setting").querySelector(".set-reason");
+  reason.textContent = text;
+  reason.classList.toggle("error", failed);
 }
 
-function activateSettingsTab(name) {
-  for (const tab of document.querySelectorAll(".set-tab-btn")) {
-    tab.classList.toggle("active", tab.dataset.tab === name);
-    tab.setAttribute("aria-selected", tab.dataset.tab === name);
+function saveSettings(patch, control) {
+  const turn = {}, keys = Object.keys(patch);
+  for (const key of keys) settingsTurns.set(key, turn);
+  showReason(control, "");
+  if (control.closest("form")) showSaveButton(control, "Saving…");
+  settingsQueue = settingsQueue.then(async () => {
+    const answer = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then((r) => r.json()).catch(() => null);
+    const saved = !!answer?.settings;
+    if (saved) {
+      takeSettings(answer);
+      applySettings(patch, answer);
+    }
+    if (keys.some(key => settingsTurns.get(key) !== turn)) return;
+    for (const key of keys) {
+      settingsTurns.delete(key);
+      const changed = document.querySelector(`#settings-form [data-setting="${key}"]`);
+      drawSetting(changed, saved && changed === control ? patch[key] : undefined);
+    }
+    if (control.id === "set-profile-mode") drawProfile();
+    showDependentRows();
+    if (!saved) showReason(control, answer?.error || "Could not save settings.", true);
+    else if (control.id === "set-lan-access") {
+      showReason(control, "Saved. Restart the app for the network-access change to take effect.");
+      if (openedGroup === "phone") openPhoneAccess();
+    }
+  }).catch(() => {});
+}
+
+function applySettings(patch, { settings, stockfish_ok }) {
+  const saved = (...keys) => keys.some(key => key in patch);
+  showEngineAndAi(stockfish_ok);
+  if (saved("username")) {
+    appUsername = settings.username;
+    $("lichess-user").placeholder = appUsername;
+    reflectSetAsMe();
   }
-  document
-    .querySelectorAll(".set-panel")
-    .forEach((p) => p.classList.toggle("active", p.dataset.panel === name));
-  document.querySelector(".set-actions").hidden = name === "phone";
-  closePhoneAccess();
-  if (name === "phone") openPhoneAccess();
+  if (saved("chesscom_username")) {
+    chesscomUsername = settings.chesscom_username;
+    $("chesscom-user").placeholder = chesscomUsername;
+  }
+  if (saved("chesscom_sync")) chesscomSync = settings.chesscom_sync;
+  if (saved("personalize_history")) personalizeHistory = settings.personalize_history;
+  if (saved("puzzle_animations", "puzzle_auto_advance", "puzzle_mistake_interleave")) setPuzzleSettings(settings);
+  if (saved("coach_ai_auto")) coachAiAuto = settings.coach_ai_auto;
+  if (saved("username", "chesscom_username", "aliases")) loadHistory();
 }
 
-// One-click model detection: fill in the default URL if blank, ask the backend what models the
-// local server offers (Ollama-native or OpenAI-compatible), populate the picker, and auto-select
-// the first one if none is chosen yet.
+function submitSetting(e) {
+  e.preventDefault();
+  const input = e.target.querySelector("[data-setting]");
+  if (!saveButton(input).disabled) saveSettings({ [input.dataset.setting]: input.value.trim() }, input);
+}
+
+function typeSetting({ target }) {
+  if (target.type === "range") showStrictness(target.value);
+  if (!target.closest("form")) return;
+  showReason(target, "");
+  showSaveButton(target);
+  if (target.type === "password") offerRemoval(target);
+  showDependentRows();
+}
+
+function changeSetting({ target }) {
+  const key = target.dataset.setting;
+  if (target.id === "set-profile-mode") chooseProfile();
+  else if (target.id === "set-ollama-model-select") suggestSetting("set-local-llm-model", target.value);
+  else if (target.id === "set-lan-access") saveSettings({ web_host: target.checked ? "0.0.0.0" : "127.0.0.1" }, target);
+  else if (key && !target.closest("form")) saveSettings({ [key]: target.type === "checkbox" ? target.checked : target.value }, target);
+  showDependentRows();
+}
+
+function suggestSetting(id, value) {
+  $(id).value = value;
+  typeSetting({ target: $(id) });
+}
+
 async function detectOllama() {
   const gen = settingsGen;
   const status = $("set-ollama-status");
@@ -3684,125 +3950,31 @@ async function detectOllama() {
     status.textContent = data.error || "No model server found.";
     return;
   }
-  if (!url) $("set-local-llm-url").value = data.base_url; // adopt the URL we found it at
-  const sel = $("set-ollama-model-select");
-  sel.innerHTML = "";
-  for (const name of data.models) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  }
+  if (!url) suggestSetting("set-local-llm-url", data.base_url);
+  $("set-ollama-pick-row").hidden = !data.models.length;
   if (!data.models.length) {
-    $("set-ollama-pick-row").hidden = true;
     status.textContent =
       "The server is running but lists no models. Pull/add one first (Ollama: ollama pull qwen2.5-coder).";
     return;
   }
-  // Show the picker; keep the existing model if it's one Ollama has, else default to the first.
-  $("set-ollama-pick-row").hidden = false;
+  const select = $("set-ollama-model-select");
+  select.replaceChildren();
+  for (const name of data.models) select.add(new Option(name, name));
   const current = $("set-local-llm-model").value.trim();
-  const chosen = data.models.includes(current) ? current : data.models[0];
-  sel.value = chosen;
-  $("set-local-llm-model").value = chosen;
+  select.value = data.models.includes(current) ? current : data.models[0];
+  suggestSetting("set-local-llm-model", select.value);
   status.textContent = `Found ${data.models.length} model${data.models.length === 1 ? "" : "s"} ✓ — pick one and Save.`;
 }
 
-async function saveSettings(e) {
-  const gen = settingsGen;
-  const report = (text) => {
-    if (gen === settingsGen) $("settings-status").textContent = text;
-  };
-  e.preventDefault();
-  report("Saving…");
-  const patch = {
-    username: $("set-username").value.trim(),
-    chesscom_username: $("set-chesscom").value.trim(),
-    chesscom_sync: $("set-chesscom-sync").checked,
-    chesscom_sync_max: $("set-chesscom-sync-max").value.trim(),
-    aliases: $("set-aliases").value.trim(),
-    lichess_token: $("set-token").value.trim(),
-    stockfish_path: $("set-stockfish").value.trim(),
-    local_llm_base_url: $("set-local-llm-url").value.trim(),
-    local_llm_model: $("set-local-llm-model").value.trim(),
-    local_llm_api_key: $("set-local-llm-key").value.trim(),
-    local_llm_api_key_header: $("set-local-llm-key-header").value.trim(),
-    anthropic_api_key: $("set-anthropic-key").value.trim(),
-    anthropic_model: $("set-anthropic-model").value.trim(),
-    coach_ai_auto: $("set-coach-ai-auto").checked,
-    coach_ai_persist: $("set-coach-ai-persist").checked,
-    personalize_history: $("set-personalize").checked,
-    puzzle_animations: $("set-puzzle-animations").checked,
-    puzzle_auto_advance: $("set-puzzle-auto-advance").checked,
-    puzzle_mistake_interleave: $("set-puzzle-interleave").checked,
-  };
-  // The Advanced fields are the source of truth (the dropdowns just fill them).
-  patch.profile_recent = $("set-recent").value.trim();
-  patch.profile_lifetime = $("set-lifetime").value.trim();
-  // Auto-scale on -> blank (read each game's Elo); off -> the slider's chosen Elo.
-  patch.player_elo = $("set-skill-auto").checked ? "" : $("set-elo").value.trim();
-  // Only send the bind address when the box actually changed, so saving anything else never
-  // overwrites a host set another way (e.g. CHESS_WEB_HOST pointing at one specific interface).
-  const lanAccess = $("set-lan-access").checked;
-  const lanChanged = lanAccess !== initialLanAccess;
-  if (lanChanged) patch.web_host = lanAccess ? "0.0.0.0" : "127.0.0.1";
-  let res;
-  try {
-    res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }).then((r) => r.json());
-  } catch (_) {
-    report("Could not save settings.");
-    return;
-  }
-  if (res.error) {
-    report(res.error);
-    return;
-  }
-  appUsername = (res.settings && res.settings.username) || "";
-  chesscomUsername = (res.settings && res.settings.chesscom_username) || "";
-  $("lichess-user").placeholder = appUsername;
-  $("chesscom-user").placeholder = chesscomUsername;
-  if (historyMode === "lichess") reflectSetAsMe();
-  if (gen === settingsGen) initialLanAccess = lanAccess;
-  report(lanChanged ? "Saved. Restart the app for the network-access change to take effect." : "Saved");
-  // Apply the auto-summary preference without clobbering a summary that's already shown/pending:
-  // only act when nothing's there yet (turn-on -> generate now; turn-off -> offer the button).
-  coachAiAuto = !!(res.settings && res.settings.coach_ai_auto);
-  personalizeHistory = !(res.settings && res.settings.personalize_history === false);
-  setPuzzleSettings(res.settings || {});
-  chesscomSync = !(res.settings && res.settings.chesscom_sync === false);
-  const card = $("coach-ai");
-  const busy = card && !card.hidden && !card.classList.contains("err");
-  if (reviewReady && timeline.length && !busy) {
-    if (coachAiAuto) fetchCoachAI();
-    else { setCoachAI("hidden"); showCoachButton(true); }
-  } else if (!timeline.length) {
-    setCoachAI("hidden");
-    showCoachButton(false);
-  }
-  if (historyMode === "normal") loadHistory(); // identity may have changed -> refresh My games
+function openSource(source) {
+  if (!isPhone()) return;
+  if (source === "lichess") loadLichess($("lichess-user").value.trim());
+  else if (source === "chesscom") loadChesscom($("chesscom-user").value.trim());
+  else if (source === "supabase") loadSupabase();
 }
 
-function setMode(mode) {
-  activateTab(mode);
-  if (mode === "normal") {
-    sourceIntent();
-    renderMyGames();
-    loadHistory();
-  } else if (mode === "lichess") {
-    loadLichess($("lichess-user").value.trim());
-  } else if (mode === "chesscom") {
-    loadChesscom($("chesscom-user").value.trim());
-  } else if (mode === "supabase") {
-    loadSupabase();
-  } else {
-    // paste: nothing to fetch; just a hint until they submit.
-    sourceIntent();
-    updatePasteHint();
-  }
+function openPaste() {
+  if (!adding(subPage(route)) || (isPhone() && route.source !== "paste")) navigate("games", { source: "paste" });
 }
 
 // Count games in a PGN by its [Event headers (>=1: a header-less PGN is still one game).
@@ -3819,14 +3991,13 @@ const countGames = (pgn) => {
 };
 
 function updatePasteHint() {
-  if (historyMode !== "paste") return;
   const pgn = $("paste-pgn").value.trim();
   if (!pgn) {
-    $("history-status").textContent = "Paste or upload a PGN (one or many games), then Analyze.";
+    $("paste-status").textContent = "Paste or upload a PGN (one or many games), then Analyze.";
     return;
   }
   const n = countGames(pgn);
-  $("history-status").textContent =
+  $("paste-status").textContent =
     n > 1 ? `${n} games detected — all will be analyzed into My games.` : "1 game ready to analyze.";
 }
 
@@ -3834,7 +4005,7 @@ function updatePasteHint() {
 // button, the file picker, and the drag-and-drop drop zone. Routes multi-game PGNs to openBatch.
 function startPasteAnalysis(pgn, side, username) {
   if (modal() === $("firstrun")) closeModal();
-  $("history-status").textContent = "";
+  $("paste-status").textContent = "";
   if (countGames(pgn) > 1) openBatch(pgn, side, username);
   else openGame(pgn, side);
 }
@@ -3844,16 +4015,16 @@ function startPasteAnalysis(pgn, side, username) {
 // anywhere on the Games panel uses analyze=true so people don't have to click Upload then Analyze.
 function loadPgnFile(file, analyze) {
   if (!file) return;
-  const gen = sourceIntent("Reading PGN…");
+  openPaste(); // reveal the Paste panel so the loaded PGN is visible/editable
+  const gen = pasteIntent("Reading PGN…");
   const reader = new FileReader();
   reader.onload = () => {
     if (gen !== navGen) return;
-    setMode("paste"); // reveal the Paste panel so the loaded PGN is visible/editable
     $("paste-pgn").value = reader.result || "";
     updatePasteHint();
     const pgn = ($("paste-pgn").value || "").trim();
     if (!pgn) {
-      $("history-status").textContent = "That file had no PGN text.";
+      $("paste-status").textContent = "That file had no PGN text.";
       return;
     }
     if (!analyze) return;
@@ -3861,7 +4032,7 @@ function loadPgnFile(file, analyze) {
   };
   reader.onerror = () => {
     if (gen !== navGen) return;
-    $("history-status").textContent = "Could not read that file.";
+    $("paste-status").textContent = "Could not read that file.";
   };
   reader.readAsText(file);
 }
@@ -3877,11 +4048,20 @@ function firstPgnFile(dataTransfer) {
   return files.find((f) => /\.(pgn|txt)$/i.test(f.name || "")) || null;
 }
 
-// Drag-and-drop a .pgn onto the Games panel (any tab) to load + analyze it. dragenter/leave use a
+// Drag-and-drop a .pgn onto Games or Add games to load + analyze it. dragenter/leave use a
 // depth counter so the highlight doesn't flicker as the cursor crosses child elements.
 function initPgnDrop() {
-  const col = $("history-col");
-  if (!col) return;
+  for (const view of [$("history-col"), $("add-games")]) takePgnDrop(view);
+  // Stop the browser from navigating away if a file is dropped outside the panel (only intercept
+  // file drags, so dragging selected text into inputs/textarea still works normally).
+  ["dragover", "drop"].forEach((ev) =>
+    document.addEventListener(ev, (e) => {
+      if (dragHasFiles(e)) e.preventDefault();
+    })
+  );
+}
+
+function takePgnDrop(col) {
   let depth = 0;
   const clear = () => {
     depth = 0;
@@ -3908,19 +4088,12 @@ function initPgnDrop() {
     clear();
     const file = firstPgnFile(e.dataTransfer);
     if (!file) {
-      setMode("paste");
-      $("history-status").textContent = "Drop a .pgn file to analyze it.";
+      openPaste();
+      $("paste-status").textContent = "Drop a .pgn file to analyze it.";
       return;
     }
     loadPgnFile(file, true);
   });
-  // Stop the browser from navigating away if a file is dropped outside the panel (only intercept
-  // file drags, so dragging selected text into inputs/textarea still works normally).
-  ["dragover", "drop"].forEach((ev) =>
-    document.addEventListener(ev, (e) => {
-      if (dragHasFiles(e)) e.preventDefault();
-    })
-  );
 }
 
 let boardRedrawPending = false;
@@ -3979,23 +4152,19 @@ function isLocalPage() {
 }
 
 async function openPhoneAccess() {
+  closePhoneAccess();
+  if (!isLocalPage()) return false;
   const gen = phoneGen;
-  const box = $("phone-access");
-  if (!isLocalPage()) {
-    box.innerHTML = `<div>Change this on your computer.</div>`;
-    return;
-  }
-  box.innerHTML = `<div class="pp-note">Checking…</div>`;
-  let st = null;
-  try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
-  } catch (_) {}
+  $("phone-access").innerHTML = `<p class="pp-note">Checking…</p>`;
+  const st = await fetch("/api/phone-access").then((r) => r.json()).catch(() => null);
   await renderPhoneAccess(st, gen);
+  return gen === phoneGen;
 }
 
 function closePhoneAccess() {
   phoneGen++;
   $("phone-access").replaceChildren();
+  $("set-lan-connect").textContent = "";
 }
 
 function phoneNetworkNote(st) {
@@ -4005,7 +4174,7 @@ function phoneNetworkNote(st) {
     notes.push(`This computer's address is ${escapeHtml(ip)} (${escapeHtml(st.interface)}).`);
   }
   if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");
-  return notes.length ? `<div class="pp-note">${notes.join(" ")}</div>` : "";
+  return notes.length ? `<p class="pp-note">${notes.join(" ")}</p>` : "";
 }
 
 async function renderPhoneAccess(st, gen) {
@@ -4016,99 +4185,74 @@ async function renderPhoneAccess(st, gen) {
       const code = lib(0, "M");
       code.addData(st.url);
       code.make();
-      qr = `<div class="pp-qr"><img alt="QR code for ${escapeHtml(st.address || st.url)}" src="${code.createDataURL(4, 0)}"></div>`;
+      qr = `<img alt="QR code for ${escapeHtml(st.address || st.url)}" src="${code.createDataURL(4, 0)}">`;
     } catch (_) {}
   }
   if (gen !== phoneGen) return;
   const box = $("phone-access");
   if (!st) {
-    box.innerHTML = `<div class="pp-note">Couldn't check right now. Try again in a moment.</div>`;
+    box.innerHTML = `<p class="pp-note">Couldn't check right now. Try again in a moment.</p>`;
     return;
   }
   if (st.active && st.url) {
     box.innerHTML =
-      `<div class="pp-row">${qr}<div>Scan the code with your phone's camera. It pairs the phone with this computer; typing just the address won't work.</div></div>` +
-      `<div class="pp-url">${escapeHtml(st.address || st.url)}</div>` +
+      `<figure>${qr}<figcaption>Scan it with your phone’s camera. Both need the same Wi-Fi.</figcaption></figure>` +
+      `<p class="pp-url">${escapeHtml(st.address || st.url)}</p>` +
       phoneNetworkNote(st) +
-      `<div class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
-      `Paired phones stay paired when the app restarts. If someone else may have seen the code, make a new key; ` +
-      `every paired phone then has to scan the new code.</div>` +
-      `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>` +
-      `<div class="pp-keep">Keep this computer on and the app running while you use your phone. ` +
-      `If the computer sleeps, shuts down, or the app is closed, the phone can't reach the board.</div>` +
-      `<div class="pp-note">Your phone must be on the same Wi-Fi as this computer.` +
-      (st.restart_needed ? " Network access is switched off in Settings and stops after the next restart." : "") +
-      `</div>` +
+      `<p class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
+      `Typing just the address won't work. Paired phones stay paired when the app restarts.</p>` +
+      `<div class="pp-key"><p>If someone else may have seen the code, make a new key.</p>` +
+      `<button type="button" id="pp-new-key" class="secondary">New key</button>` +
+      `<div id="pp-replace" hidden><p>Phones that are connected now have to scan again.</p>` +
+      `<button type="button" id="pp-cancel-key" class="primary">Cancel</button> ` +
+      `<button type="button" id="pp-replace-key" class="secondary">New key</button>` +
+      `<p id="pp-key-state" class="set-reason" role="status"></p></div></div>` +
+      `<p class="pp-keep">Keep this computer on and the app running while you use your phone. ` +
+      `If the computer sleeps, shuts down, or the app is closed, the phone can't reach the board.</p>` +
+      (st.restart_needed ? `<p class="pp-note">Network access is switched off and stops after the next restart.</p>` : "") +
       PHONE_HELP_HTML;
-    $("pp-new-key").onclick = newPairingKey;
+    $("pp-new-key").onclick = () => askForNewKey(true);
+    $("pp-cancel-key").onclick = () => askForNewKey(false);
+    $("pp-replace-key").onclick = newPairingKey;
     return;
   }
   if (st.active) {
     box.innerHTML =
-      `<div class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</div>` +
+      `<p class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</p>` +
       phoneNetworkNote(st) +
       PHONE_HELP_HTML;
     return;
   }
   if (st.enabled) {
-    box.innerHTML = `<div>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</div>`;
+    box.innerHTML = `<p>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</p>`;
+    $("set-lan-connect").textContent = `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at ${st.address || `http://<this computer's LAN IP>:${st.port}`}, but other devices must scan the code to pair first).`;
     return;
   }
-  box.innerHTML =
-    `<div>Review your games on a phone or tablet on the same Wi-Fi. Turning this on lets devices on ` +
-    `your network connect to this computer; it takes effect after you restart the app.</div>` +
-    `<div class="pp-note">Each device has to scan the code first. The connection is not encrypted, so only ` +
-    `turn this on on a network you trust, like your home Wi-Fi.</div>` +
-    `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-turn-on">Turn on</button>` +
-    `<button type="button" class="linklike" id="pp-settings">More in Engine &amp; AI</button></div>`;
-  $("pp-turn-on").onclick = turnOnPhoneAccess;
-  $("pp-settings").onclick = () => {
-    activateSettingsTab("system");
-    $("set-lan-access").focus();
-  };
+  box.innerHTML = `<p>Phone access is off.</p>`;
 }
 
-async function runPhoneAction(btn, busyText, request) {
+function askForNewKey(asking) {
+  $("pp-new-key").hidden = asking;
+  $("pp-replace").hidden = !asking;
+  $("pp-key-state").textContent = "";
+  $(asking ? "pp-cancel-key" : "pp-new-key").focus({ preventScroll: true });
+}
+
+async function newPairingKey() {
   const gen = phoneGen;
-  const idleText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = busyText;
-  let ok = false;
-  try {
-    ok = (await request()).ok;
-  } catch (_) {}
-  if (gen !== phoneGen) return ok;
-  if (!ok) {
-    btn.disabled = false;
-    btn.textContent = idleText;
-    return ok;
+  const button = $("pp-replace-key"), state = $("pp-key-state");
+  button.disabled = true;
+  button.textContent = "Making a new key…";
+  state.textContent = "";
+  const answer = await fetch("/api/phone-access/new-key", { method: "POST" }).then((r) => r.json()).catch(() => null);
+  if (gen !== phoneGen) return;
+  if (answer?.ok) {
+    if (await openPhoneAccess()) $("pp-new-key")?.focus({ preventScroll: true });
+    return;
   }
-  let st = null;
-  try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
-  } catch (_) {}
-  await renderPhoneAccess(st, gen);
-  if (gen === phoneGen) ($(btn.id) || $("phone-access")).focus({ preventScroll: true });
-  return ok;
-}
-
-async function turnOnPhoneAccess() {
-  const ok = await runPhoneAction($("pp-turn-on"), "Turning on…", () =>
-    fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ web_host: "0.0.0.0" }),
-    })
-  );
-  if (!ok) return;
-  $("set-lan-access").checked = initialLanAccess = true;
-  updateLanHint();
-}
-
-function newPairingKey() {
-  return runPhoneAction($("pp-new-key"), "Making a new key…", () =>
-    fetch("/api/phone-access/new-key", { method: "POST" })
-  );
+  button.disabled = false;
+  button.textContent = "New key";
+  state.textContent = answer?.error || "Could not make a new key.";
 }
 
 function initNavigation() {
@@ -4132,6 +4276,7 @@ function initNavigation() {
   }
   document.querySelector(".brand").addEventListener("click", () => navigate("home"));
   $("task-back").addEventListener("click", goBack);
+  $("storm-exit-keep").addEventListener("click", closeModal);
   $("root-back").addEventListener("click", goBack);
   const link = $("week-link");
   link.addEventListener("click", () => {
@@ -4140,8 +4285,7 @@ function initNavigation() {
     }
   });
   function importGame() {
-    setMode("paste");
-    navigate("games", { reset: true });
+    navigate("games", { source: "paste" });
   }
   $("today-import").addEventListener("click", importGame);
   $("pz-import").addEventListener("click", importGame);
@@ -4294,6 +4438,12 @@ function init() {
   PHONE_MQ.addEventListener("change", () => {
     if (route.kind === "home") loadTodayCauses();
     openReviewTab($("review-tabs").querySelector('[aria-pressed="true"]').dataset.tab);
+    if (route.kind === "games") {
+      renderMyGames();
+      loadGamesSummary();
+    }
+    fitStormReview();
+    if (Object.hasOwn(roots, route.kind)) showRoute();
     if (!reviewReady) return;
     renderMoveBadge();
     highlightCurrentMove();
@@ -4309,17 +4459,25 @@ function init() {
   });
   $("chat-form").addEventListener("submit", sendChat);
 
-  $("mode-normal").addEventListener("click", () => setMode("normal"));
-  $("mode-lichess").addEventListener("click", () => setMode("lichess"));
-  $("mode-chesscom").addEventListener("click", () => setMode("chesscom"));
-  $("mode-paste").addEventListener("click", () => setMode("paste"));
-  $("mode-supabase").addEventListener("click", () => setMode("supabase"));
-  for (const form of document.querySelectorAll(".game-sources form")) {
-    form.addEventListener("input", () => {
+  $("games-add").addEventListener("click", () => navigate("games", { source: "add" }));
+  $("latest-add").addEventListener("click", () => navigate("games", { source: "add" }));
+  $("latest-open").addEventListener("click", () => {
+    const g = latestGame();
+    if (g) openGame(g.pgn, g.reviewed_side);
+  });
+  $("history-retry").addEventListener("click", () => {
+    $("root-title").focus({ preventScroll: true });
+    loadHistory();
+  });
+  for (const source of SOURCES) $("mode-" + source).addEventListener("click", () => navigate("games", { source }));
+  $("add-accounts").addEventListener("click", () => navigate("settings", { source: "accounts" }));
+  for (const source of Object.keys(SOURCE_TITLES)) {
+    $(source + "-form").addEventListener("input", () => {
+      if (source === "lichess") reflectSetAsMe();
+      if (sourceMode && sourceMode !== source) return;
       sourceIntent();
       clearSourceRows();
-      if (historyMode === "lichess") reflectSetAsMe();
-      sourceFeedback("Select Load to see matching games.");
+      sourceFeedback(sourceHint());
     });
   }
   $("supabase-form").addEventListener("submit", (e) => {
@@ -4333,17 +4491,17 @@ function init() {
     loadPgnFile(file, false); // picker just loads into the textarea; user presses Analyze
     e.target.value = ""; // allow re-selecting the same file later
   });
-  initPgnDrop(); // drag a .pgn onto the Games panel to load + analyze it
+  initPgnDrop(); // drag a .pgn onto Games or Add games to load + analyze it
   $("paste-form").addEventListener("input", e => {
     if (e.target.type === "file") return;
-    sourceIntent();
+    pasteIntent();
     updatePasteHint();
   });
   $("paste-form").addEventListener("submit", (e) => {
     e.preventDefault();
     const pgn = $("paste-pgn").value.trim();
     if (!pgn) {
-      $("history-status").textContent = "Paste or upload a PGN first.";
+      $("paste-status").textContent = "Paste or upload a PGN first.";
       return;
     }
     startPasteAnalysis(pgn, $("paste-side").value || "auto", ($("paste-username").value || "").trim());
@@ -4367,9 +4525,10 @@ function init() {
     noteChesscomRefresh();
     syncChesscom(false);
   });
-  // Hint shortcut: jump straight to the Paste PGN tab.
+  // Hint shortcut: jump straight to the Paste PGN form.
   $("chesscom-hint-paste").addEventListener("click", () => {
-    setMode("paste");
+    openPaste();
+    restoring = false;
     $("paste-pgn").focus();
   });
   // "Set as my account": make the looked-up Lichess handle your unified identity.
@@ -4383,7 +4542,7 @@ function init() {
       sourceFeedback(saved ? "Account saved." : "Could not save your account. Try again.");
     }
     if (!saved) return;
-    loadHistory(undefined, { resetPaging: true }); // "My games" now resolves to this account
+    loadHistory(); // "My games" now resolves to this account
   });
   // First-run prompt (no configured account): two fields, fill in either. Save both, then sync +
   // open the user's latest game (chess.com sync first, else the Lichess/chess.com autoload).
@@ -4404,30 +4563,30 @@ function init() {
   $("show-answer").addEventListener("click", stampCursor);
   initTraining();
 
-  $("settings-form").addEventListener("submit", saveSettings);
-  $("settings-form").addEventListener("input", () => { $("settings-status").textContent = ""; });
+  for (const row of document.querySelectorAll("#settings-list button")) {
+    row.addEventListener("click", () => navigate("settings", { source: row.dataset.group }));
+  }
+  $("settings-form").addEventListener("submit", submitSetting);
+  $("settings-form").addEventListener("input", typeSetting);
+  $("settings-form").addEventListener("change", changeSetting);
+  $("settings-form").addEventListener("keydown", (e) => {
+    if (e.target.type === "password" && ["Backspace", "Delete"].includes(e.key)) offerRemoval(e.target);
+  });
   $("settings-retry").addEventListener("click", () => {
     $("root-title").focus({ preventScroll: true });
     loadSettings();
   });
-  document
-    .querySelectorAll(".set-tab-btn")
-    .forEach((b) => b.addEventListener("click", () => activateSettingsTab(b.dataset.tab)));
-  $("set-profile-mode").addEventListener("change", applyProfilePreset);
-  $("set-recent").addEventListener("input", syncProfileModeFromFields);
-  $("set-lifetime").addEventListener("input", syncProfileModeFromFields);
-  $("set-skill-auto").addEventListener("change", updateSkillUI);
-  $("set-chesscom-sync").addEventListener("change", updateChesscomSyncUI);
-  $("set-lan-access").addEventListener("change", () => updateLanHint());
-  $("set-elo").addEventListener("input", updateSkillUI);
+  $("set-skill-own").addEventListener("click", (e) => chooseStrictness(e.currentTarget, $("set-elo").value));
+  $("set-skill-auto").addEventListener("click", (e) => chooseStrictness(e.currentTarget, ""));
   $("set-ollama-detect").addEventListener("click", detectOllama);
-  $("set-local-llm-key").addEventListener("input", updateLlmKeyUI);
-  $("set-local-llm-url").addEventListener("input", updateAiBackendHint);
-  $("set-anthropic-key").addEventListener("input", updateAiBackendHint);
   $("set-check-update").addEventListener("click", checkUpdateFromSettings);
-  $("set-ollama-model-select").addEventListener("change", (e) => {
-    $("set-local-llm-model").value = e.target.value; // picking a detected model fills the saved field
-  });
+  if (!isLocalPage()) {
+    $("set-ollama-detect").hidden = true;
+    for (const note of document.querySelectorAll(".set-elsewhere")) {
+      note.hidden = false;
+      for (const el of note.closest(".setting").querySelectorAll("input, select, button")) el.hidden = true;
+    }
+  }
   window.addEventListener("keydown", (e) => {
     // Escape blurs the chat box (or any field) so board hotkeys work again.
     if (e.key === "Escape" && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {
@@ -4444,7 +4603,7 @@ function init() {
       return;
     }
     if (solutionPlay) {
-      // Scrub the solution with the arrow keys, mirroring the ‹ › buttons (Storm review + Solve).
+      // Scrub the solution with the arrow keys, mirroring the step buttons (Storm review + Solve).
       if (e.key === "ArrowLeft") { e.preventDefault(); solutionStep(-1); return; }
       if (e.key === "ArrowRight") { e.preventDefault(); solutionStep(1); return; }
     }

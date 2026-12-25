@@ -179,16 +179,15 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
 
     lookups = re.findall(r'(\$|document\s*\.querySelector(?:All)?)\(\s*"([^"]+)"\s*\)', "\n".join(startup))
     selectors = {"#" + value if method == "$" else value for method, value in lookups}
-    assert {"#root-back", "#settings-retry", ".brand", ".set-tab-btn"} <= selectors
+    assert {"#root-back", "#settings-retry", ".brand", "#settings-list button"} <= selectors
     available = set(re.findall(r"<([\w-]+)\b", index))
     available.update("#" + key for key in re.findall(r'\sid="([^"]+)"', index))
     available.update("." + cls for group in re.findall(r'\sclass="([^"]+)"', index) for cls in group.split())
     tabs = index.split('class="tabs"', 1)[1].split("</div>", 1)[0]
     if "<button " in tabs:
         available.add(".tabs button")
-    sources = index.split('class="game-sources"', 1)[1].split('class="game-library"', 1)[0]
-    if "<form " in sources:
-        available.add(".game-sources form")
+    if "<button " in index.split('id="settings-list"', 1)[1].split("</div>", 1)[0]:
+        available.add("#settings-list button")
     assert not selectors - available, f"Missing startup selectors: {sorted(selectors - available)}"
 
 
@@ -304,6 +303,7 @@ def test_nothing_is_purple():
 
 
 PHONE, LAPTOP = "@media (width < 960px)", "@media (min-width: 960px)"
+LOW = "@media (width < 960px) and (max-height: 625px)"
 
 
 def _declared(selector: str, media: str = "") -> str:
@@ -469,10 +469,6 @@ def test_the_phone_stacks_the_lines_the_board_and_the_rest():
     assert "scroll-padding-bottom: calc(24px + env(safe-area-inset-bottom));" in _declared("html:has(#workspace:not([hidden]))", PHONE)
     # When a row below plays on the board, the line above it comes into sight with it: there stand the arrows and the way back.
     assert "scroll-margin-top: var(--sub-line);" in _declared("#board", PHONE)
-    # In Settings the bar with Save stands above the tabs, and does not cover the field that has the focus.
-    above, high = (int(re.search(rf"{name}: (?:calc\()?(\d+)px", _declared(".set-actions"))[1]) for name in ("bottom", "min-height"))
-    room = re.search(r"scroll-padding-bottom: calc\((\d+)px \+ env\(safe-area-inset-bottom\)\);", _declared('html:has([data-view="settings"])'))
-    assert int(room[1]) >= above + high + 12
 
 
 def test_the_laptop_spreads_the_lines_over_the_columns_and_the_board_stays_in_sight():
@@ -584,6 +580,16 @@ def test_what_changes_under_the_board_of_a_review_is_read_aloud():
         assert 'aria-live="polite"' in _tag(index, element), element
 
 
+@pytest.mark.parametrize("media", [PHONE, LOW])
+def test_the_title_of_a_long_coach_note_keeps_clear_of_the_letters_under_the_board(media):
+    assert _px(_of(_declared("#coach-excerpt.long", media), "padding-top")) >= 5
+
+
+def test_the_keys_after_an_ending_are_lower_on_a_low_phone():
+    key, low = (_px(_of(_declared(".endgame-keys button", media), "min-height")) for media in ("", LOW))
+    assert 44 <= low < key
+
+
 def test_the_title_of_the_coach_stands_in_the_place_of_the_line_of_the_game_on_the_phone():
     narrow = {names: text for media, names, text in _rules(_served_js("styles.css")) if media == "@media (width < 960px)"}
     assert "visibility: hidden;" in narrow[".task-name:has(#coach-show:not([hidden])) #game-meta"]
@@ -609,10 +615,11 @@ def test_what_stands_under_the_board_of_a_review_has_the_room_that_the_board_lea
 
 def test_phone_puzzle_answers_precede_review_and_settings():
     index = _served_js("index.html")
-    task = index.split('id="task-header"', 1)[1].split('id="pz-storm"', 1)[0]
+    task = index.split('id="task-header"', 1)[1].split('id="pz-storm-summary"', 1)[0]
     slots = [
         "solve-difficulty", "pz-source-badge", "pz-prev", "pz-quiz-day", "pz-first-try", "pz-track", "pz-more", "pz-position", "pz-undo",
-        "pz-change", "pz-endgame-help", "pz-scenes", "pz-review-nav", "board", "pz-solve", "pz-ask", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-sure",
+        "pz-change", "pz-endgame-help", "pz-scenes", "pz-review-nav", "board", "pz-storm-hint", "pz-storm-browse", "pz-storm", "pz-storm-review",
+        "pz-solve", "pz-ask", "pz-ghosts", "pz-hint", "pz-solution", "pz-skip", "pz-sure",
         "pz-lines", "pz-prompt", "pz-message", "pz-scan", "pz-safety", "pz-safety-safe", "pz-safety-unsafe", "pz-confirm",
         "pz-result", "pz-game-source",
         "pz-source", "pz-controls", "pz-rating", "pz-progress", "pz-statcard", "pz-quiz-stats",
@@ -656,8 +663,159 @@ def test_undo_move_stands_where_the_last_move_was_and_only_a_laptop_has_room_for
 
 
 def test_an_exercise_without_a_card_keeps_the_place_of_the_board():
-    gone = [name for _, name, text in _rules(_served_js("styles.css")) if "display: none" in text]
-    assert not [name for name in gone if ".board-col" in name or ".board-wrap" in name]
+    gone = [(media, one) for media, names, text in _rules(_served_js("styles.css")) if "display: none" in text
+            for one in re.split(r", (?![^(]*\))", names) if ".board-col" in one or ".board-wrap" in one]
+    # Only Storm has screens without a board: its start, and on a phone its result.
+    assert gone == [
+        (PHONE, "#workspace:has(#pz-storm:not([hidden]) > #pz-storm-run[hidden]) .board-col"),
+        (LAPTOP, "#workspace:has(#pz-storm-intro:not([hidden])) .board-col"),
+    ]
+
+
+def _px(text: str, height: int = 0, **names: float) -> float:
+    """A length of styles.css in a window of this height, with the custom properties by name."""
+    text = re.sub(r"env\([^)]*\)", "0", re.sub(r"var\(--([\w-]+)\)", lambda match: str(names[match[1].replace("-", "_")]), text))
+    units = {"px": 1, "rem": 16, "svh": height / 100}
+    text = re.sub(r"([\d.]+)(px|rem|svh)\b", lambda match: str(float(match[1]) * units[match[2]]), text.replace("calc", ""))
+    return eval(text, {"min": min, "max": max, "clamp": lambda low, middle, high: max(low, min(middle, high))})
+
+
+def _of(declarations: str, name: str) -> str:
+    return re.search(rf"(?<![\w-]){name}: ([^;]+);", declarations)[1]
+
+
+def _line(declarations: str) -> float:
+    return 16 * float(re.search(r"font: [^;]*?/([\d.]+)rem", declarations)[1])
+
+
+@pytest.mark.parametrize("low", [False, True])
+def test_start_storm_stands_on_the_first_screen_of_every_phone(low):
+    rail = _declared("#puzzle-rail:has(#pz-storm-intro:not([hidden]))", PHONE)
+    state = 'body[data-view="storm"]:has(#pz-storm:not([hidden]) > #pz-storm-%s)'
+    page, lower = _declared(state % "run[hidden]", PHONE), _declared(state % "intro:not([hidden])", LOW)
+    # Both rules are equally strong, so the one for the low phone wins. It leaves the room of the tabs free.
+    bottom = _of(lower if low else page, "--board-bottom")
+    top, sub = (_px(_of(page, name)) for name in ("--top-line", "--sub-line"))
+
+    def sizes(name: str) -> str:
+        return (low and _declared(name, LOW)) or _declared(name, PHONE)
+
+    icon = _px(_of(_declared(".pz-storm-rules .icon", PHONE), "height"))
+    rules, goal = sizes(".pz-storm-rules"), sizes("#pz-storm-goal")
+    for height in range(480, 626) if low else range(626, 1200):
+        around = [_px(size, height) for size in re.findall(r"clamp\([^)]*\)|[\d.]+px", _of(rules, "margin-block"))]
+        rows = [
+            _px(re.search(r"grid-template-rows: minmax\(([^,]+), 1fr\);", rail)[1]),
+            _px(_of(goal, "margin-top"), height) + 2 * _line(goal),
+            around[0] + 2 * max(icon, _line(_declared(".pz-storm-rules", PHONE))) + _px(_of(rules, "gap")) + around[-1],
+            52,
+        ]
+        room = _px(_of(rail, "min-height"), height, top_line=top, sub_line=sub, board_bottom=_px(bottom))
+        assert top + sub + max(room, sum(rows)) <= height, height
+        if height == 560:
+            assert top + sub + room == 500 and sum(rows) <= room, "the button ends where the tabs of the app begin"
+        if height in (560, 696):
+            assert room - sum(rows[1:]) > room / 2, "the picture has more than half of the page"
+    with_a_way_back = _declared("#root-header:has(#root-back:not([hidden])) .top-line", PHONE)
+    assert _of(page, "--top-line") == _of(with_a_way_back, "min-height"), "the header is as high as on the other pages"
+    # The record takes its room from the picture above it.
+    assert "grid-template-rows: minmax(0, 1fr) auto;" in _declared(".pz-storm-scene", PHONE)
+    assert "min-height: 0;" in _declared(".pz-storm-art", PHONE)
+    assert "min-height: 52px;" in _declared(".primary, .secondary, .butter")
+
+
+@pytest.mark.parametrize("width, height", [(393, 696), (375, 560), (320, 480)])
+def test_a_storm_run_and_its_messages_have_their_room_under_the_board_of_a_phone(width, height):
+    reserve = _frame(width, height, "storm")["reserve"]
+    low = height <= 625
+    run = _declared(".pz-storm-run", PHONE)
+    assert _of(run, "min-height") == "var(--reserve)"
+    band = _px(re.search(r"grid-template-rows: (clamp\(.*\)) 1fr;", run)[1], reserve=reserve)
+    time, clock = ((low and _declared(name, LOW)) or _declared(name, PHONE) for name in (".pz-storm-time", ".pz-storm-clock"))
+    padding, bar = _px(_of(_declared(".pz-storm-time", PHONE), "padding-bottom")), _px(_of(_declared(".bar"), "height"))
+    assert _line(clock) + _px(_of(time, "row-gap")) + bar + padding <= band
+    assert _of(_declared(".pz-storm-figures dt", PHONE), "font") == "var(--label)"
+    word, number = _px(re.search(r"--label: [^;]*/([\d.]+rem)", _declared(":root"))[1]), _line(_declared(".pz-storm-figures dd", PHONE))
+    assert word + _px(_of(_declared(".pz-storm-figures > div", PHONE), "gap")) + number <= reserve - band
+    # A message takes the place of the two numbers, with a button as wide as its word beside it.
+    message = ".puzzle-rail > #pz-message:has(> #pz-status:not(:empty))"
+    assert 52 + 2 * _px(_of((low and _declared(message, LOW)) or _declared(message), "padding-block")) <= reserve - band
+    said = "#puzzle-rail:has(> #pz-message > #pz-status:not(:empty)) .pz-storm-run"
+    assert "min-height: 0;" in _declared(said, PHONE) and "display: none;" in _declared(f"{said} > .pz-storm-figures", PHONE)
+    assert "flex: none; width: auto;" in _declared(".puzzle-rail > #pz-message > .secondary")
+
+
+def test_the_numbers_of_a_storm_run_do_not_jump_when_they_change():
+    # `font` resets the width of the digits. So their rule goes by the ids, which are stronger than the classes with the fonts.
+    for number in ("#pz-storm-clock", "#pz-storm-score", "#pz-storm-combo"):
+        [rule] = re.findall(rf"^.*{number}(?![\w-]).*$", _served_js("styles.css"), re.M)
+        assert rule.endswith("{ font-variant-numeric: tabular-nums; }"), number
+    assert "font: var(--label); font-variant-numeric: tabular-nums;" in _declared(".pz-rr-rating")
+    assert "flex: none;" in _declared(".pz-rr-rating"), "beside a long theme the number would break in two"
+
+
+def test_the_laptop_has_the_clock_and_the_result_of_storm_on_the_pine_and_the_first_puzzle_in_sight():
+    upper, mast, board = (_frame(1280, 800, "storm")[name] for name in ("upper", "mast", "board-size"))
+    above = _px(_of(_declared("#pz-storm", LAPTOP), "padding-top"))
+    # The title stands above them, at the same height in the run and in the result.
+    assert above == _px(_of(_declared("#task-back[aria-haspopup] + .task-name", LAPTOP), "margin-top")) + 2.875 * 16
+    height = _px(_of(_declared(".pz-storm-time, .pz-storm-result", LAPTOP), "height"), upper=upper)
+    assert above + height == upper
+    result, again = _declared(".pz-storm-result", LAPTOP), _declared("#pz-storm-again", LAPTOP)
+    total = _px(re.search(r"grid-template: (\d+px) auto auto", result)[1]) + _px(_of(_declared(".pz-storm-record p", LAPTOP), "min-height"))
+    assert _px(_of(result, "padding-top")) + total + _px(_of(again, "margin-top")) + 52 <= height
+    # Six puzzles and the verdict of the chosen one end well above the lower edge, and so do the buttons under the board.
+    head, row = (_px(_of(_declared(name, LAPTOP), "min-height"), 800) for name in (".pz-storm-review-head", ".pz-storm-review-row"))
+    verdict = _px(_of(_declared('[data-view="storm"] #pz-solve', LAPTOP), "padding-top")) + 44
+    assert mast + upper + head + 6 * row + verdict + 16 <= 800
+    assert _px(_of(_declared(".pz-storm-review-row", LAPTOP), "min-height"), 500) >= 44, "a row is never too low for a finger"
+    assert mast + 56 + board + 20 + _px(_of(_declared(".pz-storm-browse", LAPTOP), "margin-top")) + 52 <= 800
+    # Exit ends where the board ends, and none of its words reach into the title.
+    leave = _declared("#task-back[aria-haspopup]", LAPTOP)
+    assert "right: calc(100% + var(--aisle));" in leave and "width: max-content;" in leave
+    assert "outline-offset: 2px;" in leave, "the word has no room around it, so its ring stands outside"
+    # The line of the title ends below the title, so it never lies over a button.
+    assert "align-self: start;" in _declared('[data-view="storm"] .task-header > .top-line', LAPTOP)
+
+
+def test_storm_shows_each_part_only_where_it_says_something():
+    shown = {(media, name): text.strip() for media, name, text in _rules(_served_js("styles.css"))}
+    # The way out of a run asks first, and has a door in place of the arrow. The exercise has its own buttons for the rest.
+    assert shown["", '#task-back:not([aria-haspopup]) .leave, #task-back[aria-haspopup] .icon:not(.leave), '
+                 '[data-view="storm"] :is(#pz-ask, #pz-next)'] == "display: none;"
+    assert re.findall(r'<svg class="([^"]+)"', _served_js("index.html").split('id="task-back"', 1)[1].split("</button>", 1)[0]) == ["icon", "icon leave"]
+    assert shown["", ".pz-storm-record h2:not(.best) .icon"] == "display: none;"
+    # The last results stand above the board of a phone, and in the run of a laptop. Only a laptop has room for the hint.
+    assert shown[PHONE, "#workspace:has(#pz-storm:not([hidden]) > #pz-storm-run[hidden]) .board-col, .pz-storm-hint, .pz-storm-last"] == "display: none;"
+    assert shown[LAPTOP, "#pz-storm-results"] == "display: none;"
+    # On a laptop the list lies right of the board, so the arrow of the open puzzle points back at it.
+    assert shown[LAPTOP, ".pz-storm-review-row .ahead"] == "transform: rotate(180deg);"
+    assert shown[LAPTOP, '.pz-storm-review-row:not([aria-pressed="true"]) .ahead'] == "visibility: hidden;"
+    assert "background: var(--wash);" in shown[LAPTOP, '.pz-storm-review-row[aria-pressed="true"]']
+    # A mark is a tick or a cross, and the last ten seconds have a red badge: never the colour of the letters alone.
+    assert "background: var(--error);" in shown["", ".pz-storm-clock.low"] and "color: var(--surface);" in shown["", ".pz-storm-time"]
+    # Rings are pine on paper, and butter where the pine lies under them.
+    assert "outline-color: var(--butter);" in shown["", ".pz-storm-result :focus-visible"]
+    assert "outline-color: var(--butter);" in shown[LAPTOP, "#pz-storm-start:focus-visible"]
+
+
+def test_the_parts_of_storm_have_a_name_and_their_changes_are_read_aloud():
+    index = _served_js("index.html")
+    for element, words in {
+        "storm-exit": 'role="dialog" aria-modal="true" aria-labelledby="storm-exit-title"',
+        "pz-storm-side": 'aria-live="polite"',
+        "pz-storm-clock": 'role="timer" aria-label="Time remaining"',
+        "pz-storm-bonus": 'role="status"',
+        "pz-storm-review": 'aria-labelledby="pz-storm-review-title"',
+        "pz-storm-earlier": 'aria-label="Previous group"',
+        "pz-storm-later": 'aria-label="Next group"',
+        "pz-storm-browse": 'role="group" aria-label="Run puzzles"',
+        "pz-storm-next": 'aria-describedby="pz-verdict"',
+        "pz-storm-summary-out": 'role="status"',
+        # The end of a run puts the focus there, so that its words are read.
+        "pz-storm-outcome": 'tabindex="-1"',
+    }.items():
+        assert words in _tag(index, element), element
 
 
 def test_a_low_phone_draws_the_question_smaller_but_never_the_buttons_under_the_size_of_a_finger():
@@ -693,6 +851,16 @@ def test_a_coach_note_leads_through_its_steps_on_the_board():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_a_branch_run_from_the_openings_tree_to_its_last_card():
     subprocess.run(["node", Path(__file__).parent / "js/branch.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_the_openings_page_leads_from_place_to_place():
+    subprocess.run(["node", Path(__file__).parent / "js/openings.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_storm_run_from_its_start_to_one_of_its_puzzles_again():
+    subprocess.run(["node", Path(__file__).parent / "js/storm.mjs"], check=True, timeout=30)
 
 
 def test_coarse_pointer_confirmation_has_its_own_row_and_marks_the_chosen_answer():
@@ -763,14 +931,9 @@ def test_the_focus_ring_stands_around_words_that_have_no_box():
     css = _served_js("styles.css")
     assert "  outline-offset: -3px;\n}" in css
     around = re.search(r"\n:is\(([^{]*)\):focus-visible \{ outline-offset: 2px; \}", css)[1]
-    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button"):
+    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button", "#mode-chesscom", "#mode-lichess", "#op-weakest"):
         assert words in around
-
-
-def test_start_storm_stands_before_its_text_on_a_phone():
-    css = _served_js("styles.css")
-    first = ".pz-storm-line, #pz-storm-start { order: -1; }"
-    assert first in _media(css, "(width < 960px)") and css.count(first) == 1
+    assert "\n.set-check:has(input:focus-visible) { outline-offset: 2px; }" in css
 
 
 def test_verdict_shows_one_mark_and_next_never_breaks():
@@ -780,8 +943,9 @@ def test_verdict_shows_one_mark_and_next_never_breaks():
     assert "grid-auto-flow: column;" in strip, "a second button gets a place of its own"
     assert "min-width: max-content;" in key and "white-space: nowrap;" in key
     assert ".pz-verdict:not(.bad) .cross, .pz-verdict.bad .check { display: none; }" in css
-    # The hint for the key is for the exercises on a laptop. Storm goes back to its results, without the arrow.
-    assert '#pz-next small:empty, #pz-next kbd, [data-view="storm"] #pz-next .icon { display: none; }' in css
+    # The hint for the key is for the exercises on a laptop. Storm has two buttons of its own under the board.
+    assert "#pz-next small:empty, #pz-next kbd { display: none; }" in css
+    assert '[data-view="storm"] :is(#pz-ask, #pz-next) { display: none; }' in css
     assert 'body:not([data-view="storm"]) #pz-next kbd {' in laptop
     # "First try" stands once: in the verdict on the phone, next to the count on the laptop.
     assert ".task-header:not(.last-card) #pz-first-try, .last-card #pz-prev { display: none; }" in phone
@@ -1072,7 +1236,7 @@ def test_four_tabs_lead_to_four_places():
     roots = main.split("const roots = {", 1)[1].split("};", 1)[0]
     views = dict(re.findall(r'(\w+): "([\w-]+)"', roots))
     assert views == {"home": "today-view", "games": "history-col", "openings": "openings-view", "settings": "settings-view"}
-    for view in (*views.values(), "week-view", "insights"):
+    for view in (*views.values(), "week-view", "insights", "add-games"):
         assert index.count(f'id="{view}"') == 1, view
 
 
@@ -1082,33 +1246,140 @@ def test_the_train_page_is_gone():
         assert "train-view" not in text and "tab-train" not in text, name
 
 
-def test_a_help_text_names_only_places_that_exist():
-    # The help of the Phone tab, what the AI chat knows about the app, and the page a phone gets before it is paired.
+def _settings_view() -> str:
+    return _served_js("index.html").split('id="settings-view"', 1)[1].split('id="task-header"', 1)[0]
+
+
+def _settings_groups() -> dict[str, str]:
     import re
 
-    from server import claude_bridge
+    return dict(re.findall(r'data-group="(\w+)".*?<strong>(.*?)</strong>', _settings_view(), re.S))
+
+
+def test_every_setting_has_one_control_in_its_group():
+    # Six groups instead of the one long form: none of the controls that the form had may get lost on the way.
+    import re
+
+    from server.core import settings
+
+    view = _settings_view()
+    assert _settings_groups() == {
+        "accounts": "Accounts", "coaching": "Coaching", "exercises": "Exercises", "phone": "Phone", "engine": "Engine and AI", "about": "About",
+    }
+    panels = dict(re.findall(r'<section class="set-panel" data-panel="(\w+)"(.*?)</section>', view, re.S))
+    assert {name: re.findall(r'data-setting="(\w+)"', panel) for name, panel in panels.items()} == {
+        "accounts": ["chesscom_username", "chesscom_sync", "chesscom_sync_max", "username", "lichess_token", "aliases"],
+        "coaching": ["player_elo", "coach_ai_auto", "personalize_history", "coach_ai_persist", "profile_recent", "profile_lifetime"],
+        "exercises": ["puzzle_animations", "puzzle_auto_advance", "puzzle_mistake_interleave"],
+        "phone": ["web_host"],
+        "engine": ["stockfish_path", "local_llm_base_url", "local_llm_model", "local_llm_api_key", "local_llm_api_key_header",
+                   "anthropic_api_key", "anthropic_model"],
+        "about": [],
+    }
+    assert sorted(re.findall(r'data-setting="(\w+)"', view)) == sorted(settings.KEYS)
+    assert all(f'aria-labelledby="settings-{name}"' in panel for name, panel in panels.items())
+    form = """username chesscom chesscom-sync chesscom-sync-max aliases token coach-ai-auto personalize coach-ai-persist skill-auto elo-label
+        elo profile-mode profile-hint recent lifetime puzzle-animations puzzle-auto-advance puzzle-interleave lan-access lan-hint lan-connect
+        stockfish sf-status ollama-detect ollama-status local-llm-url ollama-pick-row ollama-model-select local-llm-model local-llm-key
+        llm-key-header-row local-llm-key-header anthropic-key anthropic-model ai-backend version check-update update-status update-detail
+        data-dir"""
+    assert [name for name in form.split() if view.count(f'id="set-{name}"') != 1] == []
+
+
+def test_each_setting_says_beside_it_why_it_could_not_be_saved_and_where_it_can_be():
+    import re
+
+    from server.core import settings
+
+    rows = _settings_view().split('class="setting"')[1:]
+    keys = [re.findall(r'data-setting="(\w+)"', row) for row in rows]
+    assert all(len(found) <= 1 for found in keys)
+    for row, found in zip(rows, keys):
+        if found:
+            assert row.count('<p class="set-reason" role="status"></p>') == 1, found
+        assert ('<p class="set-elsewhere" hidden>Change this on your computer.</p>' in row) == (found[0] in settings.LOCAL_ONLY_KEYS if found else False), row
+    # A text has its own form, so that Enter saves this one value, and a Save button that starts switched off.
+    fields = [row for row in rows if re.search(r'<input [^>]*data-setting="\w+"[^>]* type="(?:text|password|number)"', row)]
+    assert len(fields) == 12
+    assert all(row.count('<button class="primary" disabled>Save</button>') == 1 for row in fields)
+    # Wrong numbers are stopped by the browser: the server would drop them without a word.
+    view = _settings_view()
+    assert 'type="number" min="1" max="50" step="1" required' in _tag(view, "set-chesscom-sync-max")
+    assert 'type="number" min="0" step="1" required' in _tag(view, "set-recent")
+    assert 'pattern="[Aa][Ll][Ll]|[0-9]+"' in _tag(view, "set-lifetime")
+
+
+def test_every_control_in_settings_has_a_name():
+    import re
+
+    view = _settings_view()
+    for control in re.findall(r"<(?:input|select)\b[^>]*>", view):
+        name = re.search(r'id="([\w-]+)"', control)[1]
+        switch = 'type="checkbox" role="switch"' in control
+        assert switch or f'<label for="{name}">' in view or 'aria-labelledby="how-strict"' in control, name
+    assert view.count('type="checkbox"') == view.count('<label class="set-check">') == 8
+
+
+def test_a_switch_is_as_large_as_a_finger():
+    # The box of the browser is 20 pixels wide.
+    rules = {selector: text for around, selector, text in _rules(_served_js("styles.css")) if not around}
+    assert "min-height: 66px" in rules[".set-check"]
+    assert "width: 52px" in rules[".set-check input"] and "height: var(--tap)" in rules[".set-check input"]
+
+
+def test_the_switch_for_the_network_names_its_risks():
+    note = " ".join(_settings_view().split('id="set-lan-hint"', 1)[1].split("</p>", 1)[0].split())
+    for risk in ("The connection is not encrypted", "only enable this on a network you trust",
+                 "If this computer has a public IP", "reached from the entire internet"):
+        assert risk in note
+
+
+def test_a_stored_key_is_never_put_into_the_page():
+    # The page keeps only whether there is one. tests/js/places.mjs looks for a stored key everywhere on the page.
+    main = _served_main_js()
+    assert 'type === "password" ? !!settings[key] || secrets_hidden.includes(key) : settings[key]' in _body(main, "function takeSettings(")
+    secrets = [_tag(_settings_view(), key) for key in ("set-token", "set-local-llm-key", "set-anthropic-key")]
+    assert all('type="password"' in tag and 'autocomplete="off"' in tag for tag in secrets)
+    assert "lsSet" not in main[main.index("// --- settings panel ---") : main.index("function openSource(")]
+
+
+def test_a_help_text_names_only_places_that_exist():
+    # The help of the Phone group, what the AI chat knows about the app, the page a phone gets before it is paired, what the
+    # Chess.com import says without a name, the README and the web page.
+    import re
+
+    from server import claude_bridge, config
+    from server.core import chesscom
     from server.web import pairing
 
-    pairing_page = Path(pairing.__file__).read_text(encoding="utf-8")
+    def source(module) -> str:
+        return Path(module.__file__).read_text(encoding="utf-8")
+
     texts = {
         "PHONE_HELP_HTML": _served_main_js().split("const PHONE_HELP_HTML =", 1)[1].split(";\n", 1)[0],
         "_APP_HELP": claude_bridge._APP_HELP,
-        "phone facts": Path(claude_bridge.__file__).read_text(encoding="utf-8").split("def _phone_access_facts(", 1)[1].split("\ndef ", 1)[0],
-        "pairing.py": pairing_page,
+        "phone facts": source(claude_bridge).split("def _phone_access_facts(", 1)[1].split("\ndef ", 1)[0],
+        "pairing.py": source(pairing),
     }
     for place, text in texts.items():
         assert not re.search(r"\bTrain\b|📱|⚙", text), place
         assert "Settings → Phone" in text, place
+    texts["chesscom.py"] = source(chesscom)
+    for name in ("README.md", "docs/index.html"):
+        texts[name] = (Path(config.PROJECT_ROOT) / name).read_text(encoding="utf-8")
+    names = tuple(_settings_groups().values())
+    for place, text in texts.items():
+        paths = re.findall(r"(?<!System )Settings → (.{20})", re.sub(r'\s+|"\s+f?"', " ", text))
+        assert paths, place
+        assert [path for path in paths if not path.startswith(names)] == [], place
 
 
-def test_the_pairing_code_is_read_only_on_the_phone_tab():
-    # Opening the page or Settings never asks for the key. The tab does, and leaving it takes the code off the page.
+def test_the_pairing_code_is_read_only_in_the_phone_group():
+    # Opening the page or Settings never asks for the key. The group does, and leaving it takes the code off the page.
     main, index = _served_main_js(), _served_js("index.html")
-    readers = [name for name in ("openPhoneAccess", "runPhoneAction") if "/api/phone-access" in _body(main, f"async function {name}(")]
-    assert readers == ["openPhoneAccess", "runPhoneAction"]
-    assert main.count('fetch("/api/phone-access")') == 2
-    assert main.count("openPhoneAccess()") == 2
-    assert 'if (name === "phone") openPhoneAccess();' in _body(main, "function activateSettingsTab(")
+    assert main.count('fetch("/api/phone-access")') == 1
+    assert 'fetch("/api/phone-access")' in _body(main, "async function openPhoneAccess(")
+    assert 'if (group === "phone") openPhoneAccess();' in _body(main, "function showSettingsGroup(")
     assert '$("phone-access").replaceChildren();' in _body(main, "function closePhoneAccess(")
     assert "closePhoneAccess();" in _body(main, "function leaveSettings(")
     assert '<div id="phone-access" tabindex="-1"></div>' in index
@@ -1117,6 +1388,19 @@ def test_the_pairing_code_is_read_only_on_the_phone_tab():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_places_of_the_app_and_the_way_between_them():
     subprocess.run(["node", Path(__file__).parent / "js/places.mjs"], check=True, timeout=30)
+
+
+def test_a_list_of_choices_has_the_arrow_of_the_page():
+    # The arrow is a picture behind the text: "background:" in a later rule would take it away.
+    look = _declared("select")
+    assert "appearance: none;" in look and "background-image: linear-gradient(45deg, var(--stroke)), linear-gradient(-45deg, var(--stroke));" in look
+    for around, selector, text in _rules(_served_js("styles.css")):
+        assert "select" not in re.findall(r"[\w-]+", selector) or not re.search(r"\bbackground:", text), f"{around} {selector}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_games_and_add_games_on_the_phone_and_on_the_laptop():
+    subprocess.run(["node", Path(__file__).parent / "js/games.mjs"], check=True, timeout=30)
 
 
 def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
@@ -1138,12 +1422,12 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     show = _body(main_js, "function showRoute(")
     assert 'tab.dataset.root === selected' in show and 'tab.setAttribute("aria-current", "page")' in show
     assert 'tab.removeAttribute("aria-current")' in show and 'kind === "review" ? "games" : "home"' in show
-    assert '$(id).hidden = kind !== key || !!page' in show and '$("workspace").hidden = !task' in show
+    assert '$(id).hidden = id !== view' in show and '$("workspace").hidden = !task' in show
     assert 'setOpeningsMode(name === "openings", opts.report)' in activity and 'setPuzzleMode(name === "puzzles", opts)' in activity
     init = _body(main_js, "function initNavigation(")
     assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in init
     assert '$("task-back").addEventListener("click", goBack)' in init and '$("root-back").addEventListener("click", goBack)' in init
-    assert 'navigate("storm")' in init and 'navigate(choice.kind, choice)' in init and 'setMode("paste")' in init
+    assert 'navigate("storm")' in init and 'navigate(choice.kind, choice)' in init and 'navigate("games", { source: "paste" })' in init
     assert 'navigate("review", liveReview)' in init and 'history.back()' in _body(main_js, "function goBack(")
     assert 'beginProvisional(pgn, side)' in _body(main_js, "async function openGame(")
     assert 'navigate("review"' in _body(main_js, "function beginProvisional(")
@@ -1276,20 +1560,19 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
     picker = index[start : index.index("</select>", start)]
     assert [value for value in TIME_CLASSES if f'value="{value}"' in picker] == list(TIME_CLASSES)
     assert '<option value="rapid" selected>' in picker
-    # The period filter has no 90-day option, so the tab starts on all time with 30 days one tap away.
-    period = index[index.index('id="openings-period"') : index.index("</div>", index.index('id="openings-period"'))]
-    assert 'class="active" data-days="0"' in period and 'data-days="30"' in period
+    # The period filter has no 90-day option, so the tab starts on all time with 30 days as the other choice.
+    period = index.split('id="openings-period"', 1)[1].split("</select>", 1)[0]
+    assert re.findall(r'<option value="(\d+)"( selected)?>', period) == [("0", " selected"), ("30", "")]
     insights_js = _served_js("insights.js")
     assert 'let openingsClass = "rapid";' in insights_js and "let openingsDays = 0;" in insights_js
     init = _body(insights_js, "export function initInsights(")
     assert 'classPicker("openings-class", OPENINGS_CLASS_KEY, openingsClass' in init
-    assert 'segment("openings-period", "days"' in init and 'segment("openings-side", "side"' in init
     load = _body(insights_js, "async function loadOpenings(")
     assert "query(openingsDays, openingsClass)" in load and "/api/insights/openings?${q}" in load
     assert "if (seq !== loads.openings) return;" in load
     render = _body(insights_js, "function renderOpenings(")
     assert "scopeHtml({ ...d, summary: d.scope })" in render and "rankedHtml(d.tags.lines, [d.tags.unranked])" in render
-    assert "escapeHtml(node.text)" in _body(insights_js, "function treeNode(")
+    assert "escapeHtml(node.text)" in _body(insights_js, "function nodeDetail(")
     assert "renderMarkdown(row.text)" in _body(insights_js, "function leakCard(")
     assert "renderMarkdown(row.text)" in _body(insights_js, "function openList(")
     # Every row opens through openGameAt; "Practise from here" adds the practice option.
@@ -1299,111 +1582,102 @@ def test_the_openings_tab_defaults_to_rapid_and_shows_only_server_text():
         assert formatting not in insights_js, formatting
 
 
-def test_the_openings_tree_renders_its_board_before_the_move_list():
-    insights_js = _served_js("insights.js")
-    side = _body(insights_js, "function renderSide(")
-    assert 'wrapper.className = "op-board-tree";' in side
-    assert 'treeBoardElement.className = "op-board";' in insights_js
-    assert 'list.className = "op-tree";' in _body(insights_js, "function treeList(")
-    assert 'const treeBoardCaption = document.createElement("figcaption");' in insights_js
-    assert 'treeBoardCaption.className = "op-board-caption";' in insights_js
-    assert "figure.append(treeBoardElement, treeBoardCaption);" in side
-    assert "wrapper.append(figure, treeList(side.tree, null));" in side
-    assert "treeBoardCaption.append" not in insights_js
-    assert 'treeBoardCaption.textContent = `${node.label} · ${node.games} games`;' in _body(insights_js, "function selectTreeNode(")
-    assert "treeBoardCaption.textContent = leak.line;" in _body(insights_js, "function showLeak(")
-    assert "box.appendChild(wrapper);" in side
-
-
-def test_the_openings_board_draws_weak_arrows_last_and_weights_by_games():
-    select = _body(_served_js("insights.js"), "function selectTreeNode(")
-    order = "const children = [...node.children].sort((a, b) => Number(a.weak) - Number(b.weak));"
-    assert select.index(order) < select.index("treeBoard.setAutoShapes(children.map(")
-    assert 'brush: child.weak ? "red" : "paleGrey"' in select
-    assert "lineWidth: 4 + Math.floor(9 * child.games / node.games)" in select
-
-
-def test_selected_weak_row_shows_up_to_three_leaks_inline_and_clicking_one_draws_its_arrows():
-    js = _served_js("insights.js")
-    assert 'treeLeaks.className = "op-leaks";' in js
-    select = _body(js, "function selectTreeNode(")
-    assert "const { row } = treeRows.get(node);" in select
-    assert select.index("treeLeaks.remove();") < select.index("treeLeaks.replaceChildren();") < select.index("if (!node.weak) return;")
-    assert select.index("openings.leaks.filter(") < select.index("if (!matches.length) return;") < select.index("row.after(treeLeaks);")
-    assert "if (selectionChanged && node.children.length)" in select and "row.parentElement.open = true;" in select
-    assert "clickEvent?.preventDefault();" in select
-    assert 'leak.side === node.side && (leak.line === node.line || leak.line.startsWith(node.line + " "))' in select
-    assert "matches.slice(0, 3)" in select and "button.textContent = leak.summary;" in select
-    assert 'button.addEventListener("click", () => showLeak(leak, button));' in select
-    assert (
-        select.index("row.after(treeLeaks);")
-        < select.index("treeLeaks.appendChild(button);")
-        < select.index('treeLeaks.scrollIntoView({ block: "nearest" });')
-    )
-    show = _body(js, "function showLeak(")
-    assert "fen: leak.fen" in show and "orientation: leak.side" in show and "lastMove: leak.last_uci ?" in show
-    assert '[[leak.played_uci, "red"], [leak.best_uci, "green"]]' in show and "treeBoard.setAutoShapes(arrows.map(" in show
-    assert 'leakWhy.textContent = leak.why.join(" → ");' in show and "button.after(leakWhy);" in show
-    assert "selectedNode =" not in show
-
-
-def test_left_from_a_leak_restores_its_node_before_normal_tree_navigation():
-    js = _served_js("insights.js")
-    navigate = _body(js, "function navigateTree(")
-    back = navigate[navigate.index("if (activeLeakButton)") : navigate.index("selectTreeNode(parent);")]
-    assert back.index('if (e.key === "ArrowLeft")') < back.index("selectTreeNode(selectedNode);") < back.index("return;")
-    assert "activeLeakButton = null;" in _body(js, "function selectTreeNode(")
-    assert 'e.key === "ArrowRight"' in navigate and "selectTreeNode(child);" in navigate
-
-
-def test_clicking_an_open_unselected_row_preserves_it_and_a_selected_row_toggles():
-    node = _body(_served_js("insights.js"), "function treeNode(")
-    click = node.split('row.addEventListener("click", (e) => {', 1)[1].split("});", 1)[0]
-    assert "const returningFromLeak = activeLeakButton && node === selectedNode;" in click
-    guard = "if (returningFromLeak || (node !== selectedNode && item.open && e.detail > 0)) e.preventDefault();"
-    assert click.index(guard) < click.index("selectTreeNode(node, e);")
-    assert click.count("preventDefault(") == 1
-
-
-def test_the_openings_board_sticks_beside_the_tree_and_marks_the_selected_row():
-    css = _served_js("styles.css")
+def test_the_openings_page_reads_from_the_place_to_the_replies_to_the_lists():
+    page = _served_js("index.html").split('id="openings-view"', 1)[1].split("</section>", 1)[0]
+    order = [
+        "openings-side", "openings-choice", "openings-results", "op-caption", "op-board", "op-back", "op-heading",
+        "op-replies", "op-weakest", "op-practise", "op-detail", "openings-scope", "openings-status", "openings-body",
+    ]
+    assert sorted(order, key=lambda name: page.index(f'id="{name}"')) == order
+    # The board is a picture with the words of the place, and a change of the place is read out.
+    assert 'role="img" aria-labelledby="op-caption"' in _tag(page, "op-board")
+    assert 'aria-live="polite"' in _tag(page, "op-caption")
+    # On a phone these two are pictures only.
+    assert [re.search(r'aria-label="([^"]+)"', _tag(page, name))[1] for name in ("op-start", "op-back")] == ["Back to start", "Back one move"]
     assert '<header id="root-header" class="pine">' in _served_js("index.html")
-    assert "position: sticky" not in css.split("#root-header {", 1)[1].split("}", 1)[0]
-    layout = _body(css, ".op-board-tree {")
-    assert "display: grid;" in layout and "align-items: start;" in layout and "gap: var(--gutter);" in layout
-    assert "grid-template-columns: minmax(0, var(--default-track)) minmax(0, 1fr);" in layout
-    assert ".op-board-tree { --default-track: min(60%, 600px, max(400px, 100svh - 200px)); }" in css
-    assert ".op-board-tree { --default-track: calc(100% - 330px - var(--gutter)); }" in css
-    figure = _body(css, ".op-board-tree > figure {")
-    assert "position: sticky;" in figure and "top: calc(16px + env(safe-area-inset-top));" in figure
-    assert ".op-board-tree > figure:has(" not in css
-    assert "width: 100%; height: auto; aspect-ratio: 1;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
-    assert "text-align: center;" in css.split(".op-board-caption {", 1)[1].split("}", 1)[0]
-    assert "outline: 2px solid var(--action);" in css.split(".op-row.op-selected {", 1)[1].split("}", 1)[0]
+    assert "position: sticky" not in _body(_served_js("styles.css"), "#root-header {").split("}", 1)[0]
 
 
-def test_the_phone_openings_board_leaves_space_for_three_tree_rows():
-    css = _served_js("styles.css")
-    phone = _media(css, "(max-width: 640px), (640px < width < 960px)")
-    stack = phone.split(".op-board-tree {", 1)[1].split("}", 1)[0]
-    assert "display: block;" in stack
-    assert "--op-rows: max(var(--op-measured-rows, 0px), 3 * (var(--op-row-min-height) + 2em));" in stack
-    figure = phone.split(".op-board-tree > figure {", 1)[1].split("}", 1)[0]
-    assert "position: static;" not in figure and "top: env(safe-area-inset-top);" in figure
-    assert "width: 100%;" in css.split(".op-board {", 1)[1].split("}", 1)[0]
-    board = phone.split(".op-board {", 1)[1].split("}", 1)[0]
-    assert "max-width: max(0px, 100svh - env(safe-area-inset-top) - var(--op-tabs, 60px) - env(safe-area-inset-bottom)" in board
-    assert "- var(--op-caption, 1lh) - 16px - var(--op-rows));" in board
-    measure = _body(_served_js("insights.js"), "function measureTree(")
-    assert "row.offsetHeight" in measure and "if (++rows === 3) break;" in measure
-    assert "treeBoardCaption.offsetHeight" in measure and 'document.querySelector(".tabs").offsetHeight' in measure
-    assert 'figure.classList.toggle("op-unpinned", limit < 120)' in measure
-    assert ".op-board-tree > figure.op-unpinned { position: static; }" in phone
+def _openings_rules(media: str) -> dict[str, str]:
+    return {name: text for around, name, text in _rules(_served_js("styles.css")) if around == media}
+
+
+def test_the_board_the_first_replies_and_practise_fill_the_first_screen_of_a_phone():
+    css, phone = _openings_rules(""), _openings_rules("@media (width < 960px)")
+    title, choice, steps = map(int, re.findall(r"minmax\((\d+)px, auto\)", css[".op-place"]))
+    heights = [
+        int(re.search(r"min-height: (\d+)px;", css[name])[1]) for name in (".op-next-head", "#op-replies button", ".op-go")
+    ]
+    nav = 60
+    rest = title + choice + steps + sum(heights) + nav
+    size = " ".join(phone['body[data-view="openings"]'].split())
+    room = f"100svh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - {rest}px"
+    assert f"clamp( min(80vw, 393px), {room}, min(100vw, 540px) - 2 * var(--gutter) )" in size
+    assert "padding-inline: calc((100% - var(--wrap)) / 2);" in css[".op-place"]
+    # With more replies the last row stays above the menu, but never on top of the first replies.
+    above = f"100svh - env(safe-area-inset-top) - {rest - nav}px - var(--board-size)"
+    assert "position: sticky;" in css[".op-go"]
+    assert f"bottom: min({nav}px + env(safe-area-inset-bottom), {above});" in css[".op-go"]
+    # The lowest phone has room for the smallest board and the first replies.
+    low = _openings_rules("@media (width < 960px) and (max-height: 625px)")
+    rows = sum(map(int, re.findall(r"minmax\((\d+)px, auto\)", low[".op-place"])))
+    head, reply = (int(re.search(r"min-height: (\d+)px;", low[name])[1]) for name in (".op-next-head", "#op-replies button"))
+    assert rows + 80 * 375 // 100 + head + reply + nav <= 560
+
+
+def test_the_list_of_the_openings_choices_has_room_for_a_finger():
+    root = _served_js("styles.css").split(":root {", 1)[1].split("}", 1)[0]
+    lines = {name: 16 * float(size) for name, size in re.findall(r"--(small|caption): .*?/([\d.]+)rem", root)}
+    css, laptop = _openings_rules(""), _openings_rules("@media (min-width: 960px)")
+    above, _, below = map(int, re.findall(r"-(\d+)px", css["#openings-choice::before"]))
+    assert above + below + min(lines.values()) >= 44
+    [line] = re.findall(r"/([\d.]+)rem", laptop[".op-choice"])
+    [around, _] = map(int, re.findall(r"-(\d+)px", laptop["#openings-choice::before"]))
+    assert 2 * around + 16 * float(line) >= 44
+
+
+def test_the_laptop_shows_the_openings_board_beside_its_replies_on_the_pine_of_a_task():
+    laptop = _openings_rules("@media (min-width: 960px)")
+    sizes = laptop['body[data-view="openings"]']
+    assert "--wrap: var(--measure);" in sizes and "--field: calc(var(--mast) + var(--upper));" in sizes
+    main = laptop['[data-view="openings"] main']
+    assert "/ var(--board-size) minmax(0, 1fr);" in main and "column-gap: var(--aisle);" in main
+    [pine] = re.findall(r"background: linear-gradient\(.*?;", main)
+    assert _media(_served_js("styles.css"), "(min-width: 960px)").count(pine) == 2, "the pine of a task"
+    # The table with the board stands beside all that is about the place. The lists lie below both, or beside a board without a place.
+    places = {
+        ".op-table": "1 / 1 / 5 / 2", ".op-head": "1 / 2", '[data-view="openings"] #root-header': "1 / 2",
+        '[data-view="openings"] #route-message': "2 / 2", "#op-next": "3 / 2", "#op-detail": "4 / 2",
+        ".op-report": "5 / 1 / auto / -1", "#op-next[hidden] ~ .op-report": "3 / 2 / 5 / 3",
+    }
+    assert {name: re.search(r"grid-area: ([^;]+);", laptop[name])[1] for name in places} == places
+    page = _served_js("index.html")
+    assert "desktop" in _tag(page, "op-line") and '<div class="op-above desktop">' in page
+
+
+def test_the_rings_and_the_bars_of_the_openings_page_stand_out():
+    css, laptop = _openings_rules(""), _openings_rules("@media (min-width: 960px)")
+    # The pine gives its butter ring to everything on it, also to the light list and buttons that lie there.
+    assert css["#openings-filter .group :focus-visible"].strip() == "outline-color: var(--action);"
+    assert laptop[".op-table .op-steps :focus-visible"].strip() == "outline-color: var(--action);"
+    assert css["#op-practise:focus-visible"].strip() == "outline-color: var(--surface); outline-offset: -5px;"
+    # The usual track of a bar has nearly the colour of the tile.
+    assert "background: color-mix(in srgb, var(--action) 20%, var(--wash));" in css["#op-replies .bar"]
+
+
+def test_the_openings_page_hides_what_has_nothing_to_say():
+    css, laptop = _openings_rules(""), _openings_rules("@media (min-width: 960px)")
+    empty = [css["#op-next:not(:has(.op-score)) .op-score-label"], css[".op-leaks:empty"], css[".op-leaks > :empty"], laptop["#op-line:empty"]]
+    assert {rule.strip() for rule in empty} == {"display: none;"}
+    assert css[".op-go:not(:has(> :not([hidden])))"].strip() == "visibility: hidden;"
+    assert css["#op-weakest[hidden] + #op-practise"].strip() == "flex: 1;"
+    # The arrow of the weakest line turns round when a press leads back.
+    assert css['#op-weakest[aria-pressed="true"] .icon'].strip() == "transform: rotate(180deg);"
 
 
 def test_a_leak_card_keeps_the_best_move_behind_show_best():
     # The card said "you played 5. Nf3 ×4; best 5. d4" right above "Practise from here". The server sends
-    # the best move apart, and the card shows it only once "Show best ▾" is tapped.
+    # the best move apart, and the card shows it only once "Show best" is tapped.
     insights_js = _served_js("insights.js")
     card = _body(insights_js, "function leakCard(")
     assert "text.innerHTML = renderMarkdown(row.text);" in card
@@ -1414,8 +1688,6 @@ def test_a_leak_card_keeps_the_best_move_behind_show_best():
     assert 'document.createElement("details")' in box and 'document.createElement("summary")' in box
     assert ".open" not in box, "the best move starts hidden"
     css = _served_js("styles.css")
-    assert '.op-games > summary::after, .op-best > summary::after { content: " ▾"; white-space: pre; }' in css
-    assert '.op-games[open] > summary::after, .op-best[open] > summary::after { content: " ▴"; }' in css
 
 
 def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
@@ -1432,7 +1704,7 @@ def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
 
 def test_a_history_entry_keeps_the_report_and_its_place():
     index = TestClient(app_module.create_app()).get("/").text
-    games = index.split('id="history-col"', 1)[1].split("</aside>", 1)[0]
+    games = index.split('id="history-col"', 1)[1].split('id="insights"', 1)[0]
     insights = index.split('id="insights"', 1)[1].split('id="openings-view"', 1)[0]
     assert 'id="insights' not in games and 'id="openings-body"' not in games + insights
     assert "Most played openings" not in _served_js("insights.js")
@@ -1617,42 +1889,35 @@ def test_from_your_games_statcard_renders_the_server_lines():
     assert 'st[mine ? "deck" : puzzleSource]' in stats and "escapeHtml(line)" in stats
 
 
-def test_the_phone_tab_names_the_interface_and_says_when_a_vpn_is_on():
+def test_the_phone_group_names_the_interface_and_says_when_a_vpn_is_on():
     # /api/phone-access reports the interface the QR address belongs to and whether a VPN tunnel is
-    # up (tests/test_phone_access.py); the Phone tab turns that into one note.
+    # up (tests/test_phone_access.py); the Phone group turns that into one note.
     main_js = _served_main_js()
     note = _body(main_js, "function phoneNetworkNote(")
     assert "new URL(st.address || st.url).hostname" in note
     assert "This computer's address is ${escapeHtml(ip)} (${escapeHtml(st.interface)})." in note
     assert 'if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");' in note
-    assert '`<div class="pp-note">${notes.join(" ")}</div>`' in note
+    assert '`<p class="pp-note">${notes.join(" ")}</p>`' in note
     # Under the QR code's address, and with "not on a network" (when only a VPN tunnel has one).
     page = _body(main_js, "async function renderPhoneAccess(")
     assert page.count("phoneNetworkNote(st) +") == 2
     qr = page[page.index("if (st.active && st.url)") : page.index("if (st.active) {")]
-    assert qr.index('<div class="pp-url">') < qr.index("phoneNetworkNote(st)")
+    assert qr.index('<p class="pp-url">') < qr.index("phoneNetworkNote(st)")
     no_address = page[page.index("if (st.active) {") : page.index("if (st.enabled)")]
     assert "phoneNetworkNote(st)" in no_address
 
 
-def test_the_phone_tab_can_make_a_new_pairing_key():
-    # The key now survives restarts (tests/test_pairing.py), so the Phone tab offers a new one on purpose,
-    # as a button in the same row style as "Turn on", next to the note that explains what it does.
+def test_the_phone_group_asks_before_it_makes_a_new_pairing_key():
+    # The key survives restarts (tests/test_pairing.py), so a new one is made on purpose. It logs every phone out, so the
+    # button first asks (tests/js/places.mjs plays it).
     main_js = _served_main_js()
     page = _body(main_js, "async function renderPhoneAccess(")
     qr = page[page.index("if (st.active && st.url)") : page.index("if (st.active) {")]
-    button = '<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>'
-    assert button in qr
-    assert qr.index("private pairing key") < qr.index(button) < qr.index("PHONE_HELP_HTML")
+    assert qr.index("private pairing key") < qr.index('id="pp-new-key"') < qr.index('id="pp-replace" hidden') < qr.index("PHONE_HELP_HTML")
+    assert qr.index('id="pp-cancel-key"') < qr.index('id="pp-replace-key"')
     assert "Paired phones stay paired when the app restarts." in qr
-    assert '$("pp-new-key").onclick = newPairingKey;' in qr
-    action = _body(main_js, "function newPairingKey(")
-    assert 'runPhoneAction($("pp-new-key"), "Making a new key…",' in action
-    assert 'fetch("/api/phone-access/new-key", { method: "POST" })' in action
-    # Same busy-button / redraw flow as "Turn on": the QR is redrawn from /api/phone-access.
-    assert "runPhoneAction(" in _body(main_js, "function turnOnPhoneAccess(")
-    runner = _body(main_js, "async function runPhoneAction(")
-    assert 'fetch("/api/phone-access")' in runner and "await renderPhoneAccess(st, gen);" in runner
+    assert main_js.count('fetch("/api/phone-access/new-key", { method: "POST" })') == 1
+    assert 'fetch("/api/phone-access/new-key", { method: "POST" })' in _body(main_js, "async function newPairingKey(")
     # Nothing on the page still says a restart changes the key.
     assert "changes the key" not in main_js and "changes the pairing key" not in main_js
 
@@ -1708,12 +1973,21 @@ def test_clicking_a_choice_selects_its_source():
 
 
 def test_a_row_that_unfolds_points_down_when_it_is_open():
-    # The rows of a puzzle, of Insights and of Progress are one kind of row.
-    rows = ":is(.reading summary, .insights-more > summary, #train-stats summary)"
-    arrow = _declared(rows + "::after")
+    # One drawn arrow for all of them: rows of a page, and buttons that show more below themselves.
+    rows = ".reading summary, .insights-more > summary, #train-stats summary, .pp-help summary, .stats summary, .op-games > summary, .op-best > summary"
+    buttons = ".pz-progress-head, .pz-statcard-toggle, .coach-toggle, .movelist-expand"
+    arrow = _declared(f":is({rows}, {buttons})::after")
     assert "border-width: 2px 2px 0 0;" in arrow and "transform: rotate(45deg);" in arrow
-    assert "display: none;" in _declared(rows + "::-webkit-details-marker")
-    assert "transform: rotate(135deg);" in _declared(":is(.reading details, .insights-more, #train-stats)[open] > summary::after")
+    assert "display: none;" in _declared(f":is({rows})::-webkit-details-marker")
+    # In one :is() with the id, or the rule above would win over an open button.
+    opened = ":is(.reading details, .insights-more, #train-stats, .pp-help, .stats, .op-games, .op-best)[open] > summary"
+    assert "transform: rotate(135deg);" in _declared(f':is({opened}, :is({buttons})[aria-expanded="true"])::after')
+
+
+def test_the_pages_draw_their_signs():
+    # Typed, some of these characters are coloured pictures on a phone, and none of them has the line of the icons.
+    for name in ("index.html", "main.js", "training.js", "insights.js", "notes.js", "styles.css"):
+        assert not set("▶◀▸◂▾▴▲▼›↩⟳×🔥") & set(_served_js(name)), name
 
 
 def test_train_my_weaknesses_belongs_to_tactics():
@@ -1977,8 +2251,8 @@ def test_today_shows_the_last_game_and_keeps_return_separate():
     assert history.index("if (seq !== historyGen) return;") < history.index("renderLastGame(true)")
     assert history.rindex("if (seq !== historyGen) return;") < history.index("historyGames = data.games") < history.index("renderLastGame();")
     last = _body(main, "function renderLastGame(")
-    assert "const [game] = historyGames;" in last and "timeControl(game.pgn)" in last and "resultClass(game.player_result)" in last
-    assert "renderReview();" in last and "sessionRating({ start: before, end: after, change: after - before })" in last
+    assert "const [game] = historyGames;" in last and "gameTitle(game, game.reviewed_side, isMine(game))" in last
+    assert "renderReview();" in last and "gameFacts(game)" in last and "ratingText(game.rating, true)" in last
     init = _body(main, "function initNavigation(")
     assert '$("today-import").addEventListener("click", importGame)' in init and 'navigate("review", liveReview)' in init
     wider = main.split('PHONE_MQ.addEventListener("change", () => {', 1)[1].split("});", 1)[0]

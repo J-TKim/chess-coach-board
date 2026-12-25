@@ -38,7 +38,7 @@ const cards = {
     question: "Is Nxe5 safe?", day: day(3, 10, 2) },
   lines: { id: "line-1", source: "lines", kind: "reply", side_to_move: "white", fen: beginning, question: "What do you play now?",
     words: ["You: e4", "They: e5", "You: Nf3", "They: Nc6"], day: day(3, 10, 2) },
-  lichess: { id: "tac-1", source: "lichess", side_to_move: "white", fen: fork, solve_fen: fork, rating: 900, your_rating: 1200, themes: ["fork", "short"] },
+  lichess: { id: "tac-1", source: "lichess", side_to_move: "white", fen: fork, solve_fen: fork, rating: 900, your_rating: 1200, themes: ["fork", "short", "hangingPiece"] },
   your_games: { ...game, id: "own-1", source: "your_games", side_to_move: "white", fen: opened, solve_fen: opened, played_uci: "d2d4", played_san: "d4",
     win_drop: 36.2, games: 2, dates: ["Jan 2", "Jan 3"] },
   endgame: { ...game, id: "end-1", source: "endgame", side_to_move: "white", fen: rooks, goal: "draw", move_index: 1, move_limit: 5, move_number: 40,
@@ -79,10 +79,10 @@ const lines = changes => ({
   show: show(spanish, [["After 4 moves", 4], ["Your move", 5]], "Your bishop goes to b5.", "Black attacks it."),
   marks: { move: "f1b5", squares: [] }, day: day(4, 10, 3), ...changes,
 });
-const slip = { ok: false, goal: "draw", moves: [{ uci: "e2e7", san: "Re7", secs: 2.5 }], median_secs: 2.5, counted: true, phase: "rook", outcome: "lost",
+const slip = { ok: false, goal: "draw", moves: [{ uci: "e2e7", san: "Re7", secs: 2.5 }], median_secs: 2.5, counted: true, phase: "rook", outcome: "loss",
   slip: { move_number: 40, san: "Re7", better_san: "Rxe8+", better_uci: "e2e8" }, day: day(1, 3, 0),
   line: { ucis: ["e8e7"], sans: ["Rxe7"] }, show: show(retaken, [["Your move", 1], ["Rook takes", 2]], "If you play Re7, Black takes your rook on e7.") };
-const held = { ok: true, goal: "draw", moves: [{ uci: "e2e8", san: "Rxe8+", secs: 3 }], median_secs: 3, counted: true, phase: "rook", outcome: "kept", day: day(1, 3) };
+const held = { ok: true, goal: "draw", moves: [{ uci: "e2e8", san: "Rxe8+", secs: 3 }], median_secs: 3, counted: true, phase: "rook", outcome: "draw", day: day(1, 3) };
 const days = {
   day: "2026-01-05", daily_streak: 3, best_daily_streak: 5, goals: { lines: 10, endgame: 3 },
   scan: { done: 4, total: 10, clean: 3, text: "Today 4/10" }, safety: day(10, 10), tactics: day(4, 10, 3), your_games: day(2, 6, 1),
@@ -93,7 +93,7 @@ const answers = {
   [done + "day"]: days,
   [done + "next"]: url => cards[/source=(\w+)/.exec(url)?.[1] ?? "lichess"],
   [done + "preview"]: {},
-  [done + "state"]: { rating: 1200, daily_streak: 3, best_daily_streak: 5 },
+  [done + "state"]: { rating: 1200, daily_streak: 3, best_daily_streak: 5, weak_themes: [{ theme: "hangingPiece", rate: 0.4 }] },
   [done + "solution"]: { solve_fen: fork, solution_uci: forked.ucis, solution_san: forked.sans, show: forkShow },
   [done + "explain"]: { answer: "The knight forks.", session_id: "made-up" },
   "/api/chat": { answer: "Because." },
@@ -118,7 +118,7 @@ async function start(changes = {}, options) {
   }, ({ now }) => ({
     Chess, validateFen, AbortSignal,
     Chessground: (_, { events }) => {
-      if (!events) return {};
+      if (!events) return { state: { dom: { bounds: { clear: noop } } }, set: noop, setAutoShapes: noop };
       board.play = events.move;
       board.touch = events.select;
       return {
@@ -410,8 +410,9 @@ for (const [source, result, answer] of [
     fen: after(fork, ...forked.ucis), arrows: [arrow("c7a8", "green")],
   });
   assert.equal(text(page.$("pz-rating-change")), "1200 → 1208 (+8)");
-  assert.equal(text(page.$("pz-theme")), "Theme: fork");
+  assert.equal(text(page.$("pz-theme")), "Theme: fork, hanging piece");
   assert.match(text(page.$("pz-quiz-result")), /Nc7\+ Kd8 Nxa8/);
+  assert.match(text(page.$("pz-statcard")), /hanging piece 40%$/);
 }
 {
   const page = await open("lichess");
@@ -594,8 +595,16 @@ for (const [card, line] of [
   assert.match(text(page.$("pz-quiz-result")), /Your moves: 3s/);
   assert.equal(page.$("pz-endgame-retry").shown || page.$("pz-endgame-show").shown, false);
 }
-// A second try that does not count.
+// A second try that does not count, and a run without a slip in which the engine still sees less at the end than at the start.
 for (const [result, verdict, answer, told] of [
+  [{ ...held, outcome: "win" }, ["Right", "First try 1/1"], "Held the draw for 1 move.", []],
+  [{ ...held, outcome: "loss" }, ["Right", "First try 1/1"], "No mistake in 1 move.",
+    ["The engine now sees a lost position here, but none of your moves gave the draw away."]],
+  [{ ...held, goal: "win", outcome: "win" }, ["Right", "First try 1/1"], "Kept the win for 1 move.", []],
+  [{ ...held, goal: "win", outcome: "draw" }, ["Right", "First try 1/1"], "No mistake in 1 move.",
+    ["The engine now sees a draw here, but none of your moves gave the win away."]],
+  [{ ...held, goal: "win", outcome: "draw", counted: false }, ["Right", "after a miss"], "No mistake this time.",
+    ["The engine now sees a draw here, but none of your moves gave the win away.", "Your first try still counts as a miss."]],
   [{ ...held, counted: false }, ["Right", "after a miss"], "Held the draw this time.", ["Your first try still counts as a miss."]],
   [{ ...slip, counted: false }, ["Wrong", "Unscored"], "Move 40: Re7 lost the draw.", ["If you play Re7, Black takes your rook on e7."]],
 ]) {
@@ -1153,7 +1162,7 @@ for (const [late, following] of [["day", "scan"], ["preview?source=scan", "liche
   const page = await open("lichess", { [done + "day"]: () => ({ ...days, tactics: day(asked++ < 2 ? 9 : 10, 10) }), [done + "answer"]: scan() });
   await move(page, "d5", "c7");
   await move(page, "c7", "a8");
-  assert.deepEqual([text(page.$("pz-next-label")), more(page), asked, text(page.$("pz-theme"))], ["Tactic or not?", true, 3, "Theme: fork"]);
+  assert.deepEqual([text(page.$("pz-next-label")), more(page), asked, text(page.$("pz-theme"))], ["Tactic or not?", true, 3, "Theme: fork, hanging piece"]);
   await press(page, "pz-next", 1000);
   await press(page, "pz-scan-no", 1000);
   assert.deepEqual([page.$("pz-result").shown, text(page.$("pz-theme"))], [true, ""]);
@@ -1310,10 +1319,9 @@ for (const [source, changes, finish, onward] of [
   await press(page, "task-back", 1000);
   await press(page, "pz-mode-storm", 500);
   page.asked("/api/puzzle/preview?source=scan"); // by Today
-  await press(page, "pz-storm-start", 3000);
-  await press(page, page.document.querySelector(".pz-storm-review-row"), 100);
-  assert.deepEqual([text(page.$("pz-verdict")), kind(page), text(page.$("pz-next-label"))], ["Missed You played White", "bad", "Back to results"]);
-  assert.deepEqual([page.board.arrows, page.$("pz-replay").shown], [[arrow("d5b4", "red")], false]);
+  await press(page, "pz-storm-start", 300);
+  assert.deepEqual([text(page.$("pz-verdict")), kind(page)], ["Missed You played White", "bad"]);
+  assert.deepEqual([page.board.arrows, page.$("pz-replay").shown], [[arrow("d5b4", "played")], false]);
   await page.pass(playedOut);
   assert.deepEqual([page.$("pz-scenes").shown, text(page.$("pz-review-label")), page.board.fen], [false, "Move 3 of 3", after(fork, ...forked.ucis)]);
   assert.match(text(page.$("pz-quiz-result")), /Moves: Nc7\+ Kd8 Nxa8$/);
@@ -1326,7 +1334,4 @@ for (const [source, changes, finish, onward] of [
   await page.pass(playedOut);
   assert.deepEqual([page.$("pz-result").shown, text(page.$("pz-review-label")), more(page)], [true, "Move 3 of 3", false]);
   assert.deepEqual(["lichess", "scan"].flatMap(source => page.asked("/api/puzzle/preview?source=" + source)), []);
-  await press(page, "pz-next", 100);
-  assert.deepEqual([page.$("pz-storm").shown, page.$("pz-result").shown, page.$("pz-review-nav").shown], [true, false, false]);
-  assert.equal(page.$("pz-position").shown, false, "the results have no position of their own");
 }

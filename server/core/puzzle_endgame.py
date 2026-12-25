@@ -146,6 +146,14 @@ def _engine_move(board: chess.Board, line: engine.EngineLine | None = None) -> c
     return chess.Move.from_uci(uci)
 
 
+def _best_move(puzzle: dict) -> str:
+    before = puzzle["board"]
+    best = puzzles.to_uci(before.fen(), puzzle["best_uci"] or "")
+    if not best:
+        best = puzzle["best_uci"] = _engine_move(before).uci()
+    return best
+
+
 def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     puzzle = prog.puzzle
     invalid = {"correct": False, "is_complete": False}
@@ -168,6 +176,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     san = board.san_and_push(chess.Move.from_uci(uci))
     moves = [*puzzle["steps"], {"uci": uci, "san": san, "secs": secs}]
     goal = puzzle["goal"]
+    held = puzzle.get("held", goal)
     final = history._player_result(board.result(claim_draw=True), puzzle["color"])
     after = final
     if after is None and tablebase.count_men(board) <= tablebase.PIECE_LIMIT:
@@ -183,7 +192,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         after = result_class(win)
         within_margin = puzzle_mistakes.is_solved(puzzle, {"win_swing": puzzle["baseline"] - win})
 
-    ok = CLASSES.index(after) >= CLASSES.index(goal) or within_margin
+    ok = CLASSES.index(after) >= CLASSES.index(held) or within_margin or uci == _best_move(puzzle)
     reply = {}
     continuation = None
     if ok and final is None and len(moves) < MOVE_LIMIT:
@@ -194,13 +203,12 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         if final is None:
             continuation = line
         else:
-            ok = CLASSES.index(final) >= CLASSES.index(goal)
+            ok = CLASSES.index(final) >= CLASSES.index(held) or uci == _best_move(puzzle)
 
     better = None
     shown = []
     if not ok:
-        best = puzzles.to_uci(before.fen(), puzzle["best_uci"] or "")
-        better = chess.Move.from_uci(best) if best else _engine_move(before)
+        better = chess.Move.from_uci(_best_move(puzzle))
         if final is None:
             try:
                 shown = (line or _search(board)).pv_uci
@@ -213,6 +221,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         puzzle.update(
             board=board, steps=moves, baseline=100 - continuation.win_percent,
             best_uci=continuation.pv_uci[1] if len(continuation.pv_uci) > 1 else None,
+            held=held if within_margin else min(held, after, key=CLASSES.index),
         )
         return {**response, "move_index": len(moves) + 1}
 

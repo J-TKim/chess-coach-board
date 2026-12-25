@@ -10,7 +10,7 @@ Mechanics (Lichess-storm-inspired, tuned by the constants below):
   - Each solved puzzle scores +1 and grows a combo; every `_COMBO_BONUS_EVERY` in a row adds
     `_COMBO_TIME_BONUS` seconds. A wrong move breaks the combo and costs `_WRONG_PENALTY` seconds.
   - Difficulty ramps up as you go (`_RAMP_PER_SOLVE`), starting a little below your rating.
-  - The run ends when the clock hits zero; the highscore is persisted then.
+  - The run ends when the clock hits zero or the player ends it; the highscore is persisted then.
 
 Best-effort throughout: a storm bug must never break the board. `now` is injectable on every entry
 point so the whole thing is unit-testable with a fake clock (no sleeping, no wall-time flakiness).
@@ -37,19 +37,22 @@ _RATING_FLOOR, _RATING_CEIL = 600.0, 2600.0
 class StormRun:
     """One timed rush. Holds the clock, the running score/combo, and repeat-avoidance for the run."""
 
-    def __init__(self, base_rating: float, seed: int, started_at: float, duration: int) -> None:
+    def __init__(
+        self, base_rating: float, seed: int, started_at: float, duration: int, *, previous_high: int,
+    ) -> None:
         self.base_rating = float(base_rating)
         self.seed = int(seed)
         self.started_at = started_at
         self.deadline = started_at + duration
+        self.previous_high = previous_high
         self.score = 0            # puzzles solved
         self.combo = 0            # current consecutive solves
         self.best_combo = 0
         self.misses = 0
         self.results: list[bool] = []   # per resolved puzzle (True solved / False missed)
         # One record per resolved puzzle so the run can be reviewed with the AI coach after time-up
-        # (id/fen/themes/rating + whether it was solved + the move the solver played). Kept until the
-        # run is cleared (leaving storm / starting a new run), so a post-run review is refresh-safe.
+        # (id/fen/themes/rating + whether it was solved + the move the solver played). Kept until a
+        # new run starts, so a post-run review is refresh-safe.
         self.log: list[dict] = []
         self.run_seen: set[str] = set()  # ids served THIS run (not the global seen set - storm is casual)
         self.ended = False
@@ -75,6 +78,7 @@ def _log_entry(puzzle: dict, *, solved: bool, your_move: Optional[str]) -> dict:
     return {
         "id": puzzle.get("id"),
         "fen": puzzle.get("solve_fen") or puzzle.get("fen"),  # the position the solver answered from
+        "last_move": puzzle["moves"][0] if puzzle.get("moves") else None,
         "side_to_move": puzzle.get("side_to_move", "white"),
         "themes": themes,
         "rating": int(round(float(puzzle.get("rating", 1500) or 1500))),
@@ -92,7 +96,10 @@ def start(state: dict, *, now: Optional[float] = None) -> dict:
     global _RUN
     t = _now(now)
     seed = (int(state.get("user_seed", 0)) ^ int(t)) & 0x7FFFFFFF
-    _RUN = StormRun(state.get("rating", 1500.0), seed, t, config.PUZZLE_STORM_DURATION)
+    _RUN = StormRun(
+        state.get("rating", 1500.0), seed, t, config.PUZZLE_STORM_DURATION,
+        previous_high=int(state.get("storm_high", 0) or 0),
+    )
     puzzle_rating.touch_daily_streak(state)
     puzzle_rating.save_state(state)
     first = _serve(_RUN, now=t)
@@ -199,6 +206,13 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
     return out
 
 
+def end(state: dict, *, now: Optional[float] = None) -> dict:
+    run = _RUN
+    if run is None:
+        return {"ended": True}
+    return _finish(run, state, now=_now(now))
+
+
 def state_view(*, now: Optional[float] = None) -> dict:
     """The live storm state (score, combo, remaining time), for the timer/scoreboard."""
     t = _now(now)
@@ -220,12 +234,12 @@ def state_view(*, now: Optional[float] = None) -> dict:
 
 def _finish(run: StormRun, state: dict, *, now: float, extra: Optional[dict] = None) -> dict:
     """End the run, persist the highscore + best combo, and return the final scoreboard."""
+    prog = puzzle_session.get_current()
+    if not run.ended and prog is not None and prog.id in run.run_seen:
+        puzzle_session.clear_current()
     run.ended = True
     run.deadline = min(run.deadline, now)
-    puzzle_session.clear_current()
-    new_high = run.score > int(state.get("storm_high", 0) or 0)
-    if new_high:
-        state["storm_high"] = run.score
+    state["storm_high"] = max(int(state.get("storm_high", 0) or 0), run.score)
     state["storm_best_combo"] = max(int(state.get("storm_best_combo", 0) or 0), run.best_combo)
     puzzle_rating.save_state(state)
     view = {
@@ -236,8 +250,9 @@ def _finish(run: StormRun, state: dict, *, now: float, extra: Optional[dict] = N
         "best_combo": run.best_combo,
         "misses": run.misses,
         "remaining": 0.0,
-        "high": int(state.get("storm_high", 0) or 0),
-        "new_high": new_high,
+        "high": state["storm_high"],
+        "new_high": run.score > run.previous_high,
+        "previous_high": run.previous_high,
         "results": run.results[-30:],
         "log": list(run.log),  # the per-puzzle review list for the post-run AI coach
     }
@@ -246,9 +261,3 @@ def _finish(run: StormRun, state: dict, *, now: float, extra: Optional[dict] = N
         merged.update(view)
         return merged
     return view
-
-
-def clear() -> None:
-    """Drop any active run (e.g. on leaving storm mode)."""
-    global _RUN
-    _RUN = None

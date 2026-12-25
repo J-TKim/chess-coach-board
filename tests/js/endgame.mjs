@@ -7,9 +7,9 @@ const html = read("index.html");
 const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const main = read("main.js");
 const start = "const startSource = " + main.match(/\$\("today-view"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
-const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat)\([^]*?\n\}/g).join("\n");
+const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat|themeName)\([^]*?\n\}/g).join("\n");
 const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
-const helpers = main.match(/const resultClass = .+|function (?:historyRow|remoteResult|timeControl|formatTimeControl|shortGameDate|squareXY)\([^]*?\n\}/g).join("\n");
+const helpers = main.match(/function squareXY\([^]*?\n\}/)[0];
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const noop = () => {};
@@ -83,7 +83,7 @@ const ctx = {
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
   ({ setPuzzleConfig, renderExercises, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
-     maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
+     maybeAutoload, trainingChoice, setPuzzleSettings })
 `, ctx);
 const click = button => app.startSource({ target: { closest: () => button } });
 for (const enabled of [false, true]) {
@@ -202,7 +202,7 @@ assert.equal($("pz-status").textContent, "Try again from here. This try doesn't 
 const corrected = await submit("f7f6", 2, 1);
 assert.equal(app.shapes().length, 0);
 corrected.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: false, goal: "draw", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip, day,
+  ok: true, counted: false, goal: "draw", outcome: "win", moves: [{ secs: 4 }, { secs: 2 }], median_secs: 3, game_slip, day,
 } }));
 await corrected.done;
 assert.equal($("pz-quiz-day").textContent, day.text);
@@ -245,7 +245,7 @@ assert.equal(board.movable.color, "black");
 assert.equal($("board").inert, false);
 const last = await submit("h7h6", 5);
 last.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: true, goal: "win", moves: [{ secs: 5 }], median_secs: 5, game_slip,
+  ok: true, counted: true, goal: "win", outcome: "win", moves: [{ secs: 5 }], median_secs: 5, game_slip,
 } }));
 await last.done;
 assert.equal($("pz-quiz-day").hidden, true);
@@ -265,7 +265,7 @@ for (const [index, uci] of users.entries()) {
   const request = await submit(uci, index + 1);
   request.resolve(json(index === 4 ? {
     correct: true, is_complete: true,
-    result: { ok: true, counted: true, goal: "draw", moves: users.map((_, i) => ({ secs: i + 1 })), median_secs: 3 },
+    result: { ok: true, counted: true, goal: "draw", outcome: "draw", moves: users.map((_, i) => ({ secs: i + 1 })), median_secs: 3 },
   } : { ...reply, move_index: index + 2, opponent_reply_uci: replies[index], opponent_reply_san: replies[index].slice(2) }));
   await request.done;
 }
@@ -304,7 +304,7 @@ for (const counted of [true, false]) {
 }
 const mate = await submit("g6g7", 3);
 mate.resolve(json({ correct: true, is_complete: true, result: {
-  ok: true, counted: false, goal: "win", moves: [{ secs: 3 }], median_secs: 3,
+  ok: true, counted: false, goal: "win", outcome: "win", moves: [{ secs: 3 }], median_secs: 3,
   game_slip: { move_number: 41, san: "Qf7" },
 } }));
 await mate.done;
@@ -361,7 +361,7 @@ async function slip(moves, { line, ...answer }) {
   await request.done;
   await tick();
 }
-const moves = (...sans) => `<button type="button" class="pz-ghost" data-answer-play>▶ Play line</button><p>Moves: ${sans.join(" ")}</p>`;
+const moves = (...sans) => `<button type="button" class="pz-ghost" data-answer-play>Play line</button><p>Moves: ${sans.join(" ")}</p>`;
 const keys = ["pz-endgame-retry", "pz-endgame-show"];
 const better = (fen, number, san, bar, times, details) => ({
   fen, move: "", movable: "", arrows: "green f7f6", bar, keys: keys.slice(0, 1),
@@ -453,25 +453,21 @@ for (const [id, bodyClass, key] of [
   ["pz-quiz-stats", "pz-scan-stats-body", "pzQuizStatsOpen"],
   ["pz-statcard", "pz-statcard-body", "pzWorkOnOpen"],
 ]) {
-  const card = $(id), button = element(), caret = element(), body = element();
-  card.querySelector = selector => ({
-    ".pz-statcard-toggle": button, ".pz-statcard-caret": caret, ["." + bodyClass]: body,
-  })[selector];
-  button.querySelector = selector => selector === ".pz-statcard-caret" ? caret : null;
+  const card = $(id), button = element(), body = element();
+  card.querySelector = selector => ({ ".pz-statcard-toggle": button, ["." + bodyClass]: body })[selector];
   button.nextElementSibling = body;
-  button.closest = caret.closest = selector => selector === ".pz-statcard-toggle" ? button : null;
+  button.closest = selector => selector === ".pz-statcard-toggle" ? button : null;
   body.closest = () => null;
   await app.loadPuzzleStatCard();
   assert.equal(card.hidden, false);
-  assert.match(card.innerHTML, /aria-expanded="false".*▸/);
+  assert.match(card.innerHTML, /aria-expanded="false"/);
   assert.ok(card.innerHTML.includes(`<div class="${bodyClass}" hidden>`));
-  for (const [target, open] of [[caret, true], [button, false]]) {
-    button.onclick?.({ target });
-    card.onclick?.({ target });
+  for (const open of [true, false]) {
+    button.onclick?.({ target: button });
+    card.onclick?.({ target: button });
     card.onclick?.({ target: body });
     assert.equal(body.hidden, !open);
     assert.equal(button["aria-expanded"], String(open));
-    assert.equal(caret.textContent, open ? "▾" : "▸");
     assert.deepEqual(writes.splice(0), [[key, open ? "1" : "0"]]);
   }
 }
@@ -507,11 +503,11 @@ Object.assign(ctx, {
 });
 for (const [username, url, loading, offline, empty, side] of [
   ["", "/api/chesscom/games?username=Test-Black&max=1", "Loading Test-Black's most recent chess.com game…",
-    "Could not reach Chess.com — pick a game from the Games panel.",
-    "No chess.com games found for Test-Black — pick one from the Games panel.", "black"],
+    "Could not reach Chess.com — pick a game from Games.",
+    "No chess.com games found for Test-Black — pick one from Games.", "black"],
   ["Test-White", "/api/lichess/games?username=Test-White&max=1", "Loading Test-White's most recent Lichess game…",
-    "Could not reach Lichess — pick a game from the Games panel.",
-    "No Lichess games found for Test-White — pick one from the Games panel.", "white"],
+    "Could not reach Lichess — pick a game from Games.",
+    "No Lichess games found for Test-White — pick one from Games.", "white"],
 ]) {
   ctx.appUsername = username;
   for (const [data, message, calls] of [
@@ -531,39 +527,6 @@ for (const [username, url, loading, offline, empty, side] of [
     assert.deepEqual(requests.splice(0), [[url, loading]]);
     if (message) assert.equal($("route-message").textContent, message);
     assert.deepEqual(opened.splice(0), calls);
-  }
-}
-
-// The result follows the opponent and precedes the chevron. Reasons stay inside the opponent.
-ctx.myPlayerId = null;
-ctx.document.createElement = tag => ({
-  ...element(), tag, children: [],
-  append(child) { this.children.push(child); },
-  querySelector(selector) {
-    assert.equal(selector, ".opponent");
-    assert.match(this.innerHTML, /<span class="opponent">/);
-    const opponent = ctx.document.createElement("span");
-    opponent.className = "opponent";
-    this.append(opponent);
-    return opponent;
-  },
-  insertAdjacentHTML(where, html) { assert.equal(where, "beforeend"); this.append(html); },
-});
-for (const [mode, g, result, reason] of [
-  ["lichess", game, ["span", "result win", "Win"]],
-  ["normal", { ...game, reviewed_side: "black", player_result: "loss", has_pgn: false },
-    ["span", "result loss", "Loss"], "No PGN was saved. Import the game again to review it."],
-  ["chesscom", { ...game, pgn: "", result: "1/2-1/2" },
-    ["span", "result draw", "Draw"], "No PGN available for this game."],
-]) {
-  const [row] = app.historyRow(g, mode, "Test-White").children;
-  const [opponent, badge, ...rest] = row.children;
-  assert.equal(opponent.className, "opponent");
-  assert.deepEqual([badge.tag, badge.className, badge.textContent], result);
-  assert.deepEqual(rest, reason ? [] : ['<span class="chevron" aria-hidden="true">›</span>']);
-  if (reason) {
-    const span = opponent.children.at(-1);
-    assert.deepEqual([span.tag, span.className, span.textContent], ["span", "reason", reason]);
   }
 }
 

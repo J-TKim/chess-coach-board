@@ -295,6 +295,94 @@ def test_reply_search_sets_next_baseline_and_supplies_pv_second_move(play, monke
     }
 
 
+# Two short searches of one position can disagree. A slip needs a better move than the one that was played.
+@pytest.mark.parametrize("goal, opening_cp, reply_cp, outcome", [("win", 500, 0, "draw"), ("draw", 0, 600, "loss")])
+def test_the_best_move_is_no_slip_when_the_next_search_sees_less(play, goal, opening_cp, reply_cp, outcome):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(goal=goal))
+    _next(client)
+    lines.append(("a2a3 h7h6 b2b3", opening_cp))
+    users, replies = "a2a3 b2b3 c2c3 a3a4 b3b4".split(), "h7h6 g7g6 f7f6 h6h5 g6g5".split()
+    for i, (user, reply) in enumerate(zip(users, replies), 1):
+        lines.append((reply if i < 5 else None, reply_cp))
+        response = _move(client, user).json()
+        assert response["correct"] and response["class_after"] == outcome, "the run goes on from what the later search saw"
+    assert len(searches) == 6
+    result = response["result"]
+    assert (result["ok"], result["goal"], result["outcome"]) == (True, goal, outcome)
+    assert [(attempt["ok"], attempt["goal"]) for attempt in _attempts()] == [(True, goal)], "the attempt keeps the goal of the card"
+
+
+def test_after_that_a_slip_is_measured_from_what_the_later_search_saw(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card(goal="win"))
+    _next(client)
+    lines.extend([("a2a3", 500), ("h7h6 b2b3", 0), ("g7g6", 600)])
+    assert _move(client, "a2a3").json()["class_after"] == "draw"
+    second = _move(client, "c2c3").json()
+    assert second["is_complete"] and not second["correct"] and second["class_after"] == "loss"
+    assert second["result"]["goal"] == "win"
+    assert second["result"]["slip"] == {"move_number": 32, "san": "c3", "better_san": "b3", "better_uci": "b2b3"}
+
+
+def test_a_loss_inside_the_margin_does_not_lower_what_is_measured(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card(goal="win"))
+    _next(client)
+    just_won, just_drawn, drawn = 310, -290, 0
+    lines.extend([("a2a3", just_won), ("h7h6 b2b3", just_drawn), ("g7g6", drawn)])
+    assert _move(client, "a2a3").json()["class_after"] == "draw"
+    second = _move(client, "c2c3").json()
+    assert not second["correct"] and second["class_after"] == "draw"
+
+
+def test_once_the_later_search_saw_a_draw_a_move_that_keeps_it_is_right(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card(goal="win"))
+    _next(client)
+    just_drawn, drawn = -290, 0
+    lines.extend([("a2a3", 500), ("h7h6 b2b3", just_drawn), ("g7g6", drawn)])
+    assert _move(client, "a2a3").json()["class_after"] == "draw"
+    second = _move(client, "c2c3").json()
+    assert second["correct"] and not second["is_complete"] and second["class_after"] == "draw"
+
+
+def test_a_won_position_does_not_raise_the_goal_of_a_draw(play):
+    client, cards, _, lines, _ = play
+    cards.append(_card(goal="draw"))
+    _next(client)
+    lines.extend([("b2b3", 1000), ("h7h6 b2b3", -500), ("g7g6", 0)])
+    assert _move(client, "a2a3").json()["class_after"] == "win"
+    second = _move(client, "c2c3").json()
+    assert second["correct"] and second["class_after"] == "draw"
+
+
+@pytest.mark.parametrize("users, searched, ok", [
+    ("b7h7", [("b7h7", 0), ("h8h7", 0)], True),
+    ("b7a7 a7g7", [("b7a7", 500), ("h8g8 a7a1", 0), ("g8g7", 0)], True),
+    ("b7a7 a7g7", [("b7b1", 500), ("h8g8 a7a1", -500), ("g8g7", 0)], False),
+], ids=["best-move", "drawn-before", "still-won"])
+def test_a_draw_by_their_reply_is_a_slip_only_when_a_better_move_was_there(play, users, searched, ok):
+    client, cards, _, lines, _ = play
+    cards.append(_card("7k/1R6/8/8/8/8/8/6K1 w - - 0 31", "win"))
+    _next(client)
+    lines.extend(searched)
+    for uci in users.split():
+        response = _move(client, uci).json()
+    assert response["is_complete"] and response["result"]["outcome"] == "draw"
+    assert (response["result"]["ok"], [attempt["ok"] for attempt in _attempts()]) == (ok, [ok])
+
+
+def test_the_better_move_is_searched_again_when_the_reply_did_not_name_it_and_can_be_the_one_played(play):
+    client, cards, searches, lines, _ = play
+    cards.append(_card(goal="win"))
+    _next(client)
+    lines.extend([(None, 500), ("h7h6 b2b3", 0), ("a2a3", 500)])
+    first = _move(client, "a2a3").json()
+    assert first["correct"] and not first["is_complete"] and first["class_after"] == "draw"
+    assert searches[0] == searches[2] == ROOK
+
+
 @pytest.mark.parametrize("last, expected", [("2026-12-03", 2), ("2026-12-04", 1)])
 @pytest.mark.parametrize("goal, opening_cp, reply_cp, outcome", [
     pytest.param("win", 500, -500, "win", id="kept-win"),
