@@ -286,7 +286,7 @@ def _tablebase_move_fact(before: dict | None, after: dict | None, move_san: str)
     )
 
 
-def _engine_facts(fen: str | None, move: str | None) -> str | None:
+def _engine_facts(fen: str | None, move: str | None, sess=None, grade: str | None = None) -> str | None:
     """Pre-compute the engine's verdict for this position/move so Claude never has to guess.
 
     Uses the same cached `engine_line` path as the board, so this is fast and consistent.
@@ -294,8 +294,8 @@ def _engine_facts(fen: str | None, move: str | None) -> str | None:
     if not fen:
         return None
     try:
-        info = lines.engine_line(
-            fen, move=move, multipv=_FACTS_MULTIPV, settle_material=True, probe_tablebase=True
+        info = explainer.review_line(
+            sess, fen, move, multipv=_FACTS_MULTIPV, settle_material=True, probe_tablebase=True
         )
     except Exception:
         return None
@@ -339,7 +339,7 @@ def _engine_facts(fen: str | None, move: str | None) -> str | None:
         )
         reply = " ".join(mv.get("refutation_line_san", [])[:6])
         out.append(
-            f"- The move {mv['move_san']} is classified a {mv['classification']} "
+            f"- The move {mv['move_san']} is classified a {grade or mv['classification']} "
             f"(win {mv['win_before']}% → {mv['win_after']}%, a drop of {mv['win_swing']}).{better}"
             + (f" Best reply after it: {reply}." if reply else "")
         )
@@ -1150,7 +1150,7 @@ def _mistake_facts(puzzle: dict, tried: list[dict] | None) -> str:
         _decoded_board_block(fen) or "",
         f"In the actual game the player played {played_san} here, flagged as a {cls}.",
     ]
-    ef = _engine_facts(fen, puzzle.get("played_uci"))
+    ef = _engine_facts(fen, puzzle.get("played_uci"), grade=cls)
     if ef:
         out.append("Engine on this position and the game move:\n" + ef)
     if tried:
@@ -1437,10 +1437,8 @@ def _move_facts_text(facts: dict, label: str, *, with_best: bool) -> list[str]:
     return out
 
 
-def _engine_move_facts(
-    fen: str, uci: str, label: str, threshold: float, *, with_best: bool
-) -> tuple[list[str], list[dict]]:
-    info = lines.engine_line(fen, move=uci, settle_material=True, persist=True)
+def _engine_move_facts(sess, fen: str, uci: str, label: str, *, with_best: bool) -> tuple[list[str], list[dict]]:
+    info = explainer.review_line(sess, fen, uci, settle_material=True, persist=True)
     mv = info.get("move")
     if not mv:
         return [f"- {label}: {info.get('error') or 'no engine verdict'}."], []
@@ -1449,16 +1447,16 @@ def _engine_move_facts(
         f"- {label}: {mv['classification']}, win {mv['win_before']}% -> {mv['win_after']}% at depth {info['depth']} "
         f"(eval after it {mv['eval_after']}); {better} (eval {info['eval']})."
     )
-    facts = explainer.engine_facts(fen, info, threshold)
+    facts = explainer.engine_facts(fen, info, dataset.thresholds_of(sess)[1])
     return [head] + _move_facts_text(facts, label, with_best=with_best), facts["played_line"]
 
 
-def _played_move_facts(sess, node: dict, threshold: float) -> tuple[list[str], list[dict]]:
+def _played_move_facts(sess, node: dict) -> tuple[list[str], list[dict]]:
     label = _move_label(node)
     review = next((m for m in sess.mistakes if m.ply == node["ply"]), None)
     if review is None:
         try:
-            return _engine_move_facts(node["fen"], node["move_uci"], label, threshold, with_best=True)
+            return _engine_move_facts(sess, node["fen"], node["move_uci"], label, with_best=True)
         except Exception as exc:
             raise ChatError(f"Couldn't get the engine's facts for {label}: {exc}")
     depth = f" at depth {sess.sweep_depth}" if sess.sweep_depth else ""
@@ -1467,11 +1465,11 @@ def _played_move_facts(sess, node: dict, threshold: float) -> tuple[list[str], l
         f"it {lines.eval_str_from_signed_cp(round(review.eval_after))}); the engine's best move was "
         f"{review.best_move_san} (win {review.win_before}%)."
     )
-    facts = explainer.review_facts(sess, review, threshold)
+    facts = explainer.review_facts(sess, review, dataset.thresholds_of(sess)[1])
     return [head] + _move_facts_text(facts, label, with_best=True), facts["played_line"]
 
 
-def _tried_line_facts(board: chess.Board, node: dict, tried: list[list[str]], threshold: float) -> list[str]:
+def _tried_line_facts(sess, board: chess.Board, node: dict, tried: list[list[str]]) -> list[str]:
     out = []
     for ucis in tried[:_NOTE_TRIED_LINES]:
         moves = legal_prefix(board, ucis[:_NOTE_LINE_PLIES])
@@ -1481,7 +1479,7 @@ def _tried_line_facts(board: chess.Board, node: dict, tried: list[list[str]], th
         if moves[0].uci() == node["move_uci"]:
             continue
         try:
-            out += _engine_move_facts(node["fen"], moves[0].uci(), board.san(moves[0]), threshold, with_best=False)[0]
+            out += _engine_move_facts(sess, node["fen"], moves[0].uci(), board.san(moves[0]), with_best=False)[0]
         except Exception:
             continue
     return out
@@ -1507,7 +1505,7 @@ def _legal_in(positions: dict[str, chess.Board], token: str) -> tuple[str, list[
 
 
 def _named_move_facts(
-    board: chess.Board, line: list[dict], note: str, known: tuple[set[str], set[str]], threshold: float
+    sess, board: chess.Board, line: list[dict], note: str, known: tuple[set[str], set[str]]
 ) -> list[str]:
     played, *replies = line[:2]
     after = play(board, [chess.Move.from_uci(played["uci"])])
@@ -1538,7 +1536,7 @@ def _named_move_facts(
             calls += 1
             label = position.san(move) if position is board else f"{position.san(move)} ({place})"
             try:
-                out += _engine_move_facts(position.fen(), move.uci(), label, threshold, with_best=False)[0]
+                out += _engine_move_facts(sess, position.fen(), move.uci(), label, with_best=False)[0]
             except Exception:
                 continue
     return out
@@ -1575,13 +1573,12 @@ def _square_facts(board: chess.Board, note: str) -> list[str]:
 def _note_facts(sess, ply: int, note: str, tried: list[list[str]]) -> str:
     node = sess.timeline[ply - 1]
     board = chess.Board(node["fen"])
-    threshold = dataset.thresholds_of(sess)[1]
-    played, line = _played_move_facts(sess, node, threshold)
+    played, line = _played_move_facts(sess, node)
     out = [f"The position before {_move_label(node)}, decoded:", _piece_list(board), "The move played:"] + played
-    tried_out = _tried_line_facts(board, node, tried, threshold)
+    tried_out = _tried_line_facts(sess, board, node, tried)
     if tried_out:
         out += ["Lines the player tried on the board from this position:"] + tried_out
-    named = _named_move_facts(board, line, note, _fact_tokens("\n".join(out)), threshold)
+    named = _named_move_facts(sess, board, line, note, _fact_tokens("\n".join(out)))
     if named:
         out += ["Moves the note names:"] + named
     squares = _square_facts(board, note)
@@ -1776,9 +1773,10 @@ def ask(
     """
     # The move is "at the current board" when it has no separate origin position (timeline node).
     move_at_current = bool(last_move) and (not move_fen or move_fen == fen)
-    current_facts = _engine_facts(fen, last_move if move_at_current else None)
+    sess = session_mod.get_session()
+    current_facts = _engine_facts(fen, last_move if move_at_current else None, sess)
     move_facts = (
-        _engine_facts(move_fen, last_move) if (last_move and not move_at_current and move_fen) else None
+        _engine_facts(move_fen, last_move, sess) if (last_move and not move_at_current and move_fen) else None
     )
     profile_facts = _profile_facts() if use_profile else None
     speed_context = _speed_context()

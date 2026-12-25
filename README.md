@@ -168,7 +168,8 @@ mistake, `f` flip the board, `l` best moves, `t` threats.
 **What counts as a mistake.** The app turns the engine's evaluation into a win chance between 0 and 100% with the formula of
 Lichess. A move that loses 5 points is an inaccuracy (`?!`), 10 points a mistake (`?`), 15 points a blunder (`??`). These limits
 are wider for lower ratings and fast games, and narrower for higher ratings and slow games. To set the level yourself, press
-**Set manually** under **How strict?** in **Settings → Coaching**. Games you reviewed before keep their marks.
+**Set manually** under **How strict?** in **Settings → Coaching**. Games you reviewed before keep their marks. A move you try on
+the board is judged with the limits of the game, and the better move of the review always counts as good.
 The engine searches to a set depth, so close cases can differ from Lichess. With at most seven pieces on the board, the app also
 asks the Lichess endgame tablebase: a move that keeps the exact result (win, draw or loss) gets no mark.
 

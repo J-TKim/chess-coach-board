@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from server import claude_bridge
 from server.core import engine, lines
+from server.core.session import ReviewSession
 from server.web import app as app_module
 
 FEN = "r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 2 3"
@@ -188,6 +189,7 @@ def test_the_store_follows_the_data_folder(fake, tmp_path, monkeypatch):
 # Line facts: the engine_line calls behind /api/evaluate's `facts` and the note check read and write
 # this cache. A trade left hanging (Nxb5 axb5, Bxb5 available) makes the material settling search on.
 TRADE = "6k1/8/p7/Pn6/8/N7/4B3/6K1 w - - 0 1"
+REVIEW = ReviewSession(pgn="", player="white")
 
 
 @pytest.fixture
@@ -217,11 +219,11 @@ def test_a_second_line_facts_request_is_served_from_the_cache_without_the_engine
 
 
 def test_the_note_check_facts_read_and_write_the_same_cache(fake, process):
-    first = claude_bridge._engine_move_facts(TRADE, "a3b5", "Nxb5", 15.0, with_best=True)
+    first = claude_bridge._engine_move_facts(REVIEW, TRADE, "a3b5", "Nxb5", with_best=True)
     searched = _searches(fake)
     assert searched >= 3
     process()
-    assert claude_bridge._engine_move_facts(TRADE, "a3b5", "Nxb5", 15.0, with_best=True) == first
+    assert claude_bridge._engine_move_facts(REVIEW, TRADE, "a3b5", "Nxb5", with_best=True) == first
     assert _searches(fake) == searched
 
 

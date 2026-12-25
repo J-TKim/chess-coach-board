@@ -1,8 +1,10 @@
 from collections import Counter
+from typing import get_args
 
 import chess
 
-from server.core import history
+from server.core import history, lines
+from server.core.evaluation import Classification
 from server.core.lines import material_balance, parse_move
 
 from server.insights.dataset import FLAGGED, flagged_move, thresholds_of
@@ -22,6 +24,7 @@ from server.insights.tagger import (
     tag_move,
 )
 
+GRADES = get_args(Classification)
 MAX_PLIES = 6
 LINE_PLIES = 3
 STEP_PLIES = 12
@@ -798,6 +801,32 @@ def compared(sess, review):
         "played": reply_text(board, chess.Move.from_uci(flagged.move_uci), flagged.reply_line, sess.player),
         "better": sentence(board, best[0], sess.player, again) if best else None,
     }
+
+
+def review_grade(sess, fen, uci):
+    review = next((review for review in sess.all_moves if review.fen_before == fen), None)
+    if review is None:
+        return None
+    if uci == review.move_uci:
+        return review.classification
+    return "best" if uci in review.best_line_uci[:1] else None
+
+
+def grade_beside(tried, game, graded):
+    grade = tried["classification"]
+    if tried["win_after"] >= game["win_after"]:
+        grade = min(grade, graded, key=GRADES.index)
+    if tried["win_after"] <= game["win_after"]:
+        grade = max(grade, graded, key=GRADES.index)
+    return grade
+
+
+def review_line(sess, fen, move, **options):
+    info = lines.engine_line(fen, move=move, thresholds=thresholds_of(sess) if sess else None, **options)
+    tried = info.get("move")
+    if sess and tried:
+        tried["classification"] = review_grade(sess, fen, tried["move_uci"]) or tried["classification"]
+    return info
 
 
 def mate_in(evaluation):

@@ -21,6 +21,7 @@ from server import config
 from server import mcp_server
 from server.core import analysis_cache
 from server.core import engine
+from server.core import evaluation
 from server.core import history
 from server.core import lines
 from server.core import note_store
@@ -416,7 +417,7 @@ def test_a_check_is_not_passed_over_to_try_a_plan(engine_calls, monkeypatch):
 def test_no_plan_follows_a_move_that_ends_the_game(engine_calls, fen, played, plan):
     board = chess.Board(fen)
     line = [{"san": played, "uci": board.parse_san(played).uci()}]
-    assert cb._named_move_facts(board, line, f"Then {plan}.", (set(), set()), 5.0) == [
+    assert cb._named_move_facts(session_mod.get_session(), board, line, f"Then {plan}.", (set(), set())) == [
         f"- {plan}: not a legal move here or after {played}."
     ]
 
@@ -505,13 +506,13 @@ def test_only_the_first_eight_squares_of_a_note_get_facts():
 
 
 def test_a_square_the_facts_hold_already_takes_no_engine_line(engine_calls):
-    board = chess.Board(GAME2)
+    sess, board = session_mod.get_session(), chess.Board(GAME2)
     line = [{"san": "Kf1", "uci": "e1f1"}]
     note = "a4 was the other plan."
-    named = cb._named_move_facts(board, line, note, (set(), set()), 5.0)
+    named = cb._named_move_facts(sess, board, line, note, (set(), set()))
     assert named and engine_calls
     engine_calls.clear()
-    assert cb._named_move_facts(board, line, note, (set(), {"a4"}), 5.0) == []
+    assert cb._named_move_facts(sess, board, line, note, (set(), {"a4"})) == []
     assert engine_calls == []
 
 
@@ -533,6 +534,77 @@ def test_an_unflagged_own_move_takes_one_engine_line(claude, engine_calls):
     res = _check(client, ply=3).json()
     assert res["note"]["feedback"] == "d4 blocked the b6 queen from f2."
     assert set(engine_calls) == {_after(GAME2, "e1f1", "a5b6"), _after(GAME2, "e1f1", "a5b6", "d2d4")}
+
+
+@pytest.fixture
+def deeper_search(engine_calls, monkeypatch):
+    """A later search than the review's: a3 loses 8.8 points, the review's own Nc3 13.4 and its good d4 11.0."""
+    monkeypatch.setitem(ENGINE, _after(GAME2, "a2a3"), (-70, ["a5b6"]))
+    monkeypatch.setitem(ENGINE, _after(GAME2, "b1c3"), (-20, ["a5b6"]))
+    monkeypatch.setitem(ENGINE, _after(GAME2, "e1f1", "a5b6", "d2d4"), (60, ["e4d6"]))
+
+
+def _with_limits(*limits: float) -> ReviewSession:
+    sess = session_mod.get_session()
+    assert sess is not None
+    return sess.model_copy(update={"thresholds": list(limits)})
+
+
+@pytest.mark.parametrize("limits", [(2.5, 5.0, 7.5), (4.0, 8.0, 12.0), (5.0, 10.0, 15.0), (9.0, 18.0, 27.0)])
+def test_a_try_and_the_game_move_with_the_same_loss_carry_the_same_word(deeper_search, limits):
+    word = evaluation.classify(65.2, 56.4, thresholds=limits)
+    sess = _with_limits(*limits)
+    kf1 = sess.all_moves[0].model_copy(update={"win_before": 65.2, "win_after": 56.4, "classification": word})
+    sess = sess.model_copy(update={"all_moves": [kf1], "mistakes": [] if word == "good" else [kf1]})
+    for facts in (cb._note_facts(sess, 1, "", [["a2a3"]]), cb._note_facts(sess, 1, "I also thought of a3.", [])):
+        assert f"- 12.Kf1: {word}, win 65.2% -> 56.4%" in facts
+        assert f"- a3: {word}, win 65.2% -> 56.4%" in facts
+
+
+@pytest.mark.parametrize(("limits", "reason"), [
+    ((5.0, 8.0, 15.0), "missing tactics (a forcing best move): missed capture simple"),
+    ((5.0, 10.0, 15.0), "endgame technique"),
+])
+def test_a_missed_tactic_starts_at_the_mistake_limit_of_the_game(engine_calls, monkeypatch, limits, reason):
+    # White can take the knight for nothing. Kh1 costs 8.8 points, in the game and when it is tried.
+    fen = "6k1/8/8/1n6/8/N7/8/6K1 w - - 0 1"
+    monkeypatch.setitem(ENGINE, fen, (170, ["a3b5"]))
+    monkeypatch.setitem(ENGINE, _after(fen, "g1h1"), (-70, ["g8h8", "h1g1"]))
+    sess = _with_limits(*limits)
+    kh1 = sess.mistakes[0].model_copy(update={
+        "fen_before": fen, "fen_after": _after(fen, "g1h1"), "move_uci": "g1h1", "win_before": 65.2, "win_after": 56.4,
+        "best_line_uci": ["a3b5"], "classification": "mistake"})
+    sess = sess.model_copy(update={"mistakes": [kh1]})
+    tried = cb._engine_move_facts(sess, fen, "g1h1", "Kh1", with_best=False)[0]
+    for facts in (tried, cb._played_move_facts(sess, sess.timeline[kh1.ply - 1])[0]):
+        assert f"- Why it matters (computed): {reason}." in facts
+
+
+def test_the_check_never_calls_the_better_move_worse(deeper_search):
+    assert "- Nc3: best, win 65.2% -> 51.8%" in cb._note_facts(_session(), 1, "", [["b1c3"]])
+
+
+def test_an_unflagged_own_move_keeps_the_grade_of_the_review(deeper_search):
+    assert "- 13.d4: good, win 55.5% -> 44.5%" in cb._note_facts(_with_limits(5.0, 10.0, 15.0), 3, "", [])
+
+
+@pytest.mark.parametrize("place", [
+    {"fen": GAME2}, {"fen": GAME2, "move_fen": GAME2}, {"fen": _after(GAME2, "a2a3"), "move_fen": GAME2},
+], ids=["here", "same position", "after the move"])
+def test_the_chat_reads_the_grades_that_the_page_shows(claude, deeper_search, place):
+    claude["answers"] = ["ok"] * 4
+    session_mod.clear_session()
+    cb.ask("Why?", last_move="a3", **place)
+    session_mod.set_session(_session())
+    for limits in ((9.0, 18.0, 27.0), (4.0, 8.0, 12.0)):
+        session_mod.set_session(_with_limits(*limits))
+        cb.ask("Why?", last_move="a3", **place)
+    cb.ask("Why?", last_move="Nc3", **{**place, "fen": GAME2})
+    without, wide, narrow, better = [cmd[2] for cmd in claude["cmds"]]
+    assert "The move a3 is classified a inaccuracy (win 65.2% → 56.4%" in without
+    assert "The move a3 is classified a good (win 65.2% → 56.4%" in wide
+    assert "The move a3 is classified a mistake (win 65.2% → 56.4%" in narrow
+    assert "The move Nc3 is classified a best (win 65.2% → 51.8%" in better
 
 
 def test_the_check_needs_a_saved_note(claude):

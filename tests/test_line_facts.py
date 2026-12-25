@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from server import config
+from server import mcp_server
 from server.core import engine
 from server.core import game_analysis
 from server.core import lines
@@ -58,8 +59,9 @@ def _isolated(tmp_path, monkeypatch):
     session_mod.clear_session()
 
 
-def _evaluate(fen: str, move: str) -> dict:
-    return TestClient(app_module.create_app()).post("/api/evaluate", json={"fen": fen, "move": move}).json()
+def _evaluate(fen: str, move: str, played: str | None = None) -> dict:
+    asked = {"fen": fen, "move": move, "played": played}
+    return TestClient(app_module.create_app()).post("/api/evaluate", json=asked).json()
 
 
 def _material_after_each_ply(fen: str, ucis: list[str]) -> list[int]:
@@ -194,6 +196,47 @@ def test_a_tried_move_is_compared_with_the_game_move_at_the_same_depth(fake_engi
     assert game["win_after"] == _evaluate(GAME2, "e1f1")["move"]["win_after"]
 
 
+# a3 costs 8.8 points. `left` is Black's evaluation after Kf1: at 0 Kf1 costs more, at -70 the same and at -90 less.
+@pytest.mark.parametrize(("limits", "in_the_game", "left", "grade"), [
+    ((4.0, 8.0, 12.0), "good", 0, "good"),
+    ((4.0, 8.0, 12.0), "inaccuracy", 0, "inaccuracy"),
+    ((4.0, 8.0, 12.0), "inaccuracy", -70, "inaccuracy"),
+    ((4.0, 8.0, 12.0), "inaccuracy", -90, "mistake"),
+    ((4.0, 8.0, 12.0), "blunder", 0, "mistake"),
+    ((9.0, 18.0, 27.0), "inaccuracy", 0, "good"),
+    ((9.0, 18.0, 27.0), "inaccuracy", -70, "inaccuracy"),
+    ((9.0, 18.0, 27.0), "inaccuracy", -90, "inaccuracy"),
+    ((9.0, 18.0, 27.0), "best", -90, "good"),
+])
+def test_a_try_beside_the_game_move_is_called_better_only_when_it_keeps_more(
+    quiet_a3, monkeypatch, limits, in_the_game, left, grade
+):
+    monkeypatch.setitem(ENGINE, _after(GAME2, "e1f1"), (left, ["a5b6", "d2d4"]))
+    session_mod.set_session(_reviewed(GAME2, "e1f1", "b1c3", in_the_game, limits))
+    compared = _evaluate(GAME2, "a2a3", "e1f1")
+    assert compared["move"]["classification"] == grade
+    assert (compared["facts"]["why"] is None) == (grade == "good")
+    assert compared["facts"]["game_move"]["move_san"] == "Kf1"
+    by_the_limits = "good" if limits[0] > 8.8 else "mistake"
+    assert _evaluate(GAME2, "a2a3")["move"] == {**compared["move"], "classification": by_the_limits}
+
+
+@pytest.mark.parametrize("better", ["b1c3", "a2a3"])
+def test_the_best_moves_stay_best_beside_a_game_move_that_keeps_more(quiet_a3, monkeypatch, better):
+    monkeypatch.setitem(ENGINE, _after(GAME2, "e1f1"), (-200, ["a5b6", "d2d4"]))
+    session_mod.set_session(_reviewed(GAME2, "e1f1", better))
+    for move in (better, "b1c3"):
+        compared = _evaluate(GAME2, move, "e1f1")
+        assert compared["move"]["win_after"] < compared["facts"]["game_move"]["win_after"]
+        assert compared["move"]["classification"] == "best"
+
+
+def test_a_comparison_without_a_grade_of_the_review_leaves_the_try_as_it_is(quiet_a3):
+    assert _evaluate(GAME2, "a2a3", "e1f1")["move"]["classification"] == "inaccuracy"
+    session_mod.set_session(_reviewed(KNIGHTS, "g1h1", "a3b5", "good", (4.0, 8.0, 12.0)))
+    assert _evaluate(GAME2, "a2a3", "e1f1")["move"]["classification"] == "mistake"
+
+
 def test_no_game_move_comparison_unless_asked_or_for_the_game_move_itself(fake_engine):
     client = TestClient(app_module.create_app())
     assert "game_move" not in _evaluate(GAME2, "e1g1")["facts"]
@@ -233,7 +276,7 @@ def test_evaluate_settles_material_for_the_facts(fake_engine, monkeypatch):
 
     monkeypatch.setattr(lines, "engine_line", spy)
     _evaluate(GAME2, "e1f1")
-    assert seen == [{"move": "e1f1", "settle_material": True, "persist": True}]
+    assert seen == [{"move": "e1f1", "thresholds": None, "settle_material": True, "persist": True}]
 
 
 # Two knights that hit each other; after 1.Kh1 the engine's line shuffles the kings for 12 plies and
@@ -370,6 +413,104 @@ def _kf1_session() -> ReviewSession:
             {"node": 1, "fen": after, "color": "black", "move_number": 12, "mate_white": None, "best_uci": "a5b6"},
         ],
     )
+
+
+def _reviewed(fen: str, played: str, better: str, grade: str = "mistake", limits=(5.0, 10.0, 15.0)) -> ReviewSession:
+    """A review whose one own move is `played`, where it names `better` as the better move and would play a3 after it."""
+    sess = _kf1_session()
+    review = sess.all_moves[0].model_copy(
+        update={"fen_before": fen, "move_uci": played, "best_line_uci": [better, "a5b6", "a2a3"], "classification": grade})
+    return sess.model_copy(update={"all_moves": [review], "mistakes": [], "thresholds": list(limits)})
+
+
+# a3 takes White's win chance from 65.2% to 56.4%, the engine's own Nc3 keeps it.
+@pytest.fixture
+def quiet_a3(fake_engine, monkeypatch):
+    monkeypatch.setitem(ENGINE, _after(GAME2, "a2a3"), (-70, ["a5b6"]))
+    monkeypatch.setitem(ENGINE, _after(GAME2, "b1c3"), (-170, ["a5b6"]))
+
+
+@pytest.mark.parametrize(("limits", "grade"), [
+    ((2.5, 5.0, 7.5), "blunder"), ((4.0, 8.0, 12.0), "mistake"), ((8.0, 16.0, 24.0), "inaccuracy"), ((9.0, 18.0, 27.0), "good"),
+])
+def test_a_tried_move_is_graded_with_the_limits_of_the_open_game(quiet_a3, limits, grade):
+    alone = _evaluate(GAME2, "a2a3")["move"]
+    assert (alone["win_before"], alone["win_after"], alone["classification"]) == (65.2, 56.4, "inaccuracy")
+    session_mod.set_session(_reviewed(GAME2, "e1f1", "b1c3", limits=limits))
+    assert _evaluate(GAME2, "a2a3")["move"] == {**alone, "classification": grade}
+    assert _evaluate(GAME2, "b1c3")["move"]["classification"] == "best"
+
+
+def test_a_try_for_the_opponent_takes_the_same_limits(fake_engine, monkeypatch):
+    # After Kf1 Black has 43.6%, and ...a6 leaves 34.8% of it. The review grades only White's moves.
+    theirs = _after(GAME2, "e1f1")
+    monkeypatch.setitem(ENGINE, _after(theirs, "a7a6"), (170, ["d2d4"]))
+    for limits, grade in (((5.0, 10.0, 15.0), "inaccuracy"), ((9.0, 18.0, 27.0), "good"), ((4.0, 8.0, 12.0), "mistake")):
+        session_mod.set_session(_reviewed(GAME2, "e1f1", "b1c3", limits=limits))
+        move = _evaluate(theirs, "a7a6")["move"]
+        assert (move["win_before"], move["win_after"], move["classification"]) == (43.6, 34.8, grade)
+
+
+def test_a_game_without_stored_limits_takes_those_of_its_rating_and_speed(quiet_a3):
+    sess = _reviewed(GAME2, "e1f1", "b1c3").model_copy(update={"thresholds": None, "review_elo": 600.0, "speed": "bullet"})
+    session_mod.set_session(sess)
+    assert _evaluate(GAME2, "a2a3")["move"]["classification"] == "inaccuracy"
+    session_mod.set_session(sess.model_copy(update={"review_elo": 2500.0, "speed": "classical"}))
+    assert _evaluate(GAME2, "a2a3")["move"]["classification"] == "blunder"
+
+
+def test_the_better_move_of_the_review_is_never_called_worse(quiet_a3):
+    # The review named a3, and this deeper search likes Nc3 more. The win chances stay what they are.
+    alone = _evaluate(GAME2, "a2a3")["move"]
+    session_mod.set_session(_reviewed(GAME2, "e1f1", "a2a3"))
+    for move in ("a2a3", "a3"):
+        assert _evaluate(GAME2, move)["move"] == {**alone, "classification": "best"}
+    assert alone["is_engine_best"] is False
+
+
+@pytest.mark.parametrize("grade", ["best", "good", "inaccuracy", "mistake", "blunder"])
+def test_the_game_move_keeps_its_grade_when_it_is_tried(quiet_a3, grade):
+    session_mod.set_session(_reviewed(GAME2, "a2a3", "b1c3", grade))
+    assert _evaluate(GAME2, "a2a3")["move"]["classification"] == grade
+
+
+@pytest.mark.parametrize(("played", "better"), [("a2a3", "b1c3"), ("b1c3", "a2a3")], ids=["game move", "better move"])
+def test_the_grades_of_the_review_hold_only_in_their_own_position(quiet_a3, monkeypatch, played, better):
+    # One move earlier the same a3 is another move, so the limits decide.
+    before = "rn2kb1Q/p7/1qp1bpp1/3p4/4n3/1B6/PPPP1PPP/RNB1K2R w KQq - 1 12"
+    monkeypatch.setitem(ENGINE, before, (170, ["b1c3"]))
+    monkeypatch.setitem(ENGINE, _after(before, "a2a3"), (-70, []))
+    session_mod.set_session(_reviewed(GAME2, played, better, "blunder"))
+    assert _evaluate(before, "a2a3")["move"]["classification"] == "inaccuracy"
+
+
+@pytest.mark.parametrize("move", ["a2a3", "a3", "b1c3", "e1f1"])
+def test_the_terminal_gives_a_move_the_grade_of_the_board(quiet_a3, move):
+    for sess in (_reviewed(GAME2, "e1f1", "b1c3", "blunder", (9.0, 18.0, 27.0)), _reviewed(GAME2, "e1f1", "a2a3")):
+        session_mod.set_session(sess)
+        on_the_board = _evaluate(GAME2, move)["move"]["classification"]
+        assert mcp_server.get_engine_line(GAME2, move)["move"]["classification"] == on_the_board
+    session_mod.clear_session()
+    assert mcp_server.get_engine_line(GAME2, "a3")["move"]["classification"] == "inaccuracy"
+
+
+@pytest.mark.parametrize("open_game", [False, True])
+def test_the_terminal_still_asks_for_a_position_alone_at_its_own_depth(quiet_a3, open_game):
+    if open_game:
+        session_mod.set_session(_reviewed(GAME2, "e1f1", "b1c3"))
+    line = mcp_server.get_engine_line(GAME2, depth=9, multipv=2)
+    assert line["depth"] == 9 and len(line["lines"]) == 1 and "move" not in line
+
+
+def test_the_reason_belongs_to_the_grade_that_is_shown(quiet_a3, monkeypatch):
+    # The kings only shuffle: nothing but the lost win chance speaks against Kh1.
+    monkeypatch.setitem(ENGINE, KNIGHTS, (170, ["a3b5"]))
+    monkeypatch.setitem(ENGINE, _after(KNIGHTS, "g1h1"), (-70, SHUFFLE))
+    assert _evaluate(KNIGHTS, "g1h1")["facts"]["why"]
+    session_mod.set_session(_reviewed(KNIGHTS, "a3b1", "a3b5", limits=(9.0, 18.0, 27.0)))
+    assert _evaluate(KNIGHTS, "g1h1")["facts"]["why"] is None
+    session_mod.set_session(_reviewed(KNIGHTS, "a3b1", "g1h1"))
+    assert _evaluate(KNIGHTS, "g1h1")["facts"]["why"] is None
 
 
 def test_a_flagged_played_move_gets_its_facts_from_the_session_without_the_engine(monkeypatch):

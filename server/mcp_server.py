@@ -22,7 +22,6 @@ from server.core import engine
 from server.core import history
 from server.core import lichess
 from server.core import lifecycle
-from server.core import lines
 from server.core import note_store
 from server.core import puzzle_flow
 from server.core import puzzle_lines
@@ -32,6 +31,7 @@ from server.core import puzzle_session
 from server.core import puzzles as puzzles_mod
 from server.core import session as session_mod
 from server.core import settings
+from server.insights import explainer
 from server.web import jobs
 from server.web import runner as web_runner
 from server.web.routes_puzzles import _has_engine
@@ -183,7 +183,8 @@ def get_engine_line(
     This is the grounding for "why?" follow-ups. Without `move`, it returns the best
     move and principal variation for `fen`. With `move` (UCI like "g1f3" or SAN like
     "Nf3"), it also returns how that move is classified and the engine's refutation /
-    expected continuation after it — i.e. concretely *why* it is good or bad.
+    expected continuation after it — i.e. concretely *why* it is good or bad. While a game is
+    open, the classification follows its review: the same cutoffs, and the grades it gave.
 
     Args:
         fen: Position in FEN.
@@ -192,7 +193,7 @@ def get_engine_line(
         multipv: Number of alternative lines to return for `fen`.
     """
     lifecycle.touch()
-    return lines.engine_line(fen, move, depth, multipv)
+    return explainer.review_line(session_mod.get_session(), fen, move, depth=depth, multipv=multipv)
 
 
 @mcp.tool()
