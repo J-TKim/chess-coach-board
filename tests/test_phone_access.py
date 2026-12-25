@@ -115,7 +115,7 @@ def test_chat_gives_the_exact_address_when_on(net):
 def test_chat_explains_how_to_turn_it_on_when_off(net):
     p = _prompt("how do I use this on my phone?")
     assert "PHONE ACCESS RIGHT NOW: OFF" in p
-    assert "Allow other devices on my network to connect" in p
+    assert 'open Settings → Phone, turn on "Allow other devices on my network to connect", restart the app' in p
     assert "http://192.168.1.20:8765" in p
     assert "scan the QR code with a phone" in p and "typing the address alone is refused" in p
 

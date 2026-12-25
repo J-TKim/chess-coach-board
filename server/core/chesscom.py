@@ -237,7 +237,7 @@ def _resolve_username(username: str | None) -> str:
     if not name or name.lower() == "me":
         name = (config.CHESSCOM_USERNAME or "").strip()
     if not name:
-        raise ChesscomError("A Chess.com username is required (set it in Settings).")
+        raise ChesscomError("A Chess.com username is required (set it in Settings → Accounts).")
     return name
 
 

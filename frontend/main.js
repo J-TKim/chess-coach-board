@@ -155,13 +155,6 @@ let coachAiAuto = false;
 let coachAiToken = 0;
 // Whether chat questions inject the cross-game coaching profile (a Settings option, default on).
 export let personalizeHistory = true;
-// Network-access checkbox state when the Settings panel was opened, so Save can tell whether it
-// changed and warn that a restart is needed for a bind-address change to actually take effect.
-let initialLanAccess = false;
-let settingsWebPort = 8765; // last-known port, for the LAN-access hint text
-let llmKeyHidden = false;
-let anthropicKeyHidden = false;
-let settingsLanIp = null; // this computer's LAN address (from /api/settings), for the same hint
 
 export function lsGet(k) { try { return localStorage.getItem(k); } catch (_) { return null; } }
 export function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (_) {} }
@@ -1378,7 +1371,14 @@ const pages = {
   lichess: { root: "games", view: "add-games", title: "Lichess" },
   paste: { root: "games", view: "add-games", title: "Paste PGN" },
   supabase: { root: "games", view: "add-games", title: "Cloud" },
+  accounts: { root: "settings", view: "settings-view", title: "Accounts" },
+  coaching: { root: "settings", view: "settings-view", title: "Coaching" },
+  exercises: { root: "settings", view: "settings-view", title: "Exercises" },
+  phone: { root: "settings", view: "settings-view", title: "Phone" },
+  engine: { root: "settings", view: "settings-view", title: "Engine and AI" },
+  about: { root: "settings", view: "settings-view", title: "About" },
 };
+const oldGroups = { account: "accounts", puzzles: "exercises", system: "engine" };
 const titles = { home: "Today", games: "Games", openings: "Openings", settings: "Settings", review: "Game review", storm: "Storm" };
 const adding = page => page?.view === pages.add.view;
 const pageTitle = page => adding(page) && !isPhone() ? pages.add.title : page.title;
@@ -1408,12 +1408,14 @@ let restoring = false;
 
 function subPage({ kind, source }) {
   const page = pages[source];
-  return page?.root === kind ? page : undefined;
+  return page?.root === kind && (kind !== "settings" || isPhone()) ? page : undefined;
 }
 
 function savedRoute(value) {
   const place = name => name === "train" ? "home" : name;
-  return value && { ...value, root: place(value.root), kind: place(value.kind) };
+  return value && {
+    ...value, root: place(value.root), kind: place(value.kind), source: oldGroups[value.source] ?? value.source,
+  };
 }
 
 function descriptor(kind, opts = {}) {
@@ -1574,8 +1576,8 @@ function showRoute() {
     if (tab.dataset.root === selected) tab.setAttribute("aria-current", "page");
     else tab.removeAttribute("aria-current");
   }
-  for (const [key, id] of Object.entries(roots)) $(id).hidden = kind !== key || !!page;
-  for (const other of Object.values(pages)) $(other.view).hidden = other.view !== page?.view;
+  const view = page?.view ?? roots[kind];
+  for (const id of [...Object.values(roots), ...Object.values(pages).map(other => other.view)]) $(id).hidden = id !== view;
   $("games-tools").hidden = kind !== "games" || !!page;
   $("root-header").hidden = task;
   const back = $("root-back");
@@ -1598,6 +1600,7 @@ function showRoute() {
   $(task ? "task-title" : "root-title").textContent = title;
   document.title = title + " · Chess Coach Board";
   labelBack();
+  if (kind === "settings") showSettingsGroup();
 }
 
 export function labelBack(today = (entries.get(route.parent) ?? { tab: route.root }).tab === "home") {
@@ -1612,18 +1615,24 @@ function goBack() {
 }
 
 export function navigate(kind, opts = {}) {
+  if (kind === "settings" && puzzleMode) opts = { source: "exercises", ...opts };
   const page = subPage(opts.entry || { kind, source: opts.source });
   const left = subPage(route);
   if (!opts.entry && !opts.replace && kind === route.kind && Object.hasOwn(roots, kind)) {
     if (page === left && opts.cause === route.cause) {
       if (kind === "home") refreshDrillProgress();
+      if (kind === "settings" && opts.source && opts.source !== settingsGroup()) {
+        setRoute({ source: opts.source });
+        showRoute();
+      }
       return;
     }
     if (!page && entries.get(route.parent)?.tab === kind) return goBack();
   }
   const gen = ++navGen;
   if (!opts.prepared) remember();
-  if (route.kind === "settings") leaveSettings();
+  const withinSettings = kind === "settings" && route.kind === "settings";
+  if (route.kind === "settings" && !withinSettings) leaveSettings();
   closeModal();
   const leavingWeek = left === pages.progress;
   if (leavingWeek) $("week-full").hidePopover?.();
@@ -1658,7 +1667,7 @@ export function navigate(kind, opts = {}) {
   restoring = true;
   $("route-message").textContent = opts.message || "";
   showRoute();
-  if (page === pages.progress || kind === "settings") {
+  if (page === pages.progress || (kind === "settings" && !withinSettings)) {
     state.focus = "root-title";
     state.y = 0;
   }
@@ -1666,7 +1675,7 @@ export function navigate(kind, opts = {}) {
     if ($("today-date").dateTime) renderWeek($("today-date").dateTime);
     refreshCatalogue();
   }
-  if (withinHome) {
+  if (withinHome || withinSettings) {
     if (leavingWeek) {
       state.focus = "week-link";
       const link = $("week-link");
@@ -1683,7 +1692,6 @@ export function navigate(kind, opts = {}) {
     refreshDrillProgress();
     loadTodayCauses();
   }
-  if (kind === "settings") activateSettingsTab(puzzleMode ? "puzzles" : "account");
   if (kind === "review") {
     $("workspace").inert = true;
     $("workspace").style.visibility = "hidden";
@@ -2581,12 +2589,14 @@ async function saveIdentity(lichess, chesscom) {
 
 // Persist the configured username server-side (unified identity) and reflect it locally.
 async function saveUsername(username) {
+  const saving = settingsQueue.then(() => fetch("/api/settings", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username }),
+  }));
+  settingsQueue = saving.catch(() => {});
   try {
-    const response = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username }),
-    });
+    const response = await saving;
     if (!response.ok) return false;
     appUsername = username;
     $("lichess-user").placeholder = appUsername;
@@ -2617,13 +2627,13 @@ async function autoOpenLatest(username, mode = "lichess") {
     if (gen !== navGen || actions !== userActions || modal()) return;
   } catch (_) {
     if (gen !== navGen || actions !== userActions || modal()) return;
-    $("route-message").textContent = `Could not reach ${lichess ? "Lichess" : "Chess.com"} — pick a game from the Games panel.`;
+    $("route-message").textContent = `Could not reach ${lichess ? "Lichess" : "Chess.com"} — pick a game from Games.`;
     return;
   }
   if (data.error || !(data.games || []).length) {
     $("route-message").textContent = data.error
       ? data.error
-      : `No ${label} games found for ${username} — pick one from the Games panel.`;
+      : `No ${label} games found for ${username} — pick one from Games.`;
     return;
   }
   const g = data.games[0];
@@ -3598,45 +3608,6 @@ const PROFILE_PRESETS = {
   },
 };
 
-// The two Advanced number fields are the source of truth; the dropdown is a convenience that
-// fills them. Match the current field values to a preset (or "custom" for any other combination).
-function profileModeFromFields() {
-  const r = $("set-recent").value.trim();
-  const l = $("set-lifetime").value.trim().toLowerCase() || "all"; // blank lifetime == "all"
-  for (const [mode, p] of Object.entries(PROFILE_PRESETS)) {
-    if (r === p.recent && l === p.lifetime) return mode;
-  }
-  return "custom";
-}
-
-// Picking a named preset writes its windows into the Advanced fields.
-function applyProfilePreset() {
-  const p = PROFILE_PRESETS[$("set-profile-mode").value];
-  if (p) {
-    $("set-recent").value = p.recent;
-    $("set-lifetime").value = p.lifetime;
-  }
-  updateProfileHint();
-}
-
-// Editing a window by hand flips the dropdown to the matching preset (or "Custom").
-function syncProfileModeFromFields() {
-  $("set-profile-mode").value = profileModeFromFields();
-  updateProfileHint();
-}
-
-function updateProfileHint() {
-  const mode = $("set-profile-mode").value;
-  $("set-profile-hint").textContent = PROFILE_PRESETS[mode]
-    ? PROFILE_PRESETS[mode].hint
-    : "Using your own window sizes from the fields below.";
-}
-
-// Mistake sensitivity: a checkbox auto-scales it to each game's PGN rating (default on). Unchecking
-// reveals a slider whose value is a representative Elo (stored as `player_elo`; blank = Auto). The
-// tier label tracks the same casual/intermediate/advanced/master bands the backend tunes against.
-const SKILL_DEFAULT_ELO = "1200"; // where the slider starts when first switching to manual
-
 // Named levels along the slider. Each entry is [minimum Elo, label]; the label shown is the highest
 // tier whose minimum the value has reached. Anchors: Beginner 400, Intermediate 1200, Advanced 1800,
 // Master 2300, with in-between levels so every slider stop reads as a recognisable strength.
@@ -3659,57 +3630,151 @@ function eloTier(elo) {
   return label;
 }
 
-// Show/hide the "how many recent games to check" field to match the auto-sync checkbox.
-function updateChesscomSyncUI() {
+let settingsGen = 0;
+let settingsQueue = Promise.resolve();
+let openedGroup = null;
+const storedSettings = {};
+const settingsTurns = new Map();
+
+function settingsGroup() {
+  if (pages[route.source]?.root === "settings") return route.source;
+  return isPhone() ? "" : "accounts";
+}
+
+function showSettingsGroup() {
+  const group = settingsGroup();
+  $("settings-list").hidden = !!group && isPhone();
+  $("settings-body").hidden = !group;
+  for (const row of document.querySelectorAll("#settings-list button")) {
+    const open = row.dataset.group === group;
+    if (open) row.setAttribute("aria-current", "true");
+    else row.removeAttribute("aria-current");
+    if (!open) continue;
+    $("settings-group").querySelector("h2").textContent = row.querySelector("strong").textContent;
+    $("settings-group").querySelector("p").textContent = row.querySelector(".meta").textContent;
+  }
+  for (const panel of document.querySelectorAll(".set-panel")) panel.hidden = panel.dataset.panel !== group;
+  if (group === openedGroup) return;
+  openedGroup = group;
+  closePhoneAccess();
+  if (group === "phone") openPhoneAccess();
+}
+
+function leaveSettings() {
+  settingsGen++;
+  openedGroup = null;
+  closePhoneAccess();
+}
+
+function takeSettings({ settings, secrets_hidden }) {
+  for (const { dataset, type } of document.querySelectorAll("#settings-form [data-setting]")) {
+    const key = dataset.setting;
+    storedSettings[key] = type === "password" ? !!settings[key] || secrets_hidden.includes(key) : settings[key];
+  }
+}
+
+function saveButton(input) {
+  return input.closest("form").querySelector("button");
+}
+
+function showSaveButton(input, word) {
+  const button = saveButton(input);
+  const changed = input.value.trim() !== input.defaultValue;
+  const kept = input.type === "password" && storedSettings[input.dataset.setting];
+  button.textContent = word ?? (kept && !changed ? "Saved" : "Save");
+  button.disabled = word === "Saving…" || !changed;
+  button.classList.toggle("saved", button.textContent === "Saved");
+}
+
+function offerRemoval(input) {
+  if (input.value || !isLocalPage() || !storedSettings[input.dataset.setting]) return;
+  const button = saveButton(input);
+  button.textContent = "Remove";
+  button.disabled = false;
+  button.classList.remove("saved");
+}
+
+function drawField(input, sent) {
+  const stored = storedSettings[input.dataset.setting];
+  const typed = input.value.trim();
+  const untouched = typed === (sent ?? input.defaultValue);
+  if (input.type === "password") input.placeholder = stored ? "Saved" : "";
+  else input.defaultValue = stored;
+  if (untouched) input.value = input.defaultValue;
+  showSaveButton(input, sent !== undefined && untouched ? "Saved" : undefined);
+}
+
+function drawChoice(select, stored) {
+  const value = stored || select.options[0].value;
+  if (![...select.options].some(option => option.value === value)) select.add(new Option(`${value} (custom)`, value));
+  select.value = value;
+}
+
+function drawSetting(control, sent) {
+  const stored = storedSettings[control.dataset.setting];
+  if (control.closest("form")) drawField(control, sent);
+  else if (control.id === "set-lan-access") control.checked = !["", "127.0.0.1", "localhost", "::1"].includes(stored.trim().toLowerCase());
+  else if (control.type === "checkbox") control.checked = stored;
+  else if (control.type === "range") showStrictness(stored);
+  else drawChoice(control, stored);
+}
+
+function showStrictness(elo) {
+  $("set-skill-own").setAttribute("aria-pressed", String(!!elo));
+  $("set-skill-auto").setAttribute("aria-pressed", String(!elo));
+  $("skill-manual").hidden = !elo;
+  $("skill-auto").hidden = !!elo;
+  if (elo) $("set-elo").value = elo;
+  const shown = parseInt($("set-elo").value, 10);
+  $("set-elo-label").textContent = `${eloTier(shown)} · ~${shown} Elo`;
+}
+
+function chooseStrictness(button, elo) {
+  if (button.getAttribute("aria-pressed") === "true") return;
+  showStrictness(elo);
+  saveSettings({ player_elo: elo }, $("set-elo"));
+}
+
+function drawProfile() {
+  const { profile_recent, profile_lifetime } = storedSettings;
+  const typed = [$("set-recent"), $("set-lifetime")].some(input => input.value.trim() !== input.defaultValue);
+  const preset = Object.keys(PROFILE_PRESETS).find(mode =>
+    PROFILE_PRESETS[mode].recent === profile_recent && PROFILE_PRESETS[mode].lifetime === profile_lifetime);
+  $("set-profile-mode").value = (!typed && preset) || "custom";
+  showDependentRows();
+}
+
+function chooseProfile() {
+  const preset = PROFILE_PRESETS[$("set-profile-mode").value];
+  if (preset) {
+    for (const input of [$("set-recent"), $("set-lifetime")]) input.value = input.defaultValue;
+    saveSettings({ profile_recent: preset.recent, profile_lifetime: preset.lifetime }, $("set-profile-mode"));
+  }
+  showDependentRows();
+}
+
+function showDependentRows() {
+  const preset = PROFILE_PRESETS[$("set-profile-mode").value];
+  $("profile-windows").hidden = !!preset;
+  $("set-profile-hint").textContent = preset ? preset.hint : "Using your own window sizes from the fields below.";
   $("chesscom-sync-max-field").hidden = !$("set-chesscom-sync").checked;
+  $("set-llm-key-header-row").hidden = !storedSettings.local_llm_api_key && !$("set-local-llm-key").value.trim();
 }
 
-// The warning text is static in index.html; once the box is checked, append where the board will
-// be reachable so the user knows exactly what to type on their phone.
-function updateLanHint() {
-  const host = settingsLanIp || "<this computer's LAN IP>";
-  $("set-lan-connect").textContent = $("set-lan-access").checked
-    ? `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at http://${host}:${settingsWebPort}, but other devices must scan the code to pair first).`
-    : "";
-}
-
-// The "Send key as" picker only matters once there's a key to send (a local server needs none),
-// so keep it out of the way until the key field has something in it.
-function updateLlmKeyUI() {
-  const hasKey = llmKeyHidden || !!$("set-local-llm-key").value.trim();
-  $("set-llm-key-header-row").hidden = !hasKey;
-}
-
-// Three backends can answer the "why?" chat, so spell out which one the current fields select
-// (the custom URL wins over an API key, matching claude_bridge._byo_backend).
-function updateAiBackendHint() {
-  const url = $("set-local-llm-url").value.trim();
-  const key = anthropicKeyHidden || !!$("set-anthropic-key").value.trim();
-  const el = $("set-ai-backend");
-  if (!el) return;
-  if (url) {
-    el.textContent = key
-      ? "Now using: your own model at the URL above. It takes precedence — clear the URL to use the Claude API key instead."
-      : "Now using: your own model at the URL above.";
-  } else if (key) {
-    el.textContent = "Now using: the Anthropic API with your key (billed per token).";
-  } else {
-    el.textContent = "Now using: your Claude subscription via the `claude` CLI (no extra cost).";
-  }
-}
-
-// Show/hide the slider to match the checkbox and refresh the readout.
-function updateSkillUI() {
-  const auto = $("set-skill-auto").checked;
-  $("skill-manual").hidden = auto;
-  if (!auto) {
-    const elo = parseInt($("set-elo").value, 10);
-    $("set-elo-label").textContent = `${eloTier(elo)} · ~${elo} Elo`;
-  }
+function showEngineAndAi(stockfishOk) {
+  $("set-sf-status").textContent = stockfishOk
+    ? "Stockfish engine found ✓"
+    : "Stockfish not found — analysis won't run until this points at the engine.";
+  const key = storedSettings.anthropic_api_key;
+  $("set-ai-backend").textContent = storedSettings.local_llm_base_url
+    ? "Now using: your own model at the address above." +
+      (key ? " It takes precedence — clear the address to use the Claude API key instead." : "")
+    : key
+      ? "Now using: the Anthropic API with your key (billed per token)."
+      : "Now using: your Claude subscription via the `claude` CLI (no extra cost).";
 }
 
 let dialogGen = 0;
-let settingsGen = 0;
 
 function modal() {
   return document.querySelector(".firstrun-overlay:not([hidden])");
@@ -3733,113 +3798,112 @@ function closeModal() {
 async function loadSettings() {
   const gen = settingsGen;
   $("settings-status").textContent = "Loading…";
-  $("settings-form").hidden = $("settings-save").hidden = $("settings-retry").hidden = true;
+  $("settings-form").hidden = $("settings-retry").hidden = true;
+  await settingsQueue;
   const data = await fetch("/api/settings").then((r) => r.json()).catch(() => null);
   if (gen !== settingsGen) return;
-  const s = data?.settings;
-  $("settings-status").textContent = s ? "" : "Could not load settings.";
-  $("settings-form").hidden = $("settings-save").hidden = !s;
-  $("settings-retry").hidden = !!s;
-  if (!s) return;
-  $("set-username").value = s.username || "";
-  $("set-chesscom").value = s.chesscom_username || "";
-  $("set-chesscom-sync").checked = s.chesscom_sync !== false; // auto-sync new games (default on)
-  $("set-chesscom-sync-max").value = s.chesscom_sync_max || "5";
-  updateChesscomSyncUI();
-  $("set-aliases").value = s.aliases || "";
-  $("set-token").value = s.lichess_token || "";
-  // Opened from another device: the saved token isn't sent here, and a blank field keeps it.
-  $("set-token").placeholder = data.lichess_token_hidden
-    ? "saved (hidden on other devices)"
-    : "for higher rate limits";
-  // Coaching memory: load the raw windows into the Advanced fields, then point the
-  // dropdown at whichever preset they match (or "Custom" for any other combination).
-  $("set-recent").value = s.profile_recent || "";
-  $("set-lifetime").value = s.profile_lifetime || "";
-  syncProfileModeFromFields();
-  // Mistake sensitivity: a stored rating means manual (slider shown); blank means auto-scale.
-  const elo = (s.player_elo || "").trim();
-  $("set-skill-auto").checked = !elo;
-  $("set-elo").value = elo || SKILL_DEFAULT_ELO;
-  updateSkillUI();
-  const lan = (s.web_host || "").trim().toLowerCase();
-  $("set-lan-access").checked = !["", "127.0.0.1", "localhost", "::1"].includes(lan);
-  initialLanAccess = $("set-lan-access").checked;
-  settingsWebPort = data.web_port || settingsWebPort;
-  settingsLanIp = data.lan_ip || null;
-  updateLanHint();
-  $("set-stockfish").value = s.stockfish_path || "";
-  $("set-local-llm-url").value = s.local_llm_base_url || "";
-  $("set-local-llm-model").value = s.local_llm_model || "";
-  $("set-local-llm-key").value = s.local_llm_api_key || "";
-  // Same deal as the Lichess token: a saved key isn't sent to other devices, and a blank field
-  // there keeps it. Locally, blank really means "no key" (a local server needs none).
-  llmKeyHidden = !!data.local_llm_api_key_hidden;
-  $("set-local-llm-key").placeholder = llmKeyHidden
-    ? "saved (hidden on other devices)"
-    : "only for hosted providers (a local server needs none)";
-  const keyHeader = (s.local_llm_api_key_header || "").trim();
-  const keySel = $("set-local-llm-key-header");
-  // A custom header name (set via env or a hand-edited settings.json) isn't one of the presets;
-  // add it as an option so saving from the panel round-trips it instead of silently dropping it.
-  if (keyHeader && !Array.from(keySel.options).some((o) => o.value === keyHeader)) {
-    keySel.add(new Option(`${keyHeader} (custom)`, keyHeader));
-  }
-  keySel.value = keyHeader;
-  updateLlmKeyUI();
-  anthropicKeyHidden = !!data.anthropic_api_key_hidden;
-  $("set-anthropic-key").value = s.anthropic_api_key || "";
-  $("set-anthropic-key").placeholder = anthropicKeyHidden
-    ? "saved (hidden on other devices)"
-    : "sk-ant-…";
-  const modelSel = $("set-anthropic-model");
-  const storedModel = (s.anthropic_model || "").trim() || "claude-opus-5";
-  // A model set by hand (env / settings.json) may not be one of the listed options: keep it rather
-  // than silently switching the user to the default on the next save.
-  if (!Array.from(modelSel.options).some((o) => o.value === storedModel)) {
-    modelSel.add(new Option(`${storedModel} (custom)`, storedModel));
-  }
-  modelSel.value = storedModel;
-  updateAiBackendHint();
-  // About tab: version, where the data lives, and a clean slate for the update check.
+  const loaded = !!data?.settings;
+  $("settings-status").textContent = loaded ? "" : "Could not load settings.";
+  $("settings-form").hidden = !loaded;
+  $("settings-retry").hidden = loaded;
+  if (!loaded) return;
+  takeSettings(data);
+  for (const control of document.querySelectorAll("#settings-form [data-setting]")) drawSetting(control);
+  for (const reason of document.querySelectorAll("#settings-form .set-reason")) reason.textContent = "";
+  drawProfile();
+  showEngineAndAi(data.stockfish_ok);
   $("set-version").textContent = `Chess Coach Board v${data.current_version || "?"}`;
   $("set-data-dir").value = data.data_dir || "";
-  $("set-update-status").textContent = "";
-  $("set-update-detail").textContent = "";
-  $("set-ollama-status").textContent = "";
-  $("set-ollama-pick-row").hidden = true; // picker only appears after a successful Detect
-  $("set-coach-ai-auto").checked = !!s.coach_ai_auto; // auto-generate per game (default off)
-  $("set-coach-ai-persist").checked = s.coach_ai_persist !== false; // remember summaries (default on)
-  $("set-personalize").checked = s.personalize_history !== false; // personalize chat (default on)
-  $("set-puzzle-animations").checked = s.puzzle_animations !== false; // solve animations (default on)
-  $("set-puzzle-auto-advance").checked = s.puzzle_auto_advance === true; // auto-next after solve (default off)
-  $("set-puzzle-interleave").checked = s.puzzle_mistake_interleave !== false; // mix in own-game mistakes (default on)
-  $("set-sf-status").textContent = data.stockfish_ok
-    ? "Stockfish engine found ✓"
-    : "Stockfish not found — analysis won't run until this points at the engine.";
+  for (const id of ["set-update-status", "set-update-detail", "set-ollama-status"]) $(id).textContent = "";
+  $("set-ollama-pick-row").hidden = true;
 }
 
-function leaveSettings() {
-  settingsGen++;
-  closePhoneAccess();
+function showReason(control, text, failed = false) {
+  const reason = control.closest(".setting").querySelector(".set-reason");
+  reason.textContent = text;
+  reason.classList.toggle("error", failed);
 }
 
-function activateSettingsTab(name) {
-  for (const tab of document.querySelectorAll(".set-tab-btn")) {
-    tab.classList.toggle("active", tab.dataset.tab === name);
-    tab.setAttribute("aria-selected", tab.dataset.tab === name);
+function saveSettings(patch, control) {
+  const turn = {}, keys = Object.keys(patch);
+  for (const key of keys) settingsTurns.set(key, turn);
+  showReason(control, "");
+  if (control.closest("form")) showSaveButton(control, "Saving…");
+  settingsQueue = settingsQueue.then(async () => {
+    const answer = await fetch("/api/settings", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    }).then((r) => r.json()).catch(() => null);
+    const saved = !!answer?.settings;
+    if (saved) {
+      takeSettings(answer);
+      applySettings(patch, answer);
+    }
+    if (keys.some(key => settingsTurns.get(key) !== turn)) return;
+    for (const key of keys) {
+      settingsTurns.delete(key);
+      const changed = document.querySelector(`#settings-form [data-setting="${key}"]`);
+      drawSetting(changed, saved && changed === control ? patch[key] : undefined);
+    }
+    if (control.id === "set-profile-mode") drawProfile();
+    showDependentRows();
+    if (!saved) showReason(control, answer?.error || "Could not save settings.", true);
+    else if (control.id === "set-lan-access") {
+      showReason(control, "Saved. Restart the app for the network-access change to take effect.");
+      if (openedGroup === "phone") openPhoneAccess();
+    }
+  }).catch(() => {});
+}
+
+function applySettings(patch, { settings, stockfish_ok }) {
+  const saved = (...keys) => keys.some(key => key in patch);
+  showEngineAndAi(stockfish_ok);
+  if (saved("username")) {
+    appUsername = settings.username;
+    $("lichess-user").placeholder = appUsername;
+    reflectSetAsMe();
   }
-  document
-    .querySelectorAll(".set-panel")
-    .forEach((p) => p.classList.toggle("active", p.dataset.panel === name));
-  document.querySelector(".set-actions").hidden = name === "phone";
-  closePhoneAccess();
-  if (name === "phone") openPhoneAccess();
+  if (saved("chesscom_username")) {
+    chesscomUsername = settings.chesscom_username;
+    $("chesscom-user").placeholder = chesscomUsername;
+  }
+  if (saved("chesscom_sync")) chesscomSync = settings.chesscom_sync;
+  if (saved("personalize_history")) personalizeHistory = settings.personalize_history;
+  if (saved("puzzle_animations", "puzzle_auto_advance", "puzzle_mistake_interleave")) setPuzzleSettings(settings);
+  if (saved("coach_ai_auto")) coachAiAuto = settings.coach_ai_auto;
+  if (saved("username", "chesscom_username", "aliases")) loadHistory();
 }
 
-// One-click model detection: fill in the default URL if blank, ask the backend what models the
-// local server offers (Ollama-native or OpenAI-compatible), populate the picker, and auto-select
-// the first one if none is chosen yet.
+function submitSetting(e) {
+  e.preventDefault();
+  const input = e.target.querySelector("[data-setting]");
+  if (!saveButton(input).disabled) saveSettings({ [input.dataset.setting]: input.value.trim() }, input);
+}
+
+function typeSetting({ target }) {
+  if (target.type === "range") showStrictness(target.value);
+  if (!target.closest("form")) return;
+  showReason(target, "");
+  showSaveButton(target);
+  if (target.type === "password") offerRemoval(target);
+  showDependentRows();
+}
+
+function changeSetting({ target }) {
+  const key = target.dataset.setting;
+  if (target.id === "set-profile-mode") chooseProfile();
+  else if (target.id === "set-ollama-model-select") suggestSetting("set-local-llm-model", target.value);
+  else if (target.id === "set-lan-access") saveSettings({ web_host: target.checked ? "0.0.0.0" : "127.0.0.1" }, target);
+  else if (key && !target.closest("form")) saveSettings({ [key]: target.type === "checkbox" ? target.checked : target.value }, target);
+  showDependentRows();
+}
+
+function suggestSetting(id, value) {
+  $(id).value = value;
+  typeSetting({ target: $(id) });
+}
+
 async function detectOllama() {
   const gen = settingsGen;
   const status = $("set-ollama-status");
@@ -3858,106 +3922,20 @@ async function detectOllama() {
     status.textContent = data.error || "No model server found.";
     return;
   }
-  if (!url) $("set-local-llm-url").value = data.base_url; // adopt the URL we found it at
-  const sel = $("set-ollama-model-select");
-  sel.innerHTML = "";
-  for (const name of data.models) {
-    const opt = document.createElement("option");
-    opt.value = name;
-    opt.textContent = name;
-    sel.appendChild(opt);
-  }
+  if (!url) suggestSetting("set-local-llm-url", data.base_url);
+  $("set-ollama-pick-row").hidden = !data.models.length;
   if (!data.models.length) {
-    $("set-ollama-pick-row").hidden = true;
     status.textContent =
       "The server is running but lists no models. Pull/add one first (Ollama: ollama pull qwen2.5-coder).";
     return;
   }
-  // Show the picker; keep the existing model if it's one Ollama has, else default to the first.
-  $("set-ollama-pick-row").hidden = false;
+  const select = $("set-ollama-model-select");
+  select.replaceChildren();
+  for (const name of data.models) select.add(new Option(name, name));
   const current = $("set-local-llm-model").value.trim();
-  const chosen = data.models.includes(current) ? current : data.models[0];
-  sel.value = chosen;
-  $("set-local-llm-model").value = chosen;
+  select.value = data.models.includes(current) ? current : data.models[0];
+  suggestSetting("set-local-llm-model", select.value);
   status.textContent = `Found ${data.models.length} model${data.models.length === 1 ? "" : "s"} ✓ — pick one and Save.`;
-}
-
-async function saveSettings(e) {
-  const gen = settingsGen;
-  const report = (text) => {
-    if (gen === settingsGen) $("settings-status").textContent = text;
-  };
-  e.preventDefault();
-  report("Saving…");
-  const patch = {
-    username: $("set-username").value.trim(),
-    chesscom_username: $("set-chesscom").value.trim(),
-    chesscom_sync: $("set-chesscom-sync").checked,
-    chesscom_sync_max: $("set-chesscom-sync-max").value.trim(),
-    aliases: $("set-aliases").value.trim(),
-    lichess_token: $("set-token").value.trim(),
-    stockfish_path: $("set-stockfish").value.trim(),
-    local_llm_base_url: $("set-local-llm-url").value.trim(),
-    local_llm_model: $("set-local-llm-model").value.trim(),
-    local_llm_api_key: $("set-local-llm-key").value.trim(),
-    local_llm_api_key_header: $("set-local-llm-key-header").value.trim(),
-    anthropic_api_key: $("set-anthropic-key").value.trim(),
-    anthropic_model: $("set-anthropic-model").value.trim(),
-    coach_ai_auto: $("set-coach-ai-auto").checked,
-    coach_ai_persist: $("set-coach-ai-persist").checked,
-    personalize_history: $("set-personalize").checked,
-    puzzle_animations: $("set-puzzle-animations").checked,
-    puzzle_auto_advance: $("set-puzzle-auto-advance").checked,
-    puzzle_mistake_interleave: $("set-puzzle-interleave").checked,
-  };
-  // The Advanced fields are the source of truth (the dropdowns just fill them).
-  patch.profile_recent = $("set-recent").value.trim();
-  patch.profile_lifetime = $("set-lifetime").value.trim();
-  // Auto-scale on -> blank (read each game's Elo); off -> the slider's chosen Elo.
-  patch.player_elo = $("set-skill-auto").checked ? "" : $("set-elo").value.trim();
-  // Only send the bind address when the box actually changed, so saving anything else never
-  // overwrites a host set another way (e.g. CHESS_WEB_HOST pointing at one specific interface).
-  const lanAccess = $("set-lan-access").checked;
-  const lanChanged = lanAccess !== initialLanAccess;
-  if (lanChanged) patch.web_host = lanAccess ? "0.0.0.0" : "127.0.0.1";
-  let res;
-  try {
-    res = await fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(patch),
-    }).then((r) => r.json());
-  } catch (_) {
-    report("Could not save settings.");
-    return;
-  }
-  if (res.error) {
-    report(res.error);
-    return;
-  }
-  appUsername = (res.settings && res.settings.username) || "";
-  chesscomUsername = (res.settings && res.settings.chesscom_username) || "";
-  $("lichess-user").placeholder = appUsername;
-  $("chesscom-user").placeholder = chesscomUsername;
-  reflectSetAsMe();
-  if (gen === settingsGen) initialLanAccess = lanAccess;
-  report(lanChanged ? "Saved. Restart the app for the network-access change to take effect." : "Saved");
-  // Apply the auto-summary preference without clobbering a summary that's already shown/pending:
-  // only act when nothing's there yet (turn-on -> generate now; turn-off -> offer the button).
-  coachAiAuto = !!(res.settings && res.settings.coach_ai_auto);
-  personalizeHistory = !(res.settings && res.settings.personalize_history === false);
-  setPuzzleSettings(res.settings || {});
-  chesscomSync = !(res.settings && res.settings.chesscom_sync === false);
-  const card = $("coach-ai");
-  const busy = card && !card.hidden && !card.classList.contains("err");
-  if (reviewReady && timeline.length && !busy) {
-    if (coachAiAuto) fetchCoachAI();
-    else { setCoachAI("hidden"); showCoachButton(true); }
-  } else if (!timeline.length) {
-    setCoachAI("hidden");
-    showCoachButton(false);
-  }
-  loadHistory(); // identity may have changed -> refresh My games
 }
 
 function openSource(source) {
@@ -4146,23 +4124,19 @@ function isLocalPage() {
 }
 
 async function openPhoneAccess() {
+  closePhoneAccess();
+  if (!isLocalPage()) return false;
   const gen = phoneGen;
-  const box = $("phone-access");
-  if (!isLocalPage()) {
-    box.innerHTML = `<div>Change this on your computer.</div>`;
-    return;
-  }
-  box.innerHTML = `<div class="pp-note">Checking…</div>`;
-  let st = null;
-  try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
-  } catch (_) {}
+  $("phone-access").innerHTML = `<p class="pp-note">Checking…</p>`;
+  const st = await fetch("/api/phone-access").then((r) => r.json()).catch(() => null);
   await renderPhoneAccess(st, gen);
+  return gen === phoneGen;
 }
 
 function closePhoneAccess() {
   phoneGen++;
   $("phone-access").replaceChildren();
+  $("set-lan-connect").textContent = "";
 }
 
 function phoneNetworkNote(st) {
@@ -4172,7 +4146,7 @@ function phoneNetworkNote(st) {
     notes.push(`This computer's address is ${escapeHtml(ip)} (${escapeHtml(st.interface)}).`);
   }
   if (st.vpn) notes.push("A VPN is on; the phone must be on the same Wi-Fi.");
-  return notes.length ? `<div class="pp-note">${notes.join(" ")}</div>` : "";
+  return notes.length ? `<p class="pp-note">${notes.join(" ")}</p>` : "";
 }
 
 async function renderPhoneAccess(st, gen) {
@@ -4183,99 +4157,74 @@ async function renderPhoneAccess(st, gen) {
       const code = lib(0, "M");
       code.addData(st.url);
       code.make();
-      qr = `<div class="pp-qr"><img alt="QR code for ${escapeHtml(st.address || st.url)}" src="${code.createDataURL(4, 0)}"></div>`;
+      qr = `<img alt="QR code for ${escapeHtml(st.address || st.url)}" src="${code.createDataURL(4, 0)}">`;
     } catch (_) {}
   }
   if (gen !== phoneGen) return;
   const box = $("phone-access");
   if (!st) {
-    box.innerHTML = `<div class="pp-note">Couldn't check right now. Try again in a moment.</div>`;
+    box.innerHTML = `<p class="pp-note">Couldn't check right now. Try again in a moment.</p>`;
     return;
   }
   if (st.active && st.url) {
     box.innerHTML =
-      `<div class="pp-row">${qr}<div>Scan the code with your phone's camera. It pairs the phone with this computer; typing just the address won't work.</div></div>` +
-      `<div class="pp-url">${escapeHtml(st.address || st.url)}</div>` +
+      `<figure>${qr}<figcaption>Scan it with your phone’s camera. Both need the same Wi-Fi.</figcaption></figure>` +
+      `<p class="pp-url">${escapeHtml(st.address || st.url)}</p>` +
       phoneNetworkNote(st) +
-      `<div class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
-      `Paired phones stay paired when the app restarts. If someone else may have seen the code, make a new key; ` +
-      `every paired phone then has to scan the new code.</div>` +
-      `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-new-key">New pairing key</button></div>` +
-      `<div class="pp-keep">Keep this computer on and the app running while you use your phone. ` +
-      `If the computer sleeps, shuts down, or the app is closed, the phone can't reach the board.</div>` +
-      `<div class="pp-note">Your phone must be on the same Wi-Fi as this computer.` +
-      (st.restart_needed ? " Network access is switched off in Settings and stops after the next restart." : "") +
-      `</div>` +
+      `<p class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
+      `Typing just the address won't work. Paired phones stay paired when the app restarts.</p>` +
+      `<div class="pp-key"><p>If someone else may have seen the code, make a new key.</p>` +
+      `<button type="button" id="pp-new-key" class="secondary">New key</button>` +
+      `<div id="pp-replace" hidden><p>Phones that are connected now have to scan again.</p>` +
+      `<button type="button" id="pp-cancel-key" class="primary">Cancel</button> ` +
+      `<button type="button" id="pp-replace-key" class="secondary">New key</button>` +
+      `<p id="pp-key-state" class="set-reason" role="status"></p></div></div>` +
+      `<p class="pp-keep">Keep this computer on and the app running while you use your phone. ` +
+      `If the computer sleeps, shuts down, or the app is closed, the phone can't reach the board.</p>` +
+      (st.restart_needed ? `<p class="pp-note">Network access is switched off and stops after the next restart.</p>` : "") +
       PHONE_HELP_HTML;
-    $("pp-new-key").onclick = newPairingKey;
+    $("pp-new-key").onclick = () => askForNewKey(true);
+    $("pp-cancel-key").onclick = () => askForNewKey(false);
+    $("pp-replace-key").onclick = newPairingKey;
     return;
   }
   if (st.active) {
     box.innerHTML =
-      `<div class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</div>` +
+      `<p class="pp-note">This computer doesn't seem to be on a network right now. Connect it to Wi-Fi and try again.</p>` +
       phoneNetworkNote(st) +
       PHONE_HELP_HTML;
     return;
   }
   if (st.enabled) {
-    box.innerHTML = `<div>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</div>`;
+    box.innerHTML = `<p>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</p>`;
+    $("set-lan-connect").textContent = `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at ${st.address || `http://<this computer's LAN IP>:${st.port}`}, but other devices must scan the code to pair first).`;
     return;
   }
-  box.innerHTML =
-    `<div>Review your games on a phone or tablet on the same Wi-Fi. Turning this on lets devices on ` +
-    `your network connect to this computer; it takes effect after you restart the app.</div>` +
-    `<div class="pp-note">Each device has to scan the code first. The connection is not encrypted, so only ` +
-    `turn this on on a network you trust, like your home Wi-Fi.</div>` +
-    `<div class="pp-actions"><button type="button" class="pp-btn" id="pp-turn-on">Turn on</button>` +
-    `<button type="button" class="linklike" id="pp-settings">More in Engine &amp; AI</button></div>`;
-  $("pp-turn-on").onclick = turnOnPhoneAccess;
-  $("pp-settings").onclick = () => {
-    activateSettingsTab("system");
-    $("set-lan-access").focus();
-  };
+  box.innerHTML = `<p>Phone access is off.</p>`;
 }
 
-async function runPhoneAction(btn, busyText, request) {
+function askForNewKey(asking) {
+  $("pp-new-key").hidden = asking;
+  $("pp-replace").hidden = !asking;
+  $("pp-key-state").textContent = "";
+  $(asking ? "pp-cancel-key" : "pp-new-key").focus({ preventScroll: true });
+}
+
+async function newPairingKey() {
   const gen = phoneGen;
-  const idleText = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = busyText;
-  let ok = false;
-  try {
-    ok = (await request()).ok;
-  } catch (_) {}
-  if (gen !== phoneGen) return ok;
-  if (!ok) {
-    btn.disabled = false;
-    btn.textContent = idleText;
-    return ok;
+  const button = $("pp-replace-key"), state = $("pp-key-state");
+  button.disabled = true;
+  button.textContent = "Making a new key…";
+  state.textContent = "";
+  const answer = await fetch("/api/phone-access/new-key", { method: "POST" }).then((r) => r.json()).catch(() => null);
+  if (gen !== phoneGen) return;
+  if (answer?.ok) {
+    if (await openPhoneAccess()) $("pp-new-key")?.focus({ preventScroll: true });
+    return;
   }
-  let st = null;
-  try {
-    st = await fetch("/api/phone-access").then((r) => r.json());
-  } catch (_) {}
-  await renderPhoneAccess(st, gen);
-  if (gen === phoneGen) ($(btn.id) || $("phone-access")).focus({ preventScroll: true });
-  return ok;
-}
-
-async function turnOnPhoneAccess() {
-  const ok = await runPhoneAction($("pp-turn-on"), "Turning on…", () =>
-    fetch("/api/settings", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ web_host: "0.0.0.0" }),
-    })
-  );
-  if (!ok) return;
-  $("set-lan-access").checked = initialLanAccess = true;
-  updateLanHint();
-}
-
-function newPairingKey() {
-  return runPhoneAction($("pp-new-key"), "Making a new key…", () =>
-    fetch("/api/phone-access/new-key", { method: "POST" })
-  );
+  button.disabled = false;
+  button.textContent = "New key";
+  state.textContent = answer?.error || "Could not make a new key.";
 }
 
 function initNavigation() {
@@ -4461,10 +4410,10 @@ function init() {
     if (route.kind === "home") loadTodayCauses();
     openReviewTab($("review-tabs").querySelector('[aria-pressed="true"]').dataset.tab);
     if (route.kind === "games") {
-      showRoute();
       renderMyGames();
       loadGamesSummary();
     }
+    if (Object.hasOwn(roots, route.kind)) showRoute();
     if (!reviewReady) return;
     renderMoveBadge();
     highlightCurrentMove();
@@ -4584,30 +4533,30 @@ function init() {
   $("show-answer").addEventListener("click", stampCursor);
   initTraining();
 
-  $("settings-form").addEventListener("submit", saveSettings);
-  $("settings-form").addEventListener("input", () => { $("settings-status").textContent = ""; });
+  for (const row of document.querySelectorAll("#settings-list button")) {
+    row.addEventListener("click", () => navigate("settings", { source: row.dataset.group }));
+  }
+  $("settings-form").addEventListener("submit", submitSetting);
+  $("settings-form").addEventListener("input", typeSetting);
+  $("settings-form").addEventListener("change", changeSetting);
+  $("settings-form").addEventListener("keydown", (e) => {
+    if (e.target.type === "password" && ["Backspace", "Delete"].includes(e.key)) offerRemoval(e.target);
+  });
   $("settings-retry").addEventListener("click", () => {
     $("root-title").focus({ preventScroll: true });
     loadSettings();
   });
-  document
-    .querySelectorAll(".set-tab-btn")
-    .forEach((b) => b.addEventListener("click", () => activateSettingsTab(b.dataset.tab)));
-  $("set-profile-mode").addEventListener("change", applyProfilePreset);
-  $("set-recent").addEventListener("input", syncProfileModeFromFields);
-  $("set-lifetime").addEventListener("input", syncProfileModeFromFields);
-  $("set-skill-auto").addEventListener("change", updateSkillUI);
-  $("set-chesscom-sync").addEventListener("change", updateChesscomSyncUI);
-  $("set-lan-access").addEventListener("change", () => updateLanHint());
-  $("set-elo").addEventListener("input", updateSkillUI);
+  $("set-skill-own").addEventListener("click", (e) => chooseStrictness(e.currentTarget, $("set-elo").value));
+  $("set-skill-auto").addEventListener("click", (e) => chooseStrictness(e.currentTarget, ""));
   $("set-ollama-detect").addEventListener("click", detectOllama);
-  $("set-local-llm-key").addEventListener("input", updateLlmKeyUI);
-  $("set-local-llm-url").addEventListener("input", updateAiBackendHint);
-  $("set-anthropic-key").addEventListener("input", updateAiBackendHint);
   $("set-check-update").addEventListener("click", checkUpdateFromSettings);
-  $("set-ollama-model-select").addEventListener("change", (e) => {
-    $("set-local-llm-model").value = e.target.value; // picking a detected model fills the saved field
-  });
+  if (!isLocalPage()) {
+    $("set-ollama-detect").hidden = true;
+    for (const note of document.querySelectorAll(".set-elsewhere")) {
+      note.hidden = false;
+      for (const el of note.closest(".setting").querySelectorAll("input, select, button")) el.hidden = true;
+    }
+  }
   window.addEventListener("keydown", (e) => {
     // Escape blurs the chat box (or any field) so board hotkeys work again.
     if (e.key === "Escape" && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) {
