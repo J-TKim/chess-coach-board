@@ -43,6 +43,11 @@ def _no_background_puzzle_download(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_tablebase(monkeypatch):
+    monkeypatch.setattr(config, "TABLEBASE_ENABLED", False)
+
+
+@pytest.fixture(autouse=True)
 def _no_network_commands(monkeypatch):
     # lan_ip() reads this computer's routes and interfaces with route/ifconfig/ip. The suite never
     # runs them: every test starts as if the commands were missing, which is the UDP-probe fallback

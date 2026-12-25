@@ -6,8 +6,9 @@ whether a position is actually *won*. A tablebase gives the EXACT theoretical re
 those positions is precise instead of a guess. We hit the free public Lichess tablebase
 (https://tablebase.lichess.ovh) — same dependency (`httpx`) and best-effort posture as
 `lichess.py`: any failure (offline, rate limit, parse) returns None and the caller simply omits
-the fact. Only the chat / coach-summary path probes (it passes `probe_tablebase=True` to
-`engine_line`); the interactive board never does, so the hot path stays network-free.
+the fact. The chat / coach-summary path probes (it passes `probe_tablebase=True` to
+`engine_line`), and so does the review of a game for a marked move; the interactive board never
+does, so the hot path stays network-free.
 
 `CHESS_TABLEBASE=0` disables it entirely.
 """
@@ -55,17 +56,20 @@ def count_men(board: chess.Board) -> int:
     return chess.popcount(board.occupied)
 
 
-def _normalize(data: dict, men: int) -> dict | None:
+def _category(data: dict) -> str:
     cat = (data.get("category") or "unknown").strip()
-    if cat not in _VALID:
-        cat = "unknown"
+    return cat if cat in _VALID else "unknown"
+
+
+def _normalize(data: dict, men: int) -> dict:
     return {
-        "category": cat,
+        "category": _category(data),
         "dtz": data.get("dtz"),
         "dtm": data.get("dtm"),
         "men": men,
         "checkmate": bool(data.get("checkmate")),
         "stalemate": bool(data.get("stalemate")),
+        "moves": {move.get("uci"): _category(move) for move in data.get("moves", [])},
     }
 
 
@@ -94,12 +98,10 @@ def probe(fen: str) -> dict | None:
             timeout=config.TABLEBASE_TIMEOUT,
         )
         resp.raise_for_status()
-        data = resp.json()
-    except (httpx.HTTPError, ValueError):
+        result = _normalize(resp.json(), men)
+    except (httpx.HTTPError, ValueError, AttributeError, TypeError):
         return None
-    result = _normalize(data, men)
-    if result is not None:
-        _cache[fen] = result
+    _cache[fen] = result
     return result
 
 
@@ -112,3 +114,21 @@ def flip(result: dict | None) -> dict | None:
     out["dtz"] = -result["dtz"] if result.get("dtz") is not None else None
     out["dtm"] = -result["dtm"] if result.get("dtm") is not None else None
     return out
+
+
+def exact_result(verdict: dict | None) -> str | None:
+    category = (verdict or {}).get("category")
+    if category in ("cursed-win", "blessed-loss"):
+        return "draw"
+    return category if category in ("win", "draw", "loss") else None
+
+
+def exact_results(verdict: dict | None, uci: str) -> tuple[str, str] | None:
+    before = exact_result(verdict)
+    after = exact_result(flip({"category": (verdict or {}).get("moves", {}).get(uci)}))
+    return (before, after) if before and after else None
+
+
+def keeps_result(fen: str, uci: str, *, game_drawn: bool = False) -> bool:
+    before, after = exact_results(probe(fen), uci) or (None, None)
+    return before is not None and before == ("draw" if game_drawn else after)

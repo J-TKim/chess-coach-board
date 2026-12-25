@@ -18,14 +18,7 @@ _POOL: dict = {}
 _POOL_LOCK = threading.Condition()
 
 
-def result_class(win: float | None, verdict: dict | None = None) -> str | None:
-    category = (verdict or {}).get("category")
-    if category in CLASSES:
-        return category
-    if category in ("cursed-win", "blessed-loss"):
-        return "draw"
-    if win is None:
-        return None
+def result_class(win: float) -> str:
     low, high = tactic_cards.BALANCED
     return "win" if win >= high else "loss" if win <= low else "draw"
 
@@ -42,10 +35,12 @@ def _game_card(game: dataset.Game) -> dict | None:
             continue
         if len(board.pieces(chess.ROOK, us)) + len(board.pieces(chess.QUEEN, us)) > 1:
             continue
-        goal = result_class(review.win_before, cached.get(review.fen_before))
+        goal, after = (
+            tablebase.exact_results(cached.get(review.fen_before), review.move_uci)
+            or (result_class(review.win_before), result_class(review.win_after))
+        )
         if goal == "loss":
             continue
-        after = result_class(review.win_after, tablebase.flip(cached.get(review.fen_after)))
         slipped = CLASSES.index(after) < CLASSES.index(goal)
         return {
             **tactic_cards.game_fields(game),
@@ -180,7 +175,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     final = history._player_result(board.result(claim_draw=True), puzzle["color"])
     after = final
     if after is None and tablebase.count_men(board) <= tablebase.PIECE_LIMIT:
-        after = result_class(None, tablebase.flip(tablebase.probe(board.fen())))
+        after = tablebase.exact_result(tablebase.flip(tablebase.probe(board.fen())))
         if guard and (error := guard(prog)):
             return {"error": error, "conflict": True}
 
