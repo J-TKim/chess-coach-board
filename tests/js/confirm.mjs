@@ -987,7 +987,7 @@ for (const ready of [
     for (const judging of [false, true]) {
       for (const [leave, text] of [
         [() => ctx.loadNextPuzzle(), ""],
-        [async () => { await ctx.setPuzzleMode(false); await ctx.setPuzzleMode(true, ctx.route); }, ""],
+        [async () => { await ctx.setPuzzleMode(false); await ctx.setPuzzleMode(true, ctx.route); }, "Resumed — keep trying, or press Show solution."],
         [() => ctx.setPuzzleMode(true, { ...ctx.route, resume: true }), "Resumed — keep trying, or press Show solution."],
       ]) {
         await wrongTry();
@@ -1239,7 +1239,6 @@ for (const [source, fields, hidden] of [
     assert.equal($("pz-status").textContent, fields.empty);
     // Asking again helps after an error. With no card left, the way out is Today.
     assert.equal($("pz-retry").hidden, !card.error);
-    assert.equal($("pz-retry").onclick, ctx.loadNextPuzzle);
     assert.equal($("pz-home").hidden, !card.empty);
     assert.equal($("pz-import").hidden, hidden);
     assert.equal($("pz-source").hidden, !card.deck);

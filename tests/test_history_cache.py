@@ -156,6 +156,7 @@ REQUESTS = {
     "/api/position/{index}": ["/0"],
     "/api/puzzle/day": ["", *(f"?day=2026-12-{day:02}" for day in range(4, 11))],
     "/api/puzzle/next": DRILLS,
+    "/api/puzzle/refutation": ["?id=none&uci=e2e4"],
     "/api/puzzle/solution": [f"?id={puzzles._baseline()[0]['id']}"],
 }
 NOT_CALLED = {

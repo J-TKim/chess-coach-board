@@ -281,7 +281,7 @@ for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["w
 
 // Nor is there a way back to a puzzle that was left before it came: the one that the server has may be another one.
 {
-  const page = await start(), served = "/api/puzzle/next?";
+  const page = await start({ "/api/puzzle/current": { active: false } }), served = "/api/puzzle/next?";
   page.hold(served);
   await page.press(pick(page, "lichess"));
   assert.deepEqual([place(page), page.asked(served).length], [tactics, 1]);

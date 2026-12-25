@@ -218,6 +218,8 @@ solution. The exercises from your own games need reviewed games first.
   after two right first tries in a row, at least three days apart. In **Tactics** a missed puzzle comes back after three days at
   the earliest, at most 4 of the first 10 puzzles of a day, until you solve it at the first try. Puzzles above your rating wait
   until your rating is there. All others come only once as long as there are new ones.
+- **Why a move fails.** After a wrong move in **Tactics** the board plays the opponent's best answer, with a red arrow and a
+  short sentence. Then both moves go back, and a clue says what to look for. A tap ends it sooner. It needs Stockfish.
 - **One more question.** Some cards go on after your answer: play the opponent's punishing move, or say what you would play when
   there is no tactic. This does not change the result.
 - **Confirm.** On a touch screen, an answer or a move counts only after you press **Confirm**, so a slip of the finger does no

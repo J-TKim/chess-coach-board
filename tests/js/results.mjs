@@ -1043,6 +1043,52 @@ for (const [source, changes, act] of [
   await press(page, "pz-skip", 1000);
   assert.equal(page.$("pz-prev").shown, false);
 }
+// Next card goes back to the card that was open before the look back, at the move it had come to. Only a card that is gone or answered
+// makes room for a new one. After a reload it is the same.
+for (const reload of [false, true]) {
+  for (const [now, status, fen, dealt] of [
+    [{ active: true, id: "tac-2", fen: after(quiet, "f3e5", "c6e5"), side_to_move: "white" }, "Resumed your puzzle.", after(quiet, "f3e5", "c6e5"), 0],
+    [{ active: true, id: "tac-2", fen: quiet, side_to_move: "white", failed: true }, "Resumed — keep trying, or press Show solution.", quiet, 0],
+    [{ active: true, id: "tac-2", fen: quiet, finished: true }, "", rooks, 1], [{ active: false }, "", rooks, 1],
+    [{ active: true, id: "tac-9", fen: quiet }, "", rooks, 1], [new Error("offline"), "", rooks, 1],
+  ]) {
+    const kept = { chessAppSession: "1" }, served = [cards.lichess, { ...cards.lichess, id: "tac-2", fen: quiet, solve_fen: quiet }];
+    const last = { ...cards.lichess, id: "tac-3", fen: rooks, solve_fen: rooks };
+    let current = { active: false };
+    const changes = { [done + "next"]: () => served.shift() ?? last, [done + "current"]: () => current };
+    let page = await open("lichess", changes, { session: kept });
+    current = now;
+    await press(page, "pz-solution", playedOut);
+    await press(page, "pz-next", 1000);
+    await press(page, "pz-prev", playedOut);
+    if (reload) {
+      page.window.fire("pagehide");
+      page = await start(changes, { session: kept, entry: page.history.state });
+    } else page.asked(done + "next?");
+    await press(page, "pz-next", 1000);
+    assert.deepEqual([page.$("pz-status").textContent, page.board.fen, page.asked(done + "next?").length, page.$("pz-prev").shown], [status, fen, dealt, true]);
+    await press(page, "pz-skip", 1000);
+    assert.equal(page.board.fen, rooks);
+  }
+}
+// When nothing can be loaded, Retry goes back to the open card too.
+{
+  let online = true;
+  const served = [cards.lichess, { ...cards.lichess, id: "tac-2", fen: quiet, solve_fen: quiet }];
+  const page = await open("lichess", {
+    [done + "next"]: () => online ? served.shift() : new Error("offline"),
+    [done + "current"]: () => served.length ? { active: false } : online ? { active: true, id: "tac-2", fen: quiet, side_to_move: "white" } : new Error("offline"),
+  });
+  await press(page, "pz-solution", playedOut);
+  await press(page, "pz-next", 1000);
+  await press(page, "pz-prev", playedOut);
+  online = false;
+  await press(page, "pz-next", 1000);
+  assert.equal(page.$("pz-retry").shown, true);
+  online = true;
+  await press(page, "pz-retry", 1000);
+  assert.deepEqual([page.$("pz-status").textContent, page.board.fen, page.$("pz-retry").shown], ["Resumed your puzzle.", quiet, false]);
+}
 // The header names the opponent of the card that comes back, or none.
 for (const [first, second, name] of [[cards.your_games, cards.lichess, "vs Ben · Jan 4"], [cards.lichess, cards.your_games, ""]]) {
   const kept = { chessAppSession: "1" };
@@ -1118,6 +1164,24 @@ const finishSafety = changes => open("safety", { ...last, ...full, [done + "answ
   assert.deepEqual([page.document.body.dataset.source, page.$("pz-result").shown, more(page)], ["safety", false, false]);
   await press(page, "pz-safety-safe", 1000);
   assert.deepEqual([text(page.$("pz-next-label")), page.$("pz-next").getAttribute("aria-label"), more(page)], ["Next card", null, false]);
+}
+// After a look back More cards goes to the card that is still open, as Next card does.
+{
+  let number = 9, current = { active: false };
+  const served = [cards.lichess, { ...cards.lichess, id: "tac-2", fen: quiet, solve_fen: quiet }];
+  const page = await open("lichess", {
+    [done + "next"]: () => served.shift(), [done + "current"]: () => current, [done + "day"]: () => ({ ...days, tactics: day(number, 10) }),
+  });
+  await move(page, "d5", "c7");
+  number = 10;
+  await move(page, "c7", "a8", playedOut);
+  await press(page, "pz-more", 1000);
+  assert.equal(page.board.fen, quiet);
+  await press(page, "pz-prev", playedOut);
+  assert.equal(more(page), true);
+  current = { active: true, id: "tac-2", fen: quiet, side_to_move: "white" };
+  await press(page, "pz-more", 1000);
+  assert.deepEqual([page.$("pz-status").textContent, page.board.fen], ["Resumed your puzzle.", quiet]);
 }
 // Over the goal only the number of cards is told.
 {
@@ -1385,6 +1449,149 @@ for (const [source, changes, finish, onward] of [
   await press(page, "pz-explain", 100);
   assert.equal(text(page.$("pz-explain-out")), "The knight forks.");
   assert.equal(page.$("pz-chat").shown && page.$("pz-replay").shown, true);
+}
+
+// --- their answer to a wrong move in Tactics ---
+const wrong = after(fork, "d5b4"), punished = after(fork, "d5b4", "a7a5");
+const refuted = done + "refutation", asking = `${refuted}?id=tac-1&uci=d5b4`;
+const attacks = { uci: "a7a5", text: "Black's pawn goes to a5 and attacks your knight. The win is gone." };
+const clued = { [done + "move"]: (url, body) => body.uci === "d5b4" ? { correct: false, clue: "a quiet move" } : answers[done + "move"](url, body) };
+const clue = "Not quite. Clue: a quiet move.";
+const looks = page => [page.board.fen, page.board.arrows, page.$("pz-status").textContent, page.board.movable.color ?? null];
+const again = [fork, [], clue, "white"];
+const tapped = async page => {
+  page.document.fire("pointerdown");
+  page.document.fire("pointerup");
+  await page.pass(0);
+};
+// "Not quite" comes at once. Then their move is played with a red arrow and one sentence, goes back, and the clue stands as before.
+for (const touch of [false, true]) {
+  const page = await open("lichess", { ...clued, [refuted]: attacks }, { phone: touch });
+  await move(page, "d5", "b4", 0);
+  if (touch) {
+    assert.deepEqual(page.asked(asking), []);
+    await press(page, "pz-confirm");
+  }
+  assert.deepEqual(looks(page), [wrong, [], "Not quite.", null]);
+  await page.pass(430);
+  assert.deepEqual(looks(page), [wrong, [], "Not quite.", null]);
+  await page.pass(20);
+  assert.deepEqual(looks(page), [punished, [arrow("a7a5", "red")], "Not quite. " + attacks.text, null]);
+  await page.pass(3000);
+  assert.equal(page.board.fen, punished);
+  await page.pass(playedOut);
+  assert.deepEqual(looks(page), again);
+  assert.equal(text(page.$("pz-step")), "Try 2");
+  assert.equal(page.asked(asking).length, 1);
+}
+// A longer sentence stands longer.
+for (const [words, long] of [["Checkmate.", 2000], ["m".repeat(87), 5850]]) {
+  const page = await open("lichess", { ...clued, [refuted]: { ...attacks, text: words } });
+  await move(page, "d5", "b4", 440 + long - 10);
+  assert.equal(page.board.fen, punished);
+  await page.pass(20);
+  assert.deepEqual(looks(page), again);
+}
+// A tap ends it, and the next wrong move gets its own answer. A tap before the answer is there leaves it out.
+{
+  const page = await open("lichess", { ...clued, [refuted]: attacks });
+  for (const [ms, seen] of [[500, punished], [0, wrong], [200, wrong]]) {
+    await move(page, "d5", "b4", ms);
+    assert.equal(page.board.fen, seen);
+    await tapped(page);
+    const drawn = page.board.drawn.length;
+    await page.pass(ms < 440 ? 440 - ms : 0);
+    assert.deepEqual(looks(page), again);
+    await page.pass(playedOut);
+    assert.deepEqual(looks(page), again);
+    assert.ok(!page.board.drawn.slice(drawn).some(([, fen]) => fen === punished));
+  }
+  assert.equal(page.asked(asking).length, 3);
+}
+// The end of the press that made the move is not a tap.
+{
+  const page = await open("lichess", { ...clued, [refuted]: attacks });
+  await move(page, "d5", "b4", 80);
+  page.document.fire("pointerup");
+  await page.pass(400);
+  assert.equal(page.board.fen, punished);
+}
+// Without an answer, or with one that needs longer than a second, the move goes back as if nothing had been asked.
+for (const nothing of [{}, { detail: "Not Found" }, new Error("made up")]) {
+  const page = await open("lichess", { ...clued, [refuted]: nothing });
+  await move(page, "d5", "b4", 430);
+  assert.equal(page.board.fen, wrong);
+  await page.pass(20);
+  assert.deepEqual(looks(page), again);
+}
+for (const [waited, seen] of [[900, punished], [1100, fork]]) {
+  const page = await open("lichess", { ...clued, [refuted]: attacks });
+  const arrive = page.hold(asking);
+  await move(page, "d5", "b4", waited);
+  await arrive();
+  await page.pass(10);
+  assert.equal(page.board.fen, seen);
+  await page.pass(playedOut);
+  assert.deepEqual(looks(page), again);
+}
+// A sentence without a move of theirs stands alone, and only the wrong move goes back.
+{
+  const page = await open("lichess", { [refuted]: { text: "Stalemate: Black has no move left, so the game is a draw." } });
+  await move(page, "d5", "c7");
+  await move(page, "c7", "b5", 500);
+  assert.deepEqual(looks(page), [after(fork, "d5c7", "e8d8", "c7b5"), [], "Not quite. Stalemate: Black has no move left, so the game is a draw.", null]);
+  await page.pass(playedOut);
+  assert.deepEqual(looks(page), [after(fork, "d5c7", "e8d8"), [], "Not quite — try again.", "white"]);
+}
+// The mark of the hint is back with the position.
+{
+  const page = await open("lichess", { ...clued, [refuted]: attacks, [done + "hint"]: { from_square: "d5" } });
+  await press(page, "pz-hint");
+  const marked = page.board.arrows;
+  assert.equal(marked.length, 1);
+  await move(page, "d5", "b4", 500);
+  assert.deepEqual(page.board.arrows, [arrow("a7a5", "red")]);
+  await tapped(page);
+  assert.deepEqual(looks(page), [fork, marked, clue, "white"]);
+}
+// Who goes on in that second never sees it, on this card, on the next one or on Today.
+const elsewhere = {
+  ...cards.lichess, id: "tac-2", fen: "r1bqkb1r/ppp1pppp/2n2n2/3p4/3P4/2N2N2/PPP1PPPP/R1BQKB1R b KQkq - 1 4", setup_move: "e7e6", solve_fen: quiet,
+};
+for (const ms of [200, 500, 2000]) {
+  let served = 0;
+  const page = await open("lichess", { ...clued, [refuted]: attacks, [done + "next"]: () => served++ ? elsewhere : cards.lichess });
+  const arrive = ms === 500 && page.hold(asking);
+  await move(page, "d5", "b4", ms);
+  const drawn = page.board.drawn.length;
+  await press(page, "pz-skip");
+  if (arrive) await arrive();
+  await page.pass(playedOut);
+  assert.deepEqual(looks(page), [quiet, [], "", "white"]);
+  assert.ok(!page.board.drawn.slice(drawn).some(([, fen]) => fen === punished));
+  await move(page, "f3", "e5", 0);
+  assert.equal(page.board.fen, after(quiet, "f3e5"));
+}
+for (const ms of [200, 500, 2000]) {
+  const page = await open("lichess", { ...clued, [refuted]: attacks });
+  const arrive = ms === 500 && page.hold(asking);
+  await move(page, "d5", "b4", ms);
+  const drawn = page.board.drawn.length;
+  page.history.back();
+  await page.pass(0);
+  if (arrive) await arrive();
+  await page.pass(playedOut);
+  assert.equal(page.$("today-continue").shown, true);
+  assert.ok(!page.board.drawn.slice(drawn).some(([, fen]) => fen === punished));
+}
+// A card from the user's own games shows what the server says there, and nothing else is asked.
+{
+  const page = await open("lichess", { [done + "next"]: cards.your_games, [done + "move"]: { correct: false, source: "your_games", refutation_uci: ["f6e4"] } });
+  await move(page, "d2", "d3", 0);
+  assert.equal(page.$("pz-status").textContent, "");
+  await page.pass(playedOut);
+  assert.deepEqual(looks(page), [opened, [arrow("f6e4", "red")], "Still drops too much — try another move.", "white"]);
+  assert.deepEqual(page.asked(`${refuted}?id=own-1&uci=d2d3`), []);
 }
 
 // --- the review of one Storm puzzle ---

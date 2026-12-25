@@ -101,7 +101,8 @@ def test_a_wrong_move_answers_without_the_clue_that_the_board_gives():
     }
     assert "clue" not in facts.lower() and "wins a rook" not in facts
     (entry,) = puzzle_rating.load_state()["history"]
-    assert set(entry) == {"id", "puzzle_rating", "result", "rated", "rating_after", "date"}
+    assert set(entry) == {"id", "puzzle_rating", "result", "rated", "rating_after", "date", "secs", "tried"}
+    assert entry["tried"] == ["g1h1"]
 
 
 def test_solve_without_active_puzzle_errors():

@@ -2026,7 +2026,7 @@ def test_clicking_a_choice_selects_its_source():
     assert 'const PZ_SOURCE_KEY = "pzSource"' in training
     assert start.index("puzzleSource = src;") < start.index("lsSet(PZ_SOURCE_KEY, src)") < start.index("syncSourceUI();")
     assert "src === puzzleSource" not in start and start.count("loadNextPuzzle()") == 1
-    assert start.index("if (opts.resume && !snapshot?.result)") < start.index("!servedAgain && (await resumeCurrentPuzzle(")
+    assert start.index("if (!snapshot?.result && (opts.resume || !branchRun))") < start.index("!servedAgain && (await resumeCurrentPuzzle(")
     assert start.index("if (!choice.available) return false;") < start.index("loadNextPuzzle()")
     assert "loadNextPuzzle" not in _body(training, "function refreshCatalogue(")
     assert 'id="train-stats"' in index

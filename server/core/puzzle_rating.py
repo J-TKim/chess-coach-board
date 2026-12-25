@@ -20,7 +20,7 @@ import tempfile
 import threading
 import time
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Sequence
 
 from .. import config
 
@@ -305,6 +305,7 @@ def record_result(
     rated: bool,
     theme: Optional[str] = None,
     returning: bool = False,
+    tried: Sequence[dict] = (),
 ) -> dict:
     """Apply one puzzle outcome to the state in place and return a result summary.
 
@@ -354,6 +355,9 @@ def record_result(
         entry["theme"] = theme
     if returning:
         entry["returning"] = True
+    if tried:
+        entry["secs"] = tried[0]["secs"]
+        entry["tried"] = [move["uci"] for move in tried]
     state["history"].append(entry)
 
     return {
@@ -365,10 +369,11 @@ def record_result(
     }
 
 
-def record_tries(state: dict, puzzle_id: str, tries: int, solved: Optional[bool] = None) -> None:
+def record_tries(state: dict, puzzle_id: str, tries: int, tried: Sequence[dict], solved: Optional[bool] = None) -> None:
     for entry in reversed(state["history"]):
         if entry["id"] == puzzle_id:
             entry["tries"] = tries
+            entry["tried"] = [move["uci"] for move in tried]
             if solved is not None:
                 entry["solved"] = solved
             return
