@@ -32,7 +32,7 @@ const all = {
   tactics: score(10, 10, 8), your_games: score(32, 32, 19), endgame: score(2, 2, 1),
 };
 const last = {
-  game_id: "game-1", reviewed_side: "black", speed: "blitz", has_pgn: true, white: "Ann", black: "Ben", player_result: "loss",
+  game_id: "game-1", is_me: true, reviewed_side: "black", speed: "blitz", has_pgn: true, white: "Ann", black: "Ben", player_result: "loss",
   date: "2026.12.14", pgn: '[TimeControl "600"]\n\n1. e4 e5 2. Nf3 Nc6', rating: { before: 1232, after: 1223 },
 };
 const other = { ...last, game_id: "game-2", white: "Cat", pgn: "1. d4 d5 2. c4 e6" };
@@ -533,7 +533,7 @@ for (const [rating, words] of [
 }
 {
   const { $ } = await start({ "/api/history": { games: [{ ...other, reviewed_side: "white", black: "", player_result: null }] } });
-  assert.deepEqual([text($("today-opponent")), text($("today-game-meta"))], ["Opponent", "White"], "what is not known is left out");
+  assert.deepEqual([text($("today-opponent")), text($("today-game-meta"))], ["Opponent", "White · Blitz"], "what is not known is left out");
 }
 
 // Its review goes on when it is open here. The review of another game stays one press away.

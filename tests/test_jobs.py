@@ -3,6 +3,7 @@ shared by the board's analysis job, the batch upload, the MCP `analyze_game` too
 open. Engine-free: the position evaluator is faked; names are made up."""
 from __future__ import annotations
 
+import importlib.util
 import os
 from datetime import datetime, timezone
 from unittest.mock import Mock
@@ -147,6 +148,100 @@ def test_batch_shows_a_cache_hit_before_recording_it_only_if_still_current(super
     else:
         assert recorded == [(cached, cached, True)]
         assert jobs.status()["done_games"] == 1
+
+
+OTHER = PGN.replace('[White "alice"]\n[Black "bob"]', '[White "carol"]\n[Black "alice"]')
+NAMELESS = PGN.replace('[White "alice"]\n[Black "bob"]\n', "")
+UNKNOWN = PGN.replace('"alice"', '"?"').replace('"bob"', '""')
+EMPTY = PGN.replace('"alice"', '""').replace('"bob"', '"?"')
+
+
+def _playing() -> tuple:
+    state = jobs.status()
+    return state["white"], state["black"], state["side"]
+
+
+def _batch(monkeypatch, games: list[str], sides: list[str], *, fail: tuple[int, ...] = ()) -> list[tuple]:
+    """Runs a batch in which some games cannot be read. Returns what the status said during each game."""
+    monkeypatch.setattr(jobs, "_state", dict(jobs.status(), status="pending", error=None, total_games=len(games),
+                                             done_games=0, failed_games=0))
+    seen = []
+
+    def review(pgn, side, *, accept_session, **kwargs):
+        state = jobs.status()
+        seen.append((state["current_game"], *_playing(), state["failed_games"]))
+        if state["current_game"] in fail:
+            raise ValueError(f"game {state['current_game']} is broken")
+        accept_session(game_analysis.analyze_game(PGN, player="white"))
+
+    monkeypatch.setattr(jobs, "review_game", review)
+    jobs._run_batch(games, sides, None, None, jobs.status()["token"])
+    return seen
+
+
+def test_the_status_names_no_game_before_the_first_analysis():
+    spec = importlib.util.find_spec("server.web.jobs")
+    fresh = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(fresh)
+    state = fresh.status()
+    assert [state[key] for key in ("status", "white", "black", "side", "failed_games")] == ["idle", None, None, None, 0]
+
+
+def test_a_batch_names_the_game_that_is_being_analysed(monkeypatch):
+    seen = _batch(monkeypatch, [PGN, OTHER, NAMELESS, UNKNOWN, EMPTY], ["white", "black", "white", "black", "white"])
+    assert seen == [
+        (1, "alice", "bob", "white", 0), (2, "carol", "alice", "black", 0),
+        (3, None, None, "white", 0), (4, None, None, "black", 0), (5, None, None, "white", 0),
+    ]
+    assert jobs.status()["status"] == "ready" and _playing() == (None, None, None)
+
+
+def test_one_game_is_named_until_it_has_failed(monkeypatch):
+    monkeypatch.setattr(jobs, "_state", dict(jobs.status(), failed_games=2))
+    with monkeypatch.context() as patch:
+        patch.setattr(jobs, "_run", lambda *args: None)
+        for pgn, player, names in [
+            (NAMELESS, "auto", (None, None, "white")), (PGN, "auto", ("alice", "bob", "white")),
+            (PGN, "black", ("alice", "bob", "black")), (OTHER, "auto", ("carol", "alice", "black")),
+        ]:
+            assert jobs.start(pgn, player=player)["status"] == "pending"
+            assert _playing() == names and jobs.status()["failed_games"] == 0
+
+    seen = []
+
+    def analyse(pgn, *, player, on_progress):
+        seen.append(_playing())
+        raise ValueError("not a game")
+
+    monkeypatch.setattr(jobs, "_analyze_game", analyse)
+    jobs._run(OTHER, "black", jobs.status()["token"])
+    assert seen == [("carol", "alice", "black")]
+    assert jobs.status()["status"] == "error" and _playing() == (None, None, None)
+
+
+def test_a_finished_or_reopened_game_is_not_being_analysed(monkeypatch):
+    monkeypatch.setattr(jobs, "_state", dict(jobs.status(), status="pending", white="alice", black="bob", side="white"))
+    jobs._run(PGN, "white", jobs.status()["token"])
+    assert jobs.status()["status"] == "ready" and _playing() == (None, None, None)
+    monkeypatch.setattr(jobs, "_state", dict(jobs.status(), status="pending", white="carol", black="alice", side="black",
+                                             failed_games=2))
+    assert jobs.start(PGN, player="white")["status"] == "ready"
+    assert _playing() == (None, None, None) and jobs.status()["failed_games"] == 0
+
+
+@pytest.mark.parametrize("fail, status, failed, error", [
+    ((2,), "ready", 1, "game 2 is broken"), ((1, 5), "ready", 2, "game 5 is broken"),
+    ((1, 2, 3, 4, 5), "error", 5, "game 5 is broken"), ((), "ready", 0, None),
+])
+def test_a_batch_counts_the_games_it_could_not_read(monkeypatch, fail, status, failed, error):
+    _batch(monkeypatch, [PGN] * 5, ["white"] * 5, fail=fail)
+    state = jobs.status()
+    assert (state["status"], state["failed_games"], state["error"]) == (status, failed, error)
+    assert state["total_games"] == 5 and _playing() == (None, None, None)
+    monkeypatch.setattr(jobs, "_state", dict(state, white="carol", black="alice", side="black"))
+    monkeypatch.setattr(jobs, "_run_batch", lambda *args: None)
+    assert jobs.start_batch([PGN], ["white"])["failed_games"] == 0
+    assert _playing() == (None, None, None)
 
 
 def _tagged_game(game_id: str, moves: int) -> dict:

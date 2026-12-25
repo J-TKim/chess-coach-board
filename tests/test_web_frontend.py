@@ -186,9 +186,6 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
     tabs = index.split('class="tabs"', 1)[1].split("</div>", 1)[0]
     if "<button " in tabs:
         available.add(".tabs button")
-    sources = index.split('class="game-sources"', 1)[1].split('class="game-library"', 1)[0]
-    if "<form " in sources:
-        available.add(".game-sources form")
     assert not selectors - available, f"Missing startup selectors: {sorted(selectors - available)}"
 
 
@@ -763,7 +760,7 @@ def test_the_focus_ring_stands_around_words_that_have_no_box():
     css = _served_js("styles.css")
     assert "  outline-offset: -3px;\n}" in css
     around = re.search(r"\n:is\(([^{]*)\):focus-visible \{ outline-offset: 2px; \}", css)[1]
-    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button"):
+    for words in ("#root-title", "#week-link", "#compare-played", "details:not(.group) > summary", ".brand", ".tile", ".finished button", ".pz-ghosts button", "#mode-chesscom", "#mode-lichess"):
         assert words in around
 
 
@@ -1072,7 +1069,7 @@ def test_four_tabs_lead_to_four_places():
     roots = main.split("const roots = {", 1)[1].split("};", 1)[0]
     views = dict(re.findall(r'(\w+): "([\w-]+)"', roots))
     assert views == {"home": "today-view", "games": "history-col", "openings": "openings-view", "settings": "settings-view"}
-    for view in (*views.values(), "week-view", "insights"):
+    for view in (*views.values(), "week-view", "insights", "add-games"):
         assert index.count(f'id="{view}"') == 1, view
 
 
@@ -1119,6 +1116,19 @@ def test_the_places_of_the_app_and_the_way_between_them():
     subprocess.run(["node", Path(__file__).parent / "js/places.mjs"], check=True, timeout=30)
 
 
+def test_a_list_of_choices_has_the_arrow_of_the_page():
+    # The arrow is a picture behind the text: "background:" in a later rule would take it away.
+    look = _declared("select")
+    assert "appearance: none;" in look and "background-image: linear-gradient(45deg, var(--stroke)), linear-gradient(-45deg, var(--stroke));" in look
+    for around, selector, text in _rules(_served_js("styles.css")):
+        assert "select" not in re.findall(r"[\w-]+", selector) or not re.search(r"\bbackground:", text), f"{around} {selector}"
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_games_and_add_games_on_the_phone_and_on_the_laptop():
+    subprocess.run(["node", Path(__file__).parent / "js/games.mjs"], check=True, timeout=30)
+
+
 def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     index = TestClient(app_module.create_app()).get("/").text
     nav = index.split('<nav aria-label="Main">', 1)[1].split("</nav>", 1)[0]
@@ -1143,7 +1153,7 @@ def test_the_header_switch_has_three_activities_and_shows_without_puzzles():
     init = _body(main_js, "function initNavigation(")
     assert 'tab.addEventListener("click", () => navigate(tab.dataset.root))' in init
     assert '$("task-back").addEventListener("click", goBack)' in init and '$("root-back").addEventListener("click", goBack)' in init
-    assert 'navigate("storm")' in init and 'navigate(choice.kind, choice)' in init and 'setMode("paste")' in init
+    assert 'navigate("storm")' in init and 'navigate(choice.kind, choice)' in init and 'navigate("games", { source: "paste" })' in init
     assert 'navigate("review", liveReview)' in init and 'history.back()' in _body(main_js, "function goBack(")
     assert 'beginProvisional(pgn, side)' in _body(main_js, "async function openGame(")
     assert 'navigate("review"' in _body(main_js, "function beginProvisional(")
@@ -1432,7 +1442,7 @@ def test_leak_cards_and_costliest_rows_draw_small_view_only_boards():
 
 def test_a_history_entry_keeps_the_report_and_its_place():
     index = TestClient(app_module.create_app()).get("/").text
-    games = index.split('id="history-col"', 1)[1].split("</aside>", 1)[0]
+    games = index.split('id="history-col"', 1)[1].split('id="insights"', 1)[0]
     insights = index.split('id="insights"', 1)[1].split('id="openings-view"', 1)[0]
     assert 'id="insights' not in games and 'id="openings-body"' not in games + insights
     assert "Most played openings" not in _served_js("insights.js")
@@ -1977,8 +1987,8 @@ def test_today_shows_the_last_game_and_keeps_return_separate():
     assert history.index("if (seq !== historyGen) return;") < history.index("renderLastGame(true)")
     assert history.rindex("if (seq !== historyGen) return;") < history.index("historyGames = data.games") < history.index("renderLastGame();")
     last = _body(main, "function renderLastGame(")
-    assert "const [game] = historyGames;" in last and "timeControl(game.pgn)" in last and "resultClass(game.player_result)" in last
-    assert "renderReview();" in last and "sessionRating({ start: before, end: after, change: after - before })" in last
+    assert "const [game] = historyGames;" in last and "gameTitle(game, game.reviewed_side, isMine(game))" in last
+    assert "renderReview();" in last and "gameFacts(game)" in last and "ratingText(game.rating, true)" in last
     init = _body(main, "function initNavigation(")
     assert '$("today-import").addEventListener("click", importGame)' in init and 'navigate("review", liveReview)' in init
     wider = main.split('PHONE_MQ.addEventListener("change", () => {', 1)[1].split("});", 1)[0]

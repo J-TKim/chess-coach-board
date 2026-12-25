@@ -53,8 +53,8 @@ in the terminal window, because it installs Stockfish with `apt`, `dnf` or `pacm
 
 **The first start** shows its progress in the browser. It installs [uv](https://docs.astral.sh/uv/) (a tool that manages
 Python), Python with the needed packages, and Stockfish if you don't have it. On a fast connection this took about half a minute
-in a test. Then the app asks for your username. Without a chess account, press `Esc` and go to **Games → Paste PGN**. PGN is the
-text format in which chess sites export games.
+in a test. Then the app asks for your username. Without a chess account, press `Esc` and go to
+**Games → Add games → Paste PGN**. PGN is the text format in which chess sites export games.
 
 **Every later start:** double-click the same file. The app reviews the new ones among your latest Chess.com games, or opens
 your latest game. **To stop,** close the browser tab. The app ends a few seconds later.
@@ -110,7 +110,7 @@ Python and `"args"` to `["-m", "server.mcp_server"]`.
 | Menu | What is there |
 | --- | --- |
 | **Today** | Your next exercise, the other exercises, **Storm** and your last game. At the top are your training streak and how many exercises you have finished today. Press them to open **Progress**, your last 7 training days |
-| **Games** | Open a game to review it. The button **Insights** shows your results and where you lose the most win chance |
+| **Games** | Open a game to review it, or press **Add games** for new ones. The button **Insights** shows your results and where you lose the most win chance |
 | **Openings** | Your results by opening position, and opening mistakes you repeat |
 | **Settings** | Accounts, coaching, puzzles, **Phone** (the app on a phone or tablet), engine, AI, version and data folder |
 
@@ -120,13 +120,13 @@ window the menu is at the bottom, and it is hidden inside a game or an exercise.
 
 ## Review a game
 
-Go to **Games** and choose a source:
+**Games** lists the games you reviewed before. They open without a new analysis. For new ones press **Add games** and choose a
+source:
 
 | Source | What it does |
 | --- | --- |
-| **My games** | Games you reviewed before. They open without a new analysis |
 | **Lichess** | Recent games of any player. **Set as my account** makes the name yours |
-| **Chess.com** | Recent games of any player. **⟳ Sync new games** reviews the new ones among your 5 latest games (you can change the number). It needs your Chess.com name in **Settings → Account**. Chess.com can publish a finished game with a delay |
+| **Chess.com** | Recent games of any player. **Sync new games** reviews the new ones among your 5 latest games (you can change the number). It needs your Chess.com name in **Settings → Account**. Chess.com can publish a finished game with a delay |
 | **Paste PGN** | Paste a game or use **Upload .pgn**, then press **Analyze**. A file with many games is reviewed game by game, until you open another game. You can also drop a file anywhere on the **Games** page |
 | **Cloud (Supabase)** | Games from your own database, see [Cloud games](#cloud-games-supabase) |
 
@@ -258,7 +258,7 @@ the top of the page shows the period, at first **Last 30 days**. Press it to cho
 - **Has it got better?** shows how much win chance you lost per game in each of the last four weeks, whatever period you choose.
 - **Last session** has your last day with rated games and up to 12 weeks: your rating by week, errors per 100 moves, hung
   pieces and allowed mates, and how often you were right in **Tactic or not?**, **Safety**, **Endgames** and **Line vision**.
-  Only rated games count. For Chess.com these are the games that came in by **⟳ Sync new games** or the automatic sync.
+  Only rated games count. For Chess.com these are the games that came in by **Sync new games** or the automatic sync.
 - **More ways to look at it** ranks openings, colours, the opponent's rating and more. An entry needs at least 5 games and 30
   moves. The range behind a number is a 95% confidence interval: the true value is probably inside it, and a wide range means
   that you have too few games to be sure.
@@ -360,7 +360,7 @@ Most people need no environment variables. Values from **Settings** win over the
 ## Cloud games (Supabase)
 
 Optional, for people who keep reviewed games in their own [Supabase](https://supabase.com) database.
-**Games → Cloud (Supabase)** lists them and opens them without a new analysis. The app only reads from the database.
+**Games → Add games → Cloud (Supabase)** lists them and opens them without a new analysis. The app only reads from the database.
 
 <details>
 <summary>Setup and details</summary>

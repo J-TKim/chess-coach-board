@@ -9,7 +9,7 @@ const main = read("main.js");
 const start = "const startSource = " + main.match(/\$\("today-view"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
 const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat)\([^]*?\n\}/g).join("\n");
 const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
-const helpers = main.match(/const resultClass = .+|function (?:historyRow|remoteResult|timeControl|formatTimeControl|shortGameDate|squareXY)\([^]*?\n\}/g).join("\n");
+const helpers = main.match(/function squareXY\([^]*?\n\}/)[0];
 const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const noop = () => {};
@@ -83,7 +83,7 @@ const ctx = {
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
   initTraining();
   ({ setPuzzleConfig, renderExercises, setPuzzleMode, onPuzzleMove, startSource, loadPuzzleStatCard, sendChat, shapes: () => puzzleShapes,
-     maybeAutoload, historyRow, trainingChoice, setPuzzleSettings })
+     maybeAutoload, trainingChoice, setPuzzleSettings })
 `, ctx);
 const click = button => app.startSource({ target: { closest: () => button } });
 for (const enabled of [false, true]) {
@@ -531,39 +531,6 @@ for (const [username, url, loading, offline, empty, side] of [
     assert.deepEqual(requests.splice(0), [[url, loading]]);
     if (message) assert.equal($("route-message").textContent, message);
     assert.deepEqual(opened.splice(0), calls);
-  }
-}
-
-// The result follows the opponent and precedes the chevron. Reasons stay inside the opponent.
-ctx.myPlayerId = null;
-ctx.document.createElement = tag => ({
-  ...element(), tag, children: [],
-  append(child) { this.children.push(child); },
-  querySelector(selector) {
-    assert.equal(selector, ".opponent");
-    assert.match(this.innerHTML, /<span class="opponent">/);
-    const opponent = ctx.document.createElement("span");
-    opponent.className = "opponent";
-    this.append(opponent);
-    return opponent;
-  },
-  insertAdjacentHTML(where, html) { assert.equal(where, "beforeend"); this.append(html); },
-});
-for (const [mode, g, result, reason] of [
-  ["lichess", game, ["span", "result win", "Win"]],
-  ["normal", { ...game, reviewed_side: "black", player_result: "loss", has_pgn: false },
-    ["span", "result loss", "Loss"], "No PGN was saved. Import the game again to review it."],
-  ["chesscom", { ...game, pgn: "", result: "1/2-1/2" },
-    ["span", "result draw", "Draw"], "No PGN available for this game."],
-]) {
-  const [row] = app.historyRow(g, mode, "Test-White").children;
-  const [opponent, badge, ...rest] = row.children;
-  assert.equal(opponent.className, "opponent");
-  assert.deepEqual([badge.tag, badge.className, badge.textContent], result);
-  assert.deepEqual(rest, reason ? [] : ['<span class="chevron" aria-hidden="true">›</span>']);
-  if (reason) {
-    const span = opponent.children.at(-1);
-    assert.deepEqual([span.tag, span.className, span.textContent], ["span", "reason", reason]);
   }
 }
 

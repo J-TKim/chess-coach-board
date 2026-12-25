@@ -84,7 +84,7 @@ function serve(...games) {
   const answers = {
     "/api/history": () => ({
       games: games.map(({ side, pgn }, i) => ({
-        game_id: "game-" + i, reviewed_side: side, speed: "rapid", has_pgn: true, pgn, white: "Ann", black: "Ben",
+        game_id: "game-" + i, is_me: true, reviewed_side: side, speed: "rapid", has_pgn: true, pgn, white: "Ann", black: "Ben",
         player_result: "win", date: "2026.01.05",
       })),
     }),
@@ -172,7 +172,9 @@ function load(server, options) {
     },
     async open(i = 0) {
       await page.press("tab-games");
-      await page.press(page.document.querySelectorAll("#history-list button")[i]);
+      const row = page.document.querySelectorAll("#history-list button")[i];
+      await page.press(row.shown ? row : "latest-open");
+      if (page.$("game-preview").shown) await page.press("preview-open");
     },
   });
 }
@@ -1493,7 +1495,7 @@ for (const [own, word] of [[true, "Best"], [false, "Good"]]) {
 // While the analysis runs the moves can be stepped through. Then the page goes to the first mistake, or stays with the user who moved.
 for (const moved of [false, true]) {
   const white = game("white", WHITE, [9, 15]), server = serve(white);
-  let status = { status: "analyzing", done: 0, total: 18 };
+  let status = { status: "pending", done: 0, total: 18 };
   const page = await start((url, body) => {
     const res = server(url, body);
     return ["/api/analyze", "/api/analysis-status"].includes(url) ? structuredClone(status) : res;
@@ -1586,7 +1588,7 @@ for (const [error, words] of [["The engine <b>stopped</b>.", "The engine <b>stop
 // A mistake that is opened as a puzzle shows no board before the analysis is there: progress, failure and Retry stand above it.
 {
   const white = game("white", WHITE, [9]), server = serve(white);
-  let status = { status: "analyzing", done: 9, total: 18, eta_seconds: 7 };
+  let status = { status: "pending", done: 9, total: 18, eta_seconds: 7 };
   const page = await start((url, body) => {
     const res = server(url, body);
     return ["/api/analyze", "/api/analysis-status"].includes(url) ? structuredClone(status) : res;
@@ -1620,7 +1622,7 @@ for (const [error, words] of [["The engine <b>stopped</b>.", "The engine <b>stop
 // their switches cannot be pressed.
 for (const end of ["ready", "error"]) {
   const server = serve(game("white", WHITE, [9]));
-  let status = { status: "analyzing", done: 9, total: 18, eta_seconds: 7 };
+  let status = { status: "pending", done: 9, total: 18, eta_seconds: 7 };
   const page = await start((url, body) => ["/api/analyze", "/api/analysis-status"].includes(url) ? status : server(url, body));
   const switches = name => ["best-toggle", "threat-toggle"].map(id => page.$(id)[name]);
   await page.open();
@@ -1637,11 +1639,11 @@ for (const end of ["ready", "error"]) {
 // Several games pasted at once: the line says which of them is analysed.
 {
   const white = game("white", WHITE, [9]), black = game("black", BLACK, [10]), server = serve(white, black);
-  const status = { status: "analyzing", current_game: 1, total_games: 2, done: 9, total: 18, eta_seconds: 7 };
+  const status = { status: "pending", current_game: 1, total_games: 2, done: 9, total: 18, eta_seconds: 7 };
   const page = await start((url, body) => url === "/api/analyze-batch" ? { total_games: 2, first_pgn: white.pgn, first_side: "white" } :
     url === "/api/analysis-status" ? status : server(url, body));
   await page.press("tab-games");
-  await page.press("mode-paste");
+  await page.press("games-add");
   page.$("paste-pgn").value = white.pgn + "\n\n" + black.pgn;
   page.$("paste-form").fire("submit");
   for (const number of [1, 2]) {

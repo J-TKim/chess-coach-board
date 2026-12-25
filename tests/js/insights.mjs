@@ -74,7 +74,7 @@ const week = (name, loss_per_game) => ({
 });
 const weeks = [week("2025-W50", 999), week("2025-W52", 171), week("2026-W01", null), week("2026-W53", 158), week("2027-W01", 80)];
 const row = (game_id, reviewed_side) => ({
-  game_id, reviewed_side, speed: "rapid", has_pgn: true, white: "Ann", black: "Ben", player_result: "win", date: "2026.01.04", pgn,
+  game_id, is_me: true, reviewed_side, speed: "rapid", has_pgn: true, white: "Ann", black: "Ben", player_result: "win", date: "2026.01.04", pgn,
 });
 const answers = {
   "/api/puzzle/config": { enabled: true, has_engine: true, your_rating: 1200, streak: 0, daily_streak: 3, best_daily_streak: 5 },
@@ -123,9 +123,9 @@ async function start(changes = {}, options) {
 }
 async function open(changes, options) {
   const page = await start(changes, options);
-  // Today has asked for its three largest causes. What counts here is what Insights asks for.
-  page.asked(url("/importance"));
   await page.press("tab-games");
+  // Today and Games have asked for some of the numbers. What counts here is what Insights asks for.
+  for (const kind of ["", "/importance"]) page.asked(url(kind));
   await page.press("games-insights");
   return page;
 }

@@ -43,6 +43,10 @@
             <span id="today-done-count" hidden><span id="today-summary"></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></span>
           </button>
           <button type="button" id="insights-scope" aria-expanded="false" aria-controls="insights-filters" hidden><span></span><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+          <span id="games-tools" hidden>
+            <span class="desktop">Last 30 days</span>
+            <button type="button" id="games-add"><svg class="icon plus" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Add games</button>
+          </span>
         </div>
       </header>
       <div id="route-message" role="status"></div>
@@ -123,39 +127,78 @@
         </details>
       </section>
 
-      <aside class="history-col" id="history-col" aria-labelledby="root-title" hidden>
+      <section id="history-col" aria-labelledby="root-title" hidden>
+        <div id="latest-game" class="pine" hidden>
+          <div>
+            <p id="latest-date"></p>
+            <h2 id="latest-title"></h2>
+            <p id="latest-facts"></p>
+            <p id="latest-rating"></p>
+            <p id="latest-reason"></p>
+          </div>
+          <svg class="art" viewBox="0 0 152 104" aria-hidden="true"><circle fill="#ffe39b" cx="98" cy="45" r="43"/><path fill="#62987b" d="M9 65h136L129 92H0Z"/><path fill="#afd3b8" d="M9 65h33l-6 12H5zm65 0h36l-7 12H67zM36 77h31l-7 15H31zm67 0h35l-9 15H95z"/><path fill="#39795f" d="M22 81h33l15-16H37zM65 92h54l20-17H83Z"/><g fill="#fffbed"><circle cx="39" cy="46" r="11"/><path d="M32 53h14c0 10 2 13 6 18q5 3 5 10H21q0-7 5-10c4-5 6-8 6-18"/></g><path d="M27 71h15" stroke="#91b499" stroke-width="2.3"/><g fill="#102f27"><path d="M70 83q1-13 8-16l3-26-8-7V16h11v9h7v-9h11v9h7v-9h11v18l-8 7 3 26q8 3 8 16z"/><rect x="66" y="81" width="60" height="11" rx="3"/></g><path d="M81 40h20M78 68h19M70 81h30" stroke="#83b19b" stroke-width="2.4"/></svg>
+          <button type="button" id="latest-open" class="butter">Review game <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          <button type="button" id="latest-add" class="butter">Add games <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+          <div class="latest-cost">
+            <p id="latest-accuracy"></p>
+            <p id="latest-blunders"></p>
+          </div>
+          <div id="latest-progress">
+            <p></p>
+            <div class="bar"><span></span></div>
+          </div>
+        </div>
+        <div class="games-top">
+          <p id="games-totals" class="desktop"></p>
+          <button type="button" id="games-insights">
+            <span class="insights-name"><strong>Insights</strong> <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg><span id="games-line" class="mobile"></span></span>
+            <svg id="games-spark" class="mobile" viewBox="0 0 94 36" aria-hidden="true"></svg>
+            <svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+            <span id="games-cause" class="desktop" hidden>
+              <span>Share of the win chance you lost</span>
+              <span class="cause"><span></span><strong></strong></span>
+              <span class="bar" aria-hidden="true"><span></span></span>
+            </span>
+          </button>
+        </div>
         <div class="library">
-          <div class="game-sources">
-            <h2 class="desktop">Game source</h2>
-            <div class="seg" role="group" aria-label="Game source">
-              <button id="mode-normal" class="active" type="button" aria-pressed="true">My games</button>
-              <button id="mode-lichess" type="button" aria-pressed="false">Lichess</button>
-              <button id="mode-chesscom" type="button" aria-pressed="false">Chess.com</button>
-              <button id="mode-paste" type="button" aria-pressed="false">Paste PGN</button>
-              <button id="mode-supabase" type="button" aria-pressed="false">Cloud (Supabase)</button>
-            </div>
-            <form id="lichess-form" class="lichess-form" hidden>
-              <div class="lichess-row">
-                <label>Lichess username
-                  <input id="lichess-user" type="text" autocomplete="off" autocapitalize="none" />
-                </label>
-                <button type="submit">Load</button>
-              </div>
-              <button type="button" id="set-as-me" class="set-as-me"
-                title="Make this your account: used for 'My games', your profile, and auto-open on launch">
-                Set as my account
-              </button>
-            </form>
-            <form id="chesscom-form" class="lichess-form" hidden>
-              <div class="lichess-row">
+          <div class="library-head">
+            <h2 id="library-title">My games</h2>
+            <span class="desktop" aria-hidden="true">Result</span>
+            <span class="desktop" aria-hidden="true">Rating</span>
+            <span class="desktop" aria-hidden="true">Accuracy</span>
+            <span class="desktop" aria-hidden="true">Blunders</span>
+          </div>
+          <div id="history-status" role="status" class="hist-status" aria-atomic="true"></div>
+          <button type="button" id="history-retry" class="secondary" hidden>Retry</button>
+          <ol id="history-list" class="history" role="list" aria-labelledby="library-title"></ol>
+        </div>
+        <section id="game-preview" aria-labelledby="preview-title" hidden>
+          <header>
+            <h2 id="preview-title"></h2>
+            <span id="preview-result"></span>
+          </header>
+          <div id="preview-board" class="cg-wrap" aria-hidden="true"></div>
+          <div id="preview-mistake"></div>
+          <button type="button" id="preview-open" class="primary">Review game <svg class="icon forward" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h17m-6.5-6.5L20 12l-6.5 6.5"/></svg></button>
+        </section>
+      </section>
+
+      <section id="add-games" aria-labelledby="root-title" hidden>
+        <div class="sources pine">
+          <div>
+            <svg class="art" viewBox="0 0 166 112" aria-hidden="true"><rect fill="#d3e5cf" width="166" height="112" rx="14"/><path fill="#b4d1b7" d="M0 24h31V0h35v24h35V0h34v24h31v34h-31V24h-34v34H66V24H31v34H0zM31 58h35v34H31zm70 0h34v34h-34zM0 92h31v20H14a14 14 0 0 1-14-14zm66 0h35v20H66zm69 0h31v6a14 14 0 0 1-14 14h-17z"/><path fill="#ffe39b" d="M101 24h34v34h-34z"/><path fill="#84b398" d="M52 93h62l21-21H82z"/><g fill="#084c3b"><circle cx="83" cy="36" r="18"/><rect x="65" y="50" width="36" height="8" rx="4"/><path d="M70 57h26q0 16 12 23 6 4 6 13H52q0-9 6-13 12-7 12-23Z"/></g><path d="M66 51h20M58 80h27" stroke="#c9dfc8" stroke-width="2.6"/></svg>
+            <button type="button" id="mode-chesscom">Chess.com<span>Sync new games</span></button>
+            <form id="chesscom-form" class="source-form">
+              <div class="source-row">
                 <label>Chess.com username
                   <input id="chesscom-user" type="text" autocomplete="off" autocapitalize="none" />
                 </label>
                 <button type="submit">Load</button>
               </div>
-              <button type="button" id="chesscom-sync" class="set-as-me"
+              <button type="button" id="chesscom-sync"
                 title="Fetch your chess.com games and analyze any new games">
-                ⟳ Sync new games
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10a8 8 0 1 0-2 8M20 4v6h-6"/></svg>Sync new games
               </button>
               <p id="chesscom-hint" class="chesscom-hint" hidden>
                 Chess.com can take a minute or two to publish a game you just finished, so a fresh game
@@ -163,8 +206,61 @@
                 <button type="button" id="chesscom-hint-paste" class="linklike">upload its PGN instead</button>.
               </p>
             </form>
-            <form id="supabase-form" class="lichess-form" hidden>
-              <div class="lichess-row">
+          </div>
+          <div>
+            <svg class="art" viewBox="0 0 166 112" aria-hidden="true"><rect fill="#ffe6aa" width="166" height="112" rx="14"/><circle cx="86" cy="57" r="45" fill="#fff9ed"/><path fill="#ddb263" d="M53 92h62l23-22H72z"/><g transform="translate(-9 -5) scale(1.44)"><g fill="#084c3b"><path d="M47 62c0-10 14-12 16-25l-8 4-6 7q-2 2-5 0l-3-3q-1-2 1-5l11-14-1-8q6 1 9 5c14 0 24 14 20 39z"/><path d="M48 61h32q6 0 6 6v2H42v-2q0-6 6-6"/></g><circle fill="#fffaf0" cx="56" cy="31" r="1.8"/><path d="M65 28Q78 34 76 55M47 62h20" fill="none" stroke="#fffaf0" stroke-width="2.2" stroke-linecap="round"/></g></svg>
+            <button type="button" id="mode-lichess">Lichess<span>Load by username</span></button>
+            <form id="lichess-form" class="source-form">
+              <div class="source-row">
+                <label>Lichess username
+                  <input id="lichess-user" type="text" autocomplete="off" autocapitalize="none" />
+                </label>
+                <button type="submit">Load</button>
+              </div>
+              <button type="button" id="set-as-me"
+                title="Make this your account: used for 'My games', your profile, and auto-open on launch">
+                Set as my account
+              </button>
+            </form>
+          </div>
+        </div>
+        <div id="source-games">
+          <h2 id="source-title" class="desktop"></h2>
+          <div id="source-status" role="status" class="hist-status" aria-atomic="true"></div>
+          <ol id="source-list" class="history" role="list" aria-labelledby="source-title"></ol>
+        </div>
+        <div id="local-sources">
+          <h2 id="other-sources">Other sources</h2>
+          <div>
+            <button type="button" id="mode-paste"><svg class="icon doc" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 12h8m-8 5h6"/></svg><span>Paste PGN<span>Game text or a .pgn file</span></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            <form id="paste-form" class="local-form">
+              <h2 class="desktop"><svg class="icon doc" viewBox="0 0 24 24" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6M8 12h8m-8 5h6"/></svg>Paste PGN</h2>
+              <button type="button" id="paste-upload"><svg class="icon upload" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V3m-5 5 5-5 5 5M4 15v4a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-4"/></svg>Upload .pgn</button>
+              <input id="paste-file" type="file" accept=".pgn,.txt" hidden />
+              <label>Game text
+                <textarea id="paste-pgn" rows="5" autocomplete="off" spellcheck="false"
+                  placeholder="Paste one or more games, or upload a PGN file"></textarea>
+              </label>
+              <label>You played
+                <select id="paste-side">
+                  <option value="auto">Auto</option>
+                  <option value="white">White</option>
+                  <option value="black">Black</option>
+                </select>
+              </label>
+              <label>Username (optional for multiple games)
+                <input id="paste-username" type="text" autocomplete="off" autocapitalize="none" />
+              </label>
+              <button type="submit" data-key="paste-analyze">Analyze</button>
+              <div id="paste-status" role="status" class="hist-status" aria-atomic="true"></div>
+              <p class="desktop">Drop a PGN file anywhere in Games to analyze it right away.</p>
+            </form>
+          </div>
+          <div>
+            <button type="button" id="mode-supabase"><svg class="icon cloud" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18.5a4.5 4.5 0 0 1-.9-8.91A6.6 6.6 0 0 1 18.47 9 4.8 4.8 0 0 1 18 18.5Z"/></svg><span>Cloud (Supabase)<span>Load saved games</span></span><svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            <form id="supabase-form" class="local-form">
+              <h2 class="desktop"><svg class="icon cloud" viewBox="0 0 24 24" aria-hidden="true"><path d="M6.5 18.5a4.5 4.5 0 0 1-.9-8.91A6.6 6.6 0 0 1 18.47 9 4.8 4.8 0 0 1 18 18.5Z"/></svg>Cloud (Supabase)</h2>
+              <div class="source-row">
                 <select id="supabase-time-class" aria-label="Time class">
                   <option value="">Speed</option>
                   <option value="bullet">Bullet</option>
@@ -184,7 +280,7 @@
                   <option value="draw">Drew</option>
                 </select>
               </div>
-              <div class="lichess-row">
+              <div class="source-row">
                 <label>From
                   <input id="supabase-from" type="date" aria-label="Played on or after" />
                 </label>
@@ -197,39 +293,10 @@
               </label>
               <button type="submit">Load</button>
             </form>
-            <p class="desktop meta">Drop a PGN file anywhere in Games to analyze it right away.</p>
-          </div>
-          <div class="game-library">
-            <div class="library-head">
-              <h2 id="library-title">My games</h2>
-              <button type="button" id="games-insights" class="secondary">Insights</button>
-            </div>
-            <form id="paste-form" class="paste-form" hidden>
-              <label>Game text
-                <textarea id="paste-pgn" rows="5" autocomplete="off" spellcheck="false"
-                  placeholder="Paste one or more games, or upload a PGN file"></textarea>
-              </label>
-              <input id="paste-file" type="file" accept=".pgn,.txt" hidden />
-              <div class="paste-row">
-                <button type="button" id="paste-upload">Upload .pgn</button>
-                <label>You played
-                  <select id="paste-side">
-                    <option value="auto">Auto</option>
-                    <option value="white">White</option>
-                    <option value="black">Black</option>
-                  </select>
-                </label>
-              </div>
-              <label>Username (optional for multiple games)
-                <input id="paste-username" type="text" autocomplete="off" autocapitalize="none" />
-              </label>
-              <button type="submit" data-key="paste-analyze">Analyze</button>
-            </form>
-            <div id="history-status" role="status" class="hist-status" aria-atomic="true"></div>
-            <ol id="history-list" class="history group" role="list" aria-labelledby="library-title"></ol>
           </div>
         </div>
-      </aside>
+        <button type="button" id="add-accounts"><svg class="icon user" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7.5" r="4.25"/><path d="M4 21a8 7 0 0 1 16 0"/></svg>Manage accounts <svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+      </section>
 
       <section id="insights" class="insights" aria-labelledby="root-title" hidden>
         <div id="insights-filters" class="pine" role="group" aria-label="Insights filters" hidden>
