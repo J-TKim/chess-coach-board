@@ -516,14 +516,12 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
 #coach, .coach-ai { padding: 14px; border-radius: var(--radius); background: var(--wash); font: var(--prose); }
 #coach:not([hidden]) ~ * { margin-top: 10px; }
 .coach-ai-btn { width: 100%; }
-.coach-ai:not([hidden]) { display: flow-root; }
 .coach-ai.pending { color: var(--muted); }
 .coach-ai.err { color: var(--error); background: var(--danger); }
 .coach-ai-tag {
-  float: left;
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  margin: -8px 8px 0 -4px;
+  margin-top: -8px;
   color: var(--action);
   font: var(--control);
 }
@@ -595,8 +593,9 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
   }
   #coach-show > span { overflow: hidden; text-overflow: ellipsis; }
   #coach-show b { color: var(--butter); font-weight: 680; }
-  #coach-excerpt.long { padding-top: 0; }
-  .long #coach-close { top: -6px; }
+  #coach-excerpt.long { padding-top: 8px; }
+  .long #coach-heading { min-height: 0; }
+  .long #coach-close { top: -4px; }
   .note { margin-top: 8px; padding-bottom: 20px; }
   .movelist, .movelist.compact, .movelist.expanded {
     position: relative;
@@ -619,7 +618,9 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
   #compare strong { font-size: 1.5rem; }
   #verdict { gap: 4px; }
   #coach-excerpt { padding-top: 8px; }
+  #coach-excerpt.long { padding-top: 5px; }
   #coach-close { top: 2px; }
+  .long #coach-close { top: -7px; }
   #coach-heading { font: var(--heading); }
   #coach-opening { padding-top: 0; font: 430 .9375rem/1.25rem system-ui, sans-serif; }
   .long #coach-heading { font: 680 1.0625rem/1.1875rem system-ui, sans-serif; }
@@ -2309,7 +2310,7 @@ body.puzzle-mode .puzzle-rail { display: flex; }
 .pz-story p { font: var(--prose); }
 .pz-story p span { display: block; }
 .endgame-keys { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 13px; }
-.endgame-keys button { gap: 10px; min-height: 56px; padding-block: 6px; }
+.endgame-keys button { gap: 10px; min-height: 56px; padding: 6px 8px; }
 .endgame-keys small { display: block; color: var(--mint); font: 500 .9375rem/1.125rem system-ui, sans-serif; letter-spacing: normal; }
 .pz-story ~ * { margin-top: 12px; }
 .pz-scan-result { display: flex; flex-direction: column; gap: 8px; }
@@ -3425,7 +3426,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .pz-story h3 { font: var(--heading); }
   .pz-story p { font: 430 .9375rem/1.25rem system-ui, sans-serif; }
   .pz-story:has(.endgame-keys > :not([hidden])) { gap: 4px; padding-top: 2px; }
-  .endgame-keys button { min-height: 50px; }
+  .endgame-keys button { min-height: 46px; padding-block: 2px; }
 }
 @media (width < 390px) {
   #pz-scenes button { font-size: .875rem; }

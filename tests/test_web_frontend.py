@@ -580,6 +580,16 @@ def test_what_changes_under_the_board_of_a_review_is_read_aloud():
         assert 'aria-live="polite"' in _tag(index, element), element
 
 
+@pytest.mark.parametrize("media", [PHONE, LOW])
+def test_the_title_of_a_long_coach_note_keeps_clear_of_the_letters_under_the_board(media):
+    assert _px(_of(_declared("#coach-excerpt.long", media), "padding-top")) >= 5
+
+
+def test_the_keys_after_an_ending_are_lower_on_a_low_phone():
+    key, low = (_px(_of(_declared(".endgame-keys button", media), "min-height")) for media in ("", LOW))
+    assert 44 <= low < key
+
+
 def test_the_title_of_the_coach_stands_in_the_place_of_the_line_of_the_game_on_the_phone():
     narrow = {names: text for media, names, text in _rules(_served_js("styles.css")) if media == "@media (width < 960px)"}
     assert "visibility: hidden;" in narrow[".task-name:has(#coach-show:not([hidden])) #game-meta"]
