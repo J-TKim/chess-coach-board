@@ -13,6 +13,7 @@ from . import engine, history, lines, puzzle_mistakes, puzzle_rating, puzzle_saf
 
 SOURCE = "endgame"
 MOVE_LIMIT = 5
+PAWNS_EACH = 3
 CLASSES = ("loss", "draw", "win")
 _POOL: dict = {}
 _POOL_LOCK = threading.Condition()
@@ -80,12 +81,12 @@ def _band_and_tip(card: dict) -> tuple[int, str | None]:
         for side in (us, not us)
     )
     if not ours and not theirs:
-        return 0, "pawns"
-    band = 3
+        return 1, "pawns"
+    band = 4
     if not theirs and ours in ([chess.ROOK], [chess.QUEEN]):
-        band = 1
-    elif ours == theirs == [chess.ROOK]:
         band = 2
+    elif ours == theirs == [chess.ROOK]:
+        band = 0 if min(len(board.pieces(chess.PAWN, side)) for side in chess.COLORS) >= PAWNS_EACH else 3
     if chess.QUEEN in ours:
         return band, "queen"
     if chess.ROOK in ours and chess.QUEEN not in theirs:
@@ -98,7 +99,8 @@ def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
     cards = {card["id"]: card for card in pool()["cards"]}
     ids = sorted(cards, key=lambda key: (_band_and_tip(cards[key])[0], not cards[key].get("slip")))
     plan = puzzle_mistakes.deck_plan(ids, puzzle_scan.histories(state, SOURCE), today.isoformat())
-    ready = plan["due"] or plan["fresh"]
+    new_first = puzzle_mistakes.MISSED_PER_DAY <= day_status(state, today)["done"] < puzzles.DAILY_GOAL
+    ready = plan["fresh"] + plan["due"] if new_first else plan["due"] + plan["fresh"]
     if not ready:
         return None
     card = cards[ready[0]]
