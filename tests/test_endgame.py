@@ -21,6 +21,8 @@ from test_today_drills import _utc
 
 
 ROOK = "6k1/5ppp/8/8/8/8/PPP5/1R4K1 w - - 0 31"
+ROOKS = ROOK.replace("6k1", "r5k1")
+PAWNS = ROOK.replace("1R4K1", "6K1")
 SEVEN = "6k1/6pp/8/8/8/8/PP6/1R4K1 w - - 0 31"
 MATE = "7k/8/5KQ1/8/8/8/8/8 w - - 0 31"
 NOW = datetime(2026, 12, 4, 12).astimezone()
@@ -159,14 +161,13 @@ def _card(fen=ROOK, goal="draw", key="end-test", accept_swing=5.0, analyzed="202
 
 
 def test_due_before_fresh_bands_with_slips_first_and_stable_ties(monkeypatch):
-    pawns = ROOK.replace("1R4K1", "6K1")
-    rooks = ROOK.replace("6k1", "r5k1")
     mixed = ROOK.replace("6k1", "rn4k1")
     cards = [
-        _card(mixed, key="due"), _card(mixed, key="mixed"), _card(rooks, key="rooks"),
-        _card(ROOK, key="rook"), _card(pawns, key="pawns"), _card(mixed, key="mixed-slip"),
-        _card(rooks, key="rooks-slip"), _card(ROOK.replace("R", "Q"), key="queen-slip"),
-        _card(pawns, key="pawns-slip"), _card(ROOK.replace("R", "Q"), key="queen"),
+        _card(mixed, key="due"), _card(mixed, key="mixed"), _card(ROOKS, key="rooks"),
+        _card(ROOK, key="rook"), _card(PAWNS, key="pawns"), _card(mixed, key="mixed-slip"),
+        _card(ROOKS.replace("PPP5", "PP6"), key="few-pawns-slip"),
+        _card(ROOKS, key="rooks-slip"), _card(ROOK.replace("R", "Q"), key="queen-slip"),
+        _card(PAWNS, key="pawns-slip"), _card(ROOK.replace("R", "Q"), key="queen"),
     ]
     for card in cards:
         if card["id"].endswith("-slip"):
@@ -175,23 +176,39 @@ def test_due_before_fresh_bands_with_slips_first_and_stable_ties(monkeypatch):
     docs = {"due": {"history": [{"at": "2026-12-03T12:00:00", "ok": False}]}}
     state = {"quizzes": {"endgame": docs}}
     for key in (
-        "due", "pawns-slip", "pawns", "queen-slip", "rook", "queen",
-        "rooks-slip", "rooks", "mixed-slip", "mixed",
+        "due", "rooks-slip", "rooks", "pawns-slip", "pawns", "queen-slip", "rook", "queen",
+        "few-pawns-slip", "mixed-slip", "mixed",
     ):
         assert endgame.next_card(state)["id"] == key
         docs.setdefault(key, {"history": []})["history"].append({"at": NOW.isoformat(), "ok": True})
     assert endgame.next_card(state) is None
 
 
+@pytest.mark.parametrize("fen, first", [
+    pytest.param(ROOKS, True, id="three-pawns-each"),
+    pytest.param(ROOKS.replace(" w ", " b "), True, id="black-to-move"),
+    pytest.param(ROOKS.replace("5ppp", "4pppp"), True, id="more-pawns"),
+    pytest.param(ROOKS.replace("PPP5", "PP6"), False, id="two-white-pawns"),
+    pytest.param(ROOKS.replace("5ppp", "6pp"), False, id="two-black-pawns"),
+    pytest.param(ROOKS.replace("r5k1", "rr4k1"), False, id="another-rook"),
+    pytest.param(ROOKS.replace("r5k1", "rn4k1"), False, id="a-knight"),
+    pytest.param(ROOKS.replace("r5k1", "q5k1").replace("R", "Q"), False, id="queens"),
+])
+def test_new_endings_with_one_rook_and_three_pawns_each_come_first(monkeypatch, fen, first):
+    pawns = {**_card(PAWNS, key="pawns"), "slip": {"san": "a3", "best_san": "b3"}}
+    monkeypatch.setattr(endgame, "pool", lambda: {"cards": [pawns, _card(fen, key="rooks")]})
+    assert endgame.next_card({})["id"] == ("rooks" if first else "pawns")
+
+
 @pytest.mark.parametrize("fen, tip", [
-    (ROOK.replace("1R4K1", "6K1"), "pawns"),
+    (PAWNS, "pawns"),
     (ROOK, "rook"),
     (ROOK.replace("6k1", "rr4k1"), "rook"),
     (ROOK.replace("6k1", "q5k1").replace(" w ", " b "), "queen"),
     (ROOK.replace("6k1", "rn4k1"), "rook_minor"),
     (ROOK.replace("6k1", "b5k1"), "rook_minor"),
     (ROOK.replace("6k1", "qn4k1"), None),
-    (ROOK.replace("1R4K1", "6K1").replace("6k1", "n5k1"), None),
+    (PAWNS.replace("6k1", "n5k1"), None),
     (ROOK.replace(" w ", " b "), None),
 ])
 def test_served_tip_uses_both_sides_from_the_players_perspective(fen, tip):
@@ -211,6 +228,27 @@ def test_due_before_slips_before_other_new_cards_with_ten_new_per_day(monkeypatc
         docs[endgame.next_card(state)["id"]] = {"history": [{"at": NOW.isoformat(), "ok": True}]}
     assert endgame.next_card(state) is None
     assert endgame.next_card(state, date(2026, 12, 5))["id"] == "card-10"
+
+
+def test_every_day_has_four_new_cards_even_if_all_are_missed(monkeypatch):
+    monkeypatch.setattr(endgame, "pool", lambda: {"cards": [_card(key=f"{i:02}") for i in range(30)]})
+    docs = {}
+    state = {"quizzes": {"endgame": docs}}
+    days = []
+    for day in range(1, 5):
+        dealt = []
+        for _ in range(10):
+            key = endgame.next_card(state, date(2026, 12, day))["id"]
+            docs.setdefault(key, {"history": []})["history"].append({"at": f"2026-12-0{day}T12:00:00", "ok": False})
+            dealt.append(key)
+        days.append(" ".join(dealt))
+    # The first day has only new cards. Then the ones that have waited longest come back first.
+    assert days == [
+        "00 01 02 03 04 05 06 07 08 09",
+        "00 01 02 03 04 05 10 11 12 13",
+        "06 07 08 09 00 01 14 15 16 17",
+        "02 03 04 05 10 11 18 19 20 21",
+    ]
 
 
 def test_review_gap_resets_after_miss_and_second_success_retires(monkeypatch):
@@ -542,6 +580,27 @@ def test_goal_is_what_was_ready_when_the_day_began_and_no_answer_moves_it(play, 
     assert answer("today", False) == (3, 5)
     assert answer("missed", False) == (4, 5)
     assert answer("new-2", True) == (5, 5)
+    assert endgame.next_card(puzzle_rating.load_state()) is None
+
+
+@pytest.mark.parametrize("new, goal, dealt", [
+    (12, 10, "b0 b1 b2 b3 b4 b5 n0 n1 n2 n3 b6 b7 n4 n5 n6 n7 n8 n9"),
+    (2, 10, "b0 b1 b2 b3 b4 b5 n0 n1 b6 b7"),
+    (1, 9, "b0 b1 b2 b3 b4 b5 n0 b6 b7"),
+    (0, 8, "b0 b1 b2 b3 b4 b5 b6 b7"),
+], ids=["twelve-new", "two-new", "one-new", "no-new"])
+def test_at_most_six_of_the_first_ten_cards_come_back_while_there_are_new_ones(play, monkeypatch, new, goal, dealt):
+    client, cards, *_ = play
+    monkeypatch.setattr(puzzle_mistakes, "_now", lambda: NOW)
+    cards.extend(_card(key=f"n{i}") for i in range(new))
+    cards.extend(_card(key=f"b{i}") for i in range(8))
+    for i in range(8):
+        _answer(f"b{i}", (NOW - timedelta(days=9 - i)).isoformat(), False)
+    assert _day(client) == (0, goal)
+    for done, key in enumerate(dealt.split(), 1):
+        assert endgame.next_card(puzzle_rating.load_state())["id"] == key
+        _answer(key, NOW.isoformat(), done % 2 == 0)
+        assert _day(client) == (done, goal)
     assert endgame.next_card(puzzle_rating.load_state()) is None
 
 
