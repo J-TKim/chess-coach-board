@@ -259,7 +259,10 @@ export function betterMove() {
 }
 
 function chooseRow(id) {
-  if (!canChooseArrow()) return gotoNode(cur - 1, true);
+  if (!canChooseArrow()) {
+    if (bestArrowOn === false) bestArrowOn = null;
+    return gotoNode(cur - 1, true);
+  }
   chosenRow = chosenRow === id ? "" : id;
   renderCompare();
   drawArrows();
@@ -297,7 +300,8 @@ function boardShapes() {
   if (coachNoteOpen()) return coachShapes();
   const shapes = [];
   if (!practicing && !exploring && !analyzing && canChooseArrow()) {
-    const played = arrowShape(timeline[reviewedMoveNode()].move_uci, "played");
+    const { move_uci, classification } = timeline[reviewedMoveNode()];
+    const played = arrowShape(move_uci, classification === "good" ? "played good" : "played");
     const best = betterMove();
     const better = best && arrowShape(best.uci, "green");
     if (chosenRow) return [chosenRow === "compare-played" ? played : better];

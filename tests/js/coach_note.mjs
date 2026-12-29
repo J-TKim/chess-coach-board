@@ -189,7 +189,7 @@ const box = ({ $ }) => $("coach-excerpt").shown ? [text($("coach-heading")), tex
 // What stands between the board and the buttons.
 const place = ({ $ }) => $("review-now").children.filter(el => el.shown).map(el => el.id).join();
 const marks = ({ board }) =>
-  Array.from(board.shapes, ({ orig, dest = "", customSvg }) => `${customSvg.html.match(/(?:arrow|ring) (?!edge)(\w+)"/)[1]} ${orig}${dest}`);
+  Array.from(board.shapes, ({ orig, dest = "", customSvg }) => `${customSvg.html.match(/(?:arrow|ring) (?!edge)([^"]+)"/)[1]} ${orig}${dest}`);
 // The lines above the board.
 const above = ({ $ }) => ["task-title", "game-meta", "review-meta", "flag-index", "win-chance"].map(id => $(id).shown ? text($(id)) : null);
 const chance = page => above(page).at(-1);
@@ -1128,7 +1128,7 @@ for (const [side, line, ply] of reviews) {
     assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
   }
   for (const [node, grade, badge] of grades) {
-    const { move_san, best_san, is_my_move } = played.nodes[node];
+    const { move_san, best_san, move_uci, best_uci, is_my_move } = played.nodes[node];
     const good = grade === "good", first = good ? "Good" : "Their " + grade;
     const second = is_my_move ? "Better" : "Better for them";
     const [before, after] = [node, node + 1].map(i => String(side === "white" ? 40 + i : 60 - i));
@@ -1140,6 +1140,25 @@ for (const [side, line, ply] of reviews) {
     assert.deepEqual(page.document.querySelectorAll("#compare .bar").map(bar), [[before, after], [before, before]]);
     assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
     for (const id of compareButtons) assert.ok(!page.$(id).hasAttribute("aria-pressed"));
+
+    const both = [(good ? "played good " : "played ") + move_uci, "green " + best_uci];
+    for (const turn of [() => page.turn("best-toggle"), () => page.key("l")]) {
+      for (const id of compareButtons) {
+        await turn();
+        assert.equal(page.$("best-toggle").checked, true);
+        await turn();
+        assert.equal(page.$("best-toggle").checked, false);
+        await page.press(id);
+        assert.deepEqual([marks(page), page.$("best-toggle").checked], [both, true]);
+        await page.press("compare-played");
+        assert.deepEqual(marks(page), [both[0]]);
+        await page.press("fwd");
+        assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
+        await page.press(id);
+        assert.deepEqual([marks(page), page.$("best-toggle").checked], [both, true]);
+        await page.press("fwd");
+      }
+    }
   }
   await page.pass(1000);
   assert.deepEqual(engine(page), [0, 0, 0, 0]);
@@ -1209,7 +1228,7 @@ for (const [side, line, ply] of reviews) {
   await page.press("compare-better");
   const before = view => {
     assert.deepEqual([view.board.fen, rows(view), row(view), badgeText(view), marks(view)],
-      [move.fen, words, RETURN, "", ["played " + move.move_uci, "green " + move.best_uci]]);
+      [move.fen, words, RETURN, "", ["played good " + move.move_uci, "green " + move.best_uci]]);
   };
   for (const id of ["reset", "back"]) {
     await page.move(move.best_uci);
@@ -1247,7 +1266,7 @@ for (const [side, line] of reviews) {
   assert.equal(place(await reload(played, reloaded)), "no-mistakes");
   await page.press("compare-played");
   assert.deepEqual([page.board.fen, row(page), above(page)[3]], [played.nodes[0].fen, ["Previous (off)", "Next", "Return"], "No mistakes"]);
-  assert.deepEqual(marks(page), ["played " + played.nodes[0].move_uci, "green " + played.nodes[0].best_uci]);
+  assert.deepEqual(marks(page), ["played good " + played.nodes[0].move_uci, "green " + played.nodes[0].best_uci]);
   await page.press("reset");
   assert.deepEqual([place(page), row(page), marks(page)], ["no-mistakes", ["Previous (off)", "Next"], []]);
 }
@@ -1272,7 +1291,7 @@ for (const [side] of reviews) {
   assert.deepEqual(rows(page), [side === "white" ? "Nf3Good43%" : "Nf3Good57%"]);
   assert.equal(page.$("compare-played").querySelector(".sentence"), null);
   await page.press("compare-played");
-  assert.deepEqual(marks(page), ["played g1f3"]);
+  assert.deepEqual(marks(page), ["played good g1f3"]);
   const mate = game(side, "1. f3 e5 2. g4 Qh4#", []);
   mate.session.result = "0-1";
   mate.pgn = mate.session.pgn = mate.pgn.replaceAll("1-0", mate.session.result);
@@ -1300,14 +1319,20 @@ for (const [side, line, ply] of reviews) {
   await page.turn("best-toggle");
   assert.deepEqual(status(), [false, [both[0]]]);
   await page.press("compare-better");
-  assert.deepEqual(marks(page), [both[1]]);
+  assert.deepEqual(status(), [false, [both[1]]]);
+  await page.press("compare-better");
+  assert.deepEqual(status(), [false, [both[0]]]);
   await page.press("fwd");
   assert.deepEqual(status(), [false, []]);
   await page.press("compare-played");
-  assert.deepEqual(status(), [false, [both[0]]]);
+  assert.deepEqual(status(), [true, both]);
   await page.pass(1000);
   assert.deepEqual(engine(page), [0, 0, 0, 0]);
+  await page.press("fwd");
   await page.key("l");
+  assert.deepEqual(status(), [true, []]);
+  await page.press("compare-better");
+  assert.deepEqual(status(), [true, both]);
   for (const [position, arrows] of [[move, [both[0]]], [next, []]]) {
     if (position === next) await page.press("fwd");
     await page.pass(1000);
@@ -1498,6 +1523,13 @@ for (const [side, line, ply] of reviews) {
   // Show best moves switched off leaves the arrow of the played move.
   await page.turn("best-toggle");
   assert.deepEqual(marks(page), ["played d2d3"]);
+  await page.press("compare-played");
+  await page.press("compare-played");
+  assert.deepEqual([page.$("best-toggle").checked, marks(page)], [false, ["played d2d3"]]);
+  await page.press("fwd");
+  assert.deepEqual([page.$("best-toggle").checked, marks(page)], [false, []]);
+  await page.press("back");
+  assert.deepEqual([page.$("best-toggle").checked, marks(page)], [false, ["played d2d3"]]);
 }
 
 // Played as Black, the numbers of the server are the other player's. A mate has its own words, and a full or an empty bar.
