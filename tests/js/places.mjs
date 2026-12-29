@@ -351,7 +351,7 @@ for (const [source, open, kind] of [["safety", safety, "drill"], ["endgame", ["w
   scroll(page, 60);
   await page.back();
   assert.deepEqual(place(page), progress);
-  assert.deepEqual([page.window.scrollY, focused(page)], [0, "root-title"], "its days are read again, so it starts at the top");
+  assert.deepEqual([page.window.scrollY, focused(page)], [90, "root-back"]);
   await page.press("tab-games");
   await page.press("tab-today");
   assert.deepEqual([page.window.scrollY, focused(page)], [120, "week-link"], "Today is where it was left, whatever page was open");

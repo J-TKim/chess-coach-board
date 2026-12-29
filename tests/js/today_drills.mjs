@@ -657,7 +657,9 @@ const stack = (page, iso) => [text(button(page, iso).querySelector("strong")),
 const column = ({ $ }, i) => $("week-table").tBodies[0].rows.map(row => text(row.cells[i + 1]));
 const spoken = ({ $ }, i) => $("week-table").tBodies[0].rows.map(row => row.cells[i + 1].getAttribute("aria-label"));
 const met = ({ document }) => document.querySelectorAll("#week-day-cards .met").map(row => text(row.children[0]));
-const list = ({ document }, id) => document.querySelectorAll(`#${id} li`).map(row => [text(row.children[0]), text(row.querySelector("b"))].join(" "));
+const list = ({ document }, id) => document.querySelectorAll(`#${id} li`).map(row => [text(row.querySelector("span")), text(row.querySelector("b"))].join(" "));
+const dayRows = ({ $ }) => $("week-day-cards").querySelectorAll("li > button");
+const labels = page => dayRows(page).map(row => row.getAttribute("aria-label"));
 const bars = ({ document }, id) => document.querySelectorAll(`#${id} .bar > span`).map(bar => bar.style.width);
 const pressed = ({ document }) => document.querySelectorAll("#week-days [aria-pressed=true]").map(el => el.dataset.day);
 const report = ({ $ }) => [text($($("week-day").getAttribute("aria-labelledby"))), text($("week-day-done"))];
@@ -665,6 +667,95 @@ async function progress(changes, options) {
   const page = await start(changes, options);
   await page.press("week-link");
   return page;
+}
+
+// A started exercise, a finished one and one without cards all open from today's list.
+const today = { ...running, tactics: score(4, 10, 3), goals: { lines: 10, endgame: 0 } };
+{
+  const page = await progress({ [daily]: today }, { phone: true, days: { [today.day]: today, [dates[5]]: { ...all, day: dates[5] } } });
+  const { $ } = page;
+  assert.equal(dayRows(page).length, 6);
+  assert.equal($("week-day-cards").querySelectorAll("li").length, 6);
+  for (const [i, row] of dayRows(page).entries()) {
+    const { source, title } = page.api.exercises[i];
+    assert.equal(row.parentElement.childElementCount, 1);
+    assert.deepEqual([row.type, row.dataset.source, row.dataset.key, row.disabled], ["button", source, "week-" + source, false]);
+    assert.equal(text(row.firstElementChild), title);
+    assert.equal(row.lastElementChild.outerHTML, $("pz-mode-storm").querySelector(".ahead").outerHTML);
+  }
+  assert.deepEqual(labels(page), ["Tactic or not?, 3 of 10 done", "Safety, 10 of 10 done", "Line vision, 0 of 10 done",
+    "Tactics, 4 of 10 done", "From your games, 0 of 32 done", "Endgames, no cards due"]);
+  assert.equal(list(page, "week-day-cards").at(-1), "Endgames —");
+  assert.equal($("week-first-rows").querySelectorAll("button").length, 0);
+
+  await page.press(button(page, dates[5]));
+  assert.deepEqual(labels(page), ["Tactic or not?, 10 of 10 done", "Safety, 12 of 10 done", "Line vision, 10 of 10 done",
+    "Tactics, 10 of 10 done", "From your games, 32 of 32 done", "Endgames, 2 of 2 done"]);
+  assert.ok(dayRows(page).every(row => row.disabled));
+  const entry = page.history.state;
+  dayRows(page)[3].firstElementChild.click();
+  await page.pass(100);
+  assert.ok($("week-view").shown);
+  assert.equal(page.history.state, entry);
+  await page.press(button(page, today.day));
+  assert.ok(dayRows(page).every(row => !row.disabled));
+  assert.equal(labels(page)[3], "Tactics, 4 of 10 done");
+}
+
+// With no exercise left, all six have tiles, including Endgames with no cards due.
+{
+  const done = { ...all, endgame: score(0, 0) };
+  const home = await start({ [daily]: done }, { phone: true });
+  const week = await progress({ [daily]: done }, { phone: true, days: { [done.day]: done } });
+  for (const [i, { kind, source }] of home.api.exercises.entries()) {
+    const url = "/api/puzzle/next?" + (source === "lichess" ? "" : "source=" + source);
+    for (const page of [home, week]) {
+      await page.press(page === home ? tile(home, source) : dayRows(week)[i]);
+      assert.deepEqual([page.history.state.kind, page.history.state.source], [kind, source]);
+      assert.equal(page.asked(url).length, 1, url);
+      await page.back();
+    }
+  }
+}
+
+// Only the two exercises that need Stockfish are off.
+{
+  const page = await progress({ "/api/puzzle/config": { ...config, has_engine: false } }, { phone: true });
+  assert.deepEqual(dayRows(page).map(row => row.disabled), [false, false, false, false, true, true]);
+}
+
+// The numbers can be late or lost. The exercise is there either way.
+for (const late of [true, false]) {
+  const page = await progress({}, { phone: true, days: { [today.day]: offline }, late: late && dated(today.day) });
+  assert.equal(report(page)[1], late ? "Loading…" : "Could not load this day.");
+  assert.deepEqual(labels(page), ["Tactic or not?", "Safety", "Line vision", "Tactics", "From your games", "Endgames"]);
+  assert.ok(dayRows(page).every(row => !row.disabled && !text(row.querySelector("b"))));
+  await page.press(dayRows(page)[3]);
+  assert.deepEqual([page.history.state.kind, page.history.state.source], ["solve", "lichess"]);
+  if (late) await page.arrive();
+}
+
+// Back reads the day again and finds the same exercise in the new list.
+{
+  const page = await progress({ [daily]: today }, { phone: true, days: { [today.day]: today } });
+  const { $, window } = page;
+  assert.equal(page.asked(dated(today.day)).length, 1);
+  window.scrollTo(0, 180);
+  await page.press(dayRows(page)[3]);
+  assert.equal(page.history.state.source, "lichess");
+  page.days[today.day] = page.changes[daily] = { ...today, tactics: score(5, 10, 4) };
+  await page.back();
+  assert.ok($("week-view").shown);
+  assert.equal(page.asked(dated(today.day)).length, 1);
+  const row = dayRows(page)[3];
+  assert.deepEqual([text(row.querySelector("b")), row.getAttribute("aria-label")], ["5/10", "Tactics, 5 of 10 done"]);
+  assert.equal(window.scrollY, 180);
+  assert.ok(focused(page) === row);
+  await page.back();
+  assert.ok($("today-view").shown && focused(page) === $("week-link"));
+  await page.press("week-link");
+  assert.ok($("week-view").shown && focused(page) === $("root-title"));
+  assert.equal(window.scrollY, 0);
 }
 
 // The seven days end with the training day, newest first on the wire. Today is pressed.

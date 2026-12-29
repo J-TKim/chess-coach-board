@@ -967,6 +967,27 @@ def test_the_row_of_books_looks_like_storm_and_moves_nothing_while_it_is_hidden(
     assert re.search('id="pz-mode-books"[^>]* hidden>', index), "nothing is shown before the count is known"
 
 
+def test_progress_keeps_room_for_the_chevron_even_when_the_row_is_off():
+    row = _declared("#week-day-cards button")
+    assert _of(row, "min-height") == "var(--tap)"
+    assert _of(row, "grid-template-columns") == "146px 1fr 60px 20px"
+    assert _of(row, "width") == "calc(100% + 24px)" and _of(row, "margin-inline") == "-12px"
+    assert _of(row, "padding") == "0 12px" and _of(row, "border-radius") == "12px"
+    ahead = _declared("#week-day-cards .ahead")
+    assert _of(ahead, "width") == _of(ahead, "height") == "17px"
+    assert _of(ahead, "justify-self") == "end" and _of(ahead, "color") == "var(--action)"
+    assert _of(_declared("#week-day-cards button:disabled"), "opacity") == "1"
+    hidden = _declared("#week-day-cards button:disabled .ahead")
+    assert _of(hidden, "visibility") == "hidden" and "display: none" not in hidden
+    assert _of(_declared("#week-day-cards button:enabled:hover > :first-child"), "text-decoration") == "underline"
+    first = _declared("#week-first li")
+    assert _of(first, "grid-template-columns") == "146px 1fr 60px" and _of(first, "min-height") == "40px"
+    shared = _declared("#week-day-cards button, #week-first li")
+    assert _of(shared, "display") == "grid" and _of(shared, "align-items") == "center"
+    assert _of(row, "border") == "0" and _of(row, "background") == "none" and _of(row, "text-align") == "left"
+    assert _of(_declared("#week-day-cards button:enabled:active"), "background") == "var(--wash)"
+
+
 def test_a_finished_chapter_has_the_check_mark_of_a_finished_exercise():
     # In the header the yellow one of a finished day, beside the count. In the list the small green one.
     assert "color: var(--butter);" in _declared("#pz-quiz-day .done")
@@ -2090,8 +2111,10 @@ def test_clicking_a_choice_selects_its_source():
     index = _served_js("index.html")
     main, training = _served_main_js(), _served_js("training.js")
     init = _body(main, "function initNavigation(")
-    assert init.count('$("today-view").addEventListener("click"') == 1
-    click = init.split('$("today-view").addEventListener("click"', 1)[1].split("});", 1)[0]
+    for view in ("today-view", "week-day-cards"):
+        assert init.count(f'$("{view}").addEventListener("click"') == 1
+        assert f'$("{view}").addEventListener("click", startSource)' in init
+    click = init.split("function startSource(e) {", 1)[1].split("\n  }", 1)[0]
     assert 'e.target.closest("button[data-source]")' in click and 'route.kind !== "home"' in click
     assert "!trainingEnabled" in click and "button.disabled" in click
     assert "trainingChoice(button.dataset.source)" in click
