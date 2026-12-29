@@ -6,6 +6,7 @@ import io
 import json
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import chess
@@ -14,7 +15,8 @@ import httpx
 import pytest
 
 from server import claude_bridge
-from server.core import game_analysis, tablebase
+from server.core import game_analysis, session, tablebase
+from server.web import routes_board
 
 # KQ vs K, White to move — a textbook tablebase win.
 _FEN_KQK = "8/8/8/4k3/8/8/3Q4/4K3 w - - 0 1"
@@ -169,6 +171,7 @@ def test_flip_inverts_perspective():
 
 # A made-up ending. The engine sees every move lose 20 points of win chance, so each one gets a mark.
 _ENDING = '[SetUp "1"]\n[FEN "8/8/4k3/8/8/4K3/4P3/8 w - - 0 1"]\n\n1. Kd4 Kd6 2. e4 Ke6 3. e5 Ke7 *'
+_REPETITION = f'[SetUp "1"]\n[FEN "{_FEN_KQK}"]\n\n1. Qd3 Kf4 2. Qd2+ Ke5 3. Qd3 Kf4 4. Qd2+ Ke5 5. Qd3 1/2-1/2'
 
 
 def _review(monkeypatch, verdicts, player="white", pgn=_ENDING, win=60, seconds=0.0):
@@ -238,8 +241,7 @@ def test_any_other_move_keeps_its_mark(monkeypatch, before, after):
 # The tables know nothing of a position that comes back for the third time, and the end of a game is exact by itself.
 @pytest.mark.parametrize("verdict, last", [(("win", "loss"), "mistake"), (("draw", "draw"), "best")], ids=["win", "draw"])
 def test_a_win_that_ends_in_a_repetition_is_thrown_away_and_a_draw_is_not(monkeypatch, verdict, last):
-    pgn = f'[SetUp "1"]\n[FEN "{_FEN_KQK}"]\n\n1. Qd3 Kf4 2. Qd2+ Ke5 3. Qd3 Kf4 4. Qd2+ Ke5 5. Qd3 1/2-1/2'
-    session, _ = _review(monkeypatch, [verdict] * 5, pgn=pgn)
+    session, _ = _review(monkeypatch, [verdict] * 5, pgn=_REPETITION)
     assert [move.classification for move in session.all_moves] == ["best"] * 4 + [last]
     assert session.all_moves[-1].win_after == (50 if last == "mistake" else 60)
 
@@ -276,6 +278,144 @@ def test_a_review_without_the_tables_asks_nobody(monkeypatch):
     monkeypatch.setattr(tablebase.config, "TABLEBASE_ENABLED", False)
     session, asked = _review(monkeypatch, [])
     assert asked == [] and len(session.mistakes) == 3
+
+
+def _opponent_grades(monkeypatch, verdicts, **options):
+    sess, asked = _review(monkeypatch, verdicts, **options)
+    asked.clear()
+    monkeypatch.setattr(session, "get_session", lambda: sess)
+    nodes = routes_board.get_timeline()["nodes"]
+    theirs = [node for node in nodes if node.get("is_my_move") is False]
+    return [node["classification"] for node in theirs], asked
+
+
+def test_opponent_at_the_first_limit_keeps_changes_or_has_no_result(monkeypatch):
+    grades, asked = _opponent_grades(monkeypatch, [None] * 3 + [("win", "loss"), ("win", "draw"), None], win=52.5)
+    assert grades == ["best", "inaccuracy", "inaccuracy"]
+    assert len(asked) == 3
+
+
+@pytest.fixture
+def submitted(monkeypatch):
+    futures = []
+    submit = ThreadPoolExecutor.submit
+
+    def record(*args, **kwargs):
+        future = submit(*args, **kwargs)
+        futures.append(future)
+        return future
+
+    monkeypatch.setattr(ThreadPoolExecutor, "submit", record)
+    return futures
+
+
+def test_eight_men_and_a_small_drop_never_reach_the_worker(monkeypatch, submitted):
+    # Kxd6 reduces eight men to seven. Ke6 loses only four points. Only Ke7 needs the tables.
+    pgn = '[SetUp "1"]\n[FEN "8/pp6/3Pk3/8/8/4K3/PP2P3/8 w - - 0 1"]\n\n1. Kd4 Kxd6 2. e4 Ke6 3. e5 Ke7 *'
+    sess, asked = _review(monkeypatch, [("draw", "draw")] * 6, pgn=pgn)
+    sess.timeline[3]["win_white"] = 56
+    asked.clear()
+    monkeypatch.setattr(session, "get_session", lambda: sess)
+    nodes = routes_board.get_timeline()["nodes"]
+    assert [n["classification"] for n in nodes[1::2]] == ["blunder", "good", "best"]
+    assert asked == [nodes[5]["fen"]]
+    assert len(submitted) == 1
+
+
+def test_opponent_lookups_share_three_seconds(monkeypatch):
+    sess, _ = _review(monkeypatch, [None] * 3)
+    clock, asked, waits = [0.0], [], []
+
+    def result(timeout):
+        waits.append(timeout)
+        clock[0] += 2
+        if timeout < 2:
+            raise TimeoutError
+        return False
+
+    def submit(fn, fen, uci, **kwargs):
+        asked.append(fen)
+        return SimpleNamespace(result=result)
+
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(routes_board, "_TABLEBASE_POOL", SimpleNamespace(submit=submit))
+    monkeypatch.setattr(session, "get_session", lambda: sess)
+    nodes = routes_board.get_timeline()["nodes"]
+    assert waits == [3, 1]
+    assert asked == [nodes[1]["fen"], nodes[3]["fen"]]
+    assert [n["classification"] for n in nodes[1::2]] == ["blunder"] * 3
+
+
+def test_timeline_returns_while_the_first_lookup_hangs_and_uses_its_late_answer(monkeypatch, submitted):
+    with monkeypatch.context() as patch:
+        sess, asked = _review(patch, [None] * 3 + [("draw", "draw")] * 6)
+        get = tablebase._client().get
+    asked.clear()
+    release, returned = threading.Event(), threading.Event()
+
+    def slow_get(*args, **kwargs):
+        answer = get(*args, **kwargs)
+        if len(asked) == 1:
+            release.wait(6)
+            returned.set()
+        return answer
+
+    _ask(monkeypatch, slow_get)
+    monkeypatch.setattr(session, "get_session", lambda: sess)
+    try:
+        nodes = routes_board.get_timeline()["nodes"]
+        assert not returned.is_set()
+        assert asked == [nodes[1]["fen"]] and len(submitted) == 1
+        assert [n["classification"] for n in nodes[1::2]] == ["blunder"] * 3
+    finally:
+        release.set()
+        for future in submitted:
+            future.result(timeout=5)
+
+    reopened = routes_board.get_timeline()["nodes"]
+    assert [n["classification"] for n in reopened[1::2]] == ["best"] * 3
+    assert asked == [n["fen"] for n in nodes[1::2]]
+
+
+def test_a_cached_game_does_not_wait_for_another_games_hung_lookup(monkeypatch, submitted):
+    with monkeypatch.context() as patch:
+        _opponent_grades(patch, [("draw", "draw")] * 9, player="black", pgn=_REPETITION)
+        cached = session.get_session()
+    with monkeypatch.context() as patch:
+        first, _ = _review(patch, [None] * 3)
+    release = threading.Event()
+
+    def hang(*args, **kwargs):
+        release.wait(8)
+        raise httpx.ConnectError("offline")
+
+    _ask(monkeypatch, hang)
+    monkeypatch.setattr(session, "get_session", lambda: first)
+    routes_board.get_timeline()
+    blocked = submitted[-1]
+    try:
+        monkeypatch.setattr(session, "get_session", lambda: cached)
+        nodes = routes_board.get_timeline()["nodes"]
+        assert not blocked.done()
+        assert [n["classification"] for n in nodes[:-1:2]] == ["best"] * 5
+    finally:
+        release.set()
+        blocked.result(timeout=5)
+
+
+def test_opponent_repeats_away_a_win_on_the_last_move(monkeypatch):
+    grades, asked = _opponent_grades(monkeypatch, [("win", "loss")] * 9, player="black", pgn=_REPETITION)
+    assert grades == ["best"] * 4 + ["mistake"]
+    assert len(asked) == 5
+
+
+def test_chess960_castling_by_both_sides_opens_with_grades(monkeypatch):
+    pgn = '[Variant "Chess960"]\n[SetUp "1"]\n[FEN "1k5r/5p2/8/8/8/8/5P2/1K5R w Kk - 0 1"]\n\n1. O-O O-O *'
+    sess, asked = _review(monkeypatch, [("win", "draw"), ("draw", "draw")], pgn=pgn)
+    monkeypatch.setattr(session, "get_session", lambda: sess)
+    nodes = routes_board.get_timeline()["nodes"]
+    assert [(n["move_uci"], n["classification"]) for n in nodes[:-1]] == [("b1h1", "blunder"), ("b8h8", "best")]
+    assert asked == [node["fen"] for node in nodes[:-1]]
 
 
 # --- formatting (claude_bridge) ---------------------------------------------------------------

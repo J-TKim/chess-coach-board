@@ -805,15 +805,19 @@ def review_facts(sess, review, mistake_threshold, player=None):
 
 def compared(sess, review):
     flagged = flagged_move(sess, review, thresholds_of(sess)[1])
-    board = chess.Board(flagged.fen_before)
-    best = legal_prefix(board, flagged.best_line[:1])
+    previous = sess.timeline[review.ply - 2] if flagged.recapture_square else None
+    return compare_moves(flagged.fen_before, flagged.move_uci, flagged.best_line, flagged.reply_line, sess.player, previous)
+
+
+def compare_moves(fen, uci, best_line, reply_line, player, previous):
+    board = chess.Board(fen)
+    best = legal_prefix(board, best_line[:1])
     again = None
-    if flagged.recapture_square:
-        theirs = sess.timeline[review.ply - 2]
-        again = take_back_square(chess.Board(theirs["fen"]), chess.Move.from_uci(theirs["move_uci"]))
+    if previous:
+        again = take_back_square(chess.Board(previous["fen"]), chess.Move.from_uci(previous["move_uci"]))
     return {
-        "played": reply_text(board, chess.Move.from_uci(flagged.move_uci), flagged.reply_line, sess.player),
-        "better": sentence(board, best[0], sess.player, again) if best else None,
+        "played": reply_text(board, chess.Move.from_uci(uci), reply_line, player),
+        "better": sentence(board, best[0], player, again) if best else None,
     }
 
 

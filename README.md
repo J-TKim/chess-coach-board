@@ -133,10 +133,12 @@ source:
 You can step through the moves at once while the engine works. When the review is ready, the board goes to your first mistake,
 unless you have moved through the game already. The header shows your win chance in the position on the board.
 
-- **Two moves.** At a mistake you see the move you played and the better move, each with your win chance after it and a sentence
-  that explains it. The arrows on the board show the same two moves: the outlined red one is yours, the green one is better.
-  Click one of the two moves to see only its arrow, and click it again to see both. When you step through the game, the two moves
-  are there right after each of your mistakes too, with the green arrow.
+- **Two moves.** When a move was not the best one, you see the move played and the better move, each with your win chance after
+  it. This goes for both players: on your opponent's move, the better one leaves you the lower chance. A sentence explains the
+  better move, and at a mistake also what the move allowed. At one of your mistakes, the board shows the position before the
+  move with both moves as arrows: the outlined red one was played, the green one is better. Click one of the two moves to see
+  only its arrow, and click it again to see both. At any other move, click one of the two to get the same picture. When you step
+  through the game, the two moves are there right after each of your mistakes too, with the green arrow.
 - **Next mistake** takes you to the next one. If you have stepped to another move, **Return** brings you back to the mistake.
 - **Try a move.** Move a piece on the board. The text says how good your idea is, and a red arrow shows the opponent's best
   reply. **Back to the game** takes you back.
@@ -150,7 +152,7 @@ unless you have moved through the game already. The header shows your win chance
   with the engine's lines. A move you planned to play next is tried after the opponent's best reply.
 - **Line facts** gives the reason in short, both lines and the material after them. Click a move to see its position.
 - **Mistakes** lists your inaccuracies, mistakes and blunders, each with your win chance before and after it. **Move list**
-  shows all moves.
+  shows all moves, with the same marks for you and your opponent. Your opponent's mistakes do not count among yours.
 - **Time used** shows the time per move, if the game has clock data. A mistake played in 10 seconds or less with more than half
   of the clock left is marked as rushed.
 - **Full summary** and **Chat** hold the AI's summary of the game and your questions, see [The AI coach](#the-ai-coach).
@@ -170,8 +172,9 @@ Lichess. A move that loses 5 points is an inaccuracy (`?!`), 10 points a mistake
 are wider for lower ratings and fast games, and narrower for higher ratings and slow games. To set the level yourself, press
 **Set manually** under **How strict?** in **Settings → Coaching**. Games you reviewed before keep their marks. A move you try on
 the board is judged with the limits of the game, and the better move of the review always counts as good.
-The engine searches to a set depth, so close cases can differ from Lichess. The move that the engine itself chose there gets no
-mark. With at most seven pieces on the board, the app also asks the Lichess endgame tablebase: a move that keeps the exact result
+Your opponent's moves are judged with the same limits. The engine searches to a set depth, so
+close cases can differ from Lichess. The move that the engine itself chose there gets no mark.
+With at most seven pieces on the board, the app also asks the Lichess endgame tablebase: a move that keeps the exact result
 (win, draw or loss) gets no mark.
 
 **Mistake tags.** Each mistake gets one tag from the engine's lines, for example: allowed a mate, allowed a fork, left a piece

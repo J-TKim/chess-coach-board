@@ -12,6 +12,7 @@ from server.core import session as session_mod
 from server.core.session import MoveReview, ReviewSession
 from server.insights import explainer
 from server.web import app as app_module
+from server.web import routes_board
 
 # Black to move; ...h6 lets the knight fork king and rook with Nc7+ (the engine's reply line).
 FORK_DEFENDER = "r3k3/pp4pp/8/1N6/8/8/6PP/6K1 b - - 0 1"
@@ -201,3 +202,57 @@ def test_a_game_without_mistakes_has_nothing_to_compare():
     sess = _session()
     sess.mistakes = []
     assert _served(sess)["compare"] == []
+
+
+def _their_comparison(monkeypatch, fen, played, best, reply=None, previous=None, answer=None):
+    board = chess.Board(fen)
+    nodes = []
+    if previous:
+        nodes.append(dict(fen=fen, is_my_move=True, move_uci=previous))
+        board.push_uci(previous)
+    player = chess.COLOR_NAMES[not board.turn]
+    index = len(nodes)
+    nodes.append(dict(fen=board.fen(), is_my_move=False, move_uci=played, best_uci=best,
+                      win_white=80 if board.turn else 20))
+    board.push_uci(played)
+    if answer:
+        nodes.append(dict(fen=board.fen(), is_my_move=True, move_uci=answer, best_uci=reply, win_white=50))
+        board.push_uci(answer)
+    nodes.append(dict(fen=board.fen(), win_white=50))
+    sess = ReviewSession(pgn="", player=player, timeline=nodes)
+    monkeypatch.setattr(session_mod, "get_session", lambda: sess)
+    return routes_board.get_timeline()["nodes"][index]["compare"]
+
+
+def test_opponent_recaptures_and_you_can_take_back_too(monkeypatch):
+    fen = "rnbqkbnr/pp2pppp/2p5/3p4/2P1P3/8/PP1P1PPP/RNBQKBNR w KQkq - 0 3"
+    compared = _their_comparison(monkeypatch, fen, "c6d5", "d8d5", "c4d5", previous="e4d5", answer="d2d4")
+    assert compared == {"played": "You take back on d5.", "better": "Black takes back on d5."}
+
+
+def test_opponent_comparison_without_a_best_reply(monkeypatch):
+    compared = _their_comparison(monkeypatch, FORK_DEFENDER, "h7h6", "e8d7", answer="g1f2")
+    assert compared == {"played": None, "better": "Black's king goes to d7."}
+
+
+def test_opponent_stalemate_ends_the_game(monkeypatch):
+    compared = _their_comparison(monkeypatch, "7k/8/5K2/8/8/8/8/6Q1 w - - 0 60", "g1g6", "g1g7")
+    assert compared == {
+        "played": "Stalemate: Black has no move left, so the game is a draw.",
+        "better": "White's queen goes to g7. Checkmate.",
+    }
+
+
+@pytest.mark.parametrize("broken", ["reply_text", "sentence"])
+def test_an_unreadable_comparison_clears_both_sentences_for_either_side(monkeypatch, broken):
+    sentence = explainer.sentence
+
+    def fail(board, *args):
+        if board.turn == chess.WHITE:
+            return sentence(board, *args)
+        raise ValueError("unreadable")
+
+    monkeypatch.setattr(explainer, broken, fail)
+    expected = {"played": None, "better": None}
+    assert _served(_session())["compare"] == [expected]
+    assert _their_comparison(monkeypatch, FORK_DEFENDER, "h7h6", "e8d7", "b5c7", answer="g1f2") == expected

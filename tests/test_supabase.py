@@ -302,7 +302,9 @@ def test_opening_a_stored_analysis_shows_it_without_starting_the_engine(
     assert (blunder["seconds_spent"], blunder["clock_after"], blunder["rushed"]) == (1.0, 597.0, True)
     assert session["time_usage"]["median_seconds_spent"] is not None
     assert session["game_url"] == f"https://www.chess.com/game/live/{GAME_ID}"
-    assert client.get("/api/timeline").json()["nodes"] == stored_session["timeline"]
+    expected = [dict(node) for node in stored_session["timeline"]]
+    expected[1]["classification"] = expected[3]["classification"] = "best"
+    assert client.get("/api/timeline").json()["nodes"] == expected
     assert client.get(f"/api/position/{len(session['mistakes']) - 1}").json()["best_move_san"]
     assert no_engine == []
 
