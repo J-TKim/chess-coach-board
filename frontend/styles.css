@@ -260,6 +260,7 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
 .arrow.yellow { fill: var(--butter); stroke: var(--ink); }
 .arrow.paleGrey { opacity: .45; }
 .arrow.played { fill: var(--surface); stroke: var(--played); stroke-width: 4.6; }
+.arrow.played.good { stroke: var(--best); }
 .ring { fill: none; stroke: var(--ink); stroke-width: 6; }
 .ring.edge { stroke: var(--surface); stroke-width: 10; }
 .ring.edge:has(+ .yellow) { stroke: var(--ink); }

@@ -189,7 +189,7 @@ const box = ({ $ }) => $("coach-excerpt").shown ? [text($("coach-heading")), tex
 // What stands between the board and the buttons.
 const place = ({ $ }) => $("review-now").children.filter(el => el.shown).map(el => el.id).join();
 const marks = ({ board }) =>
-  Array.from(board.shapes, ({ orig, dest = "", customSvg }) => `${customSvg.html.match(/(?:arrow|ring) (?!edge)(\w+)"/)[1]} ${orig}${dest}`);
+  Array.from(board.shapes, ({ orig, dest = "", customSvg }) => `${customSvg.html.match(/(?:arrow|ring) (?!edge)([^"]+)"/)[1]} ${orig}${dest}`);
 // The lines above the board.
 const above = ({ $ }) => ["task-title", "game-meta", "review-meta", "flag-index", "win-chance"].map(id => $(id).shown ? text($(id)) : null);
 const chance = page => above(page).at(-1);
@@ -1128,7 +1128,7 @@ for (const [side, line, ply] of reviews) {
     assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
   }
   for (const [node, grade, badge] of grades) {
-    const { move_san, best_san, is_my_move } = played.nodes[node];
+    const { move_san, best_san, move_uci, best_uci, is_my_move } = played.nodes[node];
     const good = grade === "good", first = good ? "Good" : "Their " + grade;
     const second = is_my_move ? "Better" : "Better for them";
     const [before, after] = [node, node + 1].map(i => String(side === "white" ? 40 + i : 60 - i));
@@ -1140,6 +1140,25 @@ for (const [side, line, ply] of reviews) {
     assert.deepEqual(page.document.querySelectorAll("#compare .bar").map(bar), [[before, after], [before, before]]);
     assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
     for (const id of compareButtons) assert.ok(!page.$(id).hasAttribute("aria-pressed"));
+
+    const both = [(good ? "played good " : "played ") + move_uci, "green " + best_uci];
+    for (const turn of [() => page.turn("best-toggle"), () => page.key("l")]) {
+      for (const id of compareButtons) {
+        await turn();
+        assert.equal(page.$("best-toggle").checked, true);
+        await turn();
+        assert.equal(page.$("best-toggle").checked, false);
+        await page.press(id);
+        assert.deepEqual([marks(page), page.$("best-toggle").checked], [both, true]);
+        await page.press("compare-played");
+        assert.deepEqual(marks(page), [both[0]]);
+        await page.press("fwd");
+        assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
+        await page.press(id);
+        assert.deepEqual([marks(page), page.$("best-toggle").checked], [both, true]);
+        await page.press("fwd");
+      }
+    }
   }
   await page.pass(1000);
   assert.deepEqual(engine(page), [0, 0, 0, 0]);
@@ -1209,7 +1228,7 @@ for (const [side, line, ply] of reviews) {
   await page.press("compare-better");
   const before = view => {
     assert.deepEqual([view.board.fen, rows(view), row(view), badgeText(view), marks(view)],
-      [move.fen, words, RETURN, "", ["played " + move.move_uci, "green " + move.best_uci]]);
+      [move.fen, words, RETURN, "", ["played good " + move.move_uci, "green " + move.best_uci]]);
   };
   for (const id of ["reset", "back"]) {
     await page.move(move.best_uci);
@@ -1247,7 +1266,7 @@ for (const [side, line] of reviews) {
   assert.equal(place(await reload(played, reloaded)), "no-mistakes");
   await page.press("compare-played");
   assert.deepEqual([page.board.fen, row(page), above(page)[3]], [played.nodes[0].fen, ["Previous (off)", "Next", "Return"], "No mistakes"]);
-  assert.deepEqual(marks(page), ["played " + played.nodes[0].move_uci, "green " + played.nodes[0].best_uci]);
+  assert.deepEqual(marks(page), ["played good " + played.nodes[0].move_uci, "green " + played.nodes[0].best_uci]);
   await page.press("reset");
   assert.deepEqual([place(page), row(page), marks(page)], ["no-mistakes", ["Previous (off)", "Next"], []]);
 }
@@ -1272,7 +1291,7 @@ for (const [side] of reviews) {
   assert.deepEqual(rows(page), [side === "white" ? "Nf3Good43%" : "Nf3Good57%"]);
   assert.equal(page.$("compare-played").querySelector(".sentence"), null);
   await page.press("compare-played");
-  assert.deepEqual(marks(page), ["played g1f3"]);
+  assert.deepEqual(marks(page), ["played good g1f3"]);
   const mate = game(side, "1. f3 e5 2. g4 Qh4#", []);
   mate.session.result = "0-1";
   mate.pgn = mate.session.pgn = mate.pgn.replaceAll("1-0", mate.session.result);
@@ -1300,20 +1319,81 @@ for (const [side, line, ply] of reviews) {
   await page.turn("best-toggle");
   assert.deepEqual(status(), [false, [both[0]]]);
   await page.press("compare-better");
-  assert.deepEqual(marks(page), [both[1]]);
+  assert.deepEqual(status(), [false, [both[1]]]);
+  await page.press("compare-better");
+  assert.deepEqual(status(), [false, [both[0]]]);
   await page.press("fwd");
   assert.deepEqual(status(), [false, []]);
   await page.press("compare-played");
-  assert.deepEqual(status(), [false, [both[0]]]);
+  assert.deepEqual(status(), [true, both]);
   await page.pass(1000);
   assert.deepEqual(engine(page), [0, 0, 0, 0]);
+  await page.press("fwd");
   await page.key("l");
+  assert.deepEqual(status(), [true, []]);
+  await page.press("compare-better");
+  assert.deepEqual(status(), [true, both]);
   for (const [position, arrows] of [[move, [both[0]]], [next, []]]) {
     if (position === next) await page.press("fwd");
     await page.pass(1000);
     assert.deepEqual(page.asked("/api/best-moves").map(search => search.fen), Array(3).fill(position.fen));
     assert.deepEqual(status(), [true, [...arrows, "green " + other(position.fen).lan]]);
   }
+}
+
+// Play the last line of the castling lesson through to promotion. Each pair gives the start and tip of an arrow.
+for (const [side, ply, better] of [["white", 5, "a4"], ["black", 6, "a5"]]) {
+  const promotion = lesson().coach[0].steps.at(-1).moves.map(move => move.san).join(" ");
+  const played = game(side, WHITE.split("5.")[0] + promotion, [ply]);
+  const [c4, b5] = [3, 4].map(n => 50 - 100 * Math.hypot(n, n));
+  const h8 = 86 - 100 * Math.SQRT2;
+  const cases = [
+    [ply - 1, better, [[20, -50], [-50, -150]]], // Our mistake, a3 or a6.
+    [7, "h5", [[20, -50], [-50, -150]]],        // h6 was good.
+    [6, "Bb5", [[20, c4], [c4, b5]]],           // Bc4 along a diagonal.
+    [8, "Ke2", [[20, -150], [20, -50]]],        // O-O from the same square.
+    [12, "g4", [[20, -50], [20, -150]]],        // e5 in the same direction.
+    [18, "gxh8=R", [[20, h8], [20, h8]]],       // gxh8=Q to the same square.
+    [0, "e3", [[-50, -150], [20, -50]]],        // e4 went further.
+  ];
+  for (const [node, san] of cases) {
+    const move = played.nodes[node];
+    const best = new Chess(move.fen).move(san);
+    Object.assign(move, { best_uci: best.lan, best_san: best.san });
+    if (node !== ply - 1) move.classification = "good";
+  }
+  const page = await start(serve(played));
+  await page.open();
+  const ends = () => Array.from(page.board.shapes, ({ customSvg }) => {
+    const [, start, neck, tip] = customSvg.html.match(/ d="M43 (.+?)V(.+?)H33L50 (.+?)L67 \2H57V\1Z"/);
+    assert.equal(+neck, +tip + 30);
+    return [+start, +tip];
+  });
+  for (const [node, , expected] of cases) {
+    if (node !== ply - 1) {
+      await page.press(moveButton(page, node));
+      await page.press("compare-played");
+    }
+    const move = played.nodes[node];
+    const brush = node === ply - 1 ? "played " : "played good ";
+    const arrows = [brush + move.move_uci.slice(0, 4), "green " + move.best_uci.slice(0, 4)];
+    const both = () => assert.deepEqual([marks(page), ends()], [arrows, expected]);
+    both();
+    await page.key("f");
+    both();
+    for (const [i, id] of compareButtons.entries()) {
+      await page.press(id);
+      assert.deepEqual([marks(page), ends()], [[arrows[i]], [[20, expected[i][1]]]]);
+      await page.press(id);
+      both();
+    }
+    if (node === ply - 1) {
+      await page.press("fwd");
+      assert.deepEqual([marks(page), ends()], [[arrows[1]], [[20, -150]]]);
+    }
+  }
+  await page.turn("best-toggle");
+  assert.deepEqual([marks(page), ends()], [["played good e2e4"], [[20, -150]]]);
 }
 
 // The previous move in the list and our mistake have the same position. Only the list leaves the mistake.
@@ -1498,6 +1578,13 @@ for (const [side, line, ply] of reviews) {
   // Show best moves switched off leaves the arrow of the played move.
   await page.turn("best-toggle");
   assert.deepEqual(marks(page), ["played d2d3"]);
+  await page.press("compare-played");
+  await page.press("compare-played");
+  assert.deepEqual([page.$("best-toggle").checked, marks(page)], [false, ["played d2d3"]]);
+  await page.press("fwd");
+  assert.deepEqual([page.$("best-toggle").checked, marks(page)], [false, []]);
+  await page.press("back");
+  assert.deepEqual([page.$("best-toggle").checked, marks(page)], [false, ["played d2d3"]]);
 }
 
 // Played as Black, the numbers of the server are the other player's. A mate has its own words, and a full or an empty bar.

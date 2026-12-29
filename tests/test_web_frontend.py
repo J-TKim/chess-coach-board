@@ -334,6 +334,13 @@ def test_a_mark_stands_out_from_the_light_and_the_dark_squares():
     assert "stroke: var(--ink);" in _declared(".ring")
 
 
+def test_the_played_arrow_is_white_with_a_green_outline_only_for_a_good_move():
+    played = _declared(".arrow.played")
+    assert "fill: var(--surface);" in played and "stroke: var(--played);" in played
+    assert _declared(".arrow.played.good").strip() == "stroke: var(--best);"
+    assert "fill: var(--best);" in _declared(".arrow.green")
+
+
 def test_the_numbers_stand_in_the_first_file_and_the_letters_in_a_strip_under_the_board():
     assert "z-index: 3; font: 600 .8125rem/" in _declared("#board coords")
     # The small board of Openings keeps its small ones, and its pieces stand on top of them.

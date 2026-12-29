@@ -136,9 +136,10 @@ unless you have moved through the game already. The header shows your win chance
 - **Two moves.** When a move was not the best one, you see the move played and the better move, each with your win chance after
   it. This goes for both players: on your opponent's move, the better one leaves you the lower chance. A sentence explains the
   better move, and at a mistake also what the move allowed. At one of your mistakes, the board shows the position before the
-  move with both moves as arrows: the outlined red one was played, the green one is better. Click one of the two moves to see
-  only its arrow, and click it again to see both. At any other move, click one of the two to get the same picture. When you step
-  through the game, the two moves are there right after each of your mistakes too, with the green arrow.
+  move with both moves as arrows. The outlined arrow shows the move played. The solid green arrow shows the better move.
+  The outline is green for a good move and red otherwise. Click one of the two moves to see only its arrow, and click it again
+  to see both. At any other move, click one of the two to get the same picture. When you step through the game, the two moves
+  are there right after each of your mistakes too, with the green arrow.
 - **Next mistake** takes you to the next one. If you have stepped to another move, **Return** brings you back to the mistake.
 - **Try a move.** Move a piece on the board. The text says how good your idea is, and a red arrow shows the opponent's best
   reply. **Back to the game** takes you back.
