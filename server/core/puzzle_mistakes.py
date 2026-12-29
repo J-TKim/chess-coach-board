@@ -655,6 +655,11 @@ def _opening_moves(deck: dict, data_dir: Optional[str]) -> dict[str, list[str]]:
     return _cached(_OPENING_MOVES, _deck_key(data_dir), build)
 
 
+def _due_cards(deck: dict, keys: list[str], today: str) -> list[str]:
+    due = [key for key in keys if is_due(deck["states"][key], today)]
+    return sorted(due, key=lambda key: (deck["states"][key]["due"] is None, deck["states"][key]["due"] or ""))
+
+
 def _branch_cards(
     deck: dict, branch: tuple[Optional[str], list[str]], data_dir: Optional[str], today: str,
 ) -> list[str]:
@@ -663,9 +668,8 @@ def _branch_cards(
     keys = [
         key for key, card in deck["cards"].items()
         if card["reviewed_side"] == side and key in opening and opening[key][:len(moves)] == moves
-        and is_due(deck["states"][key], today)
     ]
-    return sorted(keys, key=lambda key: (deck["states"][key]["due"] is None, deck["states"][key]["due"] or ""))
+    return _due_cards(deck, keys, today)
 
 
 def branch_counts(state: dict, data_dir: Optional[str] = None, today: Optional[str] = None) -> Counter:
@@ -682,7 +686,7 @@ def branch_counts(state: dict, data_dir: Optional[str] = None, today: Optional[s
 
 def next_mistake_puzzle(
     state: dict, data_dir: Optional[str] = None, today: Optional[str] = None,
-    *, branch: Optional[tuple[Optional[str], list[str]]] = None,
+    *, branch: Optional[tuple[Optional[str], list[str]]] = None, positions: Optional[set[str]] = None,
 ) -> Optional[dict]:
     """Serve the next card of the mistake deck, or None when nothing is due or new today.
 
@@ -690,13 +694,20 @@ def next_mistake_puzzle(
     a chance the opponent had just given, the rest. In each of these the games of the last week come
     first, biggest loss first, then the older games from the newest day back. Recently-served keys are
     passed over so Skip gives a different card. Only mistakes and blunders are cards, and copies of one
-    mistake are served as their canonical card.
+    mistake are served as their canonical card. With `branch` or `positions` the card comes from the whole
+    deck instead: due cards first, then unseen ones in deck order.
     """
     today = today or config.training_day(_now()).isoformat()
     deck = build_deck(state, data_dir, today)
     plan = deck["plan"]
+    if positions is None:
+        ordered = _branch_cards(deck, branch, data_dir, today) if branch else plan["due"] + plan["fresh"]
+    else:
+        keys = [key for key, card in deck["cards"].items() if position_key(card["fen"]) in positions]
+        ordered = _due_cards(deck, keys, today)
+        if not ordered:
+            return None
     state.setdefault(QUEUE, {}).setdefault(today, {"due": len(plan["due"]), "new": len(plan["fresh"])})
-    ordered = _branch_cards(deck, branch, data_dir, today) if branch else plan["due"] + plan["fresh"]
     if not ordered:
         return None
     recent = set(state.get("mistake_recent", []))

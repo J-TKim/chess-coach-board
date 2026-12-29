@@ -92,11 +92,6 @@ def puzzle_config() -> dict:
     }
 
 
-def _deck_has_work(state: dict) -> bool:
-    status = puzzle_mistakes.deck_status(state)
-    return status["due"] + status["new"] > 0
-
-
 def _nothing_to_serve(state: dict) -> JSONResponse:
     status = puzzle_mistakes.deck_status(state)
     if not status["cards"]:
@@ -125,6 +120,10 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
                 {"empty": "No positions left in this branch today.", "deck": puzzle_mistakes.deck_status(state)}
             )
         return _nothing_to_serve(state)
+    return _serve_mistake(state, puzzle)
+
+
+def _serve_mistake(state: dict, puzzle: dict) -> JSONResponse:
     prog = puzzle_session.set_current(puzzle)
     # Remember it so the next pick/skip serves a different position, then persist.
     puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
@@ -255,19 +254,19 @@ def puzzle_next(
             return JSONResponse({"error": puzzle_lines.LOADING if loading else puzzle_lines.UNREACHABLE})
         puzzle_session.set_current(puzzle)
         return JSONResponse(puzzle_lines.served(puzzle, state))
-    # Occasionally swap a curated tactic for an own-game mistake puzzle (Settings-toggleable), so the
-    # trainer surfaces the player's real weaknesses without them switching source. Only when the
-    # engine is present (mistake puzzles validate live) and a mistake puzzle is actually available;
-    # a difficulty override means the user is steering the curated stream, so leave it alone.
+    # Occasionally swap a curated tactic for one the player missed in an own game (Settings-toggleable), so
+    # the trainer surfaces real weaknesses without them switching source. Only when the engine is present
+    # (mistake puzzles validate live) and such a card is waiting; a difficulty override means the user is
+    # steering the curated stream, so leave it alone.
     if (
         config.PUZZLE_MISTAKE_INTERLEAVE
         and difficulty is None
         and theme is None
-        and _has_engine()
         and random.random() < config.PUZZLE_MISTAKE_INTERLEAVE_PROB
-        and _deck_has_work(state)
+        and _has_engine()
+        and (puzzle := puzzle_scan.next_missed_tactic(state))
     ):
-        return _mistake_puzzle_response(state)
+        return _serve_mistake(state, puzzle)
     if weakness:
         themes = puzzles_mod.weakness_themes(state) or None
     else:

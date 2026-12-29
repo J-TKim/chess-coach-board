@@ -73,6 +73,14 @@ def _history(monkeypatch, *records):
     monkeypatch.setattr(pm.history, "load_records", lambda **k: list(records))
 
 
+def interleave(monkeypatch, *fens):
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    cards = [{"fen": fen, "expected": puzzle_scan.TACTIC} for fen in fens]
+    monkeypatch.setattr(puzzle_scan, "_POOL", {"value": {"cards": cards}} if cards else {})
+    monkeypatch.setattr(puzzle_scan, "pool_refresher", Mock())
+
+
 def _next(client):
     return client.get("/api/puzzle/next", params={"source": "your_games"})
 
@@ -795,15 +803,16 @@ def test_day_merges_aliases_without_changing_state(board, monkeypatch):
 
 def test_day_counts_an_interleaved_review_and_a_new_card(board, monkeypatch):
     client, _ = board
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
     _history(monkeypatch, _record("g1", [_mistake(1, "a2a3")]), _record("g2", [_mistake(1, "b2b3")]))
     state = puzzle_rating.load_state()
     state["practiced"]["g1:white:1"] = {"history": [{"at": "2026-12-09T10:00", "ok": False}]}
     puzzle_rating.save_state(state)
     assert _deck_day(client)["goal"] == 2
-    review = client.get("/api/puzzle/next").json()
+    with monkeypatch.context() as swap:
+        interleave(swap, START)
+        review = client.get("/api/puzzle/next").json()
     assert review["source"] == "your_games" and review["id"] == "g1:white:1"
+    assert puzzle_rating.load_state()[pm.QUEUE] == {"2026-12-10": {"due": 1, "new": 1}}
     assert client.post("/api/puzzle/move", json={"id": review["id"], "uci": "e2e4"}).json()["correct"]
     day = client.get("/api/puzzle/day?day=2026-12-10").json()
     assert day["your_games"]["done"] == 1
@@ -814,19 +823,80 @@ def test_day_counts_an_interleaved_review_and_a_new_card(board, monkeypatch):
     assert _deck_day(client) == {"done": 2, "goal": 2, "clean": 2, "text": "Today 2/2 done · right first try 2/2"}
 
 
-def test_interleave_serves_curated_tactics_after_30_answers(board, monkeypatch):
+def test_interleave_still_serves_due_and_new_tactics_after_30_answers(board, monkeypatch):
     client, _ = board
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
-    state, reviews, _ = _deck_with_reviews(monkeypatch, due=35, unseen=12)
-    for key in reviews[:29]:
+    state, reviews, unseen = _deck_with_reviews(monkeypatch, due=31, unseen=1)
+    interleave(monkeypatch, START.replace("KQkq", "KQk"), START.replace("KQkq", "KQq"))
+    for key in reviews[:30]:
         pm.record_practice_result(state, key, solved=True)
     puzzle_rating.save_state(state)
-    last = client.get("/api/puzzle/next").json()
-    assert last["source"] == "your_games" and last["id"] == reviews[29]
-    assert client.post("/api/puzzle/giveup", json={"id": last["id"]}).status_code == 200
-    tactic = client.get("/api/puzzle/next").json()
-    assert tactic.get("source") != "your_games" and tactic["id"] and "rating" in tactic
+    assert "empty" in _next(client).json()
+    for key in [reviews[-1], *unseen]:
+        card = client.get("/api/puzzle/next").json()
+        assert card["id"] == key and card["deck"] == {"due": 0, "new": 0}
+        assert client.post("/api/puzzle/giveup", json={"id": key}).status_code == 200
+    assert "rating" in client.get("/api/puzzle/next").json()
+
+
+def test_interleave_beyond_the_ten_new_cards_leaves_their_order_and_goal_alone(board, monkeypatch):
+    client, _ = board
+    _, _, unseen = _deck_with_reviews(monkeypatch, due=0, unseen=42)
+    interleave(monkeypatch, START.replace("KQkq", "KQ").replace("0 1", "4 9"))
+    assert client.get("/api/puzzle/next").json()["id"] == unseen[40]
+    assert puzzle_rating.load_state()[pm.QUEUE] == {"2026-12-10": {"due": 0, "new": 10}}
+    for key in unseen[:10]:
+        assert _next(client).json()["id"] == key
+        assert client.post("/api/puzzle/giveup", json={"id": key}).status_code == 200
+    assert "empty" in _next(client).json()
+    assert client.get("/api/puzzle/next").json()["id"] == unseen[41]
+    assert client.post("/api/puzzle/giveup", json={"id": unseen[41]}).status_code == 200
+    day = pm.day_status(puzzle_rating.load_state())
+    assert (day["done"], day["goal"]) == (11, 10)
+
+
+def test_interleave_skips_recent_cards_in_due_then_deck_order_and_merges_copies(board, monkeypatch):
+    client, _ = board
+    interleave(monkeypatch, START)
+    _three_lists(monkeypatch)
+    _history(monkeypatch, _record("rest", [_mistake(5, "a2a3", drop=50)]),
+             _record("mate", [_mistake(5, "b2b3", drop=40)]),
+             _record("due", [_mistake(5, "c2c3", drop=30)]),
+             _record("oldest", [_mistake(5, "d2d3", drop=20)]),
+             _record("copy", [_mistake(5, "d2d3")], date="2026.11.01"))
+    state = puzzle_rating.load_state()
+    state["practiced"] = {
+        "due:white:5": {"history": [{"at": "2026-12-09T10:00", "ok": False}]},
+        "copy:white:5": {"history": [{"at": "2026-12-07T10:00", "ok": False}]},
+    }
+    puzzle_rating.save_state(state)
+    assert [_next(client).json()["game_id"] for _ in range(4)] == ["oldest", "due", "mate", "rest"]
+    puzzle_rating.save_state(state)
+    cards = [client.get("/api/puzzle/next").json() for _ in range(5)]
+    assert [card["game_id"] for card in cards] == ["oldest", "due", "rest", "mate", "oldest"]
+    assert cards[0]["games"] == 2
+    assert puzzle_rating.load_state()["aliases"]["copy:white:5"] == "oldest:white:5"
+
+
+@pytest.mark.parametrize("only_decoys", [False, True], ids=["not-due", "only-decoys"])
+def test_interleave_with_only_a_decoy_and_retired_or_later_tactics_changes_no_deck_state(board, monkeypatch, only_decoys):
+    client, _ = board
+    interleave(monkeypatch, START)
+    cards = puzzle_scan._POOL["value"]["cards"]
+    if only_decoys:
+        cards.clear()
+    cards.append({"fen": AFTER_F3, "expected": puzzle_scan.NO_TACTIC})
+    _history(monkeypatch, _record("later", [_mistake(1, "a2a3")]), _record("retired", [_mistake(1, "b2b3")]),
+             _record("plain", [_mistake(3, "c2c3", AFTER_F3)]), _record("copy", [_mistake(3, "c2c3", AFTER_F3)]))
+    state = puzzle_rating.load_state()
+    state["mistake_recent"] = ["earlier"]
+    state["practiced"] = {
+        "later:white:1": {"history": [{"at": "2026-12-09T10:00", "ok": True}]},
+        "retired:white:1": {"history": [{"at": f"2026-11-{day}T10:00", "ok": True} for day in (20, 23)]},
+    }
+    puzzle_rating.save_state(state)
+    normal = client.get("/api/puzzle/next").json()
+    assert "rating" in normal and "empty" not in normal
+    assert puzzle_rating.load_state() == {**state, "seen_ids": [normal["id"]], "aliases": {"copy:white:3": "plain:white:3"}}
 
 
 def test_day_counts_a_card_without_a_record(board, monkeypatch):
@@ -1294,8 +1364,7 @@ def test_the_better_move_a_card_shows_is_right_whatever_a_check_says(board, monk
 @pytest.mark.parametrize("place", ["tactics", "opening", "mcp"])
 def test_the_better_move_is_right_wherever_the_card_is_served(board, monkeypatch, place):
     client, _ = board
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    interleave(monkeypatch, START)
     monkeypatch.setattr(mcp_server, "_has_engine", lambda: True)
     _history(monkeypatch, _opened("g1", INSIDE, "a2a3"))
     _verdict("e2e4", drop=9.2, fen=START)

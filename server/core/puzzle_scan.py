@@ -112,6 +112,13 @@ def pool(*, refresh: bool = False) -> dict:
     return cached_pool(SOURCE, _POOL, _POOL_LOCK, tactic_cards.refutations_path(), _build_pool, refresh)
 
 
+def next_missed_tactic(state: dict) -> Optional[dict]:
+    if "value" not in _POOL:
+        return None
+    positions = {tactic_cards.position_key(card["fen"]) for card in pool()["cards"] if card["expected"] == TACTIC}
+    return puzzle_mistakes.next_mistake_puzzle(state, positions=positions)
+
+
 def histories(state: dict, mode: str) -> dict[str, list]:
     docs = (state.get("quizzes") or {}).get(mode) or {}
     return {card_id: list(doc.get("history") or []) for card_id, doc in docs.items()}

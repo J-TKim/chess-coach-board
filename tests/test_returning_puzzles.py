@@ -10,6 +10,7 @@ from server import config, mcp_server
 from server.core import puzzle_mistakes, puzzle_rating, puzzle_session
 from server.core import puzzles as puzzles_mod
 from server.web import routes_puzzles
+from test_deck_flow import interleave
 from test_puzzle_clue import client, clock  # noqa: F401
 from test_puzzles import rated_pool
 from test_web_puzzles import _next
@@ -294,10 +295,8 @@ def test_the_share_of_your_own_games_stays(client, past, monkeypatch):  # noqa: 
     own = {"id": "own", "key": "own", "source": "your_games", "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "best_uci": "d2d4"}
     past(*(_filed(f"old-{n}", "2026-12-01T12:00") for n in range(4)))
     monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: True)
-    monkeypatch.setattr(routes_puzzles, "_deck_has_work", lambda state: True)
     monkeypatch.setattr(puzzle_mistakes, "next_mistake_puzzle", lambda *args, **options: dict(own))
-    monkeypatch.setattr(puzzle_mistakes, "deck_status", lambda *args: {"due": 1, "new": 0, "cards": 1})
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
+    interleave(monkeypatch, own["fen"])
     dealt = []
     for n in range(20):
         monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", n % 2)
