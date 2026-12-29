@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 
 import chess
 from fastapi import APIRouter, Request
@@ -22,9 +24,10 @@ from server.core import app_liveness
 from server.core import engine
 from server.core import lines
 from server.core import local_llm
+from server.core import tablebase
 from server.core import history as history_mod
 from server.core import session as session_mod
-from server.core.evaluation import DEFAULT_THRESHOLDS
+from server.core.evaluation import DEFAULT_THRESHOLDS, classify
 from server.insights import critical
 from server.insights import dataset
 from server.insights import explainer
@@ -40,6 +43,8 @@ router = APIRouter()
 # stall every other analysis queued behind it.
 _MAX_DEPTH = 24
 _MAX_MULTIPV = 5
+_TABLEBASE_SECONDS = 3.0
+_TABLEBASE_POOL = ThreadPoolExecutor()
 
 
 def _search_args(body: "BestMovesBody") -> tuple[int, int]:
@@ -52,8 +57,6 @@ _CONN_TTL = 30.0  # seconds
 
 
 def _probe_online() -> bool:
-    import time
-
     import httpx
 
     now = time.monotonic()
@@ -172,15 +175,45 @@ def get_session() -> dict:
         summary["explain"] = explainer.mistake_lines(sess)
     except Exception:
         summary["explain"] = []
-    summary["compare"] = [_compared(sess, review) for review in sess.mistakes]
+    summary["compare"] = [_compared(explainer.compared, sess, review) for review in sess.mistakes]
     return summary
 
 
-def _compared(sess: session_mod.ReviewSession, review: session_mod.MoveReview) -> dict:
+def _compared(compare, *args) -> dict:
     try:
-        return explainer.compared(sess, review)
+        return compare(*args)
     except Exception:
         return {"played": None, "better": None}
+
+
+def _keeps_result(nodes, i, probe_until):
+    node = nodes[i]
+    if tablebase.count_men(chess.Board(node["fen"])) > tablebase.PIECE_LIMIT or time.monotonic() >= probe_until:
+        return False
+    board = chess.Board(nodes[i + 1]["fen"])
+    if i == len(nodes) - 2:
+        board = chess.Board(nodes[0]["fen"])
+        for played in nodes[:-1]:
+            board.push(chess.Move.from_uci(played["move_uci"]))
+    answer = _TABLEBASE_POOL.submit(
+        tablebase.keeps_result, node["fen"], node["move_uci"], game_drawn=board.is_game_over(claim_draw=True)
+    )
+    try:
+        return answer.result(probe_until - time.monotonic())
+    except TimeoutError:
+        return False
+
+
+def _opponent_grade(sess, i, thresholds, probe_until):
+    node, after = sess.timeline[i], sess.timeline[i + 1]
+    win_before, win_after = node.get("win_white"), after.get("win_white")
+    if win_before is None or win_after is None:
+        return None
+    if sess.player == "white":
+        win_before, win_after = 100 - win_before, 100 - win_after
+    if win_before - win_after >= thresholds[0] and _keeps_result(sess.timeline, i, probe_until):
+        win_after = win_before
+    return classify(win_before, win_after, is_best=node["move_uci"] == node.get("best_uci"), thresholds=thresholds)
 
 
 @router.get("/timeline")
@@ -189,7 +222,23 @@ def get_timeline() -> dict:
     sess = session_mod.get_session()
     if sess is None:
         return {"empty": True}
-    return {"player": sess.player, "result": sess.result, "nodes": sess.timeline}
+    nodes = [node.copy() for node in sess.timeline]
+    thresholds = dataset.thresholds_of(sess)
+    probe_until = time.monotonic() + _TABLEBASE_SECONDS
+    for i, node in enumerate(nodes[:-1]):
+        opponent = node.get("is_my_move") is False
+        if opponent:
+            node["classification"] = _opponent_grade(sess, i, thresholds, probe_until)
+        grade = node.get("classification")
+        if grade == "good" or (opponent and grade in dataset.FLAGGED):
+            best, reply = node.get("best_uci"), nodes[i + 1].get("best_uci")
+            node["compare"] = _compared(
+                explainer.compare_moves, node["fen"], node["move_uci"], [best] if best else [],
+                [reply] if reply else [], sess.player, nodes[i - 1] if i else None,
+            )
+            if grade == "good":
+                node["compare"]["played"] = None
+    return {"player": sess.player, "result": sess.result, "nodes": nodes}
 
 
 @router.post("/best-move")

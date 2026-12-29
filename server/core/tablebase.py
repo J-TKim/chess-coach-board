@@ -6,9 +6,8 @@ whether a position is actually *won*. A tablebase gives the EXACT theoretical re
 those positions is precise instead of a guess. We hit the free public Lichess tablebase
 (https://tablebase.lichess.ovh) — same dependency (`httpx`) and best-effort posture as
 `lichess.py`: any failure (offline, rate limit, parse) returns None and the caller simply omits
-the fact. The chat / coach-summary path probes (it passes `probe_tablebase=True` to
-`engine_line`), and so does the review of a game for a marked move; the interactive board never
-does, so the hot path stays network-free.
+the fact. Chat and coach summaries probe via `engine_line`. Endgame drills probe directly.
+Game reviews check marked player moves and the board timeline checks marked opponent moves.
 
 `CHESS_TABLEBASE=0` disables it entirely.
 """
