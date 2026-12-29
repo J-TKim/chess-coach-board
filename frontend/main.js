@@ -239,9 +239,10 @@ function drawnShape({ orig, dest, brush, modifiers }, position = chess, view = o
   }
   const { squares, turn } = moveDirection(orig + dest, view);
   const side = (modifiers?.lineWidth ?? 14) / 2;
+  const start = modifiers?.start ?? 20;
   const tip = (position.get(dest) ? 86 : 50) - 100 * squares;
   const neck = tip + 30;
-  const path = `M${50 - side} 20V${neck}H${40 - side}L50 ${tip}L${60 + side} ${neck}H${50 + side}V20Z`;
+  const path = `M${50 - side} ${start}V${neck}H${40 - side}L50 ${tip}L${60 + side} ${neck}H${50 + side}V${start}Z`;
   return { orig, dest, customSvg: { html: `<path class="arrow ${brush}" d="${path}" transform="rotate(${turn} 50 50)"/>` } };
 }
 
@@ -307,6 +308,13 @@ function boardShapes() {
     if (chosenRow) return [chosenRow === "compare-played" ? played : better];
     if (reviewedMoveNode() === cur) shapes.push(played);
     if (better && bestArrowOn !== false && !bestArrows.length) shapes.push(better);
+    if (shapes.length === 2 && played.orig === better.orig) {
+      const playedDirection = moveDirection(move_uci), betterDirection = moveDirection(best.uci);
+      if (playedDirection.turn === betterDirection.turn && playedDirection.squares !== betterDirection.squares) {
+        const longer = playedDirection.squares > betterDirection.squares ? played : better;
+        longer.modifiers = { start: 50 - 100 * Math.min(playedDirection.squares, betterDirection.squares) };
+      }
+    }
   }
   if (bestArrowOn) shapes.push(...bestArrows);
   if (threatArrowOn) shapes.push(...threatArrows);

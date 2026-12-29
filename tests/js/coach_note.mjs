@@ -1341,6 +1341,61 @@ for (const [side, line, ply] of reviews) {
   }
 }
 
+// Play the last line of the castling lesson through to promotion. Each pair gives the start and tip of an arrow.
+for (const [side, ply, better] of [["white", 5, "a4"], ["black", 6, "a5"]]) {
+  const promotion = lesson().coach[0].steps.at(-1).moves.map(move => move.san).join(" ");
+  const played = game(side, WHITE.split("5.")[0] + promotion, [ply]);
+  const [c4, b5] = [3, 4].map(n => 50 - 100 * Math.hypot(n, n));
+  const h8 = 86 - 100 * Math.SQRT2;
+  const cases = [
+    [ply - 1, better, [[20, -50], [-50, -150]]], // Our mistake, a3 or a6.
+    [7, "h5", [[20, -50], [-50, -150]]],        // h6 was good.
+    [6, "Bb5", [[20, c4], [c4, b5]]],           // Bc4 along a diagonal.
+    [8, "Ke2", [[20, -150], [20, -50]]],        // O-O from the same square.
+    [12, "g4", [[20, -50], [20, -150]]],        // e5 in the same direction.
+    [18, "gxh8=R", [[20, h8], [20, h8]]],       // gxh8=Q to the same square.
+    [0, "e3", [[-50, -150], [20, -50]]],        // e4 went further.
+  ];
+  for (const [node, san] of cases) {
+    const move = played.nodes[node];
+    const best = new Chess(move.fen).move(san);
+    Object.assign(move, { best_uci: best.lan, best_san: best.san });
+    if (node !== ply - 1) move.classification = "good";
+  }
+  const page = await start(serve(played));
+  await page.open();
+  const ends = () => Array.from(page.board.shapes, ({ customSvg }) => {
+    const [, start, neck, tip] = customSvg.html.match(/ d="M43 (.+?)V(.+?)H33L50 (.+?)L67 \2H57V\1Z"/);
+    assert.equal(+neck, +tip + 30);
+    return [+start, +tip];
+  });
+  for (const [node, , expected] of cases) {
+    if (node !== ply - 1) {
+      await page.press(moveButton(page, node));
+      await page.press("compare-played");
+    }
+    const move = played.nodes[node];
+    const brush = node === ply - 1 ? "played " : "played good ";
+    const arrows = [brush + move.move_uci.slice(0, 4), "green " + move.best_uci.slice(0, 4)];
+    const both = () => assert.deepEqual([marks(page), ends()], [arrows, expected]);
+    both();
+    await page.key("f");
+    both();
+    for (const [i, id] of compareButtons.entries()) {
+      await page.press(id);
+      assert.deepEqual([marks(page), ends()], [[arrows[i]], [[20, expected[i][1]]]]);
+      await page.press(id);
+      both();
+    }
+    if (node === ply - 1) {
+      await page.press("fwd");
+      assert.deepEqual([marks(page), ends()], [[arrows[1]], [[20, -150]]]);
+    }
+  }
+  await page.turn("best-toggle");
+  assert.deepEqual([marks(page), ends()], [["played good e2e4"], [[20, -150]]]);
+}
+
 // The previous move in the list and our mistake have the same position. Only the list leaves the mistake.
 for (const [side, line, ply] of reviews) {
   const played = game(side, line, [ply, ply + 4]), previous = played.nodes[ply - 2];
