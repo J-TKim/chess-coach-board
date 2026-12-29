@@ -768,13 +768,9 @@ PUZZLE_DOWNLOAD: bool = os.environ.get("CHESS_PUZZLE_DOWNLOAD", "1") != "0"
 # How long (seconds) a cached puzzle manifest.json is trusted before re-fetching from the data-repo
 # release (P3), mirroring UPDATE_CHECK_INTERVAL. Best-effort; a failed refresh keeps the stale copy.
 PUZZLE_MANIFEST_INTERVAL: int = _parse_int("CHESS_PUZZLE_MANIFEST_INTERVAL", 6 * 3600)
-# Occasionally mix "from your own games" mistake puzzles (P3.5) into the main tactic stream. Default
-# ON: a small fraction of tactics are replaced by a position from one of your own games, so the
-# trainer surfaces your real weaknesses without you having to switch to the "From your games" source.
-# A Settings toggle turns it off. Needs the engine (mistake puzzles validate live) + analysed games.
+# Mix missed tactics from reviewed rapid games into Tactics. On by default, requires the engine.
 PUZZLE_MISTAKE_INTERLEAVE: bool = os.environ.get("CHESS_PUZZLE_MISTAKE_INTERLEAVE", "1") != "0"
-# Probability (0..1) that a curated-tactic request is swapped for an own-game mistake puzzle when
-# interleave is on. 0.2 = ~1 in 5, occasional enough not to derail a tactics session.
+# Chance of trying a swap for a due or new tactic (0.2 = about one in five).
 PUZZLE_MISTAKE_INTERLEAVE_PROB: float = _parse_float("CHESS_PUZZLE_MISTAKE_INTERLEAVE_PROB", 0.2)
 # Only let an attempt move the Glicko rating when the puzzle's own RatingDeviation is below this
 # (mirrors Lichess: well-established puzzles only). Higher-RD puzzles still play, but unrated.

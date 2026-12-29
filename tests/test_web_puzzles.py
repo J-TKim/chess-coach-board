@@ -6,6 +6,7 @@ FastAPI. State is redirected to a tmp DATA_DIR so the suite never touches the us
 from __future__ import annotations
 
 import json
+from unittest.mock import Mock
 
 import chess
 import pytest
@@ -16,7 +17,7 @@ from server.core import puzzle_endgame, puzzle_rating, puzzle_safety, puzzle_sca
 from server.core import puzzles as puzzles_mod
 from server.web import app as app_module
 from server.web import routes_puzzles
-from test_deck_flow import preview
+from test_deck_flow import AFTER_F3, START, _mistake, _record, interleave, preview
 from test_puzzles import ONLY_CAPTURES_IN_ENDGAMES, first_of_the_shuffle, mixed_pool, rated_pool
 
 
@@ -351,46 +352,61 @@ def test_has_engine_falls_back_to_existing_path_on_this_os(monkeypatch, tmp_path
     assert rp._has_engine() is True
 
 
-def test_interleave_can_swap_in_a_mistake_puzzle(client, monkeypatch):
-    """With interleave on + a mistake puzzle available, a tactics request can serve an own-game
-    position instead — carrying the played move for the grey "you played" arrow."""
-    from server.web import routes_puzzles as rp
+@pytest.fixture
+def waiting_tactic(monkeypatch):
+    interleave(monkeypatch, START)
+    monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: True)
+    records = [_record("plain", [_mistake(3, "a2a3", AFTER_F3)]),
+               _record("fork", [{**_mistake(1, "e2e4", drop=12.3), "san": "e4", "best_uci": "d2d4"}])]
+    monkeypatch.setattr(routes_puzzles.puzzle_mistakes.history, "my_records", lambda *a: records)
 
-    fake = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
-            "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "side_to_move": "white", "motifs": [],
-            "played_uci": "e2e4", "played_san": "e4", "best_uci": "d2d4", "win_drop": 12.3}
-    monkeypatch.setattr(rp, "_has_engine", lambda: True)
-    monkeypatch.setattr(rp.puzzle_mistakes, "next_mistake_puzzle", lambda *a, **k: dict(fake))
-    monkeypatch.setattr(rp.puzzle_mistakes, "deck_status", lambda *a, **k: {"due": 1, "new": 0, "cards": 1})
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)  # force the swap
-    nx = client.get("/api/puzzle/next").json()
+
+def test_interleave_can_swap_in_a_mistake_puzzle(client, waiting_tactic, monkeypatch):
+    deck = routes_puzzles.puzzle_mistakes
+    build = Mock(wraps=deck.build_deck)
+    monkeypatch.setattr(deck, "build_deck", build)
+    monkeypatch.setitem(puzzle_scan._POOL, "building", True)
+    nx = client.get("/api/puzzle/next?weakness=1").json()
     assert nx["source"] == "your_games"
     assert nx["played_uci"] == "e2e4"  # surfaced for the grey played-move arrow
     assert nx["win_drop"] == 12.3  # the original mistake's win% cost, for the badge
+    build.assert_called_once()
 
 
-def test_interleave_serves_a_curated_puzzle_for_a_themed_request(client, monkeypatch):
-    from server.web import routes_puzzles as rp
-
-    fake = {"id": "g1:white:3", "key": "g1:white:3", "source": "your_games",
-            "fen": "8/8/8/8/8/8/8/8 w - - 0 1", "side_to_move": "white", "motifs": [],
-            "played_uci": "e2e4", "played_san": "e4", "best_uci": "d2d4", "win_drop": 12.3}
-    monkeypatch.setattr(rp, "_has_engine", lambda: True)
-    monkeypatch.setattr(rp.puzzle_mistakes, "next_mistake_puzzle", lambda *a, **k: dict(fake))
-    monkeypatch.setattr(rp.puzzle_mistakes, "deck_status", lambda *a, **k: {"due": 1, "new": 0, "cards": 1})
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
-    nx = client.get("/api/puzzle/next?theme=fork").json()
-    assert nx.get("source") != "your_games" and nx["id"]
-    assert "fork" in nx["themes"]
-    assert nx["trained_themes"] == ["fork"]
+def test_interleave_uses_the_stale_pool_and_requests_a_refresh(client, waiting_tactic, monkeypatch):
+    monkeypatch.setattr(puzzle_scan, "_build_pool", lambda: pytest.fail("rebuilt the pool in the request"))
+    assert client.get("/api/puzzle/next").json()["game_id"] == "fork"
+    puzzle_scan.pool_refresher.assert_called_once_with(puzzle_scan.SOURCE)
 
 
-def test_interleave_off_serves_curated_tactics(client, monkeypatch):
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
+@pytest.mark.parametrize("condition", ["theme", "difficulty", "off", "no-engine"])
+def test_interleave_leaves_curated_requests_alone(client, waiting_tactic, monkeypatch, condition):
+    assert client.get("/api/puzzle/next").json()["game_id"] == "fork"
+    params = {"theme": {"theme": "fork"}, "difficulty": {"difficulty": "easier"}}
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", condition != "off")
+    monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: condition != "no-engine")
+    nx = client.get("/api/puzzle/next", params=params.get(condition)).json()
+    assert nx["id"] and "rating" in nx and "empty" not in nx
+    if condition == "theme":
+        assert "fork" in nx["themes"] and nx["trained_themes"] == ["fork"]
+
+
+def test_interleave_draws_before_any_lookup(client, waiting_tactic, monkeypatch):
+    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 0)
+    monkeypatch.setattr(routes_puzzles, "_has_engine", lambda: pytest.fail("checked the engine"))
+    monkeypatch.setattr(routes_puzzles.puzzle_mistakes, "build_deck", lambda *a: pytest.fail("built the deck"))
+    monkeypatch.setattr(puzzle_scan, "pool", lambda: pytest.fail("asked for the pool"))
+    monkeypatch.setattr(puzzle_scan, "_POOL", None)
+    assert "rating" in client.get("/api/puzzle/next").json()
+
+
+@pytest.mark.parametrize("cache", [{}, {"building": True}])
+def test_interleave_never_waits_for_the_first_pool(client, waiting_tactic, monkeypatch, cache):
+    monkeypatch.setattr(puzzle_scan, "_POOL", cache)
+    monkeypatch.setattr(puzzle_scan, "pool", lambda: pytest.fail("asked for the first pool"))
+    monkeypatch.setattr(routes_puzzles.puzzle_mistakes, "build_deck", lambda *a: pytest.fail("built the deck"))
     nx = client.get("/api/puzzle/next").json()
-    assert nx.get("source") != "your_games" and nx["id"]
+    assert nx["id"] and "rating" in nx and "empty" not in nx
 
 
 @pytest.mark.parametrize("outcome", ["solve", "hint", "miss", "reveal"])

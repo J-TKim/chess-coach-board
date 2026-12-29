@@ -34,9 +34,10 @@ from server.insights.tactic_cards import NO_TACTIC, TACTIC
 from server.insights.tagger import condition_count
 from server.web import app as app_module
 from server.web import routes_puzzles as rp
-from test_deck_flow import assert_preview_is_the_next_card, play_fourteen_days, preview, set_engine
+from test_deck_flow import assert_preview_is_the_next_card, board as deck_board, interleave, play_fourteen_days, preview, set_engine
+from test_history_cache import _keep
 from test_insights_openings import SHUFFLE, synthetic_game
-from test_tactic_cards import QUIET, fork_game, game, refute_record
+from test_tactic_cards import QUIET, fork_game, game, missed_knight, refute_record
 
 ODDS = [{"conditions": 0, "positions": 7322, "forcing_wins": 365}, {"conditions": 1, "positions": 3400, "forcing_wins": 603},
         {"conditions": 2, "positions": 1070, "forcing_wins": 347}, {"conditions": 3, "positions": 114, "forcing_wins": 65}]
@@ -163,6 +164,30 @@ def _serve(board, card):
 
 
 # --- serving and the call ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("quiet", [False, True], ids=["loose-knight", "pawn-fork"])
+def test_interleave_takes_only_the_tactic_from_a_stored_rapid_review(deck_board, monkeypatch, quiet):
+    client, calls = deck_board
+    interleave(monkeypatch)
+    played = fork_game(0, played="a3") if quiet else missed_knight()
+    # Give the ordinary first move a bigger loss than the missed tactic so it leads the deck.
+    first = played.session.all_moves[0]
+    first.classification, first.win_swing, first.win_after = "mistake", 25.0, first.win_before - 25.0
+    first.best_move_san, first.best_line_uci = "d4", ["d2d4"]
+    _keep(played)
+    (tactic,) = ps.pool()["cards"]
+    assert (tactic["expected"], tactic["ply"]) == (TACTIC, 7 if quiet else 5)
+    deck = puzzle_mistakes.build_deck({})
+    assert [deck["cards"][key]["ply"] for key in deck["plan"]["fresh"]] == [1, tactic["ply"]]
+    card = client.get("/api/puzzle/next").json()
+    assert (card["source"], card["solve_fen"]) == ("your_games", tactic["fen"])
+    assert _move(client, card["id"], tactic["best"]).json()["correct"]
+    for _ in range(2):
+        assert "rating" in client.get("/api/puzzle/next").json()
+    assert client.get("/api/puzzle/next?source=your_games").json()["ply"] == 1
+    assert puzzle_mistakes.deck_status(puzzle_rating.load_state())["cards"] == 2
+    assert calls == []
+
 
 def test_next_serves_the_card_without_its_answer(board, streak_clock):
     client, _, _ = board

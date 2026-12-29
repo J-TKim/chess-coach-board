@@ -15,7 +15,8 @@ from server import config
 from server.core import engine, lines, puzzle_flow, puzzle_rating, puzzle_session
 from server.web import jobs
 from test_deck_flow import (
-    AFTER_F3, INSIDE, START, _history, _mistake, _move, _next, _next_in, _opened, _practiced, _record, _verdict, board, set_engine,
+    AFTER_F3, INSIDE, START, _history, _mistake, _move, _next, _next_in, _opened, _practiced, _record, _verdict, board,
+    interleave, set_engine,
 )
 from test_engine_stop import PATIENCE, assert_full_pool, engines, in_background, stored
 from test_engine_sweep import fresh_pool
@@ -63,8 +64,7 @@ def client(board, engines, monkeypatch):
     pytest.param(_next_in, id="opening-branch"),
 ])
 def test_the_position_is_searched_while_the_user_looks_at_the_card(client, engines, monkeypatch, serve):
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", True)
-    monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE_PROB", 1.0)
+    interleave(monkeypatch, START)
     engines.endless.add(START)
     _history(monkeypatch, _opened("g1", INSIDE, "a2a3"))
     assert serve(client).json()["source"] == "your_games"
