@@ -587,6 +587,16 @@ def test_the_title_of_a_long_coach_note_keeps_clear_of_the_letters_under_the_boa
     assert _px(_of(_declared("#coach-excerpt.long", media), "padding-top")) >= 5
 
 
+def test_the_comparison_keeps_the_grade_and_mate_on_one_line():
+    grid = _declared("#compare")
+    # At 375px the measured row is 343px. Nbxd7+, Their inaccuracy and Mated in 12 take 62, 126 and 91px.
+    left = 343 - _px(_of(_declared(".review-now .icon"), "width")) - 4 * _px(_of(grid, "column-gap")) - 62 - 126 - 91
+    for layout in (grid, _declared("#compare", LAPTOP)):
+        assert _px(re.search(r"minmax\((\d+px), 1fr\)", layout)[1]) <= left
+    assert not any("#compare" in name and "width < 440px" in media for media, name, _ in _rules(_served_js("styles.css")))
+    assert "--accent: var(--good);" in _declared("#compare #compare-better, #compare .good")
+
+
 def test_the_keys_after_an_ending_are_lower_on_a_low_phone():
     key, low = (_px(_of(_declared(".endgame-keys button", media), "min-height")) for media in ("", LOW))
     assert 44 <= low < key

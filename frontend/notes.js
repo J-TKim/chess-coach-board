@@ -4,6 +4,7 @@ import {
   analyzing,
   betterMove,
   boardChance,
+  canChooseArrow,
   capitalize,
   chess,
   chosenRow,
@@ -32,6 +33,7 @@ import { puzzleMode } from "/training.js";
 // --- verdict / status ----------------------------------------------------
 function moveOnBoard() {
   if (!exploring) {
+    if (hiddenAnswerNode >= 0 || reviewedMoveNode() === cur) return null;
     const played = timeline[cur - 1];
     return played && { uci: played.move_uci, san: played.move_san, grade: played.classification || "" };
   }
@@ -71,7 +73,8 @@ export function renderVerdict() {
 
 function renderRow(id, { uci, san }, word, chance, before, sentence) {
   const row = $(id);
-  row.setAttribute("aria-pressed", String(chosenRow === id));
+  if (canChooseArrow()) row.setAttribute("aria-pressed", String(chosenRow === id));
+  else row.removeAttribute("aria-pressed");
   row.innerHTML =
     `${moveIcon(uci)}<b>${escapeHtml(san)}</b><span class="word">${word}</span>` +
     chanceBar(chance, before) + chanceText(chance) +
@@ -83,10 +86,13 @@ export function renderCompare() {
   const { move_uci: uci, move_san: san, classification, mistake_index } = timeline[node];
   const before = playerChance(timeline[node]);
   const better = betterMove();
-  const { compare } = mistakes[mistake_index];
-  renderRow("compare-played", { uci, san }, capitalize(classification), playerChance(timeline[node + 1]), before, compare?.played);
+  const { compare } = mistakes[mistake_index] ?? timeline[node];
+  const theirs = timeline[node].is_my_move === false;
+  const word = theirs && classification !== "good" ? "Their " + classification : capitalize(classification);
+  $("compare-played").classList.toggle("good", classification === "good");
+  renderRow("compare-played", { uci, san }, word, playerChance(timeline[node + 1]), before, compare?.played);
   $("compare-better").hidden = !better;
-  if (better) renderRow("compare-better", better, "Better", before, before, compare?.better);
+  if (better) renderRow("compare-better", better, theirs ? "Better for them" : "Better", before, before, compare?.better);
 }
 
 function nodeLabel(i) {
@@ -112,8 +118,8 @@ export function updateStatus() {
 
 // Phone only: a chess-app-style badge on the square a move landed on, so good vs. blunder is
 // readable on the board itself (the text verdict sits below it on a small screen). Covers a move you
-// tried (pulsing "…" until the engine answers) and, while stepping through the game, the reviewed
-// player's graded moves. A no-op on desktop, where the badge layer is display:none anyway.
+// tried (pulsing "…" until the engine answers) and, while stepping through the game, both players'
+// graded moves. A no-op on desktop, where the badge layer is display:none anyway.
 const MOVE_BADGES = { best: "★", good: "✓", inaccuracy: "?!", mistake: "?", blunder: "??", pending: "…" };
 export function renderMoveBadge() {
   const layer = $("move-badge-layer");

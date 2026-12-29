@@ -70,6 +70,7 @@ let currentGameUrl = null;
 
 export let cur = 0; // current timeline node (valid when !exploring)
 let anchorNode = 0; // the review (mistake) node we started from
+let beforeNode = -1;
 let currentMistake = -1;
 export let chosenRow = "";
 export let boardChance = null;
@@ -258,23 +259,28 @@ export function betterMove() {
 }
 
 function chooseRow(id) {
+  if (!canChooseArrow()) return gotoNode(cur - 1, true);
   chosenRow = chosenRow === id ? "" : id;
   renderCompare();
   drawArrows();
 }
 
 // True when we're parked on a selected mistake's anchor: the position BEFORE your move, with you
-// to move. Free browsing (no mistake selected, or scrubbed away) sits AFTER the last move instead.
+// to move. Free browsing (no mistake selected, or scrubbed away) normally sits AFTER the last move instead.
 function atMistakeAnchor() {
   return currentMistake >= 0 && cur === anchorNode;
 }
 
 export function reviewedMoveNode() {
-  return coachNoteOpen() || atMistakeAnchor() ? cur : cur - 1;
+  return coachNoteOpen() || atMistakeAnchor() || cur === beforeNode ? cur : cur - 1;
 }
 
 function behindMistake() {
-  return !exploring && !!mistakes[timeline[cur - 1]?.mistake_index];
+  return !exploring && cur !== beforeNode && !!mistakes[timeline[cur - 1]?.mistake_index];
+}
+
+export function canChooseArrow() {
+  return reviewedMoveNode() === cur || behindMistake();
 }
 
 export function drawArrows() {
@@ -290,12 +296,12 @@ function boardShapes() {
   if (openingsMode || hiddenAnswerNode >= 0) return [];
   if (coachNoteOpen()) return coachShapes();
   const shapes = [];
-  if (!practicing && !exploring && !analyzing && (atMistakeAnchor() || behindMistake())) {
+  if (!practicing && !exploring && !analyzing && canChooseArrow()) {
     const played = arrowShape(timeline[reviewedMoveNode()].move_uci, "played");
     const best = betterMove();
     const better = best && arrowShape(best.uci, "green");
     if (chosenRow) return [chosenRow === "compare-played" ? played : better];
-    if (atMistakeAnchor()) shapes.push(played);
+    if (reviewedMoveNode() === cur) shapes.push(played);
     if (better && bestArrowOn !== false && !bestArrows.length) shapes.push(better);
   }
   if (bestArrowOn) shapes.push(...bestArrows);
@@ -436,7 +442,7 @@ function mateWhiteFromEval(evalStr, sideToMove) {
 }
 
 // --- navigation ----------------------------------------------------------
-export function gotoNode(n) {
+export function gotoNode(n, before = false) {
   if (route?.kind !== "review" || !timeline.length) return;
   if (hiddenAnswerNode >= 0 && n !== hiddenAnswerNode) return;
   if (analyzing) provisionalMoved = true;
@@ -444,10 +450,11 @@ export function gotoNode(n) {
   exploring = false;
   exploreUcis = [];
   cur = clamp(n, 0, timeline.length - 1);
+  beforeNode = before ? cur : -1;
   chosenRow = "";
   evalShapes = [];
-  // chat context: the "move in question" is the reviewed move for this cursor (the mistake's own
-  // move at an anchor, else the move that just landed us here). chatFen is where it was played from.
+  // chat context: the "move in question" is the reviewed move for this cursor (the move about
+  // to be played or the move that just landed us here). chatFen is where it was played from.
   const mv = reviewedMoveNode();
   if (mv >= 0 && timeline[mv] && timeline[mv].move_san) {
     chatFen = timeline[mv].fen;
@@ -508,7 +515,7 @@ function undoOne() {
   chess.undo();
   exploreUcis.pop();
   if (samePosition(chess.fen(), timeline[exploreBaseNode].fen)) {
-    gotoNode(exploreBaseNode); // rejoined the game line
+    gotoNode(exploreBaseNode, exploreBaseNode === beforeNode); // rejoined the game line
     return;
   }
   chatFen = chess.fen(); // backed up mid-line: ask about the position, no single move
@@ -615,13 +622,17 @@ function openCoachNote(step = 0) {
   if (isPhone()) window.scrollTo(0, 0);
 }
 
-function visitCoachNote(note, step) {
-  const node = note.ply - 1;
-  if (timeline[node].mistake_index != null) return selectMistake(timeline[node].mistake_index, step);
+function gotoUnselectedNode(node) {
   currentMistake = -1;
   anchorNode = node;
   for (const line of $("mistakes").children) line.classList.remove("active");
   gotoNode(node);
+}
+
+function visitCoachNote(note, step) {
+  const node = note.ply - 1;
+  if (timeline[node].mistake_index != null) return selectMistake(timeline[node].mistake_index, step);
+  gotoUnselectedNode(node);
   openCoachNote(step);
 }
 
@@ -675,6 +686,7 @@ async function onUserMove(orig, dest) {
     const fm = chess.move({ from: orig, to: dest, promotion: promo });
     chatFen = fenBefore;
     chatMove = (fm && fm.san) || null;
+    if (cur === beforeNode) chosenRow = "";
     cur += 1;
     renderBoard();
     setWinChance(timeline[cur].win_white, timeline[cur].mate_white);
@@ -1004,6 +1016,7 @@ function plyCell(nd) {
 function onMoveClick(i) {
   const nd = timeline[i];
   if (nd && nd.mistake_index != null) selectMistake(nd.mistake_index);
+  else if (i + 1 === anchorNode) gotoUnselectedNode(i + 1);
   else gotoNode(i + 1); // show the position with the clicked move just completed
 }
 
@@ -1043,9 +1056,11 @@ function reviewPlace() {
   if (exploring) return ["verdict", "reset"];
   if (!reviewReady) return ["analysis-progress"];
   if (atMistakeAnchor()) return ["compare", "next-mistake"];
-  const panel = behindMistake() ? "compare" : "verdict";
+  if (cur === beforeNode) return ["compare", "reset"];
+  const grade = timeline[cur - 1]?.classification;
+  const panel = grade && grade !== "best" ? "compare" : "verdict";
   if (cur !== anchorNode) return [panel, "reset"];
-  return mistakes.length ? [panel, "next-mistake"] : ["no-mistakes"];
+  return mistakes.length ? [panel, "next-mistake"] : [!cur || grade === "best" ? "no-mistakes" : panel];
 }
 
 function updateNav() {
@@ -1066,7 +1081,7 @@ function updateNav() {
   $("flag-index").textContent = !reviewReady || inNote ? "" :
     atMistakeAnchor() ? `Mistake ${currentMistake + 1} of ${mistakes.length}` :
     `${mistakes.length || "No"} mistake${mistakes.length === 1 ? "" : "s"}`;
-  $("best-toggle").checked = bestArrowOn ?? (behindMistake() || ((!exploring || inNote) && atMistakeAnchor()));
+  $("best-toggle").checked = bestArrowOn ?? (inNote ? atMistakeAnchor() : !exploring && canChooseArrow());
   $("back").disabled = !exploring && (practicing || cur <= 0);
   $("fwd").disabled = practicing || exploring || cur >= timeline.length - 1;
   $("prev-mistake").disabled = practicing || !mistakes[previousMistake()];
@@ -1482,7 +1497,16 @@ export function reviewKey() {
 
 function stampCursor() {
   if (route?.kind !== "review" || !reviewReady || history.state?.id !== route.id) return;
-  setRoute({ node: hiddenAnswerNode >= 0 ? hiddenAnswerNode : cur, practice: hiddenAnswerNode >= 0 });
+  setRoute({ node: hiddenAnswerNode >= 0 ? hiddenAnswerNode : cur, practice: hiddenAnswerNode >= 0,
+    cursor: cur === beforeNode || (timeline[cur]?.mistake_index != null && !atMistakeAnchor()) ? reviewCursor() : undefined });
+}
+
+function reviewCursor() {
+  return {
+    cur, currentMistake, anchorNode, beforeNode, orient, hidden: hiddenAnswerNode,
+    expanded: $("movelist").classList.contains("expanded"),
+    disclosures: [...document.querySelectorAll(".reading details")].map(el => el.open),
+  };
 }
 
 function controlKey(target) {
@@ -1510,11 +1534,7 @@ function remember() {
   if (route.kind === "openings" || page === pages.insights) state.report = reportState(route.kind);
   if (puzzleMode && route.kind !== "storm") state.snapshot = trainingSnapshot();
   if (route.kind === "review" && reviewReady) {
-    state.cursor = {
-      cur, currentMistake, anchorNode, orient, hidden: hiddenAnswerNode,
-      expanded: $("movelist").classList.contains("expanded"),
-      disclosures: [...document.querySelectorAll(".reading details")].map(el => el.open),
-    };
+    state.cursor = reviewCursor();
     liveReview = { game: route.game, side: player, node: cur, practice: hiddenAnswerNode >= 0, cursor: state.cursor };
     renderReview();
   }
@@ -1751,7 +1771,7 @@ export function navigate(kind, opts = {}) {
     pendingGotoPly = route.node;
     pendingPractice = route.practice;
     batchInfo = null;
-    onAnalysisReady(gen, state.cursor || opts.cursor, true);
+    onAnalysisReady(gen, state.cursor || opts.cursor || route.cursor, true);
   } else {
     ready.then(ok => {
       if (gen !== navGen) return;
@@ -3049,10 +3069,10 @@ async function onAnalysisReady(gen = navGen, cursor, restore = false) {
       hideAnswerAt(node);
     }
     const at = mistakes.findIndex((m) => m.node_index === node);
-    if (at >= 0 && (!cursor || node === cursor.anchorNode)) await selectMistake(at);
+    if (at >= 0 && (!cursor || at === currentMistake)) await selectMistake(at);
     else {
       if (!cursor) anchorNode = node;
-      gotoNode(node);
+      gotoNode(node, cursor?.beforeNode === node);
       if (currentMistake >= 0) {
         $("mistakes").children[currentMistake].classList.add("active");
         renderExplanations(mistakes[currentMistake]);
@@ -4434,7 +4454,7 @@ function init() {
   for (const id of ["compare-played", "compare-better"]) $(id).addEventListener("click", () => chooseRow(id));
   $("prev-mistake").addEventListener("click", () => selectMistake(previousMistake()));
   $("next-mistake").addEventListener("click", () => selectMistake(nextMistake()));
-  $("reset").addEventListener("click", () => gotoNode(exploring ? exploreBaseNode : anchorNode));
+  $("reset").addEventListener("click", () => gotoNode(exploring ? exploreBaseNode : anchorNode, exploring && exploreBaseNode === beforeNode));
   $("flip-board").addEventListener("click", flipBoard);
   $("flip-review").addEventListener("click", reviewOtherSide);
   $("best-toggle").addEventListener("change", (e) => {

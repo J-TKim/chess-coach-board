@@ -214,7 +214,7 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
 .review-now p { margin: 0; }
 #compare {
   display: grid;
-  grid-template: repeat(2, minmax(0, 1fr)) / 24px minmax(53px, auto) minmax(76px, auto) minmax(40px, 1fr) minmax(62px, auto);
+  grid-template: repeat(2, minmax(0, 1fr)) / 24px minmax(53px, auto) minmax(76px, auto) minmax(4px, 1fr) minmax(62px, auto);
   column-gap: 8px;
 }
 #compare button {
@@ -233,7 +233,7 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
   text-align: left;
 }
 #compare-better { box-shadow: inset 0 1px var(--rule); }
-#compare #compare-better { --accent: var(--good); }
+#compare #compare-better, #compare .good { --accent: var(--good); }
 #compare [aria-pressed="true"]::before {
   content: "";
   position: absolute;
@@ -674,7 +674,7 @@ cg-board square.check { background: radial-gradient(circle, var(--check) 20%, tr
   .graph-legend :is(.mistake, .blunder) { background: var(--surface); }
   .review-now { grid-row: 4; padding-top: 8px; }
   .review-now:has(#coach-excerpt:not([hidden])) { height: calc(var(--now) + 68px); border-bottom: 1px solid var(--rule); }
-  #compare { grid-template-columns: 30px minmax(62px, auto) minmax(92px, auto) minmax(40px, 1fr) minmax(70px, auto); }
+  #compare { grid-template-columns: 30px minmax(62px, auto) minmax(92px, auto) minmax(4px, 1fr) minmax(70px, auto); }
   .sentence { font: 430 1rem/1.25rem system-ui, sans-serif; }
   #verdict p, #no-mistakes p { font: var(--prose); }
   #coach-heading, .long #coach-heading { font: 700 1.75rem/2.125rem system-ui, sans-serif; }

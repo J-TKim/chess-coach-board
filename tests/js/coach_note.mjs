@@ -492,7 +492,7 @@ function folded(page, game, ply, buttons, line) {
   shows(page, white, 5, 1, "Done");
   await page.press("coach-next");
   folded(page, white, 5, ["Previous", "Next"]);
-  assert.equal(place(page), "no-mistakes");
+  assert.deepEqual([place(page), text(page.$("verdict"))], ["verdict", "Nc6Win chance44%"]);
 }
 
 // A tap while the moves are played jumps to the end of that step, not to the next one. ‹ leaves the moves where they are.
@@ -1100,6 +1100,359 @@ const rows = ({ $ }) => ["compare-played", "compare-better"].filter(id => $(id).
 const bar = el => [el, el.children[0]].map(part => part.getAttribute("style").match(/\d+(?=%)/)[0]);
 const chosen = ({ $ }) => ["compare-played", "compare-better"].filter(id => $(id).getAttribute("aria-pressed") === "true");
 
+const reviews = [["white", WHITE, 9], ["black", BLACK, 10]];
+const moveButton = (page, node) => page.$("movelist").querySelector(`[data-node="${node}"]`);
+const badgeText = page => text(page.$("move-badge-layer"));
+const compareButtons = ["compare-played", "compare-better"];
+const reload = (played, page) => start(serve(played), { phone: true, entry: page.history.state });
+
+// Both colours get the same marks. Only our mistakes have an index in the session.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply]);
+  played.nodes[0].classification = played.nodes[1].classification = "best";
+  const grades = [[ply - 3, "good", "✓"], [ply - 6, "good", "✓"], [ply - 4, "inaccuracy", "?!"],
+    [ply, "mistake", "?"], [ply + 2, "blunder", "??"]];
+  for (const [node, classification] of grades) {
+    played.nodes[node].classification = classification;
+    played.nodes[node].compare = { played: classification === "good" ? null : "A <pin>.", better: "No pin." };
+  }
+  const page = await start(serve(played), { phone: true });
+  await page.open();
+  const plies = page.$("movelist").querySelectorAll(".ply");
+  assert.deepEqual(plies.slice(0, 2).map(el => el.querySelector(".glyph")?.textContent), ["✓", "✓"]);
+  assert.equal(plies[ply - 1].querySelector(".dot").getAttribute("aria-label"), "mistake");
+  for (const node of [0, 1, ply + 4]) {
+    await page.press(plies[node]);
+    assert.deepEqual([place(page), text(page.document.querySelector("#verdict .grade")), badgeText(page)],
+      ["verdict", node < 2 ? "Best" : "", node < 2 ? "★" : ""]);
+    assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
+  }
+  for (const [node, grade, badge] of grades) {
+    const { move_san, best_san, is_my_move } = played.nodes[node];
+    const good = grade === "good", first = good ? "Good" : "Their " + grade;
+    const second = is_my_move ? "Better" : "Better for them";
+    const [before, after] = [node, node + 1].map(i => String(side === "white" ? 40 + i : 60 - i));
+    assert.equal(plies[node].querySelector(".dot")?.getAttribute("aria-label"), good ? undefined : grade);
+    await page.press(plies[node]);
+    assert.deepEqual([page.board.fen, place(page), above(page)[3], badgeText(page)], [played.nodes[node + 1].fen, "compare", "1 mistake", badge]);
+    assert.deepEqual(rows(page), [move_san + first + after + "%" + (good ? "" : "A <pin>."), best_san + second + before + "%No pin."]);
+    assert.equal(page.$("compare-played").classList.contains("good"), good);
+    assert.deepEqual(page.document.querySelectorAll("#compare .bar").map(bar), [[before, after], [before, before]]);
+    assert.deepEqual([marks(page), page.$("best-toggle").checked], [[], false]);
+    for (const id of compareButtons) assert.ok(!page.$(id).hasAttribute("aria-pressed"));
+  }
+  await page.pass(1000);
+  assert.deepEqual(engine(page), [0, 0, 0, 0]);
+}
+
+// A row steps back to the same move. Here the opponent played immediately after our mistake.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply, ply + 4]);
+  const move = played.nodes[ply];
+  Object.assign(move, { classification: "blunder", compare: { played: "A slip.", better: null } });
+  const page = await start(serve(played), { phone: true });
+  await page.open();
+  const { $, document } = page;
+  const after = () => page.press(moveButton(page, ply));
+  await after();
+  const words = rows(page), graph = text($("graph-move")), guide = $("graph").querySelector(".guide").getAttribute("d");
+  const both = ["played " + move.move_uci, "green " + move.best_uci];
+  const before = () => {
+    assert.deepEqual([page.board.fen, rows(page), marks(page), row(page)], [move.fen, words, both, RETURN]);
+    assert.deepEqual([above(page)[2], above(page)[3], badgeText(page), $("best-toggle").checked],
+      ["Move " + move.move_number, "2 mistakes", "", true]);
+    assert.deepEqual(document.querySelectorAll("#movelist .active").map(el => el.dataset.node), [String(ply)]);
+    assert.deepEqual([text($("graph-move")), $("graph").querySelector(".guide").getAttribute("d")], [graph, guide]);
+    assert.deepEqual(compareButtons.map(id => $(id).getAttribute("aria-pressed")), ["false", "false"]);
+  };
+  for (const [i, id] of compareButtons.entries()) {
+    await page.press(id);
+    before();
+    await page.press(id);
+    assert.deepEqual([marks(page), chosen(page)], [[both[i]], [id]]);
+    await page.press(id);
+    before();
+    await page.press("fwd");
+    assert.deepEqual([page.board.fen, marks(page), badgeText(page), rows(page)], [played.nodes[ply + 1].fen, [], "??", words]);
+  }
+  for (const leave of [() => page.press("back"), () => page.key("ArrowLeft"), () => page.press("reset")]) {
+    await page.press("compare-played");
+    await leave();
+    assert.deepEqual([page.board.fen, above(page)[3]], [at(played, ply), "Mistake 1 of 2"]);
+    await after();
+  }
+  for (const leave of [after, () => page.key("ArrowRight"), () => page.move(move.move_uci)]) {
+    await page.press("compare-better");
+    await leave();
+    assert.deepEqual([page.board.fen, marks(page), badgeText(page)], [played.nodes[ply + 1].fen, [], "??"]);
+  }
+  await page.press("compare-played");
+  $("graph").fire("click", { clientX: 6 + 308 * (ply + 2) / (played.nodes.length - 1) });
+  await settle();
+  assert.equal(page.board.fen, played.nodes[ply + 2].fen);
+  await page.press("compare-better");
+  assert.deepEqual([page.board.fen, badgeText(page)], [played.nodes[ply + 1].fen, ""]);
+  await page.key("n");
+  assert.deepEqual([page.board.fen, above(page)[3]], [at(played, ply + 4), "Mistake 2 of 2"]);
+}
+
+// A try, Back to the game, undo, the history and a reload all keep the position before our good move.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply]);
+  const node = ply + 1, move = played.nodes[node];
+  move.compare = { played: null, better: "Faster." };
+  played.nodes[ply].classification = "best";
+  const page = await start(serve(played), { phone: true });
+  await page.open();
+  await page.press(moveButton(page, node));
+  const words = rows(page);
+  await page.press("compare-better");
+  const before = view => {
+    assert.deepEqual([view.board.fen, rows(view), row(view), badgeText(view), marks(view)],
+      [move.fen, words, RETURN, "", ["played " + move.move_uci, "green " + move.best_uci]]);
+  };
+  for (const id of ["reset", "back"]) {
+    await page.move(move.best_uci);
+    assert.deepEqual([place(page), row(page), badgeText(page)], ["verdict", LINE, "✓"]);
+    await page.press(id);
+    before(page);
+  }
+  await page.press("task-back");
+  page.history.forward();
+  await page.pass(100);
+  before(page);
+  const reloaded = await reload(played, page);
+  before(reloaded);
+  await reloaded.press("reset");
+  assert.deepEqual([reloaded.board.fen, above(reloaded)[3]], [at(played, ply), "Mistake 1 of 1"]);
+  await page.press("compare-played");
+  await page.move(move.move_uci);
+  assert.deepEqual([page.board.fen, marks(page), rows(page), badgeText(page)], [played.nodes[node + 1].fen, [], words, "✓"]);
+  assert.deepEqual(chosen(page), []);
+}
+
+// From the first move, Return can lead to the very same position. No mistakes is still the starting screen.
+for (const [side, line] of reviews) {
+  const played = game(side, line, []);
+  played.nodes[0].classification = "good";
+  played.nodes[1].classification = "best";
+  const page = await start(serve(played));
+  await page.open();
+  await page.press("fwd");
+  const reloaded = await reload(played, page);
+  assert.deepEqual([rows(reloaded), row(reloaded)], [rows(page), ["Previous", "Next"]]);
+  await reloaded.press(moveButton(reloaded, 0));
+  assert.deepEqual(rows(reloaded), rows(page));
+  await reloaded.press("fwd");
+  assert.equal(place(await reload(played, reloaded)), "no-mistakes");
+  await page.press("compare-played");
+  assert.deepEqual([page.board.fen, row(page), above(page)[3]], [played.nodes[0].fen, ["Previous (off)", "Next", "Return"], "No mistakes"]);
+  assert.deepEqual(marks(page), ["played " + played.nodes[0].move_uci, "green " + played.nodes[0].best_uci]);
+  await page.press("reset");
+  assert.deepEqual([place(page), row(page), marks(page)], ["no-mistakes", ["Previous (off)", "Next"], []]);
+}
+
+// An ending by agreement, a missing alternative and mate on the last move.
+for (const [side] of reviews) {
+  const draw = game(side, "1. e4 e5 2. Nf3 Nc6", []);
+  draw.session.result = "1/2-1/2";
+  draw.pgn = draw.session.pgn = draw.pgn.replaceAll("1-0", draw.session.result);
+  Object.assign(draw.nodes[3], { classification: "good", compare: { played: null, better: "Keep playing." } });
+  Object.assign(draw.nodes[2], { classification: "good", best_uci: null, best_san: null, compare: { played: null, better: null } });
+  draw.nodes[4].win_white = 50;
+  const page = await start(serve(draw));
+  await page.open();
+  await page.key("ArrowDown");
+  assert.deepEqual([rows(page)[0], marks(page), page.$("fwd").disabled], ["Nc6Good50%", [], true]);
+  assert.match(rows(page)[1], /Keep playing\.$/);
+  await page.press("compare-better");
+  await page.press("fwd");
+  assert.equal(page.board.fen, draw.nodes.at(-1).fen);
+  await page.press("back");
+  assert.deepEqual(rows(page), [side === "white" ? "Nf3Good43%" : "Nf3Good57%"]);
+  assert.equal(page.$("compare-played").querySelector(".sentence"), null);
+  await page.press("compare-played");
+  assert.deepEqual(marks(page), ["played g1f3"]);
+  const mate = game(side, "1. f3 e5 2. g4 Qh4#", []);
+  mate.session.result = "0-1";
+  mate.pgn = mate.session.pgn = mate.pgn.replaceAll("1-0", mate.session.result);
+  mate.nodes[3].classification = "best";
+  mate.nodes[4].win_white = 0;
+  const end = await start(serve(mate), { phone: true });
+  await end.open();
+  await end.key("ArrowDown");
+  assert.deepEqual([place(end), text(end.$("verdict")), badgeText(end)], ["verdict", "Qh4#BestWin chance" + (side === "white" ? "0%" : "100%"), "★"]);
+}
+
+// Show best moves searches on the displayed board. Before starts right behind our mistake, where normally no search runs.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply]);
+  const move = played.nodes[ply], next = played.nodes[ply + 1];
+  Object.assign(move, { classification: "mistake", compare: { played: null, better: null } });
+  const page = await start(serve(played));
+  await page.open();
+  await page.press(moveButton(page, ply));
+  const status = () => [page.$("best-toggle").checked, marks(page)];
+  const both = ["played " + move.move_uci, "green " + move.best_uci];
+  assert.deepEqual(status(), [false, []]);
+  await page.press("compare-better");
+  assert.deepEqual(status(), [true, both]);
+  await page.turn("best-toggle");
+  assert.deepEqual(status(), [false, [both[0]]]);
+  await page.press("compare-better");
+  assert.deepEqual(marks(page), [both[1]]);
+  await page.press("fwd");
+  assert.deepEqual(status(), [false, []]);
+  await page.press("compare-played");
+  assert.deepEqual(status(), [false, [both[0]]]);
+  await page.pass(1000);
+  assert.deepEqual(engine(page), [0, 0, 0, 0]);
+  await page.key("l");
+  for (const [position, arrows] of [[move, [both[0]]], [next, []]]) {
+    if (position === next) await page.press("fwd");
+    await page.pass(1000);
+    assert.deepEqual(page.asked("/api/best-moves").map(search => search.fen), Array(3).fill(position.fen));
+    assert.deepEqual(status(), [true, [...arrows, "green " + other(position.fen).lan]]);
+  }
+}
+
+// The previous move in the list and our mistake have the same position. Only the list leaves the mistake.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply, ply + 4]), previous = played.nodes[ply - 2];
+  Object.assign(previous, { classification: "blunder", compare: { played: "A gift.", better: "Defend." } });
+  const page = await start(serve(played), { phone: true });
+  await page.open();
+  const after = view => {
+    assert.deepEqual([view.board.fen, above(view)[3], badgeText(view), row(view)], [at(played, ply), "2 mistakes", "??", NEXT_MISTAKE]);
+    assert.equal(view.$("mistakes").querySelector(".active"), null);
+    assert.ok(moveButton(view, ply - 2).classList.contains("active"));
+    assert.equal(text(view.$("graph-move")), side === "white" ? "Move 4 · 47% → 48%" : "Move 5 · 52% → 51%");
+    assert.match(rows(view)[0], /Their blunder/);
+  };
+  await page.press(moveButton(page, ply - 2));
+  after(page);
+  after(await reload(played, page));
+  for (const id of ["reset", "fwd"]) {
+    await page.press("compare-better");
+    assert.equal(page.board.fen, previous.fen);
+    await page.press(id);
+    after(page);
+  }
+  await page.press("next-mistake");
+  assert.equal(above(page)[3], "Mistake 1 of 2");
+}
+
+// After a review with different limits, the move in the puzzle may no longer be a mistake.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply + 4]), previous = played.nodes[ply - 2];
+  Object.assign(previous, { classification: "blunder", compare: { played: "A gift.", better: "Defend." } });
+  const page = await start(serve(played), { phone: true });
+  await page.openGameAt("game-0", side, ply - 1, { practice: true });
+  await settle();
+  assert.deepEqual([page.board.fen, place(page), row(page)], [at(played, ply), "practice", ["Show answer"]]);
+  assert.equal(text(page.$("practice")), "You played " + played.nodes[ply - 1].move_san + " here. Find a better move.");
+  assert.deepEqual([badgeText(page), text(page.document.querySelector("#verdict .grade")), marks(page)], ["", "", []]);
+  for (const id of ["review-more", "review-graph", "note", "review-lines", "win-chance"]) assert.ok(!page.$(id).shown);
+  await page.press("show-answer");
+  assert.deepEqual([page.board.fen, badgeText(page), marks(page)], [at(played, ply), "??", []]);
+  assert.deepEqual(rows(page), [previous.move_san + "Their blunder" + (side === "white" ? "48%" : "51%") + "A gift.",
+    previous.best_san + "Better for them" + (side === "white" ? "47%" : "52%") + "Defend."]);
+}
+
+// At the same position, a selected mistake, a lesson and a hidden answer all take precedence over the previous blunder.
+for (const [side, line, ply] of reviews) {
+  const played = game(side, line, [ply, ply + 4]);
+  const own = played.nodes[ply - 1], previous = played.nodes[ply - 2];
+  note(played, ply, "A lesson", ["", ["yellow d5"], "Look again."]);
+  Object.assign(previous, { classification: "blunder", compare: { played: "A gift.", better: "Defend." } });
+  played.session.compare = [{ played: "Too slow.", better: "Take." }];
+  played.notes.push({ ply, note: "My idea." });
+  played.session.time_view = {
+    moves: [{ ply: ply - 2, label: "Fast" }, { ply, label: "Slow" }], checkpoints: [], summary_text: "", bar_cap_seconds: 60,
+    rushed_seconds: 10, legend: { scale: "", rushed: "", classes: ["mistake"] },
+  };
+  const server = serve(played), positions = [];
+  const page = await start((url, body) => {
+    if (url.startsWith("/api/position/")) positions.push(url);
+    return server(url, body);
+  }, { phone: true });
+  const { $, document } = page;
+  const hidden = () => {
+    assert.equal(text($("move-badge-layer")), "");
+    assert.doesNotMatch(text($("verdict")), /Blunder/);
+  };
+  await page.openGameAt("game-0", side, ply - 1, { practice: true });
+  await settle();
+  assert.deepEqual([place(page), row(page), marks(page), $("best-toggle").checked], ["practice", ["Show answer"], [], false]);
+  for (const id of ["compare", "verdict", "movelist", "review-graph", "note", "review-lines", "win-chance"]) assert.ok(!$(id).shown);
+  hidden();
+  await page.press("show-answer");
+  hidden();
+  await page.press("coach-show");
+  shows(page, played, ply, 1, "Done");
+  hidden();
+  await page.press("coach-close");
+  hidden();
+  const words = side === "white" ? ["h3Mistake49%Too slow.", "Bb5Better48%Take."] :
+    ["Bb7Mistake50%Too slow.", own.best_san + "Better51%Take."];
+  const arrows = ["played " + own.move_uci, "green " + own.best_uci];
+  assert.deepEqual([rows(page), marks(page), row(page)], [words, arrows, NEXT_MISTAKE]);
+  await page.press("compare-played");
+  await page.move(own.move_uci);
+  assert.deepEqual([page.board.fen, marks(page), chosen(page)], [at(played, ply + 1), [arrows[0]], ["compare-played"]]);
+  await page.press("back");
+  await page.press("compare-played");
+  assert.deepEqual(marks(page), [arrows[0]]);
+  await page.press("compare-played");
+  assert.deepEqual(marks(page), arrows);
+  await page.press("fwd");
+  assert.deepEqual([rows(page), marks(page), row(page), badgeText(page), above(page)[3]], [words, [arrows[1]], RETURN, "?", "2 mistakes"]);
+  await page.press("compare-played");
+  assert.deepEqual(marks(page), [arrows[0]]);
+  await page.press("compare-played");
+  assert.deepEqual(marks(page), [arrows[1]]);
+  await page.press("back");
+  hidden();
+  assert.deepEqual([above(page)[3], $("note-text").value, $("note-text").getAttribute("aria-label")],
+    ["Mistake 1 of 2", "My idea.", side === "white" ? "My note for 5. h3" : "My note for 5… Bb7"]);
+  assert.deepEqual($("note-facts").querySelectorAll(".step").map(text), [own.best_san + "=", own.move_san + "="]);
+  assert.deepEqual($("mistakes").children.map(li => text(li.querySelector(".move"))), side === "white" ? ["5.h3", "7.Nc3"] : ["5…Bb7", "7…a5"]);
+  assert.deepEqual($("scoreboard").querySelectorAll(".chip").map(text), ["0 Blunders", "2 Mistakes", "0 Inaccuracies"]);
+  assert.match(above(page)[1], side === "white" ? /80% accuracy/ : /70% accuracy/);
+  assert.deepEqual(document.querySelectorAll(".time-bar").map(el => [el.title, el.querySelector(".dot")?.className]),
+    [["Fast", undefined], ["Slow", "dot mistake"]]);
+  assert.deepEqual(document.querySelectorAll(".graph-legend .dot").map(el => el.className), ["dot inaccuracy", "dot mistake", "dot blunder"]);
+  assert.deepEqual($("graph").querySelectorAll(".mark").map(el => el.className), ["mark mistake", "mark mistake"]);
+  assert.deepEqual($("graph").querySelectorAll("[data-mi]").map(el => el.dataset.mi), ["0", "1"]);
+  for (const key of ["n", "p"]) {
+    await page.key(key);
+    if (key === "p") await page.press("coach-close");
+    assert.equal(above(page)[3], key === "n" ? "Mistake 2 of 2" : "Mistake 1 of 2");
+  }
+  await page.press("next-mistake");
+  assert.equal(page.board.fen, at(played, ply + 4));
+  await page.press("prev-mistake");
+  assert.equal(page.board.fen, at(played, ply));
+  await page.press($("graph").querySelector('[data-mi="1"]'));
+  assert.equal(page.board.fen, at(played, ply + 4));
+  for (let step = 0; step < 4; step++) await page.key("ArrowLeft");
+  assert.deepEqual([page.board.fen, above(page)[3], text($("move-badge-layer"))], [at(played, ply), "2 mistakes", "??"]);
+  assert.equal(rows(page)[0], previous.move_san + "Their blunder" + (side === "white" ? "48%" : "51%") + "A gift.");
+  const reloaded = await reload(played, page);
+  assert.deepEqual([rows(reloaded), row(reloaded), badgeText(reloaded)], [rows(page), RETURN, "??"]);
+  await reloaded.press("reset");
+  assert.equal(above(reloaded)[3], "Mistake 2 of 2");
+  await page.press("compare-better");
+  assert.deepEqual([page.board.fen, above(page)[3], badgeText(page)], [previous.fen, "2 mistakes", ""]);
+  await page.press("compare-played");
+  await page.move(previous.move_uci);
+  assert.equal($("note-text").value, "My idea.");
+  assert.deepEqual($("note-facts").querySelectorAll(".step").map(text), [own.best_san + "=", own.move_san + "="]);
+  assert.deepEqual(positions, [0, 0, 1, 0, 1, 0, 1].map(i => "/api/position/" + i));
+  await page.move(own.move_uci);
+  assert.deepEqual([marks(page), chosen(page)], [[arrows[1]], []]);
+}
+
 // Before a mistake: the move of the game and the better one, each with the player's own chance and the sentence of the server.
 {
   const white = game("white", WHITE, [9, 15]);
@@ -1261,10 +1614,10 @@ for (const better of [{ best_san: null }, { best_uci: null, best_san: "Bb5" }, {
 
   await page.press("back");
   const badge = () => page.$("move-badge-layer").children.map(({ className, style }) => [className, style.left, style.top]);
-  assert.deepEqual([icons("#verdict"), badge()], [[135], [["move-badge good", "62.5%", "37.5%"]]]);
+  assert.deepEqual([icons("#compare-played"), badge()], [[135], [["move-badge good", "62.5%", "37.5%"]]]);
   await page.key("f");
-  assert.deepEqual([icons("#verdict"), badge()], [[-45], [["move-badge good", "25%", "50%"]]]);
-  // The move of the opponent has none, and that of a tried move waits for the engine.
+  assert.deepEqual([icons("#compare-played"), badge()], [[-45], [["move-badge good", "25%", "50%"]]]);
+  // An ungraded move has none, and the badge of a tried move waits for the engine.
   await page.press("back");
   assert.deepEqual(badge(), []);
   const evaluated = page.hold("/api/evaluate");
@@ -1274,17 +1627,17 @@ for (const better of [{ best_san: null }, { best_uci: null, best_san: "Bb5" }, {
   assert.deepEqual([badge()[0][0], text(page.$("move-badge-layer"))], ["move-badge good", "✓"]);
 }
 
-// Any other move: its word and the chance after it. The way back is Return.
+// A good move and an ungraded one. The way back is Return.
 {
   const white = game("white", WHITE, [9, 15]);
   const page = await start(serve(white));
   await page.open();
   await page.press("back");
-  assert.deepEqual([place(page), text(page.$("verdict"))], ["verdict", "Bc4GoodWin chance47%"]);
+  assert.deepEqual([place(page), rows(page)[0]], ["compare", "Bc4Good47%"]);
   assert.deepEqual(row(page), RETURN);
   // The laptop has room for the word and needs no mark on the board.
   assert.equal(page.$("move-badge-layer").children.length, 0);
-  // The move of the opponent has no word.
+  // An ungraded move of the opponent has no word.
   await page.press("back");
   assert.equal(text(page.$("verdict")), "a6Win chance46%");
   assert.equal(page.document.querySelector("#verdict .grade").className, "grade ");
@@ -1317,10 +1670,10 @@ for (const [side, line, ply, reply] of [["white", WHITE, 9, "d7d6"], ["black", B
     assert.deepEqual([marks(page), chosen(page)], [[better], []]);
   }
 
-  // Not behind a move of the opponent or a good one, and not in a line of one's own.
-  for (let step = 0; step < 2; step++) {
+  // The next two moves have no arrows, even when they have two rows.
+  for (const panel of ["verdict", "compare"]) {
     await page.press("fwd");
-    assert.deepEqual([place(page), marks(page), page.$("best-toggle").checked], ["verdict", [], false]);
+    assert.deepEqual([place(page), marks(page), page.$("best-toggle").checked], [panel, [], false]);
   }
   for (let step = 0; step < 2; step++) await page.press("back");
   assert.deepEqual([place(page), marks(page)], ["compare", [better]]);
@@ -1520,7 +1873,7 @@ for (const [side, line, ply, tries] of [
   await page.move("e1g1");
   assert.deepEqual([page.board.fen, row(page)], [at(white, 12, "d6 O-O"), LINE]);
   await page.press("reset");
-  assert.deepEqual([page.board.fen, place(page), row(page)], [at(white, 12), "verdict", RETURN]);
+  assert.deepEqual([page.board.fen, place(page), row(page)], [at(white, 12), "compare", RETURN]);
   await page.press("reset");
   assert.deepEqual([page.board.fen, place(page), row(page)], [at(white, 9), "compare", NEXT_MISTAKE]);
 }
@@ -1655,7 +2008,7 @@ for (const [own, word] of [[true, "Best"], [false, "Good"]]) {
   await page.press("reset");
   assert.equal(place(page), "compare");
   await page.press("back");
-  assert.equal(text(page.$("verdict")), "Bc4GoodWin chance47%");
+  assert.equal(rows(page)[0], "Bc4Good47%");
 }
 
 // An answer with an error status is no judgement, whatever it says.
@@ -1694,7 +2047,8 @@ for (const moved of [false, true]) {
   status = { status: "ready" };
   await page.pass(3000);
   assert.equal(page.board.fen, at(white, moved ? 2 : 9));
-  assert.deepEqual([place(page), row(page)], [moved ? "verdict" : "compare", NEXT_MISTAKE]);
+  assert.deepEqual([place(page), row(page)], ["compare", NEXT_MISTAKE]);
+  assert.equal(rows(page)[0], moved ? "e4Good41%" : "h3Mistake49%");
 }
 
 // Where the user went while the analysis was running is the place to come back to, and Next mistake goes on from there.
@@ -1705,7 +2059,7 @@ for (const moved of [false, true]) {
   await page.open();
   for (let move = 0; move < 7; move++) await page.press("fwd");
   await analysed();
-  assert.deepEqual([page.board.fen, place(page), row(page)], [at(white, 8), "verdict", NEXT_MISTAKE]);
+  assert.deepEqual([page.board.fen, place(page), row(page)], [at(white, 8), "compare", NEXT_MISTAKE]);
   await page.press("fwd");
   await page.press("reset");
   assert.equal(page.board.fen, at(white, 8));
@@ -1850,7 +2204,7 @@ for (const end of ["ready", "error"]) {
   assert.deepEqual([place(page), row(page)], ["no-mistakes", ["Previous (off)", "Next"]]);
   assert.match(text(page.$("no-mistakes")), /^No mistakes/);
   await page.press("fwd");
-  assert.deepEqual([place(page), row(page)], ["verdict", RETURN]);
+  assert.deepEqual([place(page), row(page)], ["compare", RETURN]);
 }
 
 // As a puzzle: nothing on the page tells the answer before a move or Show answer. A failed evaluation does not tell it either.
