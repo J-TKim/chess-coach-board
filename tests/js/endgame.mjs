@@ -6,7 +6,7 @@ const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.
 const html = read("index.html");
 const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const main = read("main.js");
-const start = "const startSource = " + main.match(/\$\("today-view"\)\.addEventListener\("click", (e => \{[^]*?\n  \})\);/)[1];
+const start = main.match(/function startSource\(e\) \{[^]*?\n  \}/)[0];
 const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat|themeName)\([^]*?\n\}/g).join("\n");
 const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
 const helpers = main.match(/function squareXY\([^]*?\n\}/)[0];

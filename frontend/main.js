@@ -1727,7 +1727,7 @@ export function navigate(kind, opts = {}) {
   restoring = true;
   $("route-message").textContent = opts.message || "";
   showRoute();
-  if (page === pages.progress || (kind === "settings" && !withinSettings)) {
+  if (kind === "settings" && !withinSettings) {
     state.focus = "root-title";
     state.y = 0;
   }
@@ -1938,12 +1938,16 @@ function dayName(date, options) {
 
 function drawWeek() {
   const cells = "<i></i>".repeat(exercises.length);
-  const row = title => `<li><span>${escapeHtml(title)}</span><span class="bar" aria-hidden="true"><span></span></span><b></b></li>`;
+  const row = title => `<span>${escapeHtml(title)}</span><span class="bar" aria-hidden="true"><span></span></span><b></b>`;
   $("week-days").innerHTML = week.map(({ date, iso }) =>
     `<button type="button" data-key="day-${iso}" data-day="${iso}"><strong></strong><span class="stack" aria-hidden="true">${cells}</span>` +
     `<span class="weekday">${dayName(date, { weekday: "short" })}</span><span class="number">${date.getUTCDate()}</span></button>`
   ).join("");
-  for (const id of ["week-day-cards", "week-first-rows"]) $(id).innerHTML = "<ul>" + exercises.map(({ title }) => row(title)).join("") + "</ul>";
+  $("week-day-cards").innerHTML = "<ul>" + exercises.map(({ source, title }) =>
+    `<li><button type="button" data-source="${source}" data-key="week-${source}">${row(title)}` +
+    '<svg class="icon ahead" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button></li>'
+  ).join("") + "</ul>";
+  $("week-first-rows").innerHTML = "<ul>" + exercises.map(({ title }) => `<li>${row(title)}</li>`).join("") + "</ul>";
   const table = $("week-table");
   table.tHead.innerHTML = "<tr><td></td>" + week.map(({ date, iso }) =>
     `<th scope="col"><time datetime="${iso}">${dayName(date, { weekday: "short" })}<strong>${date.getUTCDate()}</strong></time></th>`
@@ -2003,9 +2007,13 @@ function paintDay({ date, progress }, today) {
   $("week-day-title").textContent = (today ? "Today, " : dayName(date, { weekday: "long" }) + ", ") + dayName(date, { month: "short", day: "numeric" });
   $("week-day-done").innerHTML = progress ? `<strong>${progress.done}</strong> of ${progress.total} done` :
     progress === null ? "Could not load this day." : "Loading…";
-  for (const [i, row] of [...$("week-day-cards").querySelectorAll("li")].entries()) {
+  for (const [i, row] of [...$("week-day-cards").querySelectorAll("button")].entries()) {
+    const { title, available } = trainingChoice(row.dataset.source);
     const { day, target } = progress?.modes[i] ?? {};
-    paintRow(row, day?.done ?? 0, target, !progress ? "" : target ? `${day?.done ?? 0}/${target}` : "—");
+    const done = day?.done ?? 0;
+    row.disabled = !today || !available;
+    row.setAttribute("aria-label", !progress ? title : target ? `${title}, ${done} of ${target} done` : `${title}, no cards due`);
+    paintRow(row, done, target, !progress ? "" : target ? `${done}/${target}` : "—");
   }
 }
 
@@ -4358,12 +4366,14 @@ function initNavigation() {
   $("pz-mode-storm").addEventListener("click", () => {
     if (trainingEnabled && route.kind === "home") navigate("storm");
   });
-  $("today-view").addEventListener("click", e => {
+  function startSource(e) {
     const button = e.target.closest("button[data-source]");
     if (!trainingEnabled || !button || button.disabled || route.kind !== "home") return;
     const choice = trainingChoice(button.dataset.source);
     if (choice.available) navigate(choice.kind, choice);
-  });
+  }
+  $("today-view").addEventListener("click", startSource);
+  $("week-day-cards").addEventListener("click", startSource);
   $("today-retry").addEventListener("click", () => {
     $("recent-status").textContent = "Loading games…";
     loadHistory();

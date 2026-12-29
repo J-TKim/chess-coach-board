@@ -285,8 +285,8 @@ reason.
 </details>
 
 **Progress** shows how many exercises you finished on each of your last 7 training days, how often you were right on the first
-try, and your puzzle rating. Press a day to see its cards. **All numbers** has the rest, for example your best streaks and the
-motifs to work on.
+try, and your puzzle rating. Press a day to see its cards. On a phone or in a narrow window, press an exercise in the list of
+today to open it. **All numbers** has the rest, for example your best streaks and the motifs to work on.
 
 ## Insights and openings
 
