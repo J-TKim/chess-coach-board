@@ -970,7 +970,7 @@ def test_the_row_of_books_looks_like_storm_and_moves_nothing_while_it_is_hidden(
 def test_progress_keeps_room_for_the_chevron_even_when_the_row_is_off():
     row = _declared("#week-day-cards button")
     assert _of(row, "min-height") == "var(--tap)"
-    assert _of(row, "grid-template-columns") == "146px 1fr 60px 20px"
+    assert _of(row, "grid-template-columns") == "146px 1fr 64px 20px"
     assert _of(row, "width") == "calc(100% + 24px)" and _of(row, "margin-inline") == "-12px"
     assert _of(row, "padding") == "0 12px" and _of(row, "border-radius") == "12px"
     ahead = _declared("#week-day-cards .ahead")
