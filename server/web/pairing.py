@@ -2,11 +2,13 @@
 
 Bound to loopback, only this computer can reach the board. Bound to the network, anyone on the Wi-Fi
 could otherwise call the API (spend the user's Claude quota, read game history). So when the server
-listens beyond loopback, every request from ANOTHER device must carry a secret that only the person at
+listens beyond loopback, requests from ANOTHER device normally need a secret that only the person at
 this computer can hand over: it is shown as a QR code / link in Settings → Phone (the token is only
 ever returned to this computer). Scanning it sets an HttpOnly, SameSite=Lax cookie on the phone.
 
-Requests from this computer never need it.
+On the chosen network, a remembered phone can also start the page and get the cookie by its
+hardware address. The default router identifies the network and can never count as a phone.
+Requests from this computer never need the key.
 """
 from __future__ import annotations
 
@@ -21,7 +23,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, Red
 
 from server import config
 from server.core import settings
-from server.web.local_client import is_local_client
+from server.web.local_client import client_ip, is_local_client
 
 COOKIE_NAME = "chess_pair"
 COOKIE_MAX_AGE = 400 * 24 * 60 * 60
@@ -35,23 +37,30 @@ def _path() -> str:
     return os.path.join(config.DATA_DIR, "pairing.json")
 
 
-def _load() -> str | None:
+def _load() -> tuple[str | None, str | None, list[str]]:
     try:
         with open(_path(), "r", encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
-        return None
+        return None, None, []
     token = data.get("token") if isinstance(data, dict) else None
-    return token if isinstance(token, str) and token else None
+    if not isinstance(token, str) or not token:
+        return None, None, []
+    network = data.get("network")
+    devices = data.get("devices")
+    return token, network, devices if isinstance(devices, list) else []
 
 
-def _save(token: str) -> None:
+def _save(token: str, network: str | None = None, devices: list[str] | None = None) -> None:
+    data: dict = {"token": token}
+    if network:
+        data.update(network=network, devices=devices or [])
     path = _path()
     os.makedirs(os.path.dirname(path), exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".pairing-", suffix=".tmp", dir=os.path.dirname(path))
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"token": token}, fh)
+            json.dump(data, fh)
         try:
             os.chmod(tmp, settings.FILE_MODE)
         except OSError:
@@ -68,7 +77,7 @@ def _save(token: str) -> None:
 def get_token() -> str:
     global _token
     with _lock:
-        token = _token or _load()
+        token = _token or _load()[0]
         if token is None:
             token = secrets.token_urlsafe(32)
             try:
@@ -84,9 +93,51 @@ def reset_token() -> str:
     global _token
     token = secrets.token_urlsafe(32)
     with _lock:
-        _save(token)
+        _save(token, _load()[1])
         _token = token
     return token
+
+
+def remember_status() -> dict:
+    _, network, devices = _load()
+    on = network is not None and network == config.router_address()
+    return {"remember": on, "remembered": len(devices) if on else 0}
+
+
+def set_remember(on: bool) -> dict | None:
+    network = config.router_address() if on else None
+    if on and not network:
+        return None
+    with _lock:
+        token, current, devices = _load()
+        if network != current:
+            devices = []
+            _save(_token or token or secrets.token_urlsafe(32), network)
+        return {"remember": on, "remembered": len(devices)}
+
+
+def _remember_or_recognize(request: Request, credential: str | None) -> str | None:
+    ip = client_ip(request)
+    if ip is None or ip.version != 4:
+        return None
+    _, network, _ = _load()
+    if not network or str(ip) in config.lan_addresses() or network != config.router_address():
+        return None
+    device = config.hardware_address(str(ip))
+    if not device or device == network:
+        return None
+    with _lock:
+        _, current, devices = _load()
+        if current != network:
+            return None
+        if device in devices:
+            return _token
+        if credential and credential == _token:
+            try:
+                _save(credential, network, [*devices, device])
+            except OSError:
+                pass
+    return None
 
 
 def required() -> bool:
@@ -138,6 +189,13 @@ def _origin_matches_host(request: Request) -> bool:
     return bool(host) and origin.split("://", 1)[1].strip().lower() == host
 
 
+def set_cookie(response: Response, token: str) -> None:
+    # Lax, not Strict: a Strict cookie is withheld from this same redirect when the link was
+    # opened from another app or site, so the phone would land on the "pair" page. Lax still
+    # withholds it from cross-site POSTs, and other sites are refused by the Origin checks.
+    response.set_cookie(COOKIE_NAME, token, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax", path="/")
+
+
 def check(request: Request) -> Response | None:
     """Gate a request from another device. None = let it through; otherwise the response to send.
 
@@ -145,18 +203,27 @@ def check(request: Request) -> Response | None:
     """
     if is_local_client(request):
         return None
-    supplied = request.query_params.get(QUERY_PARAM)
-    if supplied is not None and request.method in ("GET", "HEAD"):
-        if not _matches(supplied):
-            return _unpaired(request)
+    reading = request.method in ("GET", "HEAD")
+    supplied = request.query_params.get(QUERY_PARAM) if reading else None
+    credential = supplied if supplied is not None else request.cookies.get(COOKIE_NAME)
+    paired = _matches(credential)
+    if supplied is not None and not paired:
+        return _unpaired(request)
+    if reading and request.url.path == "/":
+        known = _remember_or_recognize(request, credential if paired else None)
+        if known and not paired:
+            request.state.pairing_token = known
+            request.scope["headers"] = [
+                (key, value) for key, value in request.scope["headers"]
+                if key.lower() not in (b"if-none-match", b"if-modified-since")
+            ]
+            return None
+    if supplied is not None:
         # Valid: remember it in a cookie and drop the key from the address bar (history, referrers).
         resp = RedirectResponse("/", status_code=303)
-        # Lax, not Strict: a Strict cookie is withheld from this same redirect when the link was
-        # opened from another app or site, so the phone would land on the "pair" page. Lax still
-        # withholds it from cross-site POSTs, and other sites are refused by the Origin checks.
-        resp.set_cookie(COOKIE_NAME, supplied, max_age=COOKIE_MAX_AGE, httponly=True, samesite="lax", path="/")
+        set_cookie(resp, supplied)
         return resp
-    if not _matches(request.cookies.get(COOKIE_NAME)):
+    if not paired:
         return _unpaired(request)
     if request.method not in ("GET", "HEAD", "OPTIONS") and not _origin_matches_host(request):
         return PlainTextResponse("Forbidden: cross-origin request.", status_code=403)

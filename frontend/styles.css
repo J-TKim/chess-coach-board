@@ -1340,6 +1340,7 @@ body:has(.firstrun-overlay:not([hidden])) { overflow: hidden; }
   .set-strip .set-reason, .set-strip .set-reason.error { color: var(--butter); }
   .set-strip .set-elsewhere { color: var(--mint); }
   .set-strip .set-check { min-height: 72px; font: var(--heading); }
+  .set-strip .set-check small { color: var(--mint); }
   .set-strip .set-check input:checked::before { background: var(--butter); }
   .set-strip .set-check input:checked::after { background: var(--action-deep); }
   [data-panel="phone"] .set-strip { padding-block: 8px 16px; }

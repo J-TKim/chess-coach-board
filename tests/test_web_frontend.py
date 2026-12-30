@@ -1437,7 +1437,7 @@ def test_every_control_in_settings_has_a_name():
         name = re.search(r'id="([\w-]+)"', control)[1]
         switch = 'type="checkbox" role="switch"' in control
         assert switch or f'<label for="{name}">' in view or 'aria-labelledby="how-strict"' in control, name
-    assert view.count('type="checkbox"') == view.count('<label class="set-check">') == 8
+    assert view.count('type="checkbox"') == view.count('<label class="set-check">') == 9
 
 
 def test_a_switch_is_as_large_as_a_finger():
@@ -1452,7 +1452,7 @@ def test_a_message_under_a_switch_keeps_off_the_line_of_the_next_setting():
     assert "margin-bottom: 12px;" in _declared(".set-check ~ .set-reason:not(:empty)")
     assert "margin: 0;" in _declared(":is(.set-hint, .set-reason):empty"), "without a message nothing moves"
     switches = [row for row in _settings_view().split('class="setting"') if '<label class="set-check">' in row]
-    assert len(switches) == 8 and all(row.index("</label>") < row.index('class="set-reason"') for row in switches)
+    assert len(switches) == 9 and all(row.index("</label>") < row.index('class="set-reason"') for row in switches)
 
 
 def test_a_field_leaves_room_for_a_save_button_only_where_it_has_one():
@@ -1468,6 +1468,46 @@ def test_the_switch_for_the_network_names_its_risks():
     for risk in ("The connection is not encrypted", "only enable this on a network you trust",
                  "If this computer has a public IP", "reached from the entire internet"):
         assert risk in note
+
+
+def test_the_phone_strip_explains_the_second_switch_on_both_layouts():
+    strip = _settings_view().split('data-panel="phone"', 1)[1].split('id="phone-access"', 1)[0]
+    assert strip.index('id="set-lan-access"') < strip.index('id="set-remember"')
+    assert "data-setting" not in _tag(strip, "set-remember")
+    assert "hidden" not in _tag(strip, "set-remember-count")
+    assert "Remember phones on this network" in strip
+    assert ("<small>After one scan, a phone opens the board with the address alone, in any browser, but only on this network. "
+            "Someone on this network who imitates the phone's address gets in too.</small>") in " ".join(strip.split())
+    assert "color: var(--mint)" in _declared(".set-strip .set-check small", PHONE)
+
+
+def test_the_code_and_help_explain_when_a_phone_can_use_the_address():
+    main = _served_main_js()
+    assert "Typing just the address works only on a phone that is remembered." in main
+    assert "Typing just the address won't work." not in main
+    assert ("<li><b>A remembered phone has to scan again.</b> See whether Remember phones on this network is still on: "
+            "it goes off while a VPN is on and after a change of the router. If it is on, the phone's Wi-Fi address may have changed "
+            "(on an iPhone: Private Wi-Fi Address): scan once more.</li>") in main
+
+
+def test_the_readme_and_both_faqs_explain_the_address():
+    from server import config
+
+    root = Path(config.PROJECT_ROOT)
+    docs = " ".join((root / "docs/index.html").read_text(encoding="utf-8").split())
+    assert docs.count("The address alone works only if you let the app remember the phone.") == 2
+    section = (root / "README.md").read_text(encoding="utf-8").split("## Phone or tablet", 1)[1].split("## Updating", 1)[0]
+    assert all(len(line) <= 128 for line in section.splitlines())
+    readme = " ".join(section.split())
+    for words in ("To save further scans, turn on **Remember phones on this network** there.",
+                  "the address alone, in any browser, but only on this network", "imitates", "Wi-Fi repeaters",
+                  "one address", "forget", "A browser that is already paired stays paired until you use **New key**."):
+        assert words in readme
+    assert " ".join(section.strip().split("\n\n")[-1].split()) == (
+        "On macOS 27 the switch needs a Python that macOS lets see the devices of the network. "
+        "Python from Homebrew works, the one that uv downloads does not."
+    )
+    assert "The address alone does not work." not in docs + readme
 
 
 def test_a_stored_key_is_never_put_into_the_page():

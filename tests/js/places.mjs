@@ -1480,6 +1480,68 @@ for (const [id, key] of [["set-token", "lichess_token"], ["set-local-llm-key", "
   assert.equal(page.$("phone-access").childElementCount, 0);
 }
 
+const noPhones = "Scan the code, or open the board again on a phone that is connected already. It will be remembered.";
+for (const phone of [false, true]) {
+  const path = "/api/phone-access/remember";
+  let state = { remember: false, remembered: 0 }, failure;
+  const page = await start({
+    "/api/phone-access": () => ({ ...answers["/api/phone-access"], ...state }),
+    [path](_, { on }) {
+      if (failure) return failure;
+      state = { remember: on, remembered: 0 };
+      return { ok: true, ...state };
+    },
+  }, { phone });
+  const { $, document, window } = page;
+  await page.press("tab-settings");
+  const box = $("set-remember");
+  assert.ok(box && box.closest(".setting").hidden);
+  const row = box.closest(".setting");
+  const ready = page.hold("/api/phone-access");
+  await page.press("settings-phone");
+  assert.equal(row.shown, false);
+  await ready();
+  assert.deepEqual([box.shown, box.checked], [true, false]);
+  const count = $("set-remember-count");
+  assert.deepEqual([count.shown, text(count)], [true, ""]);
+  const code = document.querySelector("#phone-access img");
+  window.scrollY = 74;
+  $("settings-body").scrollTop = 81;
+  await page.press(box);
+  assert.deepEqual(page.asked(path), [{ on: true }]);
+  assert.ok(box.checked && text(row).includes(noPhones));
+  assert.doesNotMatch(text(row), /No phone is remembered yet/);
+  await page.press(box);
+  assert.deepEqual(page.asked(path), [{ on: false }]);
+  assert.ok(!box.checked && !text(row).includes(noPhones));
+  assert.deepEqual([count.shown, text(count)], [true, ""]);
+  for (const [answer, message] of [[never, "Could not save this."], [{ ok: false, error: "No router." }, "No router."]]) {
+    failure = answer;
+    await page.press(box);
+    assert.deepEqual([box.checked, reason(box), reasonLine(box).classList.contains("error")], [false, message, true]);
+    assert.deepEqual([focused(page), window.scrollY, $("settings-body").scrollTop], [box.id, 74, 81]);
+    assert.ok(document.querySelector("#phone-access img") === code);
+  }
+  assert.deepEqual(sent(page), []);
+  failure = null;
+  const first = page.hold(path);
+  await page.press(box);
+  await page.press(box);
+  await first();
+  assert.deepEqual([box.checked, reason(box), focused(page)], [state.remember, "", box.id]);
+  const late = page.hold(path);
+  await page.press(box);
+  await page.press(phone ? "root-back" : "settings-accounts");
+  assert.equal(row.hidden, true);
+  for (const [count, words] of [[1, "1 phone is remembered."], [2, "2 phones are remembered."]]) {
+    state = { remember: true, remembered: count };
+    await page.press("settings-phone");
+    if (count === 1) await late();
+    assert.ok(box.shown && box.checked && text(row).includes(words), words);
+    await page.press(phone ? "root-back" : "settings-accounts");
+  }
+}
+
 // Another press on the open Phone row reads it again, for example after the app has restarted. Only that press does: a new key
 // that is being asked for stays when the page comes back to the group by itself.
 {
@@ -1535,6 +1597,7 @@ for (const [access, words, broken] of [
   await page.press("settings-phone");
   assert.match(text(page.$("phone-access")), words);
   assert.equal(page.document.querySelectorAll("#phone-access img").length, access.restart_needed ? 1 : 0);
+  assert.equal(page.$("set-remember").shown, !!(access.active && access.url));
 }
 
 // A code that arrives after the group was left is not drawn, whichever part of it is late.
@@ -1594,6 +1657,7 @@ for (const [access, words, broken] of [
   await page.press("tab-settings");
   await page.press("settings-phone");
   assert.equal(text($("phone-access")), "Phone access is off.");
+  assert.equal($("set-remember").shown, false);
   assert.equal(text($("set-lan-connect")), "");
   server.online = false;
   await choose(page, box, true);
@@ -1604,8 +1668,9 @@ for (const [access, words, broken] of [
   assert.deepEqual(sent(page), [{ web_host: "0.0.0.0" }, { web_host: "0.0.0.0" }]);
   assert.equal(reason(box), "Saved. Restart the app for the network-access change to take effect.");
   assert.match(text($("phone-access")), /restart the app so your phone can connect/);
+  assert.equal($("set-remember").shown, false);
   assert.equal(text($("set-lan-connect")), "Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone " +
-    "(the board is at http://192.0.2.7:8765, but other devices must scan the code to pair first).");
+    "(the board is at http://192.0.2.7:8765; a phone that is not remembered must scan the code first).");
   await choose(page, box, false);
   assert.equal(text($("phone-access")), "Phone access is off.");
   assert.equal(text($("set-lan-connect")), "");
@@ -1622,12 +1687,12 @@ for (const [access, words, broken] of [
 
 // A new key asks once more, because every phone has to scan again. Then it replaces the code.
 {
-  let access = { active: true, enabled: true, address: "http://192.0.2.7:8765/", url: "http://192.0.2.7:8765/?key=first" };
+  let access = { ...answers["/api/phone-access"], url: "http://192.0.2.7:8765/?key=first", remember: true, remembered: 2 };
   let answer = never;
   const page = await start({
     "/api/phone-access": () => access,
     "/api/phone-access/new-key"() {
-      if (answer.ok) access = { ...access, url: access.url.replace("first", "second") };
+      if (answer.ok) access = { ...access, url: access.url.replace("first", "second"), remembered: 0 };
       return answer;
     },
   });
@@ -1670,6 +1735,7 @@ for (const [access, words, broken] of [
   await arrive();
   await page.pass(100);
   assert.match(code(), /second/);
+  assert.ok($("set-remember").checked && text($("set-remember").closest(".setting")).includes(noPhones));
   assert.deepEqual([$("pp-replace").shown, focused(page)], [false, "pp-new-key"]);
 }
 
@@ -1689,6 +1755,7 @@ for (const [access, words, broken] of [
   await page.press("root-back");
   await page.press("settings-phone");
   assert.equal($("set-lan-access").shown, false);
+  assert.equal($("set-remember").closest(".setting").shown, false);
   assert.match(text($("set-lan-access").closest(".setting")), new RegExp(there));
   assert.equal(text($("phone-access")), "", "it says so once");
   assert.deepEqual(page.asked("/api/phone-access"), []);

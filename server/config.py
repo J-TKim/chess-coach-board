@@ -5,11 +5,14 @@ Values can be overridden via environment variables.
 """
 from __future__ import annotations
 
+import ctypes
 import datetime
 import ipaddress
 import os
+import re
 import shutil
 import socket
+import struct
 import subprocess
 import sys
 import time
@@ -551,6 +554,7 @@ def board_url() -> str:
 
 
 _TUNNEL_PREFIXES = ("utun", "ipsec", "ppp", "tun", "wg")
+_NEIGHBOURS = (4, 17, 0, 2, 2, 0x400)
 _NETWORK_CHECK_INTERVAL = 3.0
 _NETWORK_CACHE: tuple[float, list[tuple[str, str]], list[tuple[str, str]]] | None = None
 
@@ -586,14 +590,18 @@ def _linux_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
     return [i for i in interfaces if i[0] in defaults], interfaces
 
 
-def _windows_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
-    routes = sorted(
-        (int(words[-1]), words[0] == words[1] == "0.0.0.0", words[-2])
+def _windows_routes() -> list[tuple[int, bool, str, str]]:
+    return sorted(
+        (int(words[-1]), words[0] == words[1] == "0.0.0.0", words[-2], words[-3])
         for words in map(str.split, _command_output("route", "print", "-4").splitlines())
         if len(words) > 4 and words[-1].isdigit()
     )
-    defaults = [("", ip) for _, is_default, ip in routes if is_default]
-    return defaults, [("", ip) for ip in dict.fromkeys(ip for _, _, ip in routes)]
+
+
+def _windows_network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
+    routes = _windows_routes()
+    defaults = [("", ip) for _, is_default, ip, _ in routes if is_default]
+    return defaults, [("", ip) for ip in dict.fromkeys(ip for _, _, ip, _ in routes)]
 
 
 def _is_lan_ipv4(ip: str) -> bool:
@@ -629,6 +637,81 @@ def _network() -> tuple[list[tuple[str, str]], list[tuple[str, str]]]:
 
 def _is_tunnel(interface: str) -> bool:
     return interface.startswith(_TUNNEL_PREFIXES)
+
+
+def _neighbour_table() -> bytes:
+    sysctl = ctypes.CDLL(None, use_errno=True).sysctl
+    name = (ctypes.c_int * len(_NEIGHBOURS))(*_NEIGHBOURS)
+    size = ctypes.c_size_t()
+    if sysctl(name, len(name), None, ctypes.byref(size), None, 0):
+        raise OSError(ctypes.get_errno(), "sysctl")
+    table = ctypes.create_string_buffer(size.value)
+    if sysctl(name, len(name), table, ctypes.byref(size), None, 0):
+        raise OSError(ctypes.get_errno(), "sysctl")
+    return table.raw[:size.value]
+
+
+def _neighbour(table: bytes, ip: str) -> str:
+    address = ipaddress.IPv4Address(ip).packed
+    while len(table) >= 92:
+        size, version, _, _, _, parts = struct.unpack_from("HBBHii", table)
+        if version != 5 or not 92 <= size <= len(table):
+            break
+        entry, table = table[92:size], table[size:]
+        if parts & 3 != 3 or entry[4:8] != address or entry[0] < 8 or entry[1] != 2:
+            continue
+        link = entry[(entry[0] + 3) & ~3:]
+        if len(link) >= 8 and link[1] == 18 and link[6] == 6:
+            start = 8 + link[5]
+            if start + 6 <= link[0] <= len(link):
+                return link[start:start + 6].hex(":")
+    return ""
+
+
+def hardware_address(ip: str) -> str | None:
+    if not _is_lan_ipv4(ip):
+        return None
+    try:
+        if sys.platform == "darwin":
+            output = _neighbour(_neighbour_table(), ip)
+            pattern = r"^(\S+)$"
+        elif sys.platform.startswith("linux"):
+            output = _command_output("ip", "neigh", "show", ip)
+            pattern = rf"^{re.escape(ip)}\s+(?!.*\b(?:FAILED|INCOMPLETE)\b).*\blladdr\s+(\S+)"
+        elif sys.platform == "win32":
+            output = _command_output("arp", "-a", ip)
+            pattern = rf"^\s*{re.escape(ip)}\s+(\S+)"
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    match = re.search(pattern, output, re.MULTILINE)
+    address = match[1].lower().replace("-", ":") if match else ""
+    if not re.fullmatch(r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}", address) or address.endswith(":00:00:00:00:00"):
+        return None
+    return address
+
+
+def router_address() -> str | None:
+    try:
+        if sys.platform == "darwin":
+            route = _command_output("route", "-n", "get", "default")
+            interfaces = _words_after(route, "interface:")
+            gateway = next(iter(_words_after(route, "gateway:")), "")
+        elif sys.platform.startswith("linux"):
+            route = _command_output("ip", "-4", "route", "show", "default").partition("\n")[0]
+            interfaces = _words_after(route, "dev")
+            gateway = next(iter(_words_after(route, "via")), "")
+        elif sys.platform == "win32":
+            interfaces = set()
+            gateway = next((gw for _, default, _, gw in _windows_routes() if default), "")
+        else:
+            return None
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if any(map(_is_tunnel, interfaces)) or not _is_lan_ipv4(gateway):
+        return None
+    return hardware_address(gateway)
 
 
 def lan_addresses() -> set[str]:

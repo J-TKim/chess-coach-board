@@ -2,8 +2,11 @@
 and the AI chat, plus the chat picking it up on phone questions."""
 from __future__ import annotations
 
+import ctypes
 import re
+import struct
 import subprocess
+import sys
 import time
 import types
 from pathlib import Path
@@ -13,6 +16,7 @@ from fastapi.testclient import TestClient
 
 from server import claude_bridge
 from server import config
+from server.config import _command_output, _neighbour_table
 from server.web import app as app_module
 from server.web import pairing
 
@@ -107,6 +111,10 @@ def test_chat_gives_the_exact_address_when_on(net):
     assert "PHONE ACCESS RIGHT NOW: ON" in p
     assert "http://192.168.1.20:8765" in p
     assert "stay on with the app running" in p
+    assert ("When the user asks how to use it on their phone, tell them to scan the QR code and mention that "
+            "this computer has to stay on with the app running") in claude_bridge._phone_access_facts()
+    assert "a phone that is not remembered must scan the code first" in claude_bridge._phone_access_facts()
+    assert "address alone is refused" not in p
     # The pairing key is kept across restarts, so the chat must not say otherwise.
     assert "stays paired when the app restarts" in p
     assert "restarting the app means scanning again" not in p
@@ -117,7 +125,8 @@ def test_chat_explains_how_to_turn_it_on_when_off(net):
     assert "PHONE ACCESS RIGHT NOW: OFF" in p
     assert 'open Settings → Phone, turn on "Allow other devices on my network to connect", restart the app' in p
     assert "http://192.168.1.20:8765" in p
-    assert "scan the QR code with a phone" in p and "typing the address alone is refused" in p
+    assert "scan the QR code with a phone" in p and "a phone that is not remembered must scan the code first" in p
+    assert "address alone is refused" not in p
 
 
 def test_chat_mentions_restart_when_pending(net):
@@ -131,6 +140,9 @@ def test_chat_knows_the_connection_troubleshooting(net):
     p = _prompt("my phone can't connect, why?")
     for hint in ("same Wi-Fi", "guest", "firewall", "router", "VPN", "Not secure"):
         assert hint in p, hint
+    for hint in ("Remember phones on this network", "any browser", "Private Wi-Fi Address", "change of the router",
+                 "still on", "scan once more"):
+        assert hint in claude_bridge._APP_HELP, hint
 
 
 def test_the_app_help_only_names_controls_the_page_has():
@@ -159,7 +171,7 @@ def test_phone_facts_never_break_the_prompt(net):
 
 
 # --- Which address the QR code shows: the default-route interface's, never a VPN tunnel's ---------
-# Every route/interface listing below is faked; no test reads this computer's network.
+# The route and interface listings below are faked.
 
 DARWIN_LO0 = (
     "lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384\n"
@@ -433,3 +445,178 @@ def test_phone_access_endpoint_carries_the_interface_and_the_vpn(board):
     body = TestClient(app_module.create_app()).get("/api/phone-access").json()
     assert body["address"] == "http://192.168.1.20:8765"
     assert body["interface"] == "en0" and body["vpn"] is True
+
+
+GATEWAY = "192.168.1.1"
+ROUTER = "00:00:5e:00:53:01"
+DARWIN_DEFAULT = ("route", "-n", "get", "default")
+LINUX_DEFAULT = ("ip", "-4", "route", "show", "default")
+WINDOWS_DEFAULT = ("route", "print", "-4")
+
+
+def test_nonzero_exit_keeps_interface_addresses(monkeypatch):
+    outputs = {
+        DARWIN_DEFAULT: (1, ""),
+        ("ifconfig",): (0, DARWIN_EN0),
+    }
+
+    def run(argv, check=False, **kwargs):
+        result = subprocess.CompletedProcess(argv, *outputs[argv])
+        if check:
+            result.check_returncode()
+        return result
+
+    monkeypatch.setattr(config.sys, "platform", "darwin")
+    monkeypatch.setattr(subprocess, "run", run)
+    monkeypatch.setattr(config, "_command_output", _command_output)
+    assert config.lan_addresses() == {"192.168.1.20"}
+
+
+@pytest.mark.parametrize("platform, command, output", [
+    ("linux", ("ip", "neigh", "show"), "192.168.1.1 dev wlp3s0 lladdr 00:00:5e:00:53:01 REACHABLE"),
+    ("win32", ("arp", "-a"), "\nInterface: 192.168.1.20 --- 0x5\n  Internetadresse Physische Adresse Typ\n"
+                            "  192.168.1.1    00-00-5E-00-53-01    dynamisch\n"),
+])
+def test_hardware_address_is_normalized_and_read_again(monkeypatch, platform, command, output):
+    argv = (*command, GATEWAY)
+    outputs = {argv: output}
+    _on(monkeypatch, platform, outputs)
+    assert config.hardware_address(GATEWAY) == ROUTER
+    outputs[argv] = ""
+    assert config.hardware_address(GATEWAY) is None
+
+
+@pytest.mark.parametrize("platform, command, output", [
+    ("linux", ("ip", "neigh", "show"), "192.168.1.1 dev wlp3s0 FAILED"),
+    ("linux", ("ip", "neigh", "show"), "192.168.1.1 dev wlp3s0 lladdr 00:00:5e:00:53:01 FAILED"),
+    ("linux", ("ip", "neigh", "show"), "192.168.1.1 dev wlp3s0 lladdr 00:00:5e:00:53:001 STALE"),
+    ("win32", ("arp", "-a"), "Keine ARP-Einträge gefunden."),
+    ("win32", ("arp", "-a"), "  192.168.1.10  00-00-5e-00-53-01 dynamic"),
+])
+def test_only_a_complete_entry_for_this_ip_counts(monkeypatch, platform, command, output):
+    _on(monkeypatch, platform, {(*command, GATEWAY): output})
+    assert config.hardware_address(GATEWAY) is None
+
+
+@pytest.mark.parametrize("platform, command, route", [
+    ("darwin", DARWIN_DEFAULT, _darwin_route("en0")),
+    ("linux", LINUX_DEFAULT, LINUX_ROUTE + "default via 10.8.0.1 dev tun0 metric 900\n"),
+    ("win32", WINDOWS_DEFAULT, "0.0.0.0 0.0.0.0 10.8.0.1 10.8.0.2 105\n" + _windows_route_print()),
+])
+def test_router_is_the_current_default_gateway(monkeypatch, platform, command, route):
+    outputs = {command: route}
+    _on(monkeypatch, platform, outputs)
+    monkeypatch.setattr(config, "hardware_address", {GATEWAY: ROUTER}.__getitem__)
+    assert config.router_address() == ROUTER
+    outputs[command] = ""
+    assert config.router_address() is None
+
+
+@pytest.mark.parametrize("platform, command, route", [
+    ("darwin", DARWIN_DEFAULT, _darwin_route("utun8")),
+    ("darwin", DARWIN_DEFAULT, _darwin_route("en0").replace(GATEWAY, "link#5")),
+    ("linux", LINUX_DEFAULT, "default dev tun0 metric 10\n" + LINUX_ROUTE),
+    ("linux", LINUX_DEFAULT, "default via 10.8.0.1 dev wg0\n" + LINUX_ROUTE),
+    ("linux", LINUX_DEFAULT, "default dev eth0\n" + LINUX_ROUTE),
+    ("win32", WINDOWS_DEFAULT, "0.0.0.0 0.0.0.0 On-link 10.8.0.2 5\n" + _windows_route_print()),
+    ("win32", WINDOWS_DEFAULT, _windows_route_print() + "0.0.0.0 0.0.0.0 Auf Verbindung 10.8.0.2 5\n"),
+])
+def test_no_neighbour_lookup_for_tunnels_or_missing_gateways(monkeypatch, platform, command, route):
+    _on(monkeypatch, platform, {command: route})
+    assert config.router_address() is None
+
+
+@pytest.mark.parametrize("platform, error", [
+    ("darwin", FileNotFoundError()), ("linux", subprocess.TimeoutExpired("ip", 3)),
+    ("win32", subprocess.CalledProcessError(1, "arp")), ("freebsd14", AssertionError("no reader")),
+])
+def test_unavailable_commands_give_no_addresses(monkeypatch, platform, error):
+    monkeypatch.setattr(config.sys, "platform", platform)
+    monkeypatch.setattr(config, "_command_output", _raises(error))
+    if platform != "darwin":
+        assert config.hardware_address(GATEWAY) is None
+    assert config.router_address() is None
+
+
+def test_the_network_guard_also_refuses_arp(_no_network_commands, monkeypatch):
+    monkeypatch.setattr(subprocess, "Popen", _raises(AssertionError("arp got past the guard")))
+    with pytest.raises(FileNotFoundError):
+        subprocess.run(["arp", "-a", GATEWAY])
+    assert _no_network_commands == [("arp", "-a", GATEWAY)]
+    _no_network_commands.clear()
+
+
+def test_the_network_guard_refuses_the_neighbour_table(_no_network_commands, monkeypatch):
+    monkeypatch.setattr(ctypes, "CDLL", _raises(AssertionError("sysctl got past the guard")))
+    with pytest.raises(OSError):
+        config._neighbour_table()
+    assert _no_network_commands == [("_neighbour_table",)]
+    _no_network_commands.clear()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the neighbour table uses macOS route messages")
+def test_mac_neighbour_table_messages():
+    table = memoryview(_neighbour_table())
+    offset = 0
+    while offset + 92 <= len(table):
+        size, version, _, _, flags, parts = struct.unpack_from("HBBHii", table, offset)
+        assert 100 <= size <= len(table) - offset
+        assert version == 5
+        assert flags & 0x400
+        assert parts & 1
+        assert 8 <= table[offset + 92] <= size - 92
+        assert table[offset + 93] == 2
+        offset += size
+    assert offset == len(table)
+
+
+def test_mac_skips_an_incomplete_entry_for_the_same_phone(monkeypatch, neighbour_entry):
+    _on(monkeypatch, "darwin", {})
+    phone = "192.168.1.50"
+    device = "00:00:5e:00:53:50"
+    table = neighbour_entry(phone, "") + neighbour_entry(phone, device, b"en1")
+    monkeypatch.setattr(config, "_neighbour_table", lambda: table)
+    assert config.hardware_address(phone) == device
+
+
+def test_mac_reads_the_latest_table_for_the_requested_ip(monkeypatch, neighbour_entry):
+    _on(monkeypatch, "darwin", {})
+    phone = "192.168.1.50"
+    device = "00:00:5e:00:53:50"
+    table = neighbour_entry(GATEWAY, ROUTER, b"") + neighbour_entry(phone, device)
+    monkeypatch.setattr(config, "_neighbour_table", lambda: table)
+    assert config.hardware_address(phone) == device
+    assert config.hardware_address(GATEWAY) == ROUTER
+    assert config.hardware_address("192.168.1.51") is None
+    table = b""
+    assert config.hardware_address(phone) is None
+    monkeypatch.setattr(config, "_neighbour_table", _raises(OSError("sysctl")))
+    assert config.hardware_address(GATEWAY) is None
+
+
+def test_mac_rejects_incomplete_or_malformed_messages(monkeypatch, neighbour_entry):
+    _on(monkeypatch, "darwin", {})
+    valid = neighbour_entry(GATEWAY, ROUTER)
+    link = 92 + 16
+    monkeypatch.setattr(config, "_neighbour_table", lambda: table)
+    for table in (neighbour_entry(GATEWAY, ""), valid[:91], valid[:-1], valid[:link + 13]):
+        assert config.hardware_address(GATEWAY) is None
+    for offset, value in [
+        (0, 0), (0, 91), (2, 4), (12, 1), (12, 2), (92, 0), (92, 255), (93, 10),
+        (link, 10), (link, 255), (link + 1, 2), (link + 5, 19), (link + 6, 5),
+    ]:
+        damaged = bytearray(valid)
+        damaged[offset] = value
+        table = bytes(damaged)
+        assert config.hardware_address(GATEWAY) is None, offset
+
+
+@pytest.mark.parametrize("address", ["02:00:00:00:00:00", "00:00:00:00:00:00"])
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+def test_stand_ins_are_not_hardware_addresses(monkeypatch, neighbour_entry, platform, address):
+    _on(monkeypatch, platform, {
+        ("ip", "neigh", "show", GATEWAY): f"{GATEWAY} dev wlp3s0 lladdr {address} REACHABLE",
+        ("arp", "-a", GATEWAY): f"  {GATEWAY}  {address.replace(':', '-')} dynamic",
+    })
+    monkeypatch.setattr(config, "_neighbour_table", lambda: neighbour_entry(GATEWAY, address))
+    assert config.hardware_address(GATEWAY) is None

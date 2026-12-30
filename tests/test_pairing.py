@@ -9,8 +9,10 @@ import os
 import stat
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from http.cookies import SimpleCookie
 from textwrap import dedent
+from threading import Event
 
 import pytest
 from fastapi.responses import Response, StreamingResponse
@@ -37,9 +39,9 @@ def lan(monkeypatch):
     return monkeypatch
 
 
-def _phone():
+def _phone(client=PHONE):
     return TestClient(
-        app_module.create_app(), client=PHONE, base_url=f"http://{BOARD}", follow_redirects=False
+        app_module.create_app(), client=client, base_url=f"http://{BOARD}", follow_redirects=False
     )
 
 
@@ -446,3 +448,416 @@ def test_phone_using_the_tunnel_address_is_refused(vpn):
         app_module.create_app(), client=PHONE, base_url="http://10.8.0.2:8765", follow_redirects=False
     )
     assert c.get("/?pair=test-key").status_code == 403
+
+
+ACCESS = "/api/phone-access"
+REMEMBER = ACCESS + "/remember"
+ROUTER = "00:00:5e:00:53:01"
+DEVICE = "00:00:5e:00:53:50"
+OTHER = "00:00:5e:00:53:51"
+DEFAULT = ("ip", "-4", "route", "show", "default")
+GATEWAY = ("ip", "neigh", "show", "192.168.1.1")
+NEIGHBOUR = ("ip", "neigh", "show", PHONE[0])
+NO_ROUTER = (
+    "Couldn't find the router of this network. If a VPN is on, pause it and try again. "
+    "If that doesn't help, the system may be hiding it from the app. Phones can't be remembered then."
+)
+
+
+@pytest.fixture
+def home(fresh, lan):
+    outputs = {
+        DEFAULT: "default via 192.168.1.1 dev wlp3s0",
+        GATEWAY: f"192.168.1.1 dev wlp3s0 lladdr {ROUTER} REACHABLE",
+        NEIGHBOUR: f"{PHONE[0]} dev wlp3s0 lladdr {DEVICE} REACHABLE",
+    }
+
+    def read(*argv):
+        output = outputs[argv]
+        if isinstance(output, Exception):
+            raise output
+        return output
+
+    lan.setattr(config.sys, "platform", "linux")
+    lan.setattr(config, "_read_network", lambda: VPN_NETWORK)
+    lan.setattr(config, "_command_output", read)
+    return outputs
+
+
+def _switch(on, count=0):
+    answer = _computer().post(REMEMBER, json={"on": on})
+    assert answer.status_code == 200
+    assert answer.json() == {"ok": True, "remember": on, "remembered": count}
+
+
+def _status(on, count=0):
+    answer = _computer().get(ACCESS)
+    assert ROUTER not in answer.text and DEVICE not in answer.text
+    body = answer.json()
+    assert body["remember"] is on and body["remembered"] == count
+    return body["url"]
+
+
+def _file(folder):
+    return json.loads((folder / "pairing.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("first", ["link", "cookie", "head"])
+def test_a_scan_or_paired_page_start_admits_another_browser(home, fresh, first):
+    phone = _phone()
+    url = _status(False)
+    if first == "link":
+        _switch(True)
+    scan = phone.get(url)
+    assert scan.status_code == 303
+    if first != "link":
+        _switch(True)
+        assert phone.request("HEAD" if first == "head" else "GET", "/").status_code == 200
+    assert _file(fresh)["devices"] == [DEVICE]
+    _status(True, 1)
+    browser = _phone(("::ffff:" + PHONE[0], PHONE[1]))
+    page = browser.get("/")
+    assert page.status_code == 200 and page.content == _computer().get("/").content
+    assert page.headers["set-cookie"] == scan.headers["set-cookie"]
+    assert browser.get("/api/app-config").status_code == 200
+    assert browser.post("/api/chat-reset", headers={"Origin": f"http://{BOARD}"}).status_code == 200
+    assert browser.post("/api/chat-reset", headers={"Origin": "http://evil.example"}).status_code == 403
+
+
+def test_only_a_page_start_can_use_or_learn_a_device(home, fresh):
+    url = _status(False)
+    paired = _pair(url)
+    _switch(True)
+    home.clear()
+    for path in ("/api/app-config", "/main.js"):
+        assert paired.get(path).status_code == 200
+    assert paired.post("/api/chat-reset").status_code == 200
+    assert _file(fresh)["devices"] == []
+    (fresh / "pairing.json").write_text(json.dumps(dict(_file(fresh), devices=[DEVICE])))
+    for method, path in [("GET", "/api/app-config"), ("GET", "/main.js"), ("POST", "/"),
+                         ("OPTIONS", "/"), ("GET", "/?pair=wrong"), ("HEAD", "/?pair=")]:
+        response = _phone().request(method, path)
+        assert response.status_code == 401 and "set-cookie" not in response.headers
+    assert _file(fresh)["devices"] == [DEVICE]
+
+
+@pytest.mark.parametrize("failure", [
+    "another", "away", "missing", "incomplete", "failed", "timeout", "vpn", "ipv6",
+])
+def test_unknown_or_unavailable_device_needs_a_key(home, fresh, failure):
+    _switch(True)
+    url = _status(True)
+    _pair(url)
+    client = PHONE
+    if failure == "another":
+        client = ("192.168.1.51", 50001)
+        home[(*NEIGHBOUR[:-1], client[0])] = f"{client[0]} dev wlp3s0 lladdr {OTHER} REACHABLE"
+    elif failure == "away":
+        home[GATEWAY] = home[GATEWAY].replace(ROUTER, OTHER)
+    elif failure == "vpn":
+        home[DEFAULT] = "default dev tun0\n" + home[DEFAULT]
+    elif failure == "ipv6":
+        client = ("2001:db8::50", 50001)
+        home.clear()
+    else:
+        home[NEIGHBOUR] = {
+            "missing": "", "incomplete": f"{PHONE[0]} dev wlp3s0 INCOMPLETE",
+            "failed": OSError(), "timeout": subprocess.TimeoutExpired("ip", 3),
+        }[failure]
+    browser = _phone(client)
+    response = browser.get("/")
+    assert response.status_code == 401 and "set-cookie" not in response.headers
+    assert _file(fresh)["devices"] == [DEVICE]
+    assert browser.get(url).status_code == 303
+    assert browser.get("/").status_code == 200
+    if failure == "another":
+        _status(True, 2)
+        assert _file(fresh)["devices"] == [DEVICE, OTHER]
+    else:
+        assert _file(fresh)["devices"] == [DEVICE]
+
+
+def test_the_router_cannot_be_remembered_or_recognized(home, fresh):
+    _switch(True)
+    home[NEIGHBOUR] = home[NEIGHBOUR].replace(DEVICE, ROUTER)
+    phone = _pair(_status(True))
+    assert phone.get("/").status_code == 200
+    assert _file(fresh)["devices"] == []
+    (fresh / "pairing.json").write_text(json.dumps(dict(_file(fresh), devices=[ROUTER])))
+    assert _phone().get("/").status_code == 401
+    _status(True, 1)
+    _switch(True, 1)
+
+
+def test_off_runs_no_command_and_leaves_paired_browsers_alone(home, fresh):
+    url = _status(False)
+    key = _saved(fresh)
+    network = home.copy()
+    home.clear()
+    assert _phone().get("/").status_code == 401
+    assert _pair(url).get("/").status_code == 200
+    assert _file(fresh) == {"token": key}
+    home.update(network)
+    _switch(True)
+    paired = _pair(url)
+    _status(True, 1)
+    _switch(False)
+    home.clear()
+    assert paired.get("/").status_code == 200
+    assert _phone().get("/").status_code == 401
+    assert _file(fresh) == {"token": key}
+
+
+def test_new_key_forgets_devices_but_keeps_the_switch(home, fresh):
+    _switch(True)
+    old = _pair(_status(True))
+    _status(True, 1)
+    assert _computer().post(ACCESS + "/new-key").json() == {"ok": True}
+    url = _status(True)
+    assert _file(fresh) == {"token": _saved(fresh), "network": ROUTER, "devices": []}
+    assert old.get("/").status_code == 401
+    assert _phone().get("/").status_code == 401
+    _pair(url)
+    _status(True, 1)
+    assert _phone().head("/").status_code == 200
+
+
+def test_remembered_devices_follow_the_router_across_restarts(home, fresh):
+    _switch(True)
+    url = _status(True)
+    _pair(url)
+    _restart()
+    assert _phone().get("/").status_code == 200
+    _switch(True, 1)
+    gateway = home[GATEWAY]
+    for replace in (False, True):
+        home[GATEWAY] = gateway.replace(ROUTER, OTHER)
+        assert _status(False) == url
+        assert _phone().get("/").status_code == 401
+        home[NEIGHBOUR] = home[NEIGHBOUR].replace(DEVICE, "00:00:5e:00:53:52")
+        assert _pair(url).get("/").status_code == 200
+        assert _file(fresh)["devices"] == [DEVICE]
+        if replace:
+            _switch(True)
+            assert _file(fresh)["network"] == OTHER
+        home[GATEWAY] = gateway
+        _status(not replace, 0 if replace else 1)
+
+
+def test_no_router_refuses_enabling_and_allows_forgetting(home, fresh):
+    _switch(True)
+    _pair(_status(True))
+    home[DEFAULT] = "default dev tun0"
+    _status(False)
+    r = _computer().post(REMEMBER, json={"on": True})
+    assert r.status_code == 409
+    assert r.json() == {"ok": False, "error": NO_ROUTER}
+    assert _file(fresh)["devices"] == [DEVICE]
+    _switch(False)
+    assert set(_file(fresh)) == {"token"}
+
+
+def test_only_this_computer_sees_and_changes_the_switch(home, lan):
+    _switch(True)
+    phone = _pair(_status(True))
+    assert _phone().post(REMEMBER, json={"on": False}).status_code == 401
+    r = phone.post(REMEMBER, json={"on": False})
+    assert r.status_code == 403
+    assert r.json() == {"ok": False, "error": "Only the computer running the app can change this."}
+    _status(True, 1)
+    home.clear()
+    for r in (phone.get(ACCESS), phone.get("/api/settings"), phone.get("/api/app-config"), _computer().get("/")):
+        assert r.status_code == 200
+        assert not any(secret in r.text for secret in (ROUTER, DEVICE, '"remember"', '"remembered"'))
+    lan.setattr(config, "lan_ip", lambda: None)
+    assert "remember" not in _computer().get(ACCESS).text
+    lan.setattr(config, "WEB_BOUND_HOST", "127.0.0.1")
+    assert "remember" not in _computer().get(ACCESS).text
+
+
+def test_recognition_sends_the_full_page_every_time_even_with_validators(home):
+    _switch(True)
+    paired = _pair(_status(True))
+    page = paired.get("/")
+    for headers in ({}, {}, {"If-None-Match": page.headers["etag"]}, {"If-Modified-Since": page.headers["last-modified"]}):
+        response = _phone().get("/", headers=headers)
+        assert response.status_code == 200 and response.content == page.content
+        assert "location" not in response.headers and "set-cookie" in response.headers
+        if headers:
+            assert paired.get("/", headers=headers).status_code == 304
+
+
+def test_host_and_origin_are_checked_before_recognition(home):
+    _switch(True)
+    _pair(_status(True))
+    home.clear()
+    for headers in ({"Host": "evil.example"}, {"Origin": "http://evil.example"}):
+        r = _phone().get("/", headers=headers)
+        assert r.status_code == 403 and "set-cookie" not in r.headers
+
+
+def test_switch_and_devices_keep_the_private_key_file(home, fresh, lan):
+    key = pairing.get_token()
+    path = fresh / "pairing.json"
+
+    def check_file():
+        assert list(fresh.iterdir()) == [path]
+        assert _saved(fresh) == key
+        if os.name == "posix":
+            assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+    _switch(True)
+    check_file()
+    phone = _pair(_status(True))
+    check_file()
+    with lan.context() as patch:
+        patch.setattr(pairing.os, "replace", lambda *args: pytest.fail("wrote an unchanged list"))
+        assert phone.get("/").status_code == 200
+        _switch(True, 1)
+    _switch(False)
+    check_file()
+
+
+@pytest.mark.parametrize("network, devices, on", [
+    ([ROUTER], [DEVICE], False), (True, [DEVICE], False), (ROUTER, DEVICE, True),
+    (ROUTER, {"address": DEVICE}, True),
+])
+def test_bad_phone_fields_keep_the_key(home, fresh, network, devices, on):
+    (fresh / "pairing.json").write_text(json.dumps({"token": "test-key", "network": network, "devices": devices}))
+    assert _status(on) == f"http://{BOARD}/?pair=test-key"
+    assert _phone().get("/").status_code == 401
+    assert _paired().get("/api/app-config").status_code == 200
+    assert _saved(fresh) == "test-key"
+
+
+def test_a_device_added_by_hand_is_recognized_without_restart(home, fresh):
+    key = pairing.get_token()
+    path = fresh / "pairing.json"
+    path.write_text(json.dumps({"token": key, "network": ROUTER, "devices": []}))
+    phone = _phone()
+    assert phone.get("/").status_code == 401
+    path.write_text(json.dumps(dict(_file(fresh), devices=[DEVICE])))
+    page = phone.get("/")
+    assert page.status_code == 200 and page.cookies[pairing.COOKIE_NAME] == key
+    assert DEVICE not in page.text and ROUTER not in page.text
+
+
+def test_a_failed_write_refuses_the_switch_but_allows_pairing(home, fresh, lan):
+    def refuse(*args):
+        raise PermissionError("read only")
+
+    url = _status(False)
+    with lan.context() as patch:
+        patch.setattr(pairing.os, "replace", refuse)
+        r = _computer().post(REMEMBER, json={"on": True})
+        assert r.status_code == 500 and r.json() == {"ok": False, "error": "Could not save this (read only)."}
+        _status(False)
+    _switch(True)
+    lan.setattr(pairing.os, "replace", refuse)
+    assert _pair(url).get("/").status_code == 200
+    _status(True)
+    assert list(fresh.iterdir()) == [fresh / "pairing.json"]
+
+
+@pytest.mark.parametrize("change", ["new-key", "off"])
+def test_a_switch_change_or_new_key_wins_during_a_neighbour_lookup(home, fresh, lan, change):
+    _switch(True)
+    url = _status(True)
+    key = _saved(fresh)
+    looking, resume = Event(), Event()
+    read = config._command_output
+
+    def pause(*argv):
+        if argv == NEIGHBOUR:
+            looking.set()
+            assert resume.wait(5)
+        return read(*argv)
+
+    lan.setattr(config, "_command_output", pause)
+    with ThreadPoolExecutor() as worker:
+        page = worker.submit(_phone().get, url)
+        try:
+            assert looking.wait(5)
+            if change == "off":
+                _switch(False)
+            else:
+                key = pairing.reset_token()
+        finally:
+            resume.set()
+        answer = page.result()
+    if change == "off":
+        assert _file(fresh) == {"token": key}
+        _status(False)
+    else:
+        assert _file(fresh) == {"token": key, "network": ROUTER, "devices": []}
+        assert answer.cookies.get(pairing.COOKIE_NAME) != key
+    assert _phone().get("/").status_code == 401
+
+
+def test_no_router_and_no_saved_network_mean_off(home):
+    home[DEFAULT] = ""
+    _status(False)
+    assert pairing.set_remember(True) is None
+
+
+def test_turning_off_again_leaves_the_token_file_alone(home, lan):
+    _status(False)
+    lan.setattr(pairing.os, "replace", lambda *args: pytest.fail("wrote an unchanged file"))
+    _switch(False)
+
+
+@pytest.fixture
+def mac(home, lan):
+    lan.setattr(config.sys, "platform", "darwin")
+    home.clear()
+    home[("route", "-n", "get", "default")] = "gateway: 192.168.1.1\ninterface: en0\n"
+    table = bytearray()
+    lan.setattr(config, "_neighbour_table", lambda: bytes(table))
+    return table
+
+
+def test_mac_stand_ins_cannot_enable_the_switch_or_admit_either_phone(mac, fresh, neighbour_entry):
+    stand_in = "02:00:00:00:00:00"
+    phones = [PHONE, ("192.168.1.51", 50001)]
+    for ip in ("192.168.1.1", PHONE[0], phones[1][0]):
+        mac.extend(neighbour_entry(ip, stand_in))
+    r = _computer().post(REMEMBER, json={"on": True})
+    assert r.status_code == 409
+    assert r.json() == {"ok": False, "error": NO_ROUTER}
+    assert set(_file(fresh)) == {"token"}
+    (fresh / "pairing.json").write_text(json.dumps(dict(_file(fresh), network=stand_in, devices=[stand_in])))
+    _status(False)
+    for client in phones:
+        response = _phone(client).get("/")
+        assert response.status_code == 401 and "set-cookie" not in response.headers
+
+
+def test_mac_table_loss_and_recovery_keep_remembered_phones(mac, fresh, neighbour_entry):
+    mac.extend(neighbour_entry("192.168.1.1", ROUTER) + neighbour_entry(PHONE[0], DEVICE))
+    _switch(True)
+    url = _status(True)
+    paired = _pair(url)
+    saved = _file(fresh)
+    visible = mac.copy()
+    mac.clear()
+    assert _status(False) == url
+    assert _phone().get("/").status_code == 401
+    assert paired.get("/").status_code == 200
+    assert _pair(url).get("/").status_code == 200
+    assert _file(fresh) == saved
+    mac.extend(visible)
+    _status(True, 1)
+    assert _phone().get("/").status_code == 200
+
+
+@pytest.mark.parametrize("ip", ["192.168.1.20", "192.168.2.30"])
+def test_own_lan_addresses_neither_join_nor_use_the_phone_list(mac, fresh, neighbour_entry, ip):
+    mac.extend(neighbour_entry("192.168.1.1", ROUTER) + neighbour_entry(ip, OTHER))
+    _switch(True)
+    browser = _phone((ip, 50000))
+    assert browser.get(_status(True)).status_code == 303
+    assert browser.get("/").status_code == 200
+    assert _file(fresh)["devices"] == []
+    (fresh / "pairing.json").write_text(json.dumps(dict(_file(fresh), devices=[OTHER])))
+    response = _phone((ip, 50000)).get("/")
+    assert response.status_code == 401 and "set-cookie" not in response.headers
