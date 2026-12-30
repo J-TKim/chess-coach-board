@@ -1262,12 +1262,20 @@ def test_default_pick_next_and_serve_key_keep_the_same_order():
 def _pool_of(monkeypatch, kinds, deciding=()):
     """Copies of cards in the order of `kinds`: "usu" is the pool u0, s0, u1.
 
-    U needs two moves. Only u and S start with a check."""
+    U and F need two moves, with a recapture on ply four for F. T and t take three moves, t all on one square."""
     two, _ = ps.unsafe_card(_cand(*QUIET_FORK, "hung_piece"))
     safe = _card(BEST)
     copies = {"u": _card(MATED), "U": two, "s": safe, "S": safe}
+    for letter, position in (
+        ("T", (LADDER, "Ke3", "Kg3", MATE_IN_THREE)),
+        ("t", (TRADE, "Ncd5", "Rxd7", "Nxd5 Nxd5 Rxd5 Rxd5 Qxd5")),
+        ("F", (EXCHANGE, "h6", "Red8", "Nc7 Rac8 Nxe8 Rxe8")),
+    ):
+        if letter in kinds:
+            (card,), _ = ps.safety_pool([_mistake(*position)])
+            copies[letter] = card
     cards = [
-        dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind in "uS")
+        dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind in "uST")
         for n, kind in enumerate(kinds)
     ]
     recent = {card_id: "2026-12-09" for card_id in deciding}
@@ -1376,6 +1384,19 @@ def test_new_cards_of_a_lost_game_come_first_and_the_turn_goes_on_after_them(boa
     assert _play(monkeypatch, {}, 10) == served.split()
 
 
+@pytest.mark.parametrize(("kinds", "deciding", "days"), [
+    ("TTTTUUUUUUuuuuu", [], ["U0 U1 u0 U2 U3", "u1 U4 U5 u2 T0", "T1 u3 T2 T3 u4"]),
+    ("TTTTUUuuuu", ["T1", "U1"], ["U1 U0 u0 T0 T1", "u1 T2 T3 u2 u3"]),
+    ("ttUUUUUUuu", ["t1"], ["U0 U1 u0 U2 U3", "u1 U4 U5 t0 t1"]),
+    ("TTUFUUuuuu", [], ["U0 F0 u0 U1 U2", "u1 T0 T1 u2 u3"]),
+], ids=["keep-the-turn", "recent-losses", "exchange-on-one-square", "taking-back-on-ply-four"])
+def test_new_cards_with_three_moves_wait_for_shorter_cards_of_their_turn(board, monkeypatch, kinds, deciding, days):
+    _pool_of(monkeypatch, kinds + "s" * len(kinds), deciding=deciding)
+    docs = {}
+    for day, expected in enumerate(days, start=10):
+        assert [key for key in _play(monkeypatch, docs, day) if key[0] != "s"] == expected.split()
+
+
 @pytest.mark.parametrize(("kinds", "served"), [
     ("us" * 9 + "US", "S0 s0 U0 s1 s2 u0 u1 s3 u2 u3"),
     ("us" * 8 + "US" * 2, "S0 s0 U0 s1 S1 U1 u0 s2 u1 u2"),
@@ -1405,14 +1426,16 @@ def test_a_day_with_returning_cards_has_five_of_each_answer(board, monkeypatch, 
 
 
 @pytest.mark.parametrize(("docs", "returning"), [
-    (_missed("u", 2, 8) | _missed("U", 3, 9), "U0 U1"),
-    (_missed("u", 6, 8) | _missed("U", 3, 9), "U0 U1"),
+    (_missed("u", 2, 8) | _missed("U", 3, 9), "U0 u0"),
+    (_missed("u", 6, 8) | _missed("U", 3, 9), "U0 u0"),
     (_missed("u", 3, 7) | _missed("u", 1, 8) | _missed("U", 1, 9), "U0 u1"),
-    (_missed("u", 1, 7) | _missed("U", 2, 8) | _missed("U", 1, 9), "U1 U0"),
+    (_missed("u", 1, 7) | _missed("U", 2, 8) | _missed("U", 1, 9), "U1 u0"),
+    (_missed("U", 3, 7) | _missed("U", 1, 9), "U1 U2"),
     (_missed("u", 3, 7) | _missed("u", 2, 8) | _missed("u", 1, 9), "u2 u1"),
-], ids=["two-moves-first", "past-four-older-misses", "one-two-move-card", "older-U-first", "only-u"])
-def test_missed_unsafe_cards_return_two_moves_first_then_oldest_first(board, monkeypatch, docs, returning):
-    _pool_of(monkeypatch, "uUs" * 10)
+    (_missed("T", 1, 7) | _missed("t", 1, 7) | _missed("U", 1, 8) | _missed("u", 1, 8), "T0 t0"),
+], ids=["one-of-each", "past-four-older-misses", "one-two-move-card", "older-U-first", "only-U", "only-u", "three-moves"])
+def test_missed_unsafe_cards_return_oldest_of_each_kind_two_moves_first(board, monkeypatch, docs, returning):
+    _pool_of(monkeypatch, "uUs" * 10 + "Tt")
     missed = set(docs)
     assert [card_id for card_id in _play(monkeypatch, docs, 10) if card_id in missed] == returning.split()
 
@@ -1420,9 +1443,9 @@ def test_missed_unsafe_cards_return_two_moves_first_then_oldest_first(board, mon
 def test_two_missed_unsafe_cards_return_each_day_until_they_are_due_again(board, monkeypatch):
     # Four older safe cards still return. After a right answer each card is due again three days later.
     _pool_of(monkeypatch, "uUs" * 20)
-    docs = _missed("s", 4, 7) | _missed("u", 3, 8) | _missed("U", 3, 9)
+    docs = _missed("s", 4, 7) | _missed("u", 4, 8) | _missed("U", 2, 9)
     missed = set(docs)
-    for day, returning in enumerate(("s0 s1 s2 U0 s3 U1", "U2 u0", "u1 u2", "s0 s1 s2 s3 U0 U1"), start=10):
+    for day, returning in enumerate(("s0 s1 s2 U0 s3 u0", "U1 u1", "u2 u3", "s0 s1 s2 s3 U0 u0"), start=10):
         assert [card_id for card_id in _play(monkeypatch, docs, day) if card_id in missed] == returning.split()
 
 
@@ -1436,12 +1459,12 @@ def test_a_day_with_returning_cards_serves_each_card_once_before_any_again(board
 
 def test_fourteen_days_of_returning_safety_cards(board, monkeypatch):
     # The first ten cards of the pool, served while nothing is due yet, have five of each kind.
-    _pool_of(monkeypatch, "ussu" * 40)
+    _pool_of(monkeypatch, "ussU" * 40)
     docs = {}
 
     def serve(day, turn, ok):
         card_id, = _play(monkeypatch, docs, 1 + day, count=1, ok=ok)
-        return card_id, card_id[0]
+        return card_id, card_id[0].lower()
 
     play_fourteen_days(serve, "us", most_per_side={"u": 2, "s": 3})
 

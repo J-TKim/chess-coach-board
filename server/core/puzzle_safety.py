@@ -7,6 +7,7 @@ import os
 import threading
 import time
 from collections import Counter
+from itertools import islice
 from typing import Optional
 
 import chess
@@ -628,16 +629,19 @@ def pick_daily(
     missed = puzzle_mistakes.missed_today(due, kinds)
     if unsafe := [card_id for card_id in due if kinds[card_id] == UNSAFE]:
         by_id = {card["id"]: card for card in cards}
-        unsafe.sort(key=lambda card_id: not needs_two_moves(by_id[card_id]))
+        groups = {card_id: needs_two_moves(by_id[card_id]) for card_id in unsafe}
+        ordered = puzzle_mistakes.in_turn(unsafe, groups, (True, False), {})
         missed = {card_id: kind for card_id, kind in missed.items() if kind == SAFE}
-        missed.update(dict.fromkeys(unsafe[:UNSAFE_MISSED_PER_DAY], UNSAFE))
+        missed.update(dict.fromkeys(islice(ordered, UNSAFE_MISSED_PER_DAY), UNSAFE))
     side, returning = puzzle_mistakes.next_place(SOURCE, (UNSAFE, SAFE), missed, attempts, today.isoformat())
     if returning:
         return next(card for card in cards if card["id"] == returning)
     own = {card["id"]: card for card in cards if card["expected"] == side}
     groups = {card_id: needs_two_moves(card) if side == UNSAFE else card["check"] for card_id, card in own.items()}
-    if unseen := [own[card_id] for card_id in puzzle_mistakes.in_turn(list(own), groups, TURNS[side], attempts)]:
-        return pick_next(unseen, attempts, recent)
+    three_moves = {card_id for card_id, card in own.items() if len(card["line"][::2]) == 3}
+    ids = sorted(own, key=three_moves.__contains__)
+    if unseen := [own[card_id] for card_id in puzzle_mistakes.in_turn(ids, groups, TURNS[side], attempts)]:
+        return pick_next(unseen, attempts, recent - three_moves)
     waiting = [card for card in cards if not tactic_cards.answered_on(card, attempts, today, None)] or cards
     return pick_next([card for card in waiting if card["expected"] == side] or waiting, attempts, recent)
 

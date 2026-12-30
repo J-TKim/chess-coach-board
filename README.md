@@ -224,7 +224,7 @@ solution. The exercises from your own games need reviewed games first.
   after two right first tries in a row, at least three days apart. In **Tactics** a missed puzzle comes back after three days at
   the earliest, at most 4 of the first 10 puzzles of a day, until you solve it at the first try. Puzzles above your rating wait
   until your rating is there. All others come only once as long as there are new ones. In **Books** a missed problem comes back
-  at the end of its chapter.
+  at the end of its chapter. In **Safety** at most two missed unsafe cards come back a day.
 - **Why a move fails.** After a wrong move in **Tactics** and **Books** the board plays the opponent's best answer, with a red
   arrow and a short sentence. Then both moves go back, and a clue says what to look for. A tap ends it sooner. It needs
   Stockfish.
