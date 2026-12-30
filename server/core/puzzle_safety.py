@@ -36,6 +36,7 @@ ORIGIN_LABELS = {"already": "their threat was already there", "created": "your m
 WAS_WINNING = "was winning"
 SAFE_SKIP_MOVES = 3
 TURNS = {UNSAFE: (True, True, False), SAFE: (True, False, False)}
+UNSAFE_MISSED_PER_DAY = 2
 DAILY_GOAL = 10
 REST_DAYS = 14
 DECIDED_CP = 500
@@ -579,6 +580,11 @@ def pick_daily(
     kinds = {card["id"]: card["expected"] for card in cards}
     due = puzzle_mistakes.missed_due(list(kinds), attempts, today.isoformat())
     missed = puzzle_mistakes.missed_today(due, kinds)
+    if unsafe := [card_id for card_id in due if kinds[card_id] == UNSAFE]:
+        by_id = {card["id"]: card for card in cards}
+        unsafe.sort(key=lambda card_id: not needs_two_moves(by_id[card_id]))
+        missed = {card_id: kind for card_id, kind in missed.items() if kind == SAFE}
+        missed.update(dict.fromkeys(unsafe[:UNSAFE_MISSED_PER_DAY], UNSAFE))
     side, returning = puzzle_mistakes.next_place(SOURCE, (UNSAFE, SAFE), missed, attempts, today.isoformat())
     if returning:
         return next(card for card in cards if card["id"] == returning)
