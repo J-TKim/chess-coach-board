@@ -1216,15 +1216,37 @@ def test_a_pool_with_cards_for_one_answer_still_serves_ten(board, monkeypatch, k
 
 @pytest.mark.parametrize("ok", [True, False])
 @pytest.mark.parametrize(("safe_missed", "served"), [
-    (0, "s15 s0 u8 s1 s2 u0 u1 s3 u2 u3"),
-    (8, "s15 s8 u8 s9 s0 u0 u1 s1 u2 u3"),
+    (0, "s15 s0 u8 s1 s2 u9 u0 s3 u1 u10"),
+    (8, "s15 s8 u8 s9 s0 u9 u0 s1 u1 u10"),
 ], ids=["only-unsafe-misses", "misses-of-both-kinds"])
 def test_a_day_with_returning_cards_has_five_of_each_answer(board, monkeypatch, safe_missed, served, ok):
-    # Eight unsafe cards are due and only four of them return, so one unsafe card is new. The oldest are first,
-    # and of the new cards s15, from a game lost this week.
+    # Of eight unsafe cards due, the oldest two return and three unsafe cards are new. Only two later safe
+    # misses can still return. The first new safe card is s15, from a game lost this week.
     _pool_of(monkeypatch, "us" * 20, deciding=["s15"])
     docs = _missed("u", 8, day=8) | _missed("s", safe_missed, day=9)
     assert _play(monkeypatch, docs, 10, ok=ok) == served.split()
+
+
+@pytest.mark.parametrize(("docs", "returning"), [
+    (_missed("u", 2, 8) | _missed("U", 3, 9), "U0 U1"),
+    (_missed("u", 6, 8) | _missed("U", 3, 9), "U0 U1"),
+    (_missed("u", 3, 7) | _missed("u", 1, 8) | _missed("U", 1, 9), "U0 u1"),
+    (_missed("u", 1, 7) | _missed("U", 2, 8) | _missed("U", 1, 9), "U1 U0"),
+    (_missed("u", 3, 7) | _missed("u", 2, 8) | _missed("u", 1, 9), "u2 u1"),
+], ids=["two-moves-first", "past-four-older-misses", "one-two-move-card", "older-U-first", "only-u"])
+def test_missed_unsafe_cards_return_two_moves_first_then_oldest_first(board, monkeypatch, docs, returning):
+    _pool_of(monkeypatch, "uUs" * 10)
+    missed = set(docs)
+    assert [card_id for card_id in _play(monkeypatch, docs, 10) if card_id in missed] == returning.split()
+
+
+def test_two_missed_unsafe_cards_return_each_day_until_they_are_due_again(board, monkeypatch):
+    # Four older safe cards still return. After a right answer each card is due again three days later.
+    _pool_of(monkeypatch, "uUs" * 20)
+    docs = _missed("s", 4, 7) | _missed("u", 3, 8) | _missed("U", 3, 9)
+    missed = set(docs)
+    for day, returning in enumerate(("s0 s1 s2 U0 s3 U1", "U2 u0", "u1 u2", "s0 s1 s2 s3 U0 U1"), start=10):
+        assert [card_id for card_id in _play(monkeypatch, docs, day) if card_id in missed] == returning.split()
 
 
 def test_a_day_with_returning_cards_serves_each_card_once_before_any_again(board, monkeypatch):
@@ -1244,7 +1266,7 @@ def test_fourteen_days_of_returning_safety_cards(board, monkeypatch):
         card_id, = _play(monkeypatch, docs, 1 + day, count=1, ok=ok)
         return card_id, card_id[0]
 
-    play_fourteen_days(serve, "us")
+    play_fourteen_days(serve, "us", most_per_side={"u": 2, "s": 3})
 
 
 # --- positions answered in Tactic or not? ------------------------------------------------------------

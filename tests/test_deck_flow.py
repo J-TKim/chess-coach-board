@@ -2027,13 +2027,13 @@ def test_a_side_that_stands_several_times_has_that_many_shares_of_the_ten():
         assert {key is None for _, key in place} == {True, False}
 
 
-def play_fourteen_days(serve, sides):
+def play_fourteen_days(serve, sides, *, most_per_side=None):
     """Play ten cards a day, right or wrong from a fixed seed, and check what comes back and when.
 
     `serve(day, turn, ok)` serves the next card, answers it right or wrong and returns its id and kind."""
     rng = random.Random(14)
     kinds, missed, streak, due = {}, set(), Counter(), {}
-    most = most_of_a_kind = 0
+    most, most_by_side = 0, Counter()
     for day in range(14):
         answers = {}
         for turn in range(10):
@@ -2045,10 +2045,13 @@ def play_fourteen_days(serve, sides):
         back = [key for key in answers if key in due]
         assert all(due[key] <= day for key in back)
         most = max(most, len(back))
-        most_of_a_kind = max(most_of_a_kind, *Counter(kinds[key] for key in back).values(), 0)
+        most_by_side |= Counter(kinds[key] for key in back)
         for key, ok in answers.items():
             if not ok:
                 missed.add(key)
             streak[key] = streak[key] + 1 if ok else 0
             due[key] = day + (3 if ok else 1) if key in missed and streak[key] < 2 else math.inf
-    assert (most, most_of_a_kind) == (6 if len(sides) > 1 else 4, 4)
+    if most_per_side is None:
+        assert (most, max(most_by_side.values())) == (6 if len(sides) > 1 else 4, 4)
+    else:
+        assert most_by_side == most_per_side
