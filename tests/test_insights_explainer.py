@@ -910,6 +910,14 @@ def test_my_other_moves_are_no_scenes_after_an_asked_move(fen, line, labels):
     assert [scene["label"] for scene in _told(fen, line, first="Your move")["scenes"]] == labels
 
 
+def test_the_asked_move_has_its_own_scene_before_three_answers():
+    shown = _told("8/8/8/4k1R1/7R/8/8/1K6 b - - 0 1", "e5d6 h4h6 d6d7 g5g7 d7d8 h6h8", "black", first="Kd6", lost=True)
+    assert shown["scenes"] == [
+        {"label": "Kd6", "plies": 1}, {"label": "Rook to h6", "plies": 2},
+        {"label": "Rook to g7", "plies": 4}, {"label": "Checkmate", "plies": 6},
+    ]
+
+
 def test_more_than_three_answers_have_no_scenes_and_tell_the_first_and_the_last():
     shown = _told("8/8/8/8/5k1R/8/6R1/1K6 b - - 0 1", "f4e5 g2g5 e5d6 h4h6 d6d7 g5g7 d7d8 h6h8", "black", first="Ke5", lost=True)
     assert shown["scenes"] is None

@@ -2389,6 +2389,7 @@ body.puzzle-mode .puzzle-rail { display: flex; }
 .pz-weak-theme b { color: var(--ink); }
 #pz-scenes { display: flex; flex: 1; }
 #pz-scenes button { flex: auto; min-width: min-content; line-height: 1; overflow-wrap: normal; text-wrap: balance; }
+#pz-scenes:has(:nth-child(5)) button { padding-inline: 4px; }
 #pz-review-nav { display: flex; flex: 0 1 260px; align-items: center; justify-content: space-between; margin-inline: auto; }
 #pz-review-nav button { display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--surface); }
 #pz-position:has(~ :is(#pz-scenes, #pz-review-nav):not([hidden])) { display: none; }

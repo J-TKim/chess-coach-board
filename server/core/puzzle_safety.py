@@ -30,6 +30,7 @@ SAFE, UNSAFE = "safe", "unsafe"
 CALLS = (SAFE, UNSAFE)
 ASK, PROVE, DONE = "ask", "prove", "done"
 TAGS = ("hung_piece", "allowed_mate")
+PROOF_PLIES = (explainer.LINE_PLIES, 5)
 MATE_TAG = "allowed_mate"
 KIND_LABELS = {"hung_piece": "hung a piece", "allowed_mate": "allowed mate"}
 ORIGIN_LABELS = {"already": "their threat was already there", "created": "your move created it"}
@@ -138,12 +139,24 @@ def answered(before: chess.Board, ucis: list[str]) -> list[str]:
     return ucis[: 3 if recaptured(boards, moves, 2) else 2]
 
 
+def any_refutation(
+    before: chess.Board, after: chess.Board, reply: list[str], max_plies: int = explainer.LINE_PLIES
+) -> dict:
+    reason = ENGINE
+    for kind in reversed(TAGS):
+        found = refutation(before, after, reply, kind, max_plies)
+        if "moves" in found:
+            return found
+        if found["held"] == LONG:
+            reason = LONG
+    return {"held": reason}
+
+
 def punished(before: chess.Board, ucis: list[str]) -> tuple[list[str], bool]:
     after = play(before, [chess.Move.from_uci(ucis[0])])
-    for kind in reversed(TAGS):
-        found = refutation(before, after, ucis[1:], kind)
-        if "moves" in found:
-            return [ucis[0], *(move.uci() for move in found["moves"])], True
+    found = any_refutation(before, after, ucis[1:])
+    if "moves" in found:
+        return [ucis[0], *(move.uci() for move in found["moves"])], True
     return answered(before, ucis), False
 
 
@@ -297,6 +310,7 @@ def safety_card(cand: dict, move_uci: str, expected: str, outcome: dict) -> dict
         "move": move_uci,
         "move_san": chess.Board(cand["fen"]).san(chess.Move.from_uci(move_uci)),
         "expected": expected,
+        "tag": row.get("tag"),
         "tags": (
             [KIND_LABELS[outcome["kind"]], ORIGIN_LABELS[outcome["origin"]]]
             + (["their reply was a check"] if outcome["check"] else [])
@@ -309,12 +323,28 @@ def safety_card(cand: dict, move_uci: str, expected: str, outcome: dict) -> dict
     }
 
 
-def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
+def safety_refutation(before: chess.Board, after: chess.Board, cand: dict, stored: Optional[list[str]]) -> dict:
+    replies = [cand["reply"]] if stored is None else [cand["reply"], stored]
+    found = {"held": ENGINE}
+    for max_plies in PROOF_PLIES:
+        for reply in replies:
+            if cand["row"]["tag"] == MATE_TAG:
+                found = refutation(before, after, reply, MATE_TAG, max_plies)
+                if found.get("kind") == "hung_piece" and len(found["moves"]) > explainer.LINE_PLIES:
+                    found = {"held": LONG}
+            else:
+                found = any_refutation(before, after, reply, max_plies)
+            if "moves" in found:
+                return found
+    return {"held": "dropped"} if stored is not None else found
+
+
+def unsafe_card(cand: dict, stored: Optional[list[str]] = None) -> tuple[Optional[dict], Optional[str]]:
     row = cand["row"]
     before = chess.Board(cand["fen"])
     move = chess.Move.from_uci(cand["played"])
     after = play(before, [move])
-    found = refutation(before, after, cand["reply"], row["tag"])
+    found = safety_refutation(before, after, cand, stored)
     if "held" in found:
         return None, found["held"]
     moves, boards = found["moves"], found["boards"]
@@ -341,7 +371,7 @@ def unsafe_card(cand: dict) -> tuple[Optional[dict], Optional[str]]:
         "origin": threat_origin(before, move, ucis, squares, mated),
         "check": boards[1].is_check(),
         "line": ucis,
-        "line_san": lines.pv_to_san(after, ucis, max_plies=explainer.LINE_PLIES),
+        "line_san": lines.pv_to_san(after, ucis),
         "explain": explain,
         "why_line": [],
     }
@@ -444,9 +474,12 @@ def unsafe_candidates(game):
     sess = game.session
     tags = dataset.session_tags(sess)
     for review in sess.mistakes:
-        tag = tags[review.ply].primary
-        if tag in TAGS and review.ply < len(sess.timeline):
-            yield review, candidate(game, review, {**dataset.review_row(game, review), "tag": tag})
+        if review.ply >= len(sess.timeline):
+            continue
+        row = dataset.review_row(game, review)
+        row["tag"] = tags[review.ply].primary
+        if row["tag"] in TAGS or row["loss"] >= row["mistake_threshold"]:
+            yield review, candidate(game, review, row)
 
 
 def prepare_targets(games, replies) -> list[dict]:
@@ -457,55 +490,68 @@ def prepare_targets(games, replies) -> list[dict]:
             if (game.game_id, sess.player, review.ply) in replies:
                 continue
             _, reason = unsafe_card(cand)
-            if reason:
+            if reason and (reason == LONG or cand["row"]["tag"] in (*TAGS, "allowed_fork", "delayed_material")):
                 targets.append({
                     "game_id": game.game_id, "side": sess.player, "ply": review.ply, "after_fen": review.fen_after,
                 })
     return targets
 
 
+def tagged_loss(card: dict) -> bool:
+    return card["tag"] in TAGS and len(card["line"]) <= explainer.LINE_PLIES
+
+
+def pair_cards(unsafe: list[dict], safe: list[dict]) -> None:
+    early = [card for card in safe if card["move_number"] <= puzzle_scan.SKIP_FIRST_MOVES]
+    late = [card for card in safe if card["move_number"] > puzzle_scan.SKIP_FIRST_MOVES]
+    for found in unsafe:
+        partners = early if early and found["move_number"] <= puzzle_scan.SKIP_FIRST_MOVES else late
+        if partners:
+            partners.pop(0)["pair"] = found["id"]
+
+
 def game_cards(game, replies=None) -> tuple[list[dict], list[dict], Counter]:
     sess = game.session
-    unsafe, safe, held, plies = [], [], Counter(), set()
+    unsafe, safe, held, candidates = [], [], Counter(), {}
     for review, cand in unsafe_candidates(game):
-        plies.add(review.ply)
-        found, reason = unsafe_card(cand)
+        candidates[review.ply] = cand
         key = (game.game_id, sess.player, review.ply)
-        if reason and replies and key in replies:
-            found, reason = unsafe_card({**cand, "reply": replies[key]})
-            if reason:
-                reason = "dropped"
+        found, reason = unsafe_card(cand, replies.get(key) if replies else None)
         if found:
             unsafe.append(found)
         else:
             held[reason] += 1
     if unsafe:
         for review in sess.all_moves:
-            if review.ply in plies or review.ply >= len(sess.timeline):
+            cand = candidates.get(review.ply)
+            if review.ply >= len(sess.timeline) or (cand and cand["row"]["tag"] in TAGS):
                 continue
-            paired = safe_card(candidate(game, review, dataset.review_row(game, review)))
+            paired = safe_card(cand or candidate(game, review, dataset.review_row(game, review)))
             if paired:
                 safe.append(paired)
     safe.sort(key=lambda paired: (not paired[1], shuffle_key(paired[0])))
-    return unsafe, [found for found, _ in safe], held
+    partners = [found for found, _ in safe]
+    pair_cards([card for card in unsafe if tagged_loss(card)], partners)
+    reserved = {card["id"] for card in partners if card["pair"]}
+    unsafe = [card for card in unsafe if card["id"] not in reserved]
+    partners = [card for card in partners if card["pair"] or card["tag"] is None]
+    pair_cards([card for card in unsafe if not tagged_loss(card)], [card for card in partners if not card["pair"]])
+    return unsafe, partners, held
 
 
 def safety_pool(games, replies=None) -> tuple[list[dict], Counter]:
-    cards, held = [], Counter()
+    cards, added, held = [], [], Counter()
     for game in games:
         unsafe, safe, game_held = game_cards(game, replies)
         held.update(game_held)
-        early = [card for card in safe if card["move_number"] <= puzzle_scan.SKIP_FIRST_MOVES]
-        late = [card for card in safe if card["move_number"] > puzzle_scan.SKIP_FIRST_MOVES]
+        partners = {card["pair"]: card for card in safe if card["pair"]}
         for found in unsafe:
-            partners = early if early and found["move_number"] <= puzzle_scan.SKIP_FIRST_MOVES else late
-            if partners:
-                partner = partners.pop(0)
-                partner["pair"] = found["id"]
-                cards += sorted([found, partner], key=shuffle_key)
+            group = cards if tagged_loss(found) else added
+            if partner := partners.get(found["id"]):
+                group += sorted([found, partner], key=shuffle_key)
             else:
-                cards.append(found)
-    return cards, held
+                group.append(found)
+    return cards + added, held
 
 
 def serving_order(cards: list[dict]) -> list[dict]:
@@ -570,7 +616,7 @@ def pick_next(
 
 def needs_two_moves(card: dict) -> bool:
     line = card["line"]
-    return len(line) == 3 and (card["kind"] == MATE_TAG or line[0][2:4] != line[2][2:4])
+    return len(line) >= 3 and (card["kind"] == MATE_TAG or len({move[2:4] for move in line[::2]}) > 1)
 
 
 def pick_daily(

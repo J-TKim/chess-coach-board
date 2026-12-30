@@ -199,7 +199,7 @@ quiet move that makes a threat. A half-move is one move by one side.
 | Exercise | Your task | Where the cards come from | What counts as right |
 | --- | --- | --- | --- |
 | **Tactic or not?** | Say whether the position has a tactic. After **Tactic**, play it | Your reviewed rapid games | **No tactic** on a card without one, or **Tactic** and every move at the first try |
-| **Safety** | Is the marked move **Safe** or **Unsafe**? After **Unsafe**, tap the piece you lose, or your king if it is mate | Your reviewed rapid games: moves that lost a piece or allowed mate, and safe moves from the same games | The right answer and the right piece |
+| **Safety** | Is the marked move **Safe** or **Unsafe**? After **Unsafe**, tap the piece you lose, or your king if it is mate | Your reviewed rapid games: moves that lost a piece or allowed mate within three moves, and safe moves from the same games | The right answer and the right piece |
 | **Tactics** | Find the best moves | [Lichess puzzle database](https://database.lichess.org/#puzzles) | Every move, without a wrong try or a hint |
 | **From your games** | Find a better move than you played | Mistakes and blunders from all your reviewed games | The better move from the review, or any other that loses less win chance than an inaccuracy |
 | **Endgames** | Win, or hold the draw, for five moves against the engine | Endings from your reviewed rapid games | None of your moves gives the win or the draw away, at the first try |

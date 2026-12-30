@@ -1072,6 +1072,7 @@ def test_header_after_the_answer_has_the_positions_and_the_way_to_more_cards():
     # Three long names do not fit into one line of a phone: they break between words, and the row keeps its height.
     names = css.split("\n#pz-scenes button {", 1)[1].split("}", 1)[0]
     assert "\n#pz-scenes { display: flex; flex: 1; }" in css and "nowrap" not in names
+    assert "#pz-scenes:has(:nth-child(5)) button { padding-inline: 4px; }" in css
     for rule in ("flex: auto;", "min-width: min-content;", "overflow-wrap: normal;", "line-height: 1;"):
         assert rule in names
     for rule in (".task-side { display: contents; }", ":is(.difficulty, #pz-source-badge) { display: none; }", ".day-line { grid-area: 2 / 2;", "#pz-more { grid-area: 1 / 3 / 3;"):

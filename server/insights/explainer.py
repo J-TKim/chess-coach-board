@@ -646,7 +646,7 @@ def shown_line(fen, ucis, player, *, first=None, lost=False):
         "base": fen,
         "ucis": [move.uci() for move in moves],
         "sans": [before.san(move) for before, move in zip(boards, moves)],
-        "scenes": scenes if len(scenes) <= MAX_SCENES else None,
+        "scenes": scenes if len(scenes) - bool(first) <= MAX_SCENES else None,
         "story": line_story(boards, moves, player, first),
     }
 
