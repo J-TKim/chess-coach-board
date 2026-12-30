@@ -38,7 +38,7 @@ def data_dir(tmp_path, monkeypatch):
 def safety(held_game, monkeypatch):
     newer = scholar_game()
     newer.session.timeline[6]["best_uci"] = "a2a3"
-    newer.session.all_moves[-1].comment = "Played line: a3 a6 a4 a5 Qxf7#."
+    newer.session.all_moves[-1].comment = "Played line: a3 a6 a4 a5 b3 b6 Qxf7#."
     blitz = replace(newer, game_id="g5", speed="blitz", played=newer.played + timedelta(days=2))
     games = [held_game, newer, blitz]
     monkeypatch.setattr(dataset, "load_games", lambda: (games, {}))

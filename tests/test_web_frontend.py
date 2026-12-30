@@ -970,7 +970,7 @@ def test_the_row_of_books_looks_like_storm_and_moves_nothing_while_it_is_hidden(
 def test_progress_keeps_room_for_the_chevron_even_when_the_row_is_off():
     row = _declared("#week-day-cards button")
     assert _of(row, "min-height") == "var(--tap)"
-    assert _of(row, "grid-template-columns") == "146px 1fr 60px 20px"
+    assert _of(row, "grid-template-columns") == "146px 1fr 64px 20px"
     assert _of(row, "width") == "calc(100% + 24px)" and _of(row, "margin-inline") == "-12px"
     assert _of(row, "padding") == "0 12px" and _of(row, "border-radius") == "12px"
     ahead = _declared("#week-day-cards .ahead")
@@ -1072,6 +1072,7 @@ def test_header_after_the_answer_has_the_positions_and_the_way_to_more_cards():
     # Three long names do not fit into one line of a phone: they break between words, and the row keeps its height.
     names = css.split("\n#pz-scenes button {", 1)[1].split("}", 1)[0]
     assert "\n#pz-scenes { display: flex; flex: 1; }" in css and "nowrap" not in names
+    assert "#pz-scenes:has(:nth-child(5)) button { padding-inline: 4px; }" in css
     for rule in ("flex: auto;", "min-width: min-content;", "overflow-wrap: normal;", "line-height: 1;"):
         assert rule in names
     for rule in (".task-side { display: contents; }", ":is(.difficulty, #pz-source-badge) { display: none; }", ".day-line { grid-area: 2 / 2;", "#pz-more { grid-area: 1 / 3 / 3;"):

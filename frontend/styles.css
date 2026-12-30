@@ -2389,6 +2389,7 @@ body.puzzle-mode .puzzle-rail { display: flex; }
 .pz-weak-theme b { color: var(--ink); }
 #pz-scenes { display: flex; flex: 1; }
 #pz-scenes button { flex: auto; min-width: min-content; line-height: 1; overflow-wrap: normal; text-wrap: balance; }
+#pz-scenes:has(:nth-child(5)) button { padding-inline: 4px; }
 #pz-review-nav { display: flex; flex: 0 1 260px; align-items: center; justify-content: space-between; margin-inline: auto; }
 #pz-review-nav button { display: grid; place-items: center; padding: 0; border: 0; background: none; color: var(--surface); }
 #pz-position:has(~ :is(#pz-scenes, #pz-review-nav):not([hidden])) { display: none; }
@@ -3066,7 +3067,7 @@ nav[aria-label="Main"] {
 #week-day-cards button, #week-first li { display: grid; align-items: center; font: 600 1rem/1.3125rem system-ui, sans-serif; letter-spacing: -.01em; }
 #week-first li { grid-template-columns: 146px 1fr 60px; min-height: 40px; }
 #week-day-cards button {
-  grid-template-columns: 146px 1fr 60px 20px; min-height: var(--tap);
+  grid-template-columns: 146px 1fr 64px 20px; min-height: var(--tap);
   width: calc(100% + 24px); margin-inline: -12px; padding: 0 12px;
   border: 0; border-radius: 12px; background: none; text-align: left;
 }

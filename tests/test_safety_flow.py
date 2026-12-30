@@ -65,6 +65,29 @@ def scholar_game():
     return game
 
 
+FORK = "6k1/8/8/8/1n6/8/P6P/R3K3 w - - 0 1"
+QUEEN = "r4rk1/ppp2ppp/5n2/2b1Q3/8/2N5/PPP2PPP/R1BR2K1 w - - 0 14"
+KNIGHT = "6k1/pp3ppp/2p5/8/8/2N5/PP3PPP/6K1 w - - 0 20"
+MISSED = "6k1/pp3ppp/2p5/8/4n3/2N5/PP3PPP/6K1 w - - 0 20"
+EXCHANGE = "r3r1k1/pp3ppp/8/3N4/8/8/PP3PPP/3R2K1 b - - 0 24"
+TRADE = "3q2k1/pp1r1ppp/5n2/8/8/2N1N3/PP3PPP/3R2K1 w - - 0 22"
+LADDER = "6k1/8/8/1r6/r7/8/5K1P/8 w - - 0 41"
+MATE_IN_THREE = "Rb3+ Ke2 Ra2+ Kd1 Rb1#"
+
+
+def _mistake(fen, played, best, line, loss=30.0):
+    board = chess.Board(fen)
+    side = "white" if board.turn else "black"
+    game = synthetic_game(1, side, [played], fen=fen, drops={1: ("mistake", loss)}, best={1: best})
+    review, = game.session.mistakes
+    review.best_line_uci = [board.parse_san(best).uci()]
+    board.push_san(played)
+    if line:
+        review.comment = f"Played line: {line}."
+        game.session.timeline[1]["best_uci"] = board.parse_san(line.split()[0]).uci()
+    return game
+
+
 @pytest.fixture
 def board(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
@@ -211,6 +234,77 @@ def test_a_flagged_move_at_the_end_of_the_timeline_gives_no_card():
     unsafe, _, held = ps.game_cards(game)
     assert [card["ply"] for card in unsafe] == [17] and not held
     assert ps.prepare_targets([game], {}) == []
+
+
+@pytest.mark.parametrize(("fen", "played", "best", "line", "tag", "squares"), [
+    (FORK, "h3", "Kd2", "Nc2+ Ke2 Nxa1", "allowed_fork", ["a1"]),
+    (QUEEN, "a3", "Be3", "Bxf2+ Kxf2 Ng4+ Kg1 Nxe5", "delayed_material", ["e5"]),
+    (MISSED, "Nd5", "Nxe4", "h6 h3 a6 h4 cxd5", "missed_tactic", ["c3", "d5"]),
+    (KNIGHT, "Nd5", "Ne4", "h6 h3 a6 h4 cxd5", "delayed_material", ["c3", "d5"]),
+])
+def test_material_proofs_at_the_mistake_limit(fen, played, best, line, tag, squares):
+    game = _mistake(fen, played, best, line, loss=12.0)
+    assert ps.dataset.session_tags(game.session)[1].primary == tag
+    (card,), held = ps.safety_pool([game])
+    assert not held and (card["kind"], card["squares"], card["line_san"]) == ("hung_piece", squares, line.split())
+    assert ps.needs_two_moves(card)
+    assert ps.prepare_targets([game], {}) == []
+
+
+def test_the_games_limit_only_applies_to_other_tags():
+    assert ps.TAGS == ("hung_piece", "allowed_mate")
+    game = _mistake(FORK, "h3", "Kd2", "Nc2+ Ke2 Nxa1", loss=11.9)
+    assert ps.game_cards(game) == ([], [], {})
+    game.thresholds = [5.0, 11.9, 18.0]
+    assert len(ps.game_cards(game)[0]) == 1
+    for game in (italian_game(), scholar_game()):
+        review = game.session.mistakes[-1]
+        review.win_after = review.win_before - 6.0
+        assert [card["ply"] for card in ps.game_cards(game)[0]] == [review.ply]
+
+
+@pytest.mark.parametrize(("fen", "line", "tag"), [
+    (QUEEN, "Bxf2+ Kxf2 Ng4+", "king_safety"),
+    (QUEEN, "h6", "positional"),
+    (QUEEN, "", "other"),
+    (QUEEN.replace("0 14", "0 1"), "h6", "opening_inaccuracy"),
+])
+def test_a_stored_proof_counts_for_any_tag(fen, line, tag):
+    game = _mistake(fen, "a3", "Be3", line)
+    assert ps.dataset.session_tags(game.session)[1].primary == tag
+    reply = ["c5f2", "g1f2", "f6g4", "f2g1", "g4e5"]
+    (card,), held = ps.safety_pool([game], {(game.game_id, "white", 1): reply})
+    assert not held and (card["kind"], card["line"], card["squares"]) == ("hung_piece", reply, ["e5"])
+
+
+@pytest.mark.parametrize(("fen", "played", "best", "line"), [
+    (EXCHANGE, "h6", "Red8", "Nc7 Rac8 Nxe8 Rxe8"),
+    (TRADE, "Ncd5", "Rxd7", "Nxd5 Nxd5 Rxd5 Rxd5 Qxd5"),
+])
+def test_long_material_proofs_require_a_tag_other_than_mate(fen, played, best, line):
+    game = _mistake(fen, played, best, line)
+    assert ps.dataset.session_tags(game.session)[1].primary == "hung_piece"
+    (card,), held = ps.safety_pool([game])
+    assert not held and card["line_san"] == line.split()
+    assert ps.needs_two_moves(card) is (fen == EXCHANGE)
+    game.session.timeline[1]["mate_white"] = 3 if game.session.player == "black" else -3
+    assert ps.dataset.session_tags(game.session)[1].primary == "allowed_mate"
+    assert ps.safety_pool([game]) == ([], {"long": 1})
+
+
+@pytest.mark.parametrize(("line", "kind", "shown"), [
+    ("Rxa2 f4 Ra1#", "allowed_mate", "Rxa2 f4 Ra1#"),
+    ("Rxa2 f4 Ra3 f5 Ra1#", "hung_piece", "Rxa2"),
+    ("Ra3 f4 Ra5 f5 Rxa2 f6 Ra1#", "hung_piece", "Ra3 f4 Ra5 f5 Rxa2"),
+])
+def test_a_stored_mate_only_takes_precedence_in_time(line, kind, shown):
+    game = _mistake("r7/8/1k6/8/8/8/R4PPP/7K w - - 0 1", "f3", "h3", "Kb5")
+    assert ps.dataset.session_tags(game.session)[1].primary == "endgame_technique"
+    board = chess.Board(game.session.mistakes[0].fen_after)
+    reply = [board.push_san(san).uci() for san in line.split()]
+    assert board.is_checkmate()
+    (card,), held = ps.safety_pool([game], {(game.game_id, "white", 1): reply})
+    assert not held and (card["kind"], card["line_san"]) == (kind, shown.split())
 
 
 @pytest.mark.parametrize("kind", ["hung_piece", "allowed_mate"])
@@ -431,6 +525,18 @@ def test_when_their_first_reply_is_a_check_and_when_they_need_two_moves(fen, pla
     assert ps.needs_two_moves(card) is two_moves
 
 
+@pytest.mark.parametrize(("fen", "played", "reply", "tag"), [
+    ("r5k1/8/8/8/8/8/5PPP/1R5K w - - 0 1", "f2f3", "a8a5 b1b5 a5a7 b5a5 a7a5", "delayed_material"),
+    ("3q2k1/pp1r1ppp/5n2/8/7Q/2N1N3/PP3PPP/3R2K1 w - - 0 22", "c3d5", "f6d5 e3d5 d7d5 d1d5 d8h4", "missed_tactic"),
+    ("3q2k1/3r4/3r4/8/8/8/P4PPP/RR5K w - - 0 1", "a2a3", "d6d1 b1d1 d7d1 a1d1 d8d1", "allowed_mate"),
+], ids=["same-first-and-last", "same-first-two", "mate-on-one-square"])
+def test_two_moves_count_all_their_destinations_and_mate(fen, played, reply, tag):
+    card, held = ps.unsafe_card(_cand(fen, played, reply.split(), tag))
+    assert not held and card["line"] == reply.split()
+    assert card["kind"] == ("allowed_mate" if tag == "allowed_mate" else "hung_piece")
+    assert ps.needs_two_moves(card)
+
+
 def test_an_unsafe_card_without_a_line_does_not_exist():
     for tag in ps.TAGS:
         assert ps.unsafe_card(_cand("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", [], tag)) == (None, "engine")
@@ -518,6 +624,58 @@ def test_an_early_unsafe_card_gets_an_early_safe_partner(unsafe, safe, partners)
     number = {card["id"]: card["move_number"] for card in cards}
     assert {number[card["pair"]]: card["move_number"] for card in cards if card["pair"]} == partners
     assert sorted(number.values()) == sorted([*unsafe, *partners.values()])
+
+
+def test_tagged_losses_and_their_partners_precede_longer_proofs():
+    new = _mistake(EXCHANGE, "h6", "Red8", "Nc7 Rac8 Nxe8 Rxe8")
+    new.game_id = "g3"
+    cards, held = ps.safety_pool([new, italian_game(), scholar_game()])
+    assert not held and [card["id"] for card in cards] == [BEST, HUNG, MATED, ps.card_id(new, 1)]
+    assert cards[0]["pair"] == HUNG
+
+
+def test_the_only_partner_goes_to_the_tagged_loss():
+    game = _shuttle_game([4, 8], [7])
+    del game.session.timeline[7]["best_uci"]
+    cards, held = ps.safety_pool([game], {(game.game_id, "white", 7): ["h6g5"]})
+    assert not held and sorted(card["move_number"] for card in cards) == [4, 7, 8]
+    partner, = [card for card in cards if card["expected"] == "safe"]
+    assert partner["move_number"] == 7 and partner["pair"] == ps.card_id(game, 15)
+    assert cards[-1]["move_number"] == 4
+
+
+def test_the_partner_of_a_tagged_loss_keeps_its_id_when_the_played_move_has_a_proof():
+    game = italian_game()
+    game.session.mistakes[0].win_after = 25.0
+    replies = {(game.game_id, "white", 13): ["h7h6", "c4f7", "f8f7"]}
+    assert [review.ply for review, _ in ps.unsafe_candidates(game)] == [13, 17]
+    unsafe, safe, _ = ps.game_cards(game, replies)
+    assert [card["id"] for card in unsafe] == [HUNG] and safe[0]["id"] == BEST
+    cards, held = ps.safety_pool([game], replies)
+    assert not held and [(c["id"], c["expected"], c["move"], c["pair"]) for c in cards] == [
+        (BEST, "safe", "b1d2", HUNG), (HUNG, "unsafe", "f3g5", None),
+    ]
+
+
+def test_a_new_partner_skips_an_unproved_candidate():
+    game = italian_game()
+    game.session.mistakes[0].win_after = 25.0
+    del game.session.timeline[17]["best_uci"]
+    replies = {(game.game_id, "white", 17): ["h6g5"]}
+    cards, held = ps.safety_pool([game], replies)
+    assert held == {"engine": 1} and {c["id"]: c["pair"] for c in cards} == {HUNG: None, PLAYED: HUNG}
+    replies[game.game_id, "white", 13] = ["h7h6", "c4f7", "f8f7"]
+    cards, held = ps.safety_pool([game], replies)
+    assert not held and [c["id"] for c in cards if c["expected"] == "unsafe"] == [BEST, HUNG]
+
+
+def test_merging_equal_positions_keeps_the_tagged_loss():
+    new = italian_game()
+    new.game_id = "g3"
+    del new.session.timeline[17]["best_uci"]
+    cards, held = ps.safety_pool([new, italian_game()], {(new.game_id, "white", 17): ["h6g5"]})
+    assert not held and len(cards) == 4
+    assert [card["id"] for card in ps.serving_order(cards)] == [BEST, HUNG]
 
 
 # --- serving and answering -------------------------------------------------------------------------
@@ -694,6 +852,25 @@ def test_a_piece_that_falls_later_is_shown_in_three_scenes():
     assert shown["ucis"] == ["h2h3", "b4c2", "e1e2", "c2a1"]
     assert shown["scenes"] == [{"label": "h3", "plies": 1}, {"label": "Knight to c2", "plies": 2}, {"label": "Rook lost", "plies": 4}]
     assert shown["story"] == ["If you play h3, Black's knight goes to c2 with check.", "Then Black takes your rook on a1."]
+
+
+def test_mate_in_three_shows_the_whole_line(board, monkeypatch):
+    game = _mistake(LADDER, "Ke3", "Kg3", MATE_IN_THREE)
+    (card,), held = ps.safety_pool([game])
+    assert not held and card["kind"] == "allowed_mate" and ps.needs_two_moves(card)
+    monkeypatch.setattr(ps, "pool", lambda: {"cards": [card], "deciding": {}})
+    served = _next(board).json()
+    result = _answer(board, served["id"], "unsafe", "f2").json()
+    assert result["ok"] and "tag" not in served and "tag" not in _history(served["id"])[0]
+    assert result["line"]["sans"] == ["Ke3", *MATE_IN_THREE.split()]
+    assert result["show"]["scenes"] == [
+        {"label": "Ke3", "plies": 1}, {"label": "Rook to b3", "plies": 2},
+        {"label": "Rook to a2", "plies": 4}, {"label": "Checkmate", "plies": 6},
+    ]
+    assert result["show"]["story"] == [
+        "If you play Ke3, Black's rook goes to b3 with check.", "Then Black's rook goes to a2 with check.",
+        "Then Black's rook goes to b1. Checkmate.",
+    ]
 
 
 def test_a_tap_that_is_not_your_piece_or_the_arrows_end_is_refused_and_the_card_stays_open(board):
@@ -1085,12 +1262,20 @@ def test_default_pick_next_and_serve_key_keep_the_same_order():
 def _pool_of(monkeypatch, kinds, deciding=()):
     """Copies of cards in the order of `kinds`: "usu" is the pool u0, s0, u1.
 
-    U needs two moves. Only u and S start with a check."""
+    U and F need two moves, with a recapture on ply four for F. T and t take three moves, t all on one square."""
     two, _ = ps.unsafe_card(_cand(*QUIET_FORK, "hung_piece"))
     safe = _card(BEST)
     copies = {"u": _card(MATED), "U": two, "s": safe, "S": safe}
+    for letter, position in (
+        ("T", (LADDER, "Ke3", "Kg3", MATE_IN_THREE)),
+        ("t", (TRADE, "Ncd5", "Rxd7", "Nxd5 Nxd5 Rxd5 Rxd5 Qxd5")),
+        ("F", (EXCHANGE, "h6", "Red8", "Nc7 Rac8 Nxe8 Rxe8")),
+    ):
+        if letter in kinds:
+            (card,), _ = ps.safety_pool([_mistake(*position)])
+            copies[letter] = card
     cards = [
-        dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind in "uS")
+        dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind in "uST")
         for n, kind in enumerate(kinds)
     ]
     recent = {card_id: "2026-12-09" for card_id in deciding}
@@ -1199,6 +1384,19 @@ def test_new_cards_of_a_lost_game_come_first_and_the_turn_goes_on_after_them(boa
     assert _play(monkeypatch, {}, 10) == served.split()
 
 
+@pytest.mark.parametrize(("kinds", "deciding", "days"), [
+    ("TTTTUUUUUUuuuuu", [], ["U0 U1 u0 U2 U3", "u1 U4 U5 u2 T0", "T1 u3 T2 T3 u4"]),
+    ("TTTTUUuuuu", ["T1", "U1"], ["U1 U0 u0 T0 T1", "u1 T2 T3 u2 u3"]),
+    ("ttUUUUUUuu", ["t1"], ["U0 U1 u0 U2 U3", "u1 U4 U5 t0 t1"]),
+    ("TTUFUUuuuu", [], ["U0 F0 u0 U1 U2", "u1 T0 T1 u2 u3"]),
+], ids=["keep-the-turn", "recent-losses", "exchange-on-one-square", "taking-back-on-ply-four"])
+def test_new_cards_with_three_moves_wait_for_shorter_cards_of_their_turn(board, monkeypatch, kinds, deciding, days):
+    _pool_of(monkeypatch, kinds + "s" * len(kinds), deciding=deciding)
+    docs = {}
+    for day, expected in enumerate(days, start=10):
+        assert [key for key in _play(monkeypatch, docs, day) if key[0] != "s"] == expected.split()
+
+
 @pytest.mark.parametrize(("kinds", "served"), [
     ("us" * 9 + "US", "S0 s0 U0 s1 s2 u0 u1 s3 u2 u3"),
     ("us" * 8 + "US" * 2, "S0 s0 U0 s1 S1 U1 u0 s2 u1 u2"),
@@ -1228,14 +1426,16 @@ def test_a_day_with_returning_cards_has_five_of_each_answer(board, monkeypatch, 
 
 
 @pytest.mark.parametrize(("docs", "returning"), [
-    (_missed("u", 2, 8) | _missed("U", 3, 9), "U0 U1"),
-    (_missed("u", 6, 8) | _missed("U", 3, 9), "U0 U1"),
+    (_missed("u", 2, 8) | _missed("U", 3, 9), "U0 u0"),
+    (_missed("u", 6, 8) | _missed("U", 3, 9), "U0 u0"),
     (_missed("u", 3, 7) | _missed("u", 1, 8) | _missed("U", 1, 9), "U0 u1"),
-    (_missed("u", 1, 7) | _missed("U", 2, 8) | _missed("U", 1, 9), "U1 U0"),
+    (_missed("u", 1, 7) | _missed("U", 2, 8) | _missed("U", 1, 9), "U1 u0"),
+    (_missed("U", 3, 7) | _missed("U", 1, 9), "U1 U2"),
     (_missed("u", 3, 7) | _missed("u", 2, 8) | _missed("u", 1, 9), "u2 u1"),
-], ids=["two-moves-first", "past-four-older-misses", "one-two-move-card", "older-U-first", "only-u"])
-def test_missed_unsafe_cards_return_two_moves_first_then_oldest_first(board, monkeypatch, docs, returning):
-    _pool_of(monkeypatch, "uUs" * 10)
+    (_missed("T", 1, 7) | _missed("t", 1, 7) | _missed("U", 1, 8) | _missed("u", 1, 8), "T0 t0"),
+], ids=["one-of-each", "past-four-older-misses", "one-two-move-card", "older-U-first", "only-U", "only-u", "three-moves"])
+def test_missed_unsafe_cards_return_oldest_of_each_kind_two_moves_first(board, monkeypatch, docs, returning):
+    _pool_of(monkeypatch, "uUs" * 10 + "Tt")
     missed = set(docs)
     assert [card_id for card_id in _play(monkeypatch, docs, 10) if card_id in missed] == returning.split()
 
@@ -1243,9 +1443,9 @@ def test_missed_unsafe_cards_return_two_moves_first_then_oldest_first(board, mon
 def test_two_missed_unsafe_cards_return_each_day_until_they_are_due_again(board, monkeypatch):
     # Four older safe cards still return. After a right answer each card is due again three days later.
     _pool_of(monkeypatch, "uUs" * 20)
-    docs = _missed("s", 4, 7) | _missed("u", 3, 8) | _missed("U", 3, 9)
+    docs = _missed("s", 4, 7) | _missed("u", 4, 8) | _missed("U", 2, 9)
     missed = set(docs)
-    for day, returning in enumerate(("s0 s1 s2 U0 s3 U1", "U2 u0", "u1 u2", "s0 s1 s2 s3 U0 U1"), start=10):
+    for day, returning in enumerate(("s0 s1 s2 U0 s3 u0", "U1 u1", "u2 u3", "s0 s1 s2 s3 U0 u0"), start=10):
         assert [card_id for card_id in _play(monkeypatch, docs, day) if card_id in missed] == returning.split()
 
 
@@ -1259,12 +1459,12 @@ def test_a_day_with_returning_cards_serves_each_card_once_before_any_again(board
 
 def test_fourteen_days_of_returning_safety_cards(board, monkeypatch):
     # The first ten cards of the pool, served while nothing is due yet, have five of each kind.
-    _pool_of(monkeypatch, "ussu" * 40)
+    _pool_of(monkeypatch, "ussU" * 40)
     docs = {}
 
     def serve(day, turn, ok):
         card_id, = _play(monkeypatch, docs, 1 + day, count=1, ok=ok)
-        return card_id, card_id[0]
+        return card_id, card_id[0].lower()
 
     play_fourteen_days(serve, "us", most_per_side={"u": 2, "s": 3})
 
