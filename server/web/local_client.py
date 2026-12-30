@@ -15,14 +15,19 @@ from starlette.requests import Request
 _TEST_CLIENT = "testclient"
 
 
-def is_local_client(request: Request) -> bool:
+def client_ip(request: Request) -> ipaddress.IPv4Address | ipaddress.IPv6Address | None:
     host = request.client.host if request.client else ""
-    if host == _TEST_CLIENT:
-        return True
     try:
         ip = ipaddress.ip_address(host.split("%", 1)[0])  # drop an IPv6 zone id
     except ValueError:
-        return False
+        return None
     if ip.version == 6 and ip.ipv4_mapped is not None:  # "::ffff:127.0.0.1" on a "::" bind
         ip = ip.ipv4_mapped
-    return ip.is_loopback
+    return ip
+
+
+def is_local_client(request: Request) -> bool:
+    if request.client and request.client.host == _TEST_CLIENT:
+        return True
+    ip = client_ip(request)
+    return ip is not None and ip.is_loopback

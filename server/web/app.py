@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import FastAPI, Request
 from fastapi.responses import PlainTextResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.types import Receive, Scope, Send
 
@@ -192,12 +193,15 @@ def create_app() -> FastAPI:
                 elif not _is_local_host(_authority_host(origin)):
                     return PlainTextResponse("Forbidden: cross-origin request.", status_code=403)
         if pairing_active:
-            blocked = _network_guard(request) or pairing.check(request)
+            blocked = _network_guard(request) or await run_in_threadpool(pairing.check, request)
             if blocked is not None:
                 return blocked
         # Any board interaction keeps the session alive (resets the idle watchdog).
         lifecycle.touch()
-        return await call_next(request)
+        response = await call_next(request)
+        if token := getattr(request.state, "pairing_token", None):
+            pairing.set_cookie(response, token)
+        return response
 
     app.include_router(board_router, prefix="/api")
     app.include_router(chat_router, prefix="/api")

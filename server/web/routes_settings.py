@@ -96,7 +96,34 @@ def get_phone_access(request: Request) -> dict:
     st["address"] = st["url"]
     if st["active"] and st["url"] and is_local_client(request):
         st["url"] = pairing.with_token(st["url"])
+        st.update(pairing.remember_status())
     return st
+
+
+class RememberBody(BaseModel):
+    on: bool
+
+
+@router.post("/phone-access/remember")
+def post_phone_access_remember(request: Request, body: RememberBody) -> JSONResponse:
+    if not is_local_client(request):
+        return JSONResponse(
+            {"ok": False, "error": "Only the computer running the app can change this."}, status_code=403
+        )
+    try:
+        status = pairing.set_remember(body.on)
+    except OSError as exc:
+        return JSONResponse({"ok": False, "error": f"Could not save this ({exc})."}, status_code=500)
+    if status is None:
+        return JSONResponse(
+            {
+                "ok": False,
+                "error": "Couldn't find the router of this network. If a VPN is on, pause it and try again. "
+                         "If that doesn't help, the system may be hiding it from the app. Phones can't be remembered then.",
+            },
+            status_code=409,
+        )
+    return JSONResponse({"ok": True, **status})
 
 
 @router.post("/phone-access/new-key")

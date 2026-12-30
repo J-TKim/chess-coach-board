@@ -3971,6 +3971,7 @@ function changeSetting({ target }) {
   if (target.id === "set-profile-mode") chooseProfile();
   else if (target.id === "set-ollama-model-select") suggestSetting("set-local-llm-model", target.value);
   else if (target.id === "set-lan-access") saveSettings({ web_host: target.checked ? "0.0.0.0" : "127.0.0.1" }, target);
+  else if (target.id === "set-remember") changeRemember(target);
   else if (key && !target.closest("form")) saveSettings({ [key]: target.type === "checkbox" ? target.checked : target.value }, target);
   showDependentRows();
 }
@@ -4174,6 +4175,7 @@ const PHONE_HELP_HTML =
   `<li><b>Guest or public Wi-Fi.</b> Guest, hotel, school and many office networks block devices from reaching each other. Use your main home network.</li>` +
   `<li><b>Firewall.</b> The first time, Windows (or a Mac with its firewall on) asks whether to allow incoming connections: choose Allow. On Windows, if you missed it: Windows Security, then Firewall &amp; network protection, then Allow an app through firewall.</li>` +
   `<li><b>The address changed.</b> After a router or computer restart the address can change. Open Settings → Phone again and scan the new code.</li>` +
+  `<li><b>A remembered phone has to scan again.</b> See whether Remember phones on this network is still on: it goes off while a VPN is on and after a change of the router. If it is on, the phone's Wi-Fi address may have changed (on an iPhone: Private Wi-Fi Address): scan once more.</li>` +
   `<li><b>VPN.</b> A VPN on this computer can show the wrong address or block local connections. Pause it, then open Settings → Phone again.</li>` +
   `<li><b>Keep the app running.</b> The phone connects to this computer, so leave the app open and don't let the computer sleep.</li>` +
   `<li><b>"Not secure" in the browser</b> is expected: the board comes straight from your own computer over your Wi-Fi, without https.</li>` +
@@ -4181,6 +4183,7 @@ const PHONE_HELP_HTML =
 
 let qrLibPromise = null;
 let phoneGen = 0;
+let pendingRemember = null;
 function loadQrLib() {
   if (window.qrcode) return Promise.resolve(window.qrcode);
   if (!qrLibPromise) {
@@ -4214,6 +4217,8 @@ async function openPhoneAccess() {
 
 function closePhoneAccess() {
   phoneGen++;
+  pendingRemember = null;
+  $("set-remember").closest(".setting").hidden = true;
   $("phone-access").replaceChildren();
   $("set-lan-connect").textContent = "";
 }
@@ -4251,7 +4256,7 @@ async function renderPhoneAccess(st, gen) {
       `<p class="pp-url">${escapeHtml(st.address || st.url)}</p>` +
       phoneNetworkNote(st) +
       `<p class="pp-note">The code contains a private pairing key, so don't share a screenshot of it. ` +
-      `Typing just the address won't work. Paired phones stay paired when the app restarts.</p>` +
+      `Typing just the address works only on a phone that is remembered. Paired phones stay paired when the app restarts.</p>` +
       `<div class="pp-key"><p>If someone else may have seen the code, make a new key.</p>` +
       `<button type="button" id="pp-new-key" class="secondary">New key</button>` +
       `<div id="pp-replace" hidden><p>Phones that are connected now have to scan again.</p>` +
@@ -4265,6 +4270,7 @@ async function renderPhoneAccess(st, gen) {
     $("pp-new-key").onclick = () => askForNewKey(true);
     $("pp-cancel-key").onclick = () => askForNewKey(false);
     $("pp-replace-key").onclick = newPairingKey;
+    showRemember(st);
     return;
   }
   if (st.active) {
@@ -4276,10 +4282,42 @@ async function renderPhoneAccess(st, gen) {
   }
   if (st.enabled) {
     box.innerHTML = `<p>Almost there: restart the app so your phone can connect. The QR code will show up here afterwards.</p>`;
-    $("set-lan-connect").textContent = `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at ${st.address || `http://<this computer's LAN IP>:${st.port}`}, but other devices must scan the code to pair first).`;
+    $("set-lan-connect").textContent = `Once restarted, on a phone or tablet on the same Wi-Fi scan the QR code under Settings → Phone (the board is at ${st.address || `http://<this computer's LAN IP>:${st.port}`}; a phone that is not remembered must scan the code first).`;
     return;
   }
   box.innerHTML = `<p>Phone access is off.</p>`;
+}
+
+function showRemember({ remember, remembered }) {
+  const control = $("set-remember"), count = $("set-remember-count");
+  control.closest(".setting").hidden = false;
+  control.checked = remember;
+  showReason(control, "");
+  count.textContent = !remember ? "" : !remembered
+    ? "Scan the code, or open the board again on a phone that is connected already. It will be remembered."
+    : remembered === 1 ? "1 phone is remembered." : `${remembered} phones are remembered.`;
+}
+
+async function changeRemember(control) {
+  if (pendingRemember !== null) {
+    control.checked = pendingRemember;
+    return;
+  }
+  const gen = phoneGen, on = control.checked;
+  pendingRemember = on;
+  showReason(control, "");
+  const answer = await fetch("/api/phone-access/remember", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ on }),
+  }).then((r) => r.json()).catch(() => null);
+  if (gen !== phoneGen) return;
+  pendingRemember = null;
+  if (answer?.ok) showRemember(answer);
+  else {
+    control.checked = !on;
+    showReason(control, answer?.error || "Could not save this.", true);
+  }
 }
 
 function askForNewKey(asking) {

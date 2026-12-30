@@ -362,10 +362,20 @@ detector `safe_move`, `clock_checkpoints`, `forcing_with_mate` or `free_piece_no
 ## Phone or tablet
 
 Open **Settings → Phone** on your computer and turn on **Allow other devices on my network to connect**. Restart the app, open
-**Settings → Phone** again and scan the QR code with the phone. Both devices must be in the same Wi-Fi, and the computer must
-stay awake with the app open. The code holds a private key that pairs the phone with your computer. The address alone does not
-work. **New key** disconnects all paired devices. The connection is not encrypted, so use only a network you trust.
-**Problems connecting?** there lists the usual causes.
+**Settings → Phone** again and scan the QR code with the phone. Both devices must be on the same Wi-Fi, and the computer must
+stay awake with the app open. The code holds a private key that pairs the phone's browser with your computer. The connection
+is not encrypted, so use only a network you trust. **Problems connecting?** lists the usual causes of connection trouble.
+
+To save further scans, turn on **Remember phones on this network** there. Scan the code once, or open the board again in a
+browser that is already paired. From then on the phone opens the board with the address alone, in any browser, but only on
+this network. Someone on the network who imitates the phone's address gets in too. Some Wi-Fi repeaters show one address for
+all devices behind them, so remembering one phone can let all of those devices in.
+
+Turn the switch off or use **New key** to forget the phones. A browser that is already paired stays paired until you use
+**New key**.
+
+On macOS 27 the switch needs a Python that macOS lets see the devices of the network. Python from Homebrew works, the one that
+uv downloads does not.
 
 ## Updating
 

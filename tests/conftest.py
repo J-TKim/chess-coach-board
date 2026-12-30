@@ -11,7 +11,9 @@ and `ensure_band` early-returns when the flag is off, so any already-running wor
 `test_puzzle_shards` re-enables downloads in its own module fixture to exercise the real path."""
 from __future__ import annotations
 
+import ipaddress
 import os
+import struct
 import subprocess
 from datetime import datetime, timedelta, timezone
 
@@ -67,17 +69,35 @@ def _no_network_commands(monkeypatch):
     def missing(*argv):
         raise FileNotFoundError(f"a test tried to run {argv[0]}")
 
+    def refuse_neighbour_table():
+        attempts.append(("_neighbour_table",))
+        raise OSError("a test tried to read the neighbour table")
+
     def refuse_network_commands(args, *rest, **kwargs):
-        if isinstance(args, (list, tuple)) and args and os.path.basename(args[0]) in ("route", "ifconfig", "ip"):
+        if isinstance(args, (list, tuple)) and args and os.path.basename(args[0]) in ("route", "ifconfig", "ip", "arp"):
             attempts.append(tuple(args))
             raise FileNotFoundError(f"a test tried to run {args[0]}")
         return run(args, *rest, **kwargs)
 
     monkeypatch.setattr(config, "_command_output", missing)
+    monkeypatch.setattr(config, "_neighbour_table", refuse_neighbour_table)
     monkeypatch.setattr(config, "_NETWORK_CACHE", None)
     monkeypatch.setattr(subprocess, "run", refuse_network_commands)
     yield attempts
     assert attempts == [], f"a network command was run: {attempts}"
+
+
+@pytest.fixture
+def neighbour_entry():
+    def entry(ip, address, name=b"en0"):
+        mac = bytes.fromhex(address.replace(":", ""))
+        destination = struct.pack("BB2x4s8x", 16, 2, ipaddress.IPv4Address(ip).packed)
+        link = struct.pack("BBHBBBB", 8 + len(name) + len(mac), 18, 1, 6, len(name), len(mac), 0) + name + mac
+        link += bytes(-len(link) % 4)
+        header = struct.pack("HBBHii76x", 92 + len(destination) + len(link), 5, 4, 1, 0x400, 3)
+        return header + destination + link
+
+    return entry
 
 
 @pytest.fixture(autouse=True)
