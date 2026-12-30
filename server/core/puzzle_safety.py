@@ -35,7 +35,7 @@ KIND_LABELS = {"hung_piece": "hung a piece", "allowed_mate": "allowed mate"}
 ORIGIN_LABELS = {"already": "their threat was already there", "created": "your move created it"}
 WAS_WINNING = "was winning"
 SAFE_SKIP_MOVES = 3
-TURNS = {UNSAFE: (True, False), SAFE: (True, False, False)}
+TURNS = {UNSAFE: (True, True, False), SAFE: (True, False, False)}
 DAILY_GOAL = 10
 REST_DAYS = 14
 DECIDED_CP = 500
@@ -567,6 +567,11 @@ def pick_next(
     return found
 
 
+def needs_two_moves(card: dict) -> bool:
+    line = card["line"]
+    return len(line) == 3 and (card["kind"] == MATE_TAG or line[0][2:4] != line[2][2:4])
+
+
 def pick_daily(
     cards: list[dict], attempts: dict[str, list], today: datetime.date,
     recent: set[str] | frozenset[str] = frozenset(),
@@ -578,8 +583,8 @@ def pick_daily(
     if returning:
         return next(card for card in cards if card["id"] == returning)
     own = {card["id"]: card for card in cards if card["expected"] == side}
-    checks = {card_id: card["check"] for card_id, card in own.items()}
-    if unseen := [own[card_id] for card_id in puzzle_mistakes.in_turn(list(own), checks, TURNS[side], attempts)]:
+    groups = {card_id: needs_two_moves(card) if side == UNSAFE else card["check"] for card_id, card in own.items()}
+    if unseen := [own[card_id] for card_id in puzzle_mistakes.in_turn(list(own), groups, TURNS[side], attempts)]:
         return pick_next(unseen, attempts, recent)
     waiting = [card for card in cards if not tactic_cards.answered_on(card, attempts, today, None)] or cards
     return pick_next([card for card in waiting if card["expected"] == side] or waiting, attempts, recent)

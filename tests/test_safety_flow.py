@@ -403,21 +403,32 @@ def _cand(fen, played, reply, tag="below_threshold"):
     }
 
 
-@pytest.mark.parametrize(("fen", "played", "reply", "check"), [
+QUIET_FORK = ("6k1/8/8/3pp3/8/2N1B3/P6P/6K1 w - - 0 1", "h2h3", ["d5d4", "e3f2", "d4c3"])
+
+
+@pytest.mark.parametrize(("fen", "played", "reply", "check", "two_moves"), [
     # The knight forks the king and the rook, which falls on their second move.
-    ("6k1/8/8/8/1n6/8/P6P/R3K3 w - - 0 1", "h2h3", ["b4c2", "e1e2", "c2a1"], True),
+    ("6k1/8/8/8/1n6/8/P6P/R3K3 w - - 0 1", "h2h3", ["b4c2", "e1e2", "c2a1"], True, True),
     # The knight takes the queen. The check comes from the bishop behind it.
-    ("6k1/8/1b6/8/3n4/8/2Q2PP1/6K1 w - - 0 1", "f2f4", ["d4c2"], True),
+    ("6k1/8/1b6/8/3n4/8/2Q2PP1/6K1 w - - 0 1", "f2f4", ["d4c2"], True, False),
     # The pawn attacks two pieces and takes one of them on their second move.
-    ("6k1/8/8/3pp3/8/2N1B3/P6P/6K1 w - - 0 1", "h2h3", ["d5d4", "e3f2", "d4c3"], False),
-    ("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", ["d5e4"], False),
+    (*QUIET_FORK, False, True),
+    ("k7/8/8/3p4/4N3/8/P7/7K w - - 0 1", "a2a3", ["d5e4"], False, False),
     # Only their second move is a check, and mate.
-    ("r7/8/1k6/8/8/8/5PPP/7K w - - 0 1", "f2f3", ["b6c6", "f3f4", "a8a1"], False),
-], ids=["check", "discovered-check", "quiet", "capture", "check-on-their-second-move"])
-def test_an_unsafe_card_knows_whether_their_first_reply_is_a_check(fen, played, reply, check):
+    ("r7/8/8/8/8/7p/P4k1P/7K w - - 0 1", "a2a3", ["a8b8", "a3a4", "b8b1"], False, True),
+    ("3r2k1/3r4/8/8/8/8/P5PP/R6K w - - 0 1", "a2a3", ["d7d1", "a1d1", "d8d1"], True, True),
+    ("3r2k1/3r4/8/3N4/8/8/7P/3R3K w - - 0 1", "h2h3", ["d7d5", "d1d5", "d8d5"], False, False),
+    ("r7/8/1k6/8/8/8/5PPP/7K w - - 0 1", "f2f3", ["a8a1"], True, False),
+    ("k7/8/5n2/8/4P3/8/8/3R3K w - - 0 1", "d1d5", ["f6d5", "e4d5"], False, False),
+    # The bishop removes the knight defending e4. After we take back on c3, the rook takes the knight on e4.
+    ("4r1k1/8/8/8/1b2N3/2N5/1P5P/6K1 w - - 0 1", "h2h3", ["b4c3", "b2c3", "e8e4"], False, True),
+], ids=["fork", "discovered-check", "quiet", "capture", "mate-in-two", "back-rank", "trade", "mate-in-one", "take-back",
+        "removed-defender"])
+def test_when_their_first_reply_is_a_check_and_when_they_need_two_moves(fen, played, reply, check, two_moves):
     card, _ = ps.unsafe_card(_cand(fen, played, reply, "allowed_mate"))
     assert card["line"] == reply and card["check"] is check
     assert card["tags"][2:] == (["their reply was a check"] if check else [])
+    assert ps.needs_two_moves(card) is two_moves
 
 
 def test_an_unsafe_card_without_a_line_does_not_exist():
@@ -531,6 +542,21 @@ def test_a_served_card_says_nothing_new(board):
     assert _next(board).json().keys() == {
         "id", "source", "fen", "setup_move", "setup_san", "solve_fen", "side_to_move", "move", "move_san", "question", "day",
         "game_id", "reviewed_side", "ply", "game_url", "badge"}
+
+
+def test_next_does_not_reveal_whether_they_need_two_moves(board, monkeypatch):
+    # The same rook can fall to Rxa1+ at once or to the fork Nc2+ Ke2 Nxa1.
+    fen = "r5k1/8/8/8/1n6/8/7P/R3K3 w - - 0 1"
+    served = []
+    for card_id, reply in [("u0", ["a8a1"]), ("U0", ["b4c2", "e1e2", "c2a1"])]:
+        card, _ = ps.unsafe_card(_cand(fen, "h2h3", reply, "hung_piece"))
+        card["id"] = card_id
+        assert ps.needs_two_moves(card) is (card_id == "U0")
+        monkeypatch.setattr(ps, "pool", lambda: {"cards": [card], "deciding": {}})
+        response = _next(board).json()
+        assert response.pop("id") == card_id
+        served.append(response)
+    assert served[0] == served[1]
 
 
 def test_preview_is_the_next_card(board, tmp_path):
@@ -1057,12 +1083,14 @@ def test_default_pick_next_and_serve_key_keep_the_same_order():
 # --- missed cards come back ------------------------------------------------------------------------
 
 def _pool_of(monkeypatch, kinds, deciding=()):
-    """Copies of one unsafe and one safe card in the order of `kinds`: "usu" is the pool u0, s0, u1.
+    """Copies of cards in the order of `kinds`: "usu" is the pool u0, s0, u1.
 
-    U and S are cards whose reply is a check."""
-    copies = {"u": _card(MATED), "s": _card(BEST)}
+    U needs two moves. Only u and S start with a check."""
+    two, _ = ps.unsafe_card(_cand(*QUIET_FORK, "hung_piece"))
+    safe = _card(BEST)
+    copies = {"u": _card(MATED), "U": two, "s": safe, "S": safe}
     cards = [
-        dict(copies[kind.lower()], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind.isupper())
+        dict(copies[kind], id=f"{kind}{kinds[:n].count(kind)}", game=f"game-{n}", pair=None, check=kind in "uS")
         for n, kind in enumerate(kinds)
     ]
     recent = {card_id: "2026-12-09" for card_id in deciding}
@@ -1127,40 +1155,57 @@ def test_without_a_miss_a_day_has_five_of_each_answer_and_the_recent_ones_first(
     assert _play(monkeypatch, docs, 14) == "u5 s3 s0 u6 u7 u8 s1 s2 s4 u9".split()
 
 
-def test_twenty_days_without_a_miss_have_five_of_each_answer_and_the_checks_take_turns(board, monkeypatch):
-    # The checks wait behind all the other cards.
-    _pool_of(monkeypatch, "u" * 60 + "s" * 80 + "U" * 60 + "S" * 40)
+def test_twenty_days_without_a_miss_have_five_of_each_answer_and_both_sides_take_turns(board, monkeypatch):
+    # The two-move cards and the safe checks wait behind all the others.
+    _pool_of(monkeypatch, "u" * 60 + "s" * 80 + "U" * 80 + "S" * 40)
     docs = {}
     days = [_play(monkeypatch, docs, day) for day in range(1, 21)]
     assert all(Counter(card_id[0].lower() for card_id in day) == {"u": 5, "s": 5} for day in days)
     served = [card_id for day in days for card_id in day]
     assert [card_id for card_id in served if card_id[0] in "Uu"] == [
-        card_id for n in range(50) for card_id in (f"U{n}", f"u{n}")]
+        card_id for n in range(34) for card_id in (f"U{2 * n}", f"U{2 * n + 1}", f"u{n}")][:100]
     assert [card_id for card_id in served if card_id[0] in "Ss"] == [
         card_id for n in range(34) for card_id in (f"S{n}", f"s{2 * n}", f"s{2 * n + 1}")][:100]
+
+
+@pytest.mark.parametrize(("earlier", "served"), [
+    ("U" * 9 + "u" * 10, "U9 U10 u10 U11 U12"),
+    ("u" * 10 + "U" * 9, "U9 u10 U10 U11 u11"),
+], ids=["after-ten-others", "after-nine-two-move-cards"])
+def test_long_runs_of_earlier_answers_do_not_pile_up_turns(board, monkeypatch, earlier, served):
+    _pool_of(monkeypatch, "usU" * 20)
+    docs = {
+        f"{kind}{earlier[:n].count(kind)}": {"history": [{"at": f"2026-12-09T10:{n:02d}:00", "ok": True}]}
+        for n, kind in enumerate(earlier)
+    }
+    assert [card_id for card_id in _play(monkeypatch, docs, 10) if card_id[0] in "Uu"] == served.split()
 
 
 def test_a_missed_card_returns_and_the_turn_goes_on_from_the_last_new_card(board, monkeypatch):
     _pool_of(monkeypatch, "us" * 10 + "US" * 10)
     docs = {}
-    assert _play(monkeypatch, docs, 10) == "S0 s0 U0 s1 S1 u0 U1 s2 u1 U2".split()
+    assert _play(monkeypatch, docs, 10) == "S0 s0 U0 s1 S1 U1 u0 s2 U2 U3".split()
     docs["u0"]["history"][0]["ok"] = False
-    # u0 returns after U3. The next new unsafe card is u3, because U3 is the last new one.
-    assert _play(monkeypatch, docs, 11) == "s3 u2 S2 s4 U3 s5 u0 u3 U4 S3".split()
+    # U4 starts a pair. Returning u0 does not interrupt it or start a new pair.
+    assert _play(monkeypatch, docs, 11) == "s3 u1 S2 s4 U4 s5 u0 U5 u2 S3".split()
 
 
 @pytest.mark.parametrize(("deciding", "served"), [
-    (["U5", "s5"], "s5 s0 U5 S0 s1 u0 U0 s2 u1 U1"),
-    (["u5", "U5", "S5"], "S5 s0 U5 s1 S0 u5 U0 s2 u0 U1"),
+    (["U5", "s5"], "s5 s0 U5 S0 s1 U0 u0 s2 U1 U2"),
+    (["u5", "U5", "S5"], "S5 s0 U5 s1 S0 u5 U0 s2 U1 u0"),
 ], ids=["one-of-each-answer", "two-unsafe-cards"])
 def test_new_cards_of_a_lost_game_come_first_and_the_turn_goes_on_after_them(board, monkeypatch, deciding, served):
     _pool_of(monkeypatch, "us" * 10 + "US" * 10, deciding=deciding)
     assert _play(monkeypatch, {}, 10) == served.split()
 
 
-def test_the_other_new_cards_go_on_when_the_checks_run_out(board, monkeypatch):
-    _pool_of(monkeypatch, "us" * 9 + "US")
-    assert _play(monkeypatch, {}, 10) == "S0 s0 U0 s1 s2 u0 u1 s3 u2 u3".split()
+@pytest.mark.parametrize(("kinds", "served"), [
+    ("us" * 9 + "US", "S0 s0 U0 s1 s2 u0 u1 s3 u2 u3"),
+    ("us" * 8 + "US" * 2, "S0 s0 U0 s1 S1 U1 u0 s2 u1 u2"),
+])
+def test_the_other_new_cards_go_on_when_the_two_move_cards_run_out(board, monkeypatch, kinds, served):
+    _pool_of(monkeypatch, kinds)
+    assert _play(monkeypatch, {}, 10) == served.split()
 
 
 @pytest.mark.parametrize("kinds", ["uU", "sS"], ids=["only-unsafe", "only-safe"])
@@ -1213,9 +1258,9 @@ def _scanned(card_ids, *times):
 
 def test_a_position_answered_in_tactic_or_not_rests_and_the_next_card_of_its_kind_comes(board, monkeypatch):
     _pool_of(monkeypatch, "us" * 10 + "US" * 10)
-    assert _play(monkeypatch, {}, 10) == "S0 s0 U0 s1 S1 u0 U1 s2 u1 U2".split()
+    assert _play(monkeypatch, {}, 10) == "S0 s0 U0 s1 S1 U1 u0 s2 U2 U3".split()
     scan = _scanned(["U0", "s0"], (10, 9))
-    assert _play(monkeypatch, {}, 10, scan=scan) == "S0 s1 U1 s2 S1 u0 U2 s3 u1 U3".split()
+    assert _play(monkeypatch, {}, 10, scan=scan) == "S0 s1 U1 s2 S1 U2 u0 s3 U3 U4".split()
 
 
 @pytest.mark.parametrize(("times", "day", "dealt"), [
@@ -1389,14 +1434,14 @@ def test_origin_stats_count_only_first_attempts_with_a_known_origin():
 
 
 def test_the_check_line_counts_first_answers_on_unsafe_cards_of_the_pool(board, monkeypatch):
-    _pool_of(monkeypatch, "UUUuS")
+    _pool_of(monkeypatch, "uuuUS")
     right = {"at": "2026-12-02T10:00:00", "expected": "unsafe", "ok": True}
     wrong_before = {**right, "at": "2026-12-01T10:00:00", "ok": False}
     # A reply that is no check, a safe card, and a card that left the pool.
-    docs = {"u0": {"history": [right]}, "S0": {"history": [{**right, "expected": "safe"}]}, "U9": {"history": [right]}}
+    docs = {"U0": {"history": [right]}, "S0": {"history": [{**right, "expected": "safe"}]}, "u9": {"history": [right]}}
     state = {"quizzes": {"safety": docs}}
     assert not any(line.startswith("Their reply is a check") for line in ps.stats(state)["lines"])
-    docs.update(U0={"history": [right]}, U1={"history": [right, wrong_before]})
+    docs.update(u0={"history": [right]}, u1={"history": [right, wrong_before]})
     assert "Their reply is a check: right 1/2" in ps.stats(state)["lines"]
 
 
