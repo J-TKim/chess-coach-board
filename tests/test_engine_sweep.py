@@ -512,10 +512,11 @@ def test_the_engines_of_the_pool_start_at_the_same_time(engines, monkeypatch):
 
 def test_two_callers_at_once_start_one_pool(engines, monkeypatch):
     popen_uci = chess.engine.SimpleEngine.popen_uci
+    starts = itertools.count(1)
     second: list[Future] = []
 
     def popen_while_another_caller_comes(path):
-        if not second:
+        if next(starts) == 1:
             second.append(in_background(lambda: engine.analyse(ELSEWHERE, depth=DEPTH)))
             wait(second, timeout=0.3)
         return popen_uci(path)
