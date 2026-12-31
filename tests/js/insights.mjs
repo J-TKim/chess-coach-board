@@ -10,7 +10,7 @@ const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^expo
 // Two of the files have a function of the same name. What is asked of `openGameAt` is written down on the way.
 const app = [
   script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress", "renderRatingProgress"),
-  script("main.js"), "{ const open = openGameAt; openGameAt = (...args) => { opened.push(args); return open(...args); }; }", "({ navigate })",
+  script("photos.js"), script("main.js"), "{ const open = openGameAt; openGameAt = (...args) => { opened.push(args); return open(...args); }; }", "({ navigate })",
 ].join("\n");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};

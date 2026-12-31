@@ -56,7 +56,7 @@ const pending = [];
 const json = data => ({ json: () => data });
 let now = 1000, board, navigation;
 const ctx = {
-  $, Chess, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
+  photoRow: noop, $, Chess, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, drawArrows: noop,
   arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }),
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,

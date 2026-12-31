@@ -259,6 +259,8 @@ unrated and keeps your best score. The training streak counts the days on which 
 **Books** stands under **Storm** as soon as you have added problems of your own. It takes the problems of a chapter in order.
 After the last one it brings back those you missed, until you have solved each of them at the first try. Press the name of the
 chapter at the top to see all chapters and to change to another one. Books has no rating, and **Progress** does not show it.
+With a program of your own that reads photos, **Add from a photo** in the list of chapters lets you add a problem you missed
+in a printed book.
 
 <details>
 <summary>Your own problems for Books</summary>
@@ -283,6 +285,36 @@ the order of the lines is the order on the screen:
 Moves are written as start and target square, with a `q` at the end for a new queen (`a7a8q`). The board makes only queens. A
 line that cannot be used is left out. The terminal window of the app, or `launch.log` of the macOS app, names the line and the
 reason.
+</details>
+
+<details>
+<summary>Problems from a photo</summary>
+
+The board does not read photos itself. It stores the photo and shows what your program writes. The button appears only while
+the folder `book-photos` exists inside `puzzles`, beside `books.jsonl`.
+
+Each photo gets a random `<id>` of 16 lower-case hexadecimal digits. The four files in `book-photos` share that name.
+
+| File | Who writes it | What it holds |
+| --- | --- | --- |
+| `<id>.photo` | The board | The photo as you sent it |
+| `<id>.read.json` | Your program | The boards it read, each with a number and a position (`fen`), or why it failed |
+| `<id>.add.json` | The board | The numbers you picked and their positions, including any changes you made |
+| `<id>.done.json` | Your program | The numbers it added (`added`) and a reason for each one it left out (`unclear`) |
+
+Your program writes the first or second line to `<id>.read.json` and the third to `<id>.done.json`.
+
+```json
+{"state": "read", "boards": [{"number": "4-1", "fen": "r3k3/8/8/3N4/8/8/8/6K1 w - - 0 1", "unsure": ["d5"], "known": false}]}
+{"state": "failed", "reason": "The edge of the board is cut off."}
+{"added": ["4-1"], "unclear": [{"number": "4-2", "reason": "More than one move solves it."}]}
+```
+
+For each board, `unsure` lists the squares to check and `known` says whether the problem is already on your list. You can
+change any square and the side to move before you add it.
+
+Write each file once, first under a name ending in `.tmp` in the same folder, then rename it in one step. Your program puts
+the problems into `books.jsonl` under **Missed book problems** and deletes old files from `book-photos`.
 </details>
 
 **Progress** shows how many exercises you finished on each of your last 7 training days, how often you were right on the first
@@ -507,7 +539,8 @@ server/config.py, doctor.py       almost all settings and environment variables;
 server/core/                      engine, review, history, game imports, puzzles, settings, updates
 server/insights/                  mistake tags, reports, openings, progress, command-line tools
 server/web/, server/data/         the web server and phone pairing; opening names and the included puzzles
-frontend/                         index.html, styles.css, main.js, training.js, insights.js, notes.js, vendor/ (libraries)
+frontend/                         index.html, styles.css, main.js, training.js, insights.js, notes.js, photos.js
+frontend/vendor/                  libraries
 scripts/                          run_web.py, build_app.sh, apply_update.py, the Stockfish download, maintenance
 tests/                            Python tests, and JavaScript tests in tests/js/
 docs/                             the project page, the architecture drawing and the screenshots

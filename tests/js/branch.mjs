@@ -137,7 +137,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     ({ setPuzzleMode, setPuzzleConfig, setPuzzleSettings, trainingChoice, trainingSnapshot, closeStormReview, onPuzzleMove,
        refreshCatalogue, puzzleMode: () => puzzleMode })
   `, {
-    ...shared, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
+    ...shared, photoRow: noop, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
     COARSE_MQ: element(), isCoarsePointer: () => false, isPhone: () => false, isPromotion: () => false,
     computeDests: () => new Map(), squareXY: () => [0, 0], shortGameDate: () => "", turnColor: () => chess.turn() === "w" ? "white" : "black",
     navigate: (...args) => app.navigate(...args),

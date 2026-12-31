@@ -231,6 +231,7 @@ function is(el, simple) {
 function browser(html, { phone = false, still = false, before = [], entry = null, after = [] }) {
   const document = new El("#document"), ids = new Map(), widths = [];
   parse(html, document);
+  for (const el of document.inside) if (el.id && !ids.has(el.id)) ids.set(el.id, el);
   const window = Object.assign(new El("window"), {
     scrollY: 0, innerWidth: phone ? 393 : 1280, innerHeight: phone ? 696 : 800, scrollTo(_, y) { window.scrollY = y; },
     matchMedia(query) {
@@ -285,7 +286,7 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
 
   const requests = [], aborted = [], held = new Map();
   const fetch = (url, options) => new Promise((resolve, reject) => {
-    const body = options?.body && JSON.parse(options.body), signal = options?.signal;
+    const body = typeof options?.body === "string" ? JSON.parse(options.body) : options?.body, signal = options?.signal;
     const request = body ? [url, body] : [url];
     const abort = () => {
       aborted.push(request);
@@ -294,7 +295,7 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
     if (signal?.aborted) return abort();
     signal?.addEventListener("abort", abort);
     requests.push(request);
-    const sent = server(url, body), ok = !(sent instanceof Failure);
+    const sent = server(url, body, options), ok = !(sent instanceof Failure);
     const answer = structuredClone(ok ? sent : sent.body);
     const arrive = () => {
       signal?.removeEventListener("abort", abort);

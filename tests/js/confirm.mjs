@@ -62,7 +62,7 @@ for (const id of ["workspace", "task-header", "puzzle-rail"]) $(id).style = fixe
 const clicks = [], posts = [], days = [];
 let card, response, now = 0;
 const ctx = {
-  $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
+  photoRow: noop, $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
   window: {
     scrollTo: noop,
     matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; },

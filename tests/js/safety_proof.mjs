@@ -44,7 +44,7 @@ const replayed = async () => { for (let i = 0; i < 9; i++) await tick(); };
 let board, reply;
 const posts = [];
 const context = {
-  $, Chess, chess: new Chess(), URLSearchParams, AbortSignal, lsGet: () => "safety", escapeHtml: String,
+  photoRow: () => {}, $, Chess, chess: new Chess(), URLSearchParams, AbortSignal, lsGet: () => "safety", escapeHtml: String,
   isCoarsePointer: () => false,
   setOrient(side) { context.orient = side; }, reducedMotion: { matches: false },
   ground: { set(value) { board = value; }, stop() {}, cancelMove() {}, setShapes() {}, setAutoShapes() {} },
