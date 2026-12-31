@@ -94,6 +94,8 @@ def test_packaged_frontend_location_matches_pyproject_force_include():
 
 # --- Offline-capable frontend (vendored chessground/chess.js, no CDN) -----------------------------
 
+INIT_MODULES = ("training", "insights", "notes", "photos")
+
 
 def _first_party_modules() -> list[str]:
     """Every first-party ES module of the board (main.js and the modules it imports), not vendor/."""
@@ -107,7 +109,7 @@ def test_frontend_has_no_cdn_dependencies():
     client = TestClient(app_module.create_app())
     index = client.get("/").text
     modules = _first_party_modules()
-    assert {"main.js", "notes.js", "insights.js", "photos.js"} <= set(modules)
+    assert {f"{name}.js" for name in ("main", *INIT_MODULES)} <= set(modules)
     for ref in ("cdn.jsdelivr.net", "esm.sh", "unpkg.com"):
         assert ref not in index, f"index.html still references {ref} (breaks offline use)"
         for name in modules:
@@ -174,7 +176,7 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
             "renderLastGame", "renderReview", "checkSetup",
         )
     ]
-    for name in ("training", "insights", "notes", "photos"):
+    for name in INIT_MODULES:
         startup.append(_body(_served_js(f"{name}.js"), f"function init{name.title()}("))
 
     lookups = re.findall(r'(\$|document\s*\.querySelector(?:All)?)\(\s*"([^"]+)"\s*\)', "\n".join(startup))
@@ -372,7 +374,7 @@ def test_the_first_colour_of_the_browser_is_the_pine_of_the_header():
 
 
 def test_the_board_size_comes_from_css_alone():
-    texts = [_served_js(name) for name in ("index.html", "styles.css", "main.js", "training.js", "photos.js", "insights.js", "notes.js")]
+    texts = [_served_js(name) for name in ("index.html", "styles.css", *_first_party_modules())]
     for gone in ("--board-user", "--board-extras", "chessBoardSize", "col-resizer", "applyBoardSize", "evalbar"):
         assert all(gone not in text for text in texts), gone
 
@@ -1411,7 +1413,7 @@ def test_four_tabs_lead_to_four_places():
 
 
 def test_the_train_page_is_gone():
-    for name in ("index.html", "main.js", "training.js", "photos.js", "insights.js", "styles.css"):
+    for name in ("index.html", "styles.css", *_first_party_modules()):
         text = _served_js(name)
         assert "train-view" not in text and "tab-train" not in text, name
 
@@ -2249,7 +2251,7 @@ def test_a_row_that_unfolds_points_down_when_it_is_open():
 
 def test_the_pages_draw_their_signs():
     # Typed, some of these characters are coloured pictures on a phone, and none of them has the line of the icons.
-    for name in ("index.html", "main.js", "training.js", "photos.js", "insights.js", "notes.js", "styles.css"):
+    for name in ("index.html", "styles.css", *_first_party_modules()):
         assert not set("▶◀▸◂▾▴▲▼›↩⟳×🔥") & set(_served_js(name)), name
 
 

@@ -1,12 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { Chess, read, tag, training, trainingGlobals, validateFen } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
 const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|arrowShape|boardShapes|drawArrows|shortGameDate)\([^]*?\n\}/g);
-const training = read("training.js").split('from "/main.js";')[1];
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const start = chess.fen();
 const noop = () => {};
@@ -14,10 +10,9 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 const elements = new Map();
 function $(id) {
   if (!elements.has(id)) {
-    const tag = html.match(new RegExp('id="' + id + '"([^>]*)>([^<]*)'));
-    assert.ok(tag, "missing #" + id);
+    const [, attributes, textContent] = tag(id);
     elements.set(id, {
-      id, hidden: tag[1].includes("hidden"), disabled: tag[1].includes("disabled"), textContent: tag[2],
+      id, hidden: attributes.includes("hidden"), disabled: attributes.includes("disabled"), textContent,
       parentElement: {}, style: {}, classList: { add: noop, remove: noop, toggle: noop },
       querySelector() { return this; }, querySelectorAll: () => [], cloneNode() { return this; }, children: [], focus: noop,
       append: noop, before: noop, replaceChildren: noop, scrollIntoView: noop,
@@ -62,7 +57,7 @@ for (const id of ["workspace", "task-header", "puzzle-rail"]) $(id).style = fixe
 const clicks = [], posts = [], days = [];
 let card, response, now = 0;
 const ctx = {
-  photoRow: noop, $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
+  ...trainingGlobals, $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
   window: {
     scrollTo: noop,
     matchMedia(query) { assert.equal(query, "(pointer: coarse)"); return coarse; },
@@ -110,7 +105,7 @@ const ctx = {
     return { json: () => response };
   },
 };
-runInNewContext((helpers.join("\n") + "\n" + training).replace(/^export /gm, "") + `
+runInNewContext(helpers.join("\n").replace(/^export /gm, "") + "\n" + training + `
   initTraining();
   setPuzzleConfig({ enabled: true, has_engine: true });
 `, ctx);

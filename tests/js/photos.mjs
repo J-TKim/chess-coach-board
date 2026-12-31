@@ -1,17 +1,9 @@
 // Books on the real page. The clock and the reader move only when the test asks them to.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import test from "node:test";
-import { Failure, load } from "./dom.mjs";
+import { Chess, Failure, html, load, validateFen, wholePage } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
-const app = [
-  script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
-  script("photos.js"), script("main.js"),
-].join("\n");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+const app = wholePage();
 const noop = () => {};
 const text = el => el.textContent.replace(/\s+/g, " ").trim();
 const books = "/api/puzzle/books", upload = books + "/photos", id = "0123456789abcdef";

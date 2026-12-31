@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { Chess, html, read, script, tag, training, trainingGlobals, validateFen } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const page = name => read(name).split('from "/main.js";')[1].replace(/^export /gm, "");
-const training = page("training.js"), insights = page("insights.js");
+const insights = script("insights.js");
 const main = read("main.js")
   .match(/const roots = [^]*?;\r?\n\r?\n|(?:export )?(?:async )?function (?:subPage|savedRoute|descriptor|validRoute|setRoute|remember|showRoute|labelBack|goBack|navigate|configureTraining|unreachable|showNext|renderTrain|boot|setActivity|initNavigation)\([^]*?\n\}/g)
   .join("\n").replace(/^export /gm, "");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const start = new Chess().fen();
 const noop = () => {};
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -87,9 +83,8 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
   const nodes = new Map();
   const $ = id => {
     if (!nodes.has(id)) {
-      const tag = html.match(new RegExp(`<[^>]* id="${id}"([^>]*)>([^<]*)`));
-      assert.ok(tag, "missing #" + id);
-      nodes.set(id, Object.assign(element(id, / hidden/.test(tag[1]), tag[2]), { parentElement: element() }));
+      const [, attributes, text] = tag(id);
+      nodes.set(id, Object.assign(element(id, / hidden/.test(attributes), text), { parentElement: element() }));
     }
     return nodes.get(id);
   };
@@ -137,7 +132,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     ({ setPuzzleMode, setPuzzleConfig, setPuzzleSettings, trainingChoice, trainingSnapshot, closeStormReview, onPuzzleMove,
        refreshCatalogue, puzzleMode: () => puzzleMode })
   `, {
-    ...shared, photoRow: noop, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
+    ...shared, ...trainingGlobals, Chess, validateFen, performance, orient: "white", setOrient: noop, clearBoardShapes: noop,
     COARSE_MQ: element(), isCoarsePointer: () => false, isPhone: () => false, isPromotion: () => false,
     computeDests: () => new Map(), squareXY: () => [0, 0], shortGameDate: () => "", turnColor: () => chess.turn() === "w" ? "white" : "black",
     navigate: (...args) => app.navigate(...args),

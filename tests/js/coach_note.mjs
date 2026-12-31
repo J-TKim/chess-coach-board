@@ -2,16 +2,10 @@
 // real index.html, in a small DOM, with a board that records what is drawn, a server with made-up games, and a clock that only moves when a
 // test says so.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import * as dom from "./dom.mjs";
+import { Chess, Failure, html, load as loadPage, script, settle } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const script = name => read(name).split('from "/training.js";')[1].replace(/^export /gm, "");
 const review = script("notes.js") + script("main.js") + "\n({ openGameAt, navigate, entries, PHONE_MQ })";
-const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};
-const { settle } = dom;
 
 // --- made-up games, as the server answers for them ---
 const movesByFen = new Map();
@@ -121,7 +115,7 @@ function serve(...games) {
 function load(server, options) {
   const board = { drawn: [], shapes: [], placed: 0, measured: 0 };
   const watched = [];
-  const page = dom.load(html, review, server, ({ now }) => ({
+  const page = loadPage(html, review, server, ({ now }) => ({
     Chess,
     Chessground: (_, { events }) => {
       board.play = events.move;
@@ -2105,7 +2099,7 @@ for (const [own, word] of [[true, "Best"], [false, "Good"]]) {
 // An answer with an error status is no judgement, whatever it says.
 {
   const server = serve(game("white", WHITE, [9]));
-  const page = await start((url, body) => url === "/api/evaluate" ? new dom.Failure(server(url, body)) : server(url, body));
+  const page = await start((url, body) => url === "/api/evaluate" ? new Failure(server(url, body)) : server(url, body));
   await page.open();
   await page.move("e1g1");
   assert.match(text(page.$("verdict")), /^Couldn't evaluate that move/);

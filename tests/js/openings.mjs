@@ -1,18 +1,9 @@
 // The Openings page: one place of the repertoire at a time, the ways there and back, and a run of cards from it. The whole page
 // runs on the real index.html, in a small browser, with a server that has made-up games.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { load } from "./dom.mjs";
+import { Chess, html, load, validateFen, wholePage } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
-// Two of the files have a function of the same name.
-const app = [
-  script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
-  script("photos.js"), script("main.js"), "({ navigate })",
-].join("\n");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+const app = wholePage("({ navigate })");
 const noop = () => {};
 const text = el => el.textContent.replace(/\s+/g, " ").trim();
 const plain = value => JSON.parse(JSON.stringify(value));
