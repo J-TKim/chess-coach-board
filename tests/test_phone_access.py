@@ -154,6 +154,23 @@ def test_the_app_help_only_names_controls_the_page_has():
     assert sorted(label for label in labels if label not in page) == []
 
 
+def test_the_app_help_names_every_exercise():
+    frontend = Path(config.PROJECT_ROOT) / "frontend"
+    training = (frontend / "training.js").read_text(encoding="utf-8")
+    page = (frontend / "index.html").read_text(encoding="utf-8")
+    exercises = training.split("export const exercises = [", 1)[1].split("];", 1)[0]
+    names = set(re.findall(r'title:\s*"([^"]+)"', exercises))
+    for button in ("pz-mode-storm", "pz-mode-books"):
+        body = page.split(f'id="{button}"', 1)[1].split("</button>", 1)[0]
+        names.add(re.search(r"<strong>([^<]+)</strong>", body).group(1))
+    assert len(names) >= 8
+    assert sorted(name for name in names if f'"{name}"' not in claude_bridge._APP_HELP) == []
+
+
+def test_the_app_help_says_when_a_goal_is_smaller():
+    assert "The goal is 10 cards a day per exercise, or fewer if there are not enough cards." in claude_bridge._APP_HELP
+
+
 def test_the_app_help_knows_where_back_to_the_game_leads():
     # To the move where the trying began, which need not be a mistake (tests/js/coach_note.mjs).
     assert '"Back to the game" returns to where you left it.' in claude_bridge._APP_HELP
