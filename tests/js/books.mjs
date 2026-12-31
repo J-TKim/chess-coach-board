@@ -1,17 +1,9 @@
 // Books, the exercise with problems of the user's own: its row on Today, a problem from the question to the next one, the chapters
 // under the title, and the ways back to an open problem. The whole page runs on the real index.html, with made-up books.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { El, load } from "./dom.mjs";
+import { Chess, El, html, load, validateFen, wholePage } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
-const app = [
-  script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
-  script("photos.js"), script("main.js"), "({ navigate, trainingChoice })",
-].join("\n");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+const app = wholePage("({ navigate, trainingChoice })");
 const noop = () => {};
 const text = el => el.textContent.replace(/\s+/g, " ").trim();
 const plain = value => JSON.parse(JSON.stringify(value));

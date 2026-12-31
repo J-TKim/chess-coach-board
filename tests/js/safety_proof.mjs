@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { Chess, read, tag, training, trainingGlobals } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const helpers = read("main.js").match(/export function (?:computeDests|turnColor|isPromotion|addChatMsg)\([^]*?\n\}/g).join("\n");
-const training = read("training.js").split('from "/main.js";')[1];
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const elements = new Map();
 function $(id) {
+  tag(id);
   if (!elements.has(id)) elements.set(id, {
     parentElement: {}, style: {}, classList: { toggle() {}, remove() {} },
     querySelector() { return this; }, setAttribute() {}, removeAttribute() {}, replaceChildren() {}, children: [],
@@ -44,7 +42,7 @@ const replayed = async () => { for (let i = 0; i < 9; i++) await tick(); };
 let board, reply;
 const posts = [];
 const context = {
-  photoRow: () => {}, $, Chess, chess: new Chess(), URLSearchParams, AbortSignal, lsGet: () => "safety", escapeHtml: String,
+  ...trainingGlobals, $, Chess, chess: new Chess(), URLSearchParams, AbortSignal, lsGet: () => "safety", escapeHtml: String,
   isCoarsePointer: () => false,
   setOrient(side) { context.orient = side; }, reducedMotion: { matches: false },
   ground: { set(value) { board = value; }, stop() {}, cancelMove() {}, setShapes() {}, setAutoShapes() {} },
@@ -58,7 +56,7 @@ const context = {
     return { json: url === "/api/puzzle/answer" ? () => prove : reply };
   },
 };
-const api = runInNewContext((helpers + "\n" + training).replace(/^export /gm, "") + `
+const api = runInNewContext(helpers.replace(/^export /gm, "") + "\n" + training + `
   puzzleMode = true;
   ({ loadNextPuzzle, safetyUnsafe, onPuzzleSquare, onPuzzleMove, puzzleShowSolution, solutionStep, shapes: () => puzzleShapes })
 `, context);

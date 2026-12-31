@@ -1,17 +1,8 @@
 // Games and Add games. The whole page runs on the real index.html, in a small browser, with a server that has made-up games.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { load, settle } from "./dom.mjs";
+import { Chess, html, load, settle, validateFen, wholePage } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
-// Two of the files have a function of the same name.
-const app = [
-  script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
-  script("photos.js"), script("main.js"), "({ navigate, PHONE_MQ })",
-].join("\n");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+const app = wholePage("({ navigate, PHONE_MQ })");
 const noop = () => {};
 const text = el => el.textContent.replace(/\s+/g, " ").trim();
 const plain = value => JSON.parse(JSON.stringify(value));

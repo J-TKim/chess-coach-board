@@ -1,17 +1,9 @@
 // The six exercises up to the answer: what the header and the question say, the second tap of a touch screen, the ways back, the
 // two keys, and the page without a card. The whole page runs on the real index.html, with made-up cards.
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { load } from "./dom.mjs";
+import { Chess, html, load, validateFen, wholePage } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
-const app = [
-  script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
-  script("photos.js"), script("main.js"), "({ navigate, onUserMove, onPuzzleSquare })",
-].join("\n");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+const app = wholePage("({ navigate, onUserMove, onPuzzleSquare })");
 const noop = () => {};
 const text = el => el.textContent.replace(/\s+/g, " ").trim();
 const plain = value => JSON.parse(JSON.stringify(value));

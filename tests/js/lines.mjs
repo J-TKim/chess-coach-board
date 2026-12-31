@@ -1,11 +1,7 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { Chess, tag, training, trainingGlobals, validateFen } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const index = read("index.html");
-const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
-const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const start = chess.fen();
 const noop = () => {};
@@ -13,7 +9,7 @@ const noop = () => {};
 const elements = new Map();
 function $(id) {
   if (!elements.has(id)) {
-    assert.ok(index.includes(`id="${id}"`), "missing #" + id);
+    tag(id);
     elements.set(id, {
       id, hidden: true, style: {}, classList: { toggle: noop, remove: noop }, parentElement: { addEventListener: noop },
       addEventListener(event, fn) { this[event] = (e = {}) => fn(e); },
@@ -32,7 +28,7 @@ const timers = [];
 const motion = { matches: false };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 let context = {
-  photoRow: noop, $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
+  ...trainingGlobals, $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
   COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
     querySelector: () => ({ append: noop }), querySelectorAll: () => [] },

@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+import { Chess, html, read, tag, training, trainingGlobals } from "./dom.mjs";
 
-const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
-const html = read("index.html");
-const training = read("training.js").split('from "/main.js";')[1].replace(/^export /gm, "");
 const main = read("main.js");
 const start = main.match(/function startSource\(e\) \{[^]*?\n  \}/)[0];
 const chat = main.match(/const escapeHtml = [^]*?;\r?\n\r?\n|(?:async )?function (?:renderMarkdown|addChatMsg|sendChat|themeName)\([^]*?\n\}/g).join("\n");
 const autoload = main.match(/(?:async )?function (?:maybeAutoload|autoOpenLatest(?:Chesscom)?|sideForUser)\([^]*?\n\}/g).join("\n");
 const helpers = main.match(/function squareXY\([^]*?\n\}/)[0];
-const { Chess } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const chess = new Chess();
 const noop = () => {};
 const nodes = new Map();
@@ -28,7 +24,7 @@ function element(id) {
   };
 }
 function $(id) {
-  assert.ok(html.includes('id="' + id + '"'), "missing selector " + id);
+  tag(id);
   if (!nodes.has(id)) nodes.set(id, element(id));
   return nodes.get(id);
 }
@@ -56,7 +52,7 @@ const pending = [];
 const json = data => ({ json: () => data });
 let now = 1000, board, navigation;
 const ctx = {
-  photoRow: noop, $, Chess, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
+  ...trainingGlobals, $, Chess, chess, URLSearchParams, AbortSignal, performance: { now: () => now }, orient: "white",
   lsGet: noop, lsSet: noop, clearBoardShapes: noop, drawArrows: noop,
   arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }),
   chatGen: 0, chatSession: null, chatMove: null, chatFen: null, personalizeHistory: true,

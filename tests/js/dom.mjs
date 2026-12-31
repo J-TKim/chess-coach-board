@@ -1,6 +1,29 @@
 // A small browser for the tests that run whole files of the page on the real index.html, as far as those files use it.
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
+
+export const read = name => readFileSync(new URL("../../frontend/" + name, import.meta.url), "utf8");
+export const html = read("index.html");
+export const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
+export const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
+
+export function wholePage(...end) {
+  // Two of the files have a function of the same name.
+  return [
+    script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress", "renderRatingProgress"),
+    script("photos.js"), script("main.js"), ...end,
+  ].join("\n");
+}
+
+export const training = script("training.js");
+export const trainingGlobals = { photoRow() {} };
+
+export function tag(id) {
+  const match = html.match(new RegExp(`<[^>]* id="${id}"([^>]*)>([^<]*)`));
+  assert.ok(match, "missing #" + id);
+  return match;
+}
 
 const noop = () => {};
 const single = /^(br|hr|img|input|link|meta)$/;
