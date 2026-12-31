@@ -165,18 +165,21 @@ def test_failed_read_shows_its_reason(client, folder):  # noqa: F811
 ])
 def test_bad_ids_cannot_reach_existing_files(client, folder, photo_id):  # noqa: F811
     name = unquote(photo_id)
-    (folder / name).parent.mkdir(exist_ok=True, parents=True)
-    path = reader(folder, photo_id=name)
+    paths = []
+    # Windows rejects newlines in file names and drops trailing dots from folder names.
+    if os.name != "nt" or photo_id not in (ID + "%0A", "bad../" + ID, "bad..%2F" + ID):
+        (folder / name).parent.mkdir(exist_ok=True, parents=True)
+        paths.append(reader(folder, photo_id=name))
     if name.endswith("\n"):
-        reader(folder)
+        paths.append(reader(folder))
     url = f"{PHOTOS}/{photo_id}"
     for response in (client.get(url), client.post(f"{url}/add", json={"boards": [FIRST]})):
         if "/" in name:
             assert response.status_code in (404, 405)
         else:
             error(response, 404)
-    assert path.exists()
-    assert not (folder / f"{name}.add.json").exists()
+    assert all(path.exists() for path in paths)
+    assert not list(folder.rglob("*.add.json"))
 
 
 def test_add_keeps_only_confirmed_numbers_and_positions_once(client, folder):  # noqa: F811
