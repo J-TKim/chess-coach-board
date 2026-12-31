@@ -468,7 +468,7 @@ file and your colour (`white`, `black` or `auto`): `uv run python scripts/run_we
 | `build` | Writes a report on what costs you most to `insights/` in the data folder |
 | `retag` | Adds the mistake tags to games from older versions |
 | `import-review-cache <folder>` | Imports reviews saved as JSON files |
-| `attempts` | Prints your answers as JSON, except those in **Tactics**, **Storm** and **Books**. `--mode` is `scan`, `safety`, `deck`, `endgame` or `lines` |
+| `attempts` | Prints your answers as JSON, except those in **Tactics** and **Storm**. `--mode` is `scan`, `safety`, `deck`, `endgame`, `lines` or `books`. With `books` it also lists every problem you added, with its book, its chapter and its place there |
 | `explain --fen "<FEN>" e4 e5` | Says what each move does, without the engine. FEN is the text form of a position |
 
 ```bash

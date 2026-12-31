@@ -14,7 +14,9 @@ from server.core import engine, puzzle_books, puzzle_rating, puzzle_scan, puzzle
 from server.core import puzzles as puzzles_mod
 from server.insights import progress
 from server.web import jobs, routes_puzzles
+from test_attempts_golden import _files
 from test_puzzle_clue import client, clock  # noqa: F401
+from test_safety_flow import _attempts_output
 
 # The knight checks, then takes the rook.
 FORK = {"fen": "r3k3/8/8/3N4/8/8/8/6K1 w - - 0 1", "moves": ["d5c7", "e8d7", "c7a8"]}
@@ -187,6 +189,70 @@ def test_a_file_from_windows_is_read_too(ask):
     with open(puzzle_books.books_path(), "wb") as fh:
         fh.write(b"\xef\xbb\xbf" + json.dumps(problem("a1")).encode() + b"\r\n" + json.dumps(problem("a2")).encode())
     assert ask("books")["total"] == 2
+
+
+# --- attempts ------------------------------------------------------------------------------------
+def test_attempts_list_every_problem_in_shelf_order(tmp_path, capsys):
+    write(
+        problem("a3"), problem("bad", moves=[]), problem("a1"),
+        problem("a4", chapter="Loose pieces"), problem("b1", book="Short Endings"),
+        problem("a2"),
+    )
+    records = _attempts_output(str(tmp_path), "books")["records"]
+    expected = {
+        "books-a3": {"id": "books-a3", "book": "Evening Tactics", "chapter": "Forks", "place": 1},
+        "books-a1": {"id": "books-a1", "book": "Evening Tactics", "chapter": "Forks", "place": 2},
+        "books-a2": {"id": "books-a2", "book": "Evening Tactics", "chapter": "Forks", "place": 3},
+        "books-a4": {"id": "books-a4", "book": "Evening Tactics", "chapter": "Loose pieces", "place": 1},
+        "books-b1": {"id": "books-b1", "book": "Short Endings", "chapter": "Forks", "place": 1},
+    }
+    assert list(records.items()) == list(expected.items())
+    assert "[chess-books] line 2 left out:" in capsys.readouterr().err
+
+
+def test_attempts_keep_both_tries_and_list_the_untried_problem(tmp_path, clock, deal, move):  # noqa: F811
+    write(problem("a1"), problem("b1", chapter="Loose pieces"))
+    clock("2026-05-04T10:00")
+    assert deal() == "a1"
+    move(WRONG)
+    move("a1a8")
+    clock("2026-05-04T10:05")
+    assert deal() == "a1"
+    move("a1a8")
+    first, second = stored("a1")
+    assert [(a["ok"], a["tried"]) for a in (first, second)] == [(False, [WRONG, "a1a8"]), (True, ["a1a8"])]
+    before = _files(tmp_path)
+    dump = _attempts_output(str(tmp_path), "books")
+    assert _files(tmp_path) == before
+    assert dump["docs"] == {"books-a1": {
+        "pid": "books-a1", "set": "books", "kind": None, "first": first, "last": second,
+        "n": 2, "updatedAt": second["at"], "history": [first, second],
+    }}
+    assert dump["queue"] == {}
+    assert list(dump["records"]) == ["books-a1", "books-b1"]
+    for record in dump["records"].values():
+        assert set(record) == {"id", "book", "chapter", "place"}
+    text = json.dumps(dump["records"])
+    assert all(value not in text for value in (BACK_RANK["fen"], *BACK_RANK["moves"], WRONG))
+
+
+def test_attempts_keep_the_history_of_a_removed_problem(tmp_path, deal, move):
+    write(problem("a1"))
+    deal()
+    move("a1a8")
+    write(problem("b1"))
+    dump = _attempts_output(str(tmp_path), "books")
+    assert dump["docs"]["books-a1"]["history"] == stored("a1")
+    assert list(dump["records"]) == ["books-b1"]
+
+
+@pytest.mark.parametrize("empty_file", [False, True], ids=["missing", "empty"])
+def test_attempts_without_problems_write_nothing(tmp_path, empty_file):
+    if empty_file:
+        write()
+    before = _files(tmp_path)
+    assert _attempts_output(str(tmp_path), "books") == {"mode": "books", "docs": {}, "records": {}, "queue": {}}
+    assert _files(tmp_path) == before
 
 
 # --- the card ------------------------------------------------------------------------------------
