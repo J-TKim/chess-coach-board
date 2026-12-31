@@ -14,7 +14,11 @@ const noop = () => {};
 const { settle } = dom;
 
 // --- made-up games, as the server answers for them ---
-const other = (fen, not) => new Chess(fen).moves({ verbose: true }).find(move => move.lan !== not);
+const movesByFen = new Map();
+function other(fen, not) {
+  if (!movesByFen.has(fen)) movesByFen.set(fen, new Chess(fen).moves({ verbose: true }));
+  return movesByFen.get(fen).find(move => move.lan !== not);
+}
 
 // `flagged` names the plies of the mistakes. The best move is just another legal one.
 function game(side, line, flagged) {

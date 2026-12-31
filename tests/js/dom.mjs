@@ -231,6 +231,7 @@ function is(el, simple) {
 function browser(html, { phone = false, still = false, before = [], entry = null, after = [] }) {
   const document = new El("#document"), ids = new Map(), widths = [];
   parse(html, document);
+  for (const el of document.inside) if (el.id && !ids.has(el.id)) ids.set(el.id, el);
   const window = Object.assign(new El("window"), {
     scrollY: 0, innerWidth: phone ? 393 : 1280, innerHeight: phone ? 696 : 800, scrollTo(_, y) { window.scrollY = y; },
     matchMedia(query) {
