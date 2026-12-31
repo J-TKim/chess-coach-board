@@ -210,6 +210,7 @@ def test_a_list_that_is_used_up_starts_over_in_the_same_order(client, rating_ban
     pytest.param({}, [], None, id="tactics"),
     pytest.param({"theme": "fork"}, ["fork"], "fork", id="theme"),
     pytest.param({"theme": "fork, pin"}, ["fork", "pin"], "fork, pin", id="two themes"),
+    pytest.param({"theme": ","}, [], None, id="only a comma"),
     pytest.param({"weakness": True}, ["defensiveMove"], None, id="weakness"),
     pytest.param({"weakness": True, "theme": "fork"}, ["defensiveMove"], None, id="weakness before a theme"),
 ])
