@@ -99,6 +99,17 @@ def find(card_id: str) -> dict | None:
     return _shelf()[0].get(card_id)
 
 
+def attempt_docs(state: dict) -> dict:
+    docs = puzzle_scan.quiz_docs(state, SOURCE, "kind")
+    _, chapters = _shelf()
+    records = {
+        card_id: {"id": card_id, "book": chapter["book"], "chapter": chapter["title"], "place": place}
+        for chapter in chapters
+        for place, card_id in enumerate(chapter["cards"], 1)
+    }
+    return {"mode": SOURCE, "docs": docs, "records": records, "queue": {}}
+
+
 def _last_tries(state: dict) -> dict[str, dict]:
     ordered = {
         card_id: puzzle_mistakes._ordered_history(history)

@@ -23,6 +23,7 @@ from server.core import engine
 from server.core import history
 from server.core import multipgn
 from server.core import power
+from server.core import puzzle_books
 from server.core import puzzle_endgame
 from server.core import puzzle_lines
 from server.core import puzzle_mistakes
@@ -45,6 +46,7 @@ ATTEMPT_MODES = {
     puzzle_mistakes.DECK: puzzle_mistakes.deck_attempts,
     puzzle_endgame.SOURCE: puzzle_endgame.attempt_docs,
     puzzle_lines.SOURCE: puzzle_lines.attempt_docs,
+    puzzle_books.SOURCE: puzzle_books.attempt_docs,
 }
 GAME_FIELDS = {"url": str, "end_time": int, "white": dict, "black": dict, "pgn": (str, type(None))}
 INSIGHTS_DIR = "insights"
@@ -173,8 +175,9 @@ def build_parser():
         description=(
             'Read puzzles/state.json in the data folder without changing it and print, as JSON, {"mode", "docs", '
             '"records", "queue"} for the chosen mode. For all modes except deck, "docs" maps each answered card id to {"pid", "set", '
-            '"kind", "first", "last", "n", "updatedAt", "history"}; "records" maps it to {"id", "expected", "best", '
-            '"best_san", "motif", "motif_label"} (scan) or {"id", "expected", "move", "move_san", "kind", "kind_label"} '
+            '"kind", "first", "last", "n", "updatedAt", "history"}. For scan and safety, "records" maps each answered '
+            'card id to {"id", "expected", "tempt", "best", "best_san", "motif", "motif_label"} (scan) or '
+            '{"id", "expected", "move", "move_san", "kind", "kind_label", "origin", "origin_label"} '
             '(safety). For endgame and lines, "records" maps each answered card id to {"id", "expected", '
             '"kind"}. Endgame uses the position goal for both "expected" and "kind". For deck, "docs" maps '
             'each practiced card id, copies merged into their canonical card, to '
@@ -187,6 +190,8 @@ def build_parser():
             'through today. For lines it gives the daily goal. For endgame it gives the number of cards that were due '
             'or new at the start of that day, at most 10. A card from a game analysed on that day counts only if it '
             'was answered on that day. '
+            'For books, "queue" is empty and "records" maps every card id on the shelf in puzzles/books.jsonl to '
+            '{"id", "book", "chapter", "place"} with book and chapter titles and places starting at 1 in each chapter. '
             'Deck also reads the history file. No engine.'
         ),
     )
