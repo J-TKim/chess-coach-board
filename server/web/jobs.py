@@ -54,11 +54,6 @@ def _eta(started: float, done: int, total: int) -> Optional[float]:
     return (elapsed / done) * (total - done) if done >= 2 and total > done else None
 
 
-def _set(**kw) -> None:
-    with _lock:
-        _state.update(kw)
-
-
 def status() -> dict:
     """Current job status: one of idle | pending | ready | error (+ error/game_id)."""
     with _lock:

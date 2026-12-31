@@ -10,7 +10,6 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
-from server import config
 from server.core import openings
 from server.core.evaluation import (
     CLOCK_CHECKPOINT_MOVES,

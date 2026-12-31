@@ -38,7 +38,6 @@ _armed = False  # becomes True after the first heartbeat (browser actually conne
 _last_beat = 0.0
 _closing_at: float | None = None  # monotonic time the tab signalled it's unloading
 _started = False
-_stop = threading.Event()
 
 
 def beat() -> None:
@@ -69,7 +68,8 @@ def _expired() -> bool:
 
 
 def _run() -> None:
-    while not _stop.wait(1):
+    while True:
+        time.sleep(1)
         if _expired():
             print(
                 "[chess-app] browser closed — shutting the app down.",
@@ -91,13 +91,4 @@ def start() -> None:
         if _started:
             return
         _started = True
-    _stop.clear()
     threading.Thread(target=_run, name="chess-app-liveness", daemon=True).start()
-
-
-def stop() -> None:
-    """Stop the watchdog without exiting (clean shutdown / tests)."""
-    global _started
-    _stop.set()
-    with _lock:
-        _started = False
