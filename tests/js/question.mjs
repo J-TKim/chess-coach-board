@@ -9,7 +9,7 @@ const html = read("index.html");
 const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^export /gm, "");
 const app = [
   script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress(", "renderRatingProgress("),
-  script("main.js"), "({ navigate, onUserMove, onPuzzleSquare })",
+  script("photos.js"), script("main.js"), "({ navigate, onUserMove, onPuzzleSquare })",
 ].join("\n");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));
 const noop = () => {};

@@ -32,7 +32,7 @@ const timers = [];
 const motion = { matches: false };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 let context = {
-  $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
+  photoRow: noop, $, Chess, chess, validateFen, URLSearchParams, reducedMotion: motion,
   COARSE_MQ: { addEventListener: noop }, isCoarsePointer: () => false,
   document: { body: { classList: { toggle: noop, remove: noop } }, addEventListener: noop,
     querySelector: () => ({ append: noop }), querySelectorAll: () => [] },

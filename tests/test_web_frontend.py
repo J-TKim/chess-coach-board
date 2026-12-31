@@ -107,7 +107,7 @@ def test_frontend_has_no_cdn_dependencies():
     client = TestClient(app_module.create_app())
     index = client.get("/").text
     modules = _first_party_modules()
-    assert {"main.js", "notes.js", "insights.js"} <= set(modules)
+    assert {"main.js", "notes.js", "insights.js", "photos.js"} <= set(modules)
     for ref in ("cdn.jsdelivr.net", "esm.sh", "unpkg.com"):
         assert ref not in index, f"index.html still references {ref} (breaks offline use)"
         for name in modules:
@@ -174,7 +174,7 @@ def test_startup_selectors_exist_in_served_index_at_both_widths():
             "renderLastGame", "renderReview", "checkSetup",
         )
     ]
-    for name in ("training", "insights", "notes"):
+    for name in ("training", "insights", "notes", "photos"):
         startup.append(_body(_served_js(f"{name}.js"), f"function init{name.title()}("))
 
     lookups = re.findall(r'(\$|document\s*\.querySelector(?:All)?)\(\s*"([^"]+)"\s*\)', "\n".join(startup))
@@ -372,7 +372,7 @@ def test_the_first_colour_of_the_browser_is_the_pine_of_the_header():
 
 
 def test_the_board_size_comes_from_css_alone():
-    texts = [_served_js(name) for name in ("index.html", "styles.css", "main.js", "training.js", "insights.js", "notes.js")]
+    texts = [_served_js(name) for name in ("index.html", "styles.css", "main.js", "training.js", "photos.js", "insights.js", "notes.js")]
     for gone in ("--board-user", "--board-extras", "chessBoardSize", "col-resizer", "applyBoardSize", "evalbar"):
         assert all(gone not in text for text in texts), gone
 
@@ -1089,6 +1089,65 @@ def test_books_from_its_row_on_today_to_the_last_chapter():
     subprocess.run(["node", Path(__file__).parent / "js/books.mjs"], check=True, timeout=30)
 
 
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_books_from_a_photo():
+    subprocess.run(["node", Path(__file__).parent / "js/photos.mjs"], check=True, timeout=30)
+
+
+def test_photo_boards_scroll_between_the_message_and_the_buttons():
+    assert "height: min(100%, 720px);" in _declared("#book-photo .firstrun-card:has(#photo-add:not([hidden]))")
+    assert not _declared("#book-photo .firstrun-card:has(#photo-list:not([hidden]))")
+    assert "overflow-y: auto;" in _declared("#photo-list")
+    assert "repeat(2, minmax(0, 1fr))" in _declared("#photo-boards")
+    assert "grid-column: 1 / -1;" in _declared(".photo-item.picked")
+    assert "width: 100%;" in _declared("#book-photo .op-thumb.cg-wrap")
+    assert "position: absolute;" in _declared(".photo-grid")
+    assert "repeat(8," in _declared(".photo-grid")
+    assert "position: absolute;" in _declared(".photo-pieces") and "repeat(6," in _declared(".photo-pieces")
+    assert "box-shadow: inset 0 0 0 2px var(--ink);" in _declared(".photo-pieces")
+    assert "bottom: 0;" in _declared(".photo-pieces.bottom") and "top: 0;" in _declared(".photo-pieces.top")
+    assert "var(--tap)" in _declared(".photo-pieces button")
+    assert "var(--surface)" in _declared(".photo-mark::before") and "var(--error)" in _declared(".photo-mark::before")
+
+
+def test_a_highlighted_photo_square_keeps_the_piece_colour():
+    highlight = _declared('.photo-grid button:is(:focus-visible, [aria-expanded="true"])')
+    assert "background" not in highlight
+    assert "var(--ink)" in highlight and "var(--surface)" in highlight
+
+
+def test_the_question_mark_on_a_photo_is_round():
+    mark = _declared(".photo-mark span")
+    assert _of(mark, "width") == _of(mark, "height") and "border-radius: 50%;" in mark
+
+
+def test_a_picked_photo_board_leaves_room_for_both_buttons_on_a_short_phone():
+    board = _declared(".photo-item.picked .photo-board")
+    assert "justify-self: center;" in board
+    width = _of(board, "width")
+    gap = _px(_of(_declared(".photo-item.picked"), "gap"))
+    turn = _px(_of(_declared("#book-photo .photo-turn"), "min-height"), tap=_px(_of(_declared(":root"), "--tap")))
+    for height, available in [(560, 335), (696, 353), (1024, 416), (800, 416)]:
+        size = _px(width.replace("100%", str(available)), height)
+        if height == 560:
+            assert 288 <= size and size + gap + turn <= 368
+        else:
+            assert size == available
+
+
+def test_the_photo_reader_examples_in_the_readme():
+    import json
+
+    readme = (Path(__file__).parents[1] / "README.md").read_text(encoding="utf-8")
+    section = readme.split("<summary>Problems from a photo</summary>")[1].split("</details>")[0]
+    assert all(len(line) <= 128 for line in section.splitlines())
+    example = section.split("```json\n")[1].split("```")[0]
+    read, failed, done = map(json.loads, example.splitlines())
+    assert read["state"] == "read" and set(read["boards"][0]) == {"number", "fen", "unsure", "known"}
+    assert failed["state"] == "failed" and failed["reason"]
+    assert done["added"] == [read["boards"][0]["number"]] and done["unclear"][0]["reason"]
+
+
 def test_session_renders_clock_text_and_clickable_bars_for_reviewed_plies():
     js = _served_js()
     assert "renderTimeUsage(session.time_view)" in _body(js, "function applySession(")
@@ -1352,7 +1411,7 @@ def test_four_tabs_lead_to_four_places():
 
 
 def test_the_train_page_is_gone():
-    for name in ("index.html", "main.js", "training.js", "insights.js", "styles.css"):
+    for name in ("index.html", "main.js", "training.js", "photos.js", "insights.js", "styles.css"):
         text = _served_js(name)
         assert "train-view" not in text and "tab-train" not in text, name
 
@@ -2190,7 +2249,7 @@ def test_a_row_that_unfolds_points_down_when_it_is_open():
 
 def test_the_pages_draw_their_signs():
     # Typed, some of these characters are coloured pictures on a phone, and none of them has the line of the icons.
-    for name in ("index.html", "main.js", "training.js", "insights.js", "notes.js", "styles.css"):
+    for name in ("index.html", "main.js", "training.js", "photos.js", "insights.js", "notes.js", "styles.css"):
         assert not set("▶◀▸◂▾▴▲▼›↩⟳×🔥") & set(_served_js(name)), name
 
 

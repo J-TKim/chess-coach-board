@@ -24,6 +24,7 @@ import {
   updateStatus,
   winText,
 } from "/notes.js";
+import { initPhotos } from "/photos.js";
 import {
   cardCount,
   drillProgress,
@@ -3867,6 +3868,7 @@ export function closeModal() {
   if (!dialog) return;
   dialog.hidden = true;
   for (const el of document.querySelectorAll("body > :is(main,nav,.setup-banner)")) el.inert = false;
+  if (dialog === $("book-photo")) return $("book-chapters").querySelector("summary").focus({ preventScroll: true });
   $(route.kind === "storm" ? "task-back" : "root-title").focus({ preventScroll: true });
 }
 
@@ -4438,7 +4440,7 @@ function initNavigation() {
     userActions++;
     if (e.key === "Tab" && modal()) {
       const list = [...modal().querySelectorAll("button, input, select, textarea, a[href], summary")]
-        .filter(el => !el.disabled && el.getClientRects().length);
+        .filter(el => !el.disabled && !el.closest('[inert], [tabindex="-1"]') && el.getClientRects().length);
       if (e.target === (e.shiftKey ? list[0] : list.at(-1))) {
         e.preventDefault();
         (e.shiftKey ? list.at(-1) : list[0])?.focus();
@@ -4651,6 +4653,7 @@ function init() {
   initNavigation();
   initInsights();
   initNotes();
+  initPhotos();
   $("show-answer").addEventListener("click", stampCursor);
   initTraining();
 

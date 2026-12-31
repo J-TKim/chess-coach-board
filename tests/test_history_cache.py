@@ -164,6 +164,7 @@ NOT_CALLED = {
     "/api/connectivity": "asks the network",
     "/api/lichess/games": "asks Lichess",
     "/api/ollama/models": "asks a model server",
+    "/api/puzzle/books/photos/{id}": "needs a photo id and reads only the photo inbox",
     "/api/supabase/games": "asks Supabase",
     "/api/update-check": "asks GitHub",
 }

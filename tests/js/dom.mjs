@@ -285,7 +285,7 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
 
   const requests = [], aborted = [], held = new Map();
   const fetch = (url, options) => new Promise((resolve, reject) => {
-    const body = options?.body && JSON.parse(options.body), signal = options?.signal;
+    const body = typeof options?.body === "string" ? JSON.parse(options.body) : options?.body, signal = options?.signal;
     const request = body ? [url, body] : [url];
     const abort = () => {
       aborted.push(request);
@@ -294,7 +294,7 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
     if (signal?.aborted) return abort();
     signal?.addEventListener("abort", abort);
     requests.push(request);
-    const sent = server(url, body), ok = !(sent instanceof Failure);
+    const sent = server(url, body, options), ok = !(sent instanceof Failure);
     const answer = structuredClone(ok ? sent : sent.body);
     const arrive = () => {
       signal?.removeEventListener("abort", abort);

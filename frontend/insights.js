@@ -56,7 +56,7 @@ let activeLeak = null;
 let forwardMoves = "";
 let returnMoves = null;
 const treeNodes = new Map();
-const PIECES = { K: "king", Q: "queen", R: "rook", B: "bishop", N: "knight", O: "king" };
+export const PIECES = { K: "king", Q: "queen", R: "rook", B: "bishop", N: "knight", O: "king" };
 const loads = { summary: 0, progress: 0, importance: 0, openings: 0, today: 0 };
 const queries = { summary: "", progress: "", importance: "" };
 

@@ -10,7 +10,7 @@ const script = name => read(name).replace(/^import [^;]+;/gm, "").replace(/^expo
 // Two of the files have a function of the same name.
 const app = [
   script("notes.js"), script("training.js"), script("insights.js").replaceAll("renderProgress", "renderRatingProgress"),
-  script("main.js"),
+  script("photos.js"), script("main.js"),
   "({ navigate, exercises, trainingChoice, live: () => ({ coachAiAuto, personalizeHistory, chesscomSync, puzzleAnimations, puzzleAutoAdvance }) })",
 ].join("\n");
 const { Chess, validateFen } = await import("data:text/javascript;base64," + Buffer.from(read("vendor/chess.min.js")).toString("base64"));

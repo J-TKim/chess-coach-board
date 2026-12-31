@@ -1196,6 +1196,24 @@
       </div>
     </div>
 
+    <input id="photo-file" type="file" accept="image/*" hidden />
+    <div id="book-photo" class="firstrun-overlay" role="dialog" aria-modal="true" aria-labelledby="photo-title" hidden>
+      <div class="firstrun-card">
+        <h2 id="photo-title">Add from a photo</h2>
+        <p id="photo-status" role="status"></p>
+        <div id="photo-list" hidden>
+          <div id="photo-boards"></div>
+          <p class="muted">Problem missing? <span id="photo-guide">The whole board and the line under it (4-1 White to move) must be in the photo.</span></p>
+          <button type="button" class="linklike">Another photo</button>
+        </div>
+        <div class="photo-actions">
+          <button type="button" id="photo-close" class="secondary">Cancel</button>
+          <button type="button" id="photo-add" class="primary" hidden>Add</button>
+          <button type="button" id="photo-another" class="primary" hidden>Another photo</button>
+        </div>
+      </div>
+    </div>
+
     <script type="module" src="/main.js"></script>
   </body>
 </html>

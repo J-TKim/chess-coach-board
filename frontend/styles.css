@@ -2671,6 +2671,59 @@ body[data-view="storm"] .puzzle-rail { gap: 0; padding-top: 0; }
 #book-chapters p { padding-bottom: 12px; }
 #book-chapters button { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 6px 10px; text-align: left; }
 #book-chapters small { flex: none; color: var(--muted); font: var(--small); white-space: nowrap; }
+
+#book-chapters .photo-row { justify-content: start; gap: 10px; }
+.photo-row .icon { width: 24px; height: 24px; }
+#book-chapters .photo-row small { display: block; white-space: normal; }
+#book-photo { padding-inline: max(8px, env(safe-area-inset-left)) max(8px, env(safe-area-inset-right)); }
+#book-photo .firstrun-card { width: 440px; padding: 12px; gap: 12px; }
+#book-photo .firstrun-card:has(#photo-add:not([hidden])) { height: min(100%, 720px); }
+#photo-status { white-space: pre-line; font: var(--prose); }
+#photo-list { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+#photo-boards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 12px; margin-bottom: 16px; }
+.photo-item { display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: var(--space); }
+.photo-item.picked { grid-column: 1 / -1; grid-template-columns: 1fr auto; gap: 8px; }
+.photo-item.picked .photo-board { width: min(100%, 100svh - 260px); justify-self: center; }
+.photo-board, .photo-item p { grid-column: 1 / -1; }
+.photo-board { position: relative; isolation: isolate; }
+.photo-item:not(.picked):has(.photo-pick:enabled) .photo-board { cursor: pointer; }
+#book-photo .op-thumb.cg-wrap { width: 100%; z-index: 0; }
+.photo-pick { padding: 0; border: none; border-radius: var(--radius); background: none; color: var(--action); font: var(--small); }
+.photo-pick b { display: block; font: var(--title); }
+.photo-pick:disabled { color: var(--muted); opacity: 1; }
+.picked .photo-pick { display: flex; gap: 8px; align-items: center; padding-inline: 8px; background: var(--wash); }
+#book-photo .photo-turn { min-height: var(--tap); padding: 8px 12px; font: var(--control); }
+.photo-actions { display: flex; gap: 8px; }
+#book-photo .photo-actions button { padding-inline: 8px; }
+#book-photo .primary:focus-visible { outline-color: var(--butter); outline-offset: -5px; }
+
+.photo-grid { position: absolute; inset: 0; display: grid; grid-template: repeat(8, 1fr) / repeat(8, 1fr); }
+.photo-grid button { position: relative; min-width: 0; min-height: 0; padding: 0; border: none; background: none; }
+.photo-board > .photo-mark { position: absolute; width: 12.5%; height: 12.5%; }
+.photo-mark::before {
+  content: ""; position: absolute; inset: 5%; border-radius: 50%;
+  border: 2px solid var(--error); box-shadow: 0 0 0 1px var(--surface), inset 0 0 0 1px var(--surface);
+}
+.photo-mark.checked::before { border-color: var(--action); border-width: 1px; opacity: .75; }
+.photo-mark span {
+  position: absolute; top: 0; right: 0; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--error); color: var(--surface); font: var(--small); line-height: 16px;
+}
+.photo-grid button:is(:focus-visible, [aria-expanded="true"]) {
+  box-shadow: inset 0 0 0 3px var(--ink), inset 0 0 0 5px var(--surface);
+}
+.photo-pieces {
+  position: absolute; left: 0; right: 0; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr));
+  padding: var(--space); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 0 0 2px var(--ink);
+}
+.photo-pieces.top { top: 0; }
+.photo-pieces.bottom { bottom: 0; }
+.photo-pieces button { min-height: var(--tap); padding: 0; border: none; background: none; border-radius: var(--radius); }
+.photo-pieces button:last-child { grid-column: 1 / -1; color: var(--action); }
+.photo-pieces [aria-pressed="true"] { background: var(--mint); }
+.photo-pieces .cg-wrap { width: 38px; height: 38px; margin: auto; }
+.photo-pieces piece { width: 100%; height: 100%; }
+
 #pz-quiz-day:has(.done) { display: inline-flex; align-items: center; gap: 5px; }
 #pz-quiz-day .done { width: 16px; height: 16px; color: var(--butter); }
 [data-source="books"] #pz-next-label { display: block; overflow: hidden; max-width: 8rem; text-overflow: ellipsis; }

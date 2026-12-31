@@ -1,4 +1,5 @@
 import { Chess, validateFen } from "/vendor/chess.min.js";
+import { photoRow } from "/photos.js";
 import {
   $,
   addChatMsg,
@@ -366,7 +367,7 @@ function recordPuzzleResult(ok) {
   renderPuzzlePips();
 }
 
-const checkMark = `<svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">` +
+export const checkMark = `<svg class="icon done" viewBox="0 0 24 24" aria-hidden="true">` +
   `<circle cx="12" cy="12" r="11.5" fill="currentColor" stroke="none"/><path d="m6.7 12 3.6 3.7 7.2-7.4"/></svg>`;
 
 export const exercises = [
@@ -944,14 +945,17 @@ function chapterButton(chapter) {
 
 async function loadChapters() {
   const gen = ++chapterGen;
-  const { books = [] } = await fetch("/api/puzzle/books").then((r) => r.json()).catch(() => ({}));
+  const { books = [], photos } = await fetch("/api/puzzle/books").then((r) => r.json()).catch(() => ({}));
   if (gen !== chapterGen) return;
   const list = $("book-chapters").querySelector(".group");
   list.innerHTML = books.length ? "" : "<p>Couldn't load the chapters.</p>";
+  const missed = "Missed book problems";
+  if (photos === true && books.length && !books.some(book => book.title === missed)) books.push({ title: missed, chapters: [] });
   for (const { title, chapters } of books) {
     const heading = document.createElement("h2");
     heading.textContent = title;
     list.append(heading, ...chapters.map(chapterButton));
+    if (photos === true && title === missed) list.append(photoRow());
   }
   list.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" });
 }

@@ -12,7 +12,8 @@ import os
 import random
 import shutil
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
@@ -26,6 +27,7 @@ from server.core import puzzle_endgame
 from server.core import puzzle_flow
 from server.core import puzzle_lines
 from server.core import puzzle_mistakes
+from server.core import puzzle_photos
 from server.core import puzzle_rating
 from server.core import puzzle_safety
 from server.core import puzzle_scan
@@ -318,7 +320,60 @@ def _books_puzzle_response(state: dict, chapter: int | None) -> JSONResponse:
 def puzzle_books_overview() -> JSONResponse:
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    return JSONResponse(puzzle_books.overview(puzzle_rating.load_state(read_only=True)))
+    overview = puzzle_books.overview(puzzle_rating.load_state(read_only=True))
+    return JSONResponse({**overview, "photos": True} if puzzle_photos.enabled() else overview)
+
+
+def _missing_photo() -> JSONResponse:
+    return JSONResponse({"error": "Photo not found."}, status_code=404)
+
+
+@router.post("/puzzle/books/photos")
+async def puzzle_books_upload(request: Request) -> JSONResponse:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    if not puzzle_photos.enabled():
+        return _missing_photo()
+    if not request.headers.get("content-type", "").lower().startswith("image/"):
+        return JSONResponse({"error": "Choose an image file."}, status_code=415)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > puzzle_photos.MAX_BYTES:
+            return JSONResponse({"error": "Choose a photo of 25 MB or less."}, status_code=413)
+        data.extend(chunk)
+    if not data:
+        return JSONResponse({"error": "Choose a photo that is not empty."}, status_code=400)
+    return JSONResponse({"id": await run_in_threadpool(puzzle_photos.store, data)})
+
+
+@router.get("/puzzle/books/photos/{id}")
+def puzzle_books_photo(id: str) -> JSONResponse:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    state = puzzle_photos.state(id)
+    return JSONResponse(state) if state else _missing_photo()
+
+
+class PhotoBoard(BaseModel):
+    number: str
+    fen: str
+
+
+class PhotoAddBody(BaseModel):
+    boards: list[PhotoBoard]
+
+
+@router.post("/puzzle/books/photos/{id}/add")
+def puzzle_books_add(id: str, body: PhotoAddBody) -> JSONResponse:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    try:
+        state = puzzle_photos.add(id, body.model_dump()["boards"])
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except RuntimeError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=409)
+    return JSONResponse(state) if state else _missing_photo()
 
 
 def _open_or_next_mistake(state: dict) -> dict | None:
