@@ -332,17 +332,15 @@ def next_puzzle(
     exclude: Optional[Iterable[str]] = None,
     seed: Optional[int] = None,
     difficulty: Optional[str] = None,
-    rd: Optional[float] = None,
     mix: Optional[dict[str, dict[str, int]]] = None,
 ) -> Optional[dict]:
     """Pick a puzzle near `rating`, theme-filtered + not in `exclude`, via a per-user seeded shuffle.
 
-    `difficulty` of "easier"/"harder" shifts the target rating by one band. `rd` is accepted for
-    signature stability but no longer affects selection (the full shard set is downloaded in the
-    background regardless). `mix` holds the weights for drawing the kind of the solver's first move and
-    the phase of the game: None takes `_MIX` unless there are themes, {} draws nothing. The first puzzle
-    of the shuffle that fits both draws is served. If none does, opening and middlegame stand in for each
-    other, then the phase is given up, then the same is tried in wider bands, then the kind is given up.
+    `difficulty` of "easier"/"harder" shifts the target rating by one band. `mix` holds the weights for
+    drawing the kind of the solver's first move and the phase of the game: None takes `_MIX` unless there
+    are themes, {} draws nothing. The first puzzle of the shuffle that fits both draws is served. If none
+    does, opening and middlegame stand in for each other, then the phase is given up, then the same is
+    tried in wider bands, then the kind is given up.
 
     `exclude` lists the seen puzzles, the one seen longest ago first. When no other one can be served for
     the themes, the first of them near `rating` comes again. Returns the parsed puzzle (with a derived

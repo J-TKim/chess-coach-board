@@ -20,7 +20,6 @@ import functools
 import json
 import os
 import re
-import sys
 import threading
 from collections import Counter, defaultdict
 from datetime import datetime, timedelta, timezone
