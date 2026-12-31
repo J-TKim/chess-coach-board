@@ -29,6 +29,7 @@ from . import engine
 from . import lines
 from . import puzzle_mistakes
 from . import puzzle_rating
+from . import puzzle_session
 from . import puzzles as puzzles_mod
 from .evaluation import MISTAKE_DROP
 
@@ -67,6 +68,27 @@ def returning_puzzle(state: dict) -> Optional[dict]:
         return None
     state["tactics_returned"] = {today: [*dealt, chosen]}
     return {**puzzles_mod._with_side(known[chosen]), "returning": missed_on[chosen]}
+
+
+def next_tactic(
+    state: dict, theme: Optional[str], themes: Optional[list[str]], weakness: bool, difficulty: Optional[str],
+) -> Optional[dict]:
+    plain = not (themes or weakness or difficulty)
+    puzzle = (returning_puzzle(state) if plain else None) or puzzles_mod.next_puzzle(
+        state["rating"] - 2 * puzzles_mod._BAND,
+        themes=themes,
+        exclude=state.get("seen_ids", []),
+        seed=state.get("user_seed"),
+        difficulty=difficulty,
+    )
+    if not puzzle:
+        return None
+    puzzle_rating.mark_seen(state, puzzle["id"])
+    puzzle_rating.save_state(state)
+    if themes and not weakness:
+        puzzle["theme"] = theme
+    puzzle_session.set_current(puzzle)
+    return puzzle
 
 
 def returning_note(puzzle: dict) -> dict:

@@ -320,12 +320,23 @@ def test_preview_shows_nothing_when_the_cards_cannot_be_built(client, monkeypatc
     assert preview(client, drill.SOURCE) == {}
 
 
-def test_next_when_curated_puzzles_are_missing(client, monkeypatch):
+@pytest.mark.parametrize("caller", ["web", "mcp"])
+def test_next_when_curated_puzzles_are_missing(client, monkeypatch, tmp_path, caller):
     monkeypatch.setattr(config, "PUZZLE_MISTAKE_INTERLEAVE", False)
     monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [])
-    response = client.get("/api/puzzle/next")
-    assert response.status_code == 404
-    assert response.json() == {"error": "No puzzles available."}
+    monkeypatch.setattr(puzzle_session, "_CURRENT", None)
+    current = puzzle_session.set_current(rated_pool(r1300=1)[0])
+    path = tmp_path / "puzzles" / "state.json"
+    saved = json.dumps(puzzle_rating.load_state(), indent=2).encode()
+    path.write_bytes(saved)
+    if caller == "web":
+        response = client.get("/api/puzzle/next")
+        assert response.status_code == 404
+        assert response.json() == {"error": "No puzzles available."}
+    else:
+        assert _next(client, caller, {}) == {"error": "No puzzles available."}
+    assert path.read_bytes() == saved
+    assert puzzle_session.get_current() is current
 
 
 def test_has_engine_detects_a_windows_style_managed_path(monkeypatch):

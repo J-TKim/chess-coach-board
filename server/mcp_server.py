@@ -369,22 +369,9 @@ def next_puzzle(
         themes = puzzles_mod.weakness_themes(state) or None
     elif theme:
         themes = [t.strip() for t in theme.split(",") if t.strip()] or None
-    plain = not (themes or weakness or difficulty)
-    puzzle = (puzzle_flow.returning_puzzle(state) if plain else None) or puzzles_mod.next_puzzle(
-        state["rating"] - 2 * puzzles_mod._BAND,
-        themes=themes,
-        exclude=state.get("seen_ids", []),
-        seed=state.get("user_seed"),
-        difficulty=difficulty,
-        rd=state.get("rd"),
-    )
+    puzzle = puzzle_flow.next_tactic(state, theme, themes, weakness, difficulty)
     if not puzzle:
         return {"error": "No puzzles available."}
-    puzzle_rating.mark_seen(state, puzzle["id"])
-    puzzle_rating.save_state(state)
-    if themes and not weakness:
-        puzzle["theme"] = theme
-    puzzle_session.set_current(puzzle)
     return {
         "id": puzzle["id"],
         "source": "lichess",
