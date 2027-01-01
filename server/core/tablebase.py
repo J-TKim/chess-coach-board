@@ -70,15 +70,16 @@ def _category(data: dict) -> str:
     return cat if cat in _VALID else "unknown"
 
 
-def _normalize(data: dict, men: int) -> dict:
+def _normalize(data: dict, board: chess.Board) -> dict:
+    castling = {board.uci(move, chess960=True): move.uci() for move in board.generate_castling_moves()}
     return {
         "category": _category(data),
         "dtz": data.get("dtz"),
         "dtm": data.get("dtm"),
-        "men": men,
+        "men": count_men(board),
         "checkmate": bool(data.get("checkmate")),
         "stalemate": bool(data.get("stalemate")),
-        "moves": {move.get("uci"): _category(move) for move in data.get("moves", [])},
+        "moves": {castling.get(move.get("uci"), move.get("uci")): _category(move) for move in data.get("moves", [])},
     }
 
 
@@ -96,8 +97,7 @@ def probe(fen: str) -> dict | None:
         board = chess.Board(fen)
     except ValueError:
         return None
-    men = count_men(board)
-    if men > PIECE_LIMIT:
+    if count_men(board) > PIECE_LIMIT:
         return None
     asking = _asking[fen]
     if not asking.acquire(blocking=False):
@@ -111,7 +111,7 @@ def probe(fen: str) -> dict | None:
             timeout=config.TABLEBASE_TIMEOUT,
         )
         resp.raise_for_status()
-        result = _normalize(resp.json(), men)
+        result = _normalize(resp.json(), board)
         _cache[fen] = result
     except (httpx.HTTPError, ValueError, AttributeError, TypeError):
         return None
