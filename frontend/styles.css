@@ -3433,6 +3433,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
     padding-bottom: 1px;
     line-height: .875rem;
     text-align: center;
+    text-wrap: balance;
     white-space: normal;
   }
   [data-view="review"] .task-header > .top-line { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 0; }

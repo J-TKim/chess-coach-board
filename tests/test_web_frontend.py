@@ -1003,7 +1003,7 @@ def test_the_name_of_a_long_chapter_ends_in_dots_and_its_list_shows_all_of_it():
     assert "text-overflow: ellipsis; white-space: nowrap;" in _declared("#book-chapter") and "overflow: hidden;" in _declared("#book-chapter")
     name = _declared("#book-chapter", PHONE)
     assert "display: -webkit-box;" in name and "-webkit-box-orient: vertical;" in name and "-webkit-line-clamp: 2;" in name
-    assert "white-space: normal;" in name and "text-align: center;" in name
+    assert "white-space: normal;" in name and "text-align: center;" in name and "text-wrap: balance;" in name
     assert "line-clamp" not in _declared("#book-chapter") + _declared("#book-chapter", LAPTOP)
     # The header is no higher for it: the title, two lines and the 2px below them fill its first line. One line is still enough for a finger.
     title = _line(f"font: {_of(_declared(':root'), '--heading')};")
