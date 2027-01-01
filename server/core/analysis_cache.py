@@ -12,7 +12,8 @@ The cache key is derived from the move list alone (``game_id = sha1(all UCI move
 
 Everything here is best-effort and engine-free: any failure (corrupt file, schema bump, disk
 error) is swallowed and the caller falls back to a fresh sweep. ``CHESS_ANALYSIS_CACHE=0``
-disables it; the entry count is bounded (oldest-by-access pruned) so disk use stays in check.
+disables it; ``CHESS_ANALYSIS_CACHE_MAX`` bounds the entry count (oldest-by-access pruned), with no
+limit by default.
 """
 from __future__ import annotations
 
@@ -179,7 +180,7 @@ def _read(path: str) -> Optional[ReviewSession]:
 
 
 def _prune() -> None:
-    """Keep at most ``config.ANALYSIS_CACHE_MAX`` entries, dropping least-recently-used first."""
+    """Keep at most ``config.ANALYSIS_CACHE_MAX`` entries (0: all), dropping least-recently-used first."""
     cap = config.ANALYSIS_CACHE_MAX
     if cap <= 0:
         return
