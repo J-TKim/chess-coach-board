@@ -64,10 +64,11 @@ class Thinker(StandIn):
     def configure(self, options):
         self.crew.configured.append(options)
 
-    def analyse(self, board, limit, *, multipv=None, options=None):
+    def analyse(self, board, limit, *, multipv=None, options=None, game=None):
         self.crew.limits.append((limit.time, options))
-        others = sorted(board.legal_moves, key=str)[: multipv - 1]
-        return super().analyse(board, limit, multipv=multipv) + [
+        found = super().analyse(board, limit, multipv=multipv, game=game)
+        others = sorted({*board.legal_moves} - {found[0]["pv"][0]}, key=str)[: multipv - 1]
+        return found + [
             {"score": chess.engine.PovScore(chess.engine.Cp(-700 - i), board.turn), "pv": [move]} for i, move in enumerate(others)
         ]
 
