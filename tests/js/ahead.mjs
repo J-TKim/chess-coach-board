@@ -404,7 +404,8 @@ for (const options of everywhere) {
   assert.deepEqual([status(page), marks(page)], ["Right", ["part"]]);
 }
 
-// In "Tactic or not?" the line comes with the call. The mark has the colour of the card at the end: after a miss it is no first try.
+// In "Tactic or not?" the line comes with the call. Another move has to be asked, and the page says so until the answer is there. The mark
+// has the colour of the card at the end: after a miss it is no first try.
 for (const options of everywhere) {
   for (const missed of [false, true]) {
     const page = await open(server("scan", { line: forked.slice(0, 3) }), options);
@@ -412,7 +413,7 @@ for (const options of everywhere) {
     if (missed) {
       await play(page, "d5b4");
       await page.pass(1000);
-      assert.deepEqual([looks(page), marks(page)], [[after(fork, "d5b4"), "", null], []], "another move has to be asked");
+      assert.deepEqual([looks(page), marks(page)], [[after(fork, "d5b4"), "Checking…", null], []]);
       await arrive();
       await page.pass(1000);
       assert.deepEqual(looks(page), [fork, "Not the tactic. One more try.", "white"]);
@@ -429,34 +430,53 @@ for (const options of everywhere) {
     assert.deepEqual(marks(page), [missed ? "part" : "ok"]);
   }
 }
+// The word belongs to the answer: on the phone it comes with Confirm, not with the piece on its square, and at the second try as well. The
+// move of the line needs none.
+for (const options of everywhere) {
+  const page = await open(server("scan", { line: forked.slice(0, 3) }), options);
+  const arrive = late(page), again = "Not the tactic. One more try.";
+  for (const [uci, before] of [["d5b4", ""], ["d5e7", again]]) {
+    page.board.play(uci.slice(0, 2), uci.slice(2));
+    await page.pass(1000);
+    assert.equal(status(page), options.phone ? before : "Checking…");
+    await confirm(page);
+    assert.equal(status(page), "Checking…");
+    await arrive();
+    await page.pass(1000);
+    assert.equal(status(page), again);
+  }
+  await play(page, "d5c7");
+  assert.notEqual(status(page), "Checking…");
+}
 // A move that keeps the win changes the line, so its answer brings the rest of the new one.
 {
   const game = server("scan", { line: forked.slice(0, 3) });
   const keeps = { correct: true, is_complete: false, verdict: "keeps", opponent_reply_uci: "e8f8", ahead: [{ moves: { f6h7: RIGHT }, others: null }] };
   game.says = { d5f6: keeps, d5b4: { ...keeps, opponent_reply_uci: "h7h6", ahead: undefined } };
-  for (const [uci, next, status] of [["d5f6", "f6h7", "Right"], ["d5b4", "b4d3", ""]]) {
+  for (const [uci, next, status] of [["d5f6", "f6h7", "Right"], ["d5b4", "b4d3", "Checking…"]]) {
     const page = await open(game, { phone: true });
     await play(page, uci);
     assert.deepEqual(looks(page), [after(fork, uci, game.says[uci].opponent_reply_uci), "That works too. Keep going.", "white"]);
     late(page);
     await play(page, next);
-    assert.deepEqual([looks(page)[1], marks(page).length], [status === "Right" ? status : "That works too. Keep going.", status === "Right" ? 1 : 0]);
+    assert.deepEqual([looks(page)[1], marks(page).length], [status, status === "Right" ? 1 : 0]);
   }
 }
 
 // --- without the field ---
 for (const options of everywhere) {
-  for (const source of ["lichess", "books"]) {
+  for (const [source, waiting] of [["lichess", ""], ["books", ""], ["scan", "Checking…"]]) {
     for (const [uci, shown] of [["d5c7", after(fork, "d5c7", "e8d8")], ["d5b4", after(fork, "d5b4")]]) {
       const page = await open(server(source, { field: false }), options);
       const arrive = late(page);
       await play(page, uci);
       await page.pass(1000);
-      assert.deepEqual([looks(page), marks(page)], [[after(fork, uci), "", null], []], "nothing before the answer");
+      assert.deepEqual([looks(page), marks(page)], [[after(fork, uci), waiting, null], []], "nothing before the answer");
       assert.deepEqual(plain(page.game.log), [["move", uci, false]]);
       await arrive();
       await page.pass(rest(page));
       assert.equal(page.board.fen, shown);
+      assert.notEqual(status(page), "Checking…");
     }
   }
 }

@@ -1302,7 +1302,8 @@ async function scanMoveResult(res, dest, myGen) {
     finishScan(res.result, { found: true });
     return;
   }
-  if (!res.false_alarm) pzStatus(scanMissText(res) + (res.can_retry ? " One more try." : ""));
+  if (res.false_alarm) pzStatus("");
+  else pzStatus(scanMissText(res) + (res.can_retry ? " One more try." : ""));
   blinkSquare(dest, "bad");
   shakeBoard();
   await sleep(440);
@@ -1977,10 +1978,9 @@ export async function onPuzzleMove(orig, dest, judged) {
     if (!confirmed || myGen !== puzzleGen) return;
     ground.set({ check: chess.inCheck() });
   }
-  if (endgame) pzStatus("Thinking…");
-  else if (proving) pzStatus("Checking…");
-
   let res = judged || knownAnswer(uci, place, (answer) => onPuzzleMove(orig, dest, answer));
+  if (endgame) pzStatus("Thinking…");
+  else if (proving || (isScan() && !res)) pzStatus("Checking…");
   try {
     res ||= await sendMove("/api/puzzle/move",
       { id: puzzleData.id, uci, fen: place.fen, ...(proving && !isQuizSource() ? { reply: true } : { secs }) });

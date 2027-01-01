@@ -488,8 +488,8 @@ def test_a_move_that_is_worth_as_much_as_the_stored_one_ends_the_card_as_right(b
 
 
 @pytest.mark.parametrize(("stored", "played", "right"), [
-    pytest.param(Cp(-500), Cp(-450), True, id="half-a-pawn-less"),
-    pytest.param(Cp(-500), Cp(-449), False, id="more-than-half-a-pawn-less"),
+    pytest.param(Cp(-500), Cp(-420), True, id="eight-tenths-of-a-pawn-less"),
+    pytest.param(Cp(-500), Cp(-419), False, id="more-than-eight-tenths-of-a-pawn-less"),
     pytest.param(Cp(-500), Cp(-400), False, id="a-pawn-less"),
     pytest.param(Cp(-500), Cp(-700), True, id="better"),
     # The win chance is the same after both, and still one of them misses a rook.
