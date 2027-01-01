@@ -54,7 +54,7 @@ const wrap = surface.parentElement = {
   style: fixed(),
 };
 for (const id of ["workspace", "task-header", "puzzle-rail"]) $(id).style = fixed();
-const clicks = [], posts = [], days = [];
+const clicks = [], posts = [], days = [], dropped = [];
 let card, response, now = 0;
 const ctx = {
   ...trainingGlobals, $, Chess, chess, validateFen, URLSearchParams, AbortSignal, performance: { now: () => now },
@@ -101,6 +101,10 @@ const ctx = {
     if (url === "/api/puzzle/day" && days.length) return days.shift();
     if (url === "/api/puzzle/current") return { json: () => card };
     if (!options) return { json: () => ({}) };
+    if (url === "/api/puzzle/dropped") {
+      dropped.push(JSON.parse(options.body));
+      throw new Error("offline");
+    }
     posts.push([url, options.method, unnumbered(JSON.parse(options.body))]);
     return { json: () => response };
   },
@@ -412,11 +416,14 @@ click("pz-solution");
 await asked(askSolution);
 await submit({ solution_uci: ["e2e4"] }, giveup, "pz-sure-yes");
 
-// A miss in Tactics or From your games leaves a fresh confirmation for the retry.
+// A miss in Tactics or From your games leaves a fresh confirmation for the retry. Only for a move that the engine judges does the server
+// hear of the drop. Nobody notices that this request fails.
 for (const [source, fields] of [["lichess", {}], ["your_games", { solve_fen: start }]]) {
   await enter(source, fields);
+  dropped.length = 0;
   ctx.onPuzzleMove("d2", "d4");
   await pending("d4");
+  assert.deepEqual(dropped, source === "lichess" ? [] : [{ id: source, uci: "d2d4" }]);
   await submit({ correct: false, source: card.source }, [move, "POST", { id: source, uci: "d2d4" }]);
   assert.equal(board.fen, start);
   ctx.onPuzzleMove("e2", "e4");
@@ -822,8 +829,10 @@ for (const ready of [
   for (const [from, to, label, theirs] of [["f8", "g7", "Qxg7", true], ["g8", "g7", "Rxg7", true], ["f6", "e7", "Ke7", false]]) {
     await ready();
     assert.equal(board.check, true);
+    dropped.length = 0;
     ctx.onPuzzleMove(from, to);
     await pending(label);
+    assert.deepEqual(dropped, card.id === "lichess" ? [] : [{ id: card.id, uci: from + to }]);
     assert.equal(board.check, false);
     click("task-title");
     await pending();

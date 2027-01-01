@@ -47,7 +47,7 @@ function server(source, { line = forked, also = {}, wins = {}, last, field = tru
       { ...RIGHT, ...(last && { opponent_reply_uci: last }) },
   });
   const ahead = at => field ? { ahead: own.filter(ply => ply >= at).map(ply => ({ moves: right(ply), others: asks ? null : WRONG })) } : {};
-  const game = { card, at: 0, missed: false, hinted: false, log: [], says: {}, lost: [], judged: [], numbers: [] };
+  const game = { card, at: 0, missed: false, hinted: false, log: [], dropped: [], says: {}, lost: [], judged: [], numbers: [] };
   const once = (body, answer) => {
     const lost = game.lost.shift(), what = body.uci ?? body.call, known = game.judged.find(({ sent }) => sent === body.sent);
     game.numbers.push(body.sent);
@@ -128,7 +128,8 @@ function server(source, { line = forked, also = {}, wins = {}, last, field = tru
 async function open(game, { saved = {}, session = { chessAppSession: "1" }, first, Date = globalThis.Date, ...options } = {}) {
   const board = { drawn: [], arrows: [] }, limits = [];
   const page = load(html, app, (url, body, request) => {
-    if (body && url.startsWith(api)) game.log.push([url.slice(api.length), body.uci ?? body.call ?? "", !!request.keepalive]);
+    if (url === api + "dropped") game.dropped.push(body.uci);
+    else if (body && url.startsWith(api)) game.log.push([url.slice(api.length), body.uci ?? body.call ?? "", !!request.keepalive]);
     else if (/next|current/.test(url)) game.log.push([/next|current/.exec(url)[0]]);
     const answer = game.answers[url.split("?")[0]] ?? {};
     return typeof answer === "function" ? answer(url, body) : answer;
@@ -335,6 +336,37 @@ for (const options of everywhere) {
   await arrive();
   await page.pass(6000);
   assert.deepEqual([page.board.fen, verdict(page)], [after(trapped, "c2a2", "a1a2"), "Right First try"]);
+}
+
+// --- the drop of a piece ---
+
+// On the phone a piece stands on the board before Confirm. Where the engine judges the moves, the server hears of this one then and can
+// look at it first. Nobody waits for that request, nothing shows it however it ends, and a move that goes back leaves no trace.
+for (const [source, uci] of [["your_games", "d2d3"], ["scan", "d5b4"]]) {
+  for (const ends of [{}, new Error("offline"), new Failure({ detail: "Not Found" }, 404), "never"]) {
+    const game = server(source, source === "scan" ? {} : { line: ["f3g5"] });
+    game.answers[api + "dropped"] = ends;
+    const page = await open(game, { phone: true });
+    if (ends === "never") for (let i = 0; i < 2; i++) page.hold(api + "dropped");
+    const before = looks(page);
+    page.board.play(uci.slice(0, 2), uci.slice(2, 4));
+    await page.pass(1000);
+    assert.deepEqual([game.dropped, sent(page), status(page), marks(page), said(page)], [[uci], [], before[1], [], ""]);
+    await press(page, "pz-undo");
+    assert.deepEqual([looks(page), sent(page)], [before, []]);
+    await play(page, uci);
+    await page.pass(50);
+    assert.deepEqual([game.dropped, sent(page), marks(page)], [[uci, uci], ["move " + uci], ["bad"]]);
+  }
+}
+// In Tactics and Books no move needs the engine, so nobody hears of it. A Tactics card can come without the name of its drill.
+for (const [source, fields] of [["lichess"], ["lichess", { source: undefined }], ["books"]]) {
+  const game = server(source), next = game.answers[api + "next"];
+  game.answers[api + "next"] = () => ({ ...next(), ...fields });
+  const page = await open(game, { phone: true });
+  await play(page, "d5c7");
+  await page.pass(1000);
+  assert.deepEqual([game.dropped, sent(page), marks(page)], [[], ["move d5c7"], []]);
 }
 
 // --- where only the stored move is known ---

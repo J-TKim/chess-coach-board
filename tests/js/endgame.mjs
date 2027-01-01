@@ -48,7 +48,7 @@ const card = {
   badge: { white: "test-white" }, move_number: 31, move_index: 1, move_limit: 5,
   day: { done: 9, goal: 10, clean: 7, text: "Today 9/10 · right first try 7/9" },
 };
-const pending = [];
+const pending = [], dropped = [];
 const json = data => ({ json: () => data });
 let now = 1000, board, navigation;
 const ctx = {
@@ -71,6 +71,10 @@ const ctx = {
   fetch(url, options) {
     if (url === "/api/puzzle/state") return Promise.resolve(json({}));
     if (url === "/api/puzzle/next?source=endgame") return Promise.resolve(json({ ...card }));
+    if (url === "/api/puzzle/dropped") {
+      dropped.push(JSON.parse(options.body));
+      return Promise.reject(new Error("offline"));
+    }
     assert.equal(url, "/api/puzzle/move");
     assert.equal(options.method, "POST");
     return new Promise((resolve, reject) => pending.push({ body: unnumbered(JSON.parse(options.body)), resolve, reject }));
@@ -186,6 +190,7 @@ ctx.isCoarsePointer = () => true;
 ctx.COARSE_MQ.onchange({ matches: true });
 now += 1000;
 const canceled = app.onPuzzleMove("g7", "g6");
+assert.deepEqual(dropped.splice(0), [{ id: card.id, uci: "g7g6" }]);
 assert.equal($("pz-confirm").textContent, "Confirm g6");
 assert.equal($("pz-status").textContent, "");
 assert.equal(app.shapes().length, 0);

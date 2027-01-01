@@ -1831,6 +1831,15 @@ function knownAnswer(uci, place, judge) {
   return answer && { ...answer, recorded: recordMove(uci, answer, place, judge) };
 }
 
+function tellDropped(uci) {
+  if (!["your_games", "scan", "safety", "endgame"].includes(puzzleData.source)) return;
+  fetch("/api/puzzle/dropped", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ id: puzzleData.id, uci }),
+  }).catch(() => {});
+}
+
 function recordMove(uci, shown, place, judge) {
   const gen = puzzleGen;
   const fresh = () => gen !== droppedGen;
@@ -1894,6 +1903,7 @@ export async function onPuzzleMove(orig, dest, judged) {
     const status = endgame && $("pz-status").textContent;
     if (endgame) pzStatus("");
     ground.set({ check: false });
+    tellDropped(uci);
     const confirmed = await waitForConfirm({
       san: mv.san.replace(/[+#]$/, ""),
       cancel() {
