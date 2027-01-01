@@ -20,7 +20,10 @@ const forkShow = {
   base: fork, ...forked, scenes: [{ label: "Knight to c7", plies: 1 }, { label: "Knight takes", plies: 3 }],
   story: ["Your knight checks on c7.", "At the end you take the rook on a8."],
 };
-const chapter = (id, title, done, total) => ({ id, title, done, total });
+// The id of a chapter is its book and its title, so any character can stand in it.
+const ids = ["Evening Tactics: Forks", "Evening Tactics: Along the line", "Evening Tactics: Loose pieces", "Rainy Day Puzzles: Rook tricks & more, 50% + 1?"];
+const chapter = (number, title, done, total) => ({ id: ids[number], title, done, total });
+const nextIn = number => "/api/puzzle/next?" + new URLSearchParams({ source: "books", chapter: ids[number] });
 const library = {
   done: 12, total: 40, books: [
     { title: "Evening Tactics", chapters: [chapter(0, "Forks", 5, 12), chapter(1, "Along the line", 7, 7), chapter(2, "Loose pieces", 0, 9)] },
@@ -109,7 +112,7 @@ const move = async (page, uci, ms = 1000) => {
   page.board.play(uci.slice(0, 2), uci.slice(2, 4));
   await page.pass(ms);
 };
-const next = (page, id) => page.asked("/api/puzzle/next?source=books" + (id == null ? "" : "&chapter=" + id)).length;
+const next = (page, number) => page.asked(number == null ? "/api/puzzle/next?source=books" : nextIn(number)).length;
 const words = ({ $ }, id) => $(id).shown ? text($(id)) : "";
 const mark = ({ $ }, id) => $(id).querySelectorAll(".done").length;
 // The line under the title and the one at the right of it: the open chapter and its count, with the cells of the laptop.
@@ -423,7 +426,7 @@ El.prototype.scrollIntoView = function (options) { scrolled.push([text(this), op
   next(page);
   await unfold(page);
   page.changes[at + "next"] = { ...card, id: "books-def", chapter: chapter(3, "Rook tricks", 0, 12) };
-  const arrive = page.hold("/api/puzzle/next?source=books&chapter=3");
+  const arrive = page.hold(nextIn(3));
   await press(page, entry(page, "Rook tricks"));
   assert.deepEqual([$("book-chapters").open, $("book-chapters").shown, $("book-chapters").inert], [false, true, true]);
   assert.deepEqual([header(page), summary(page).getAttribute("aria-label")], [["Rook tricks", "0 of 12"], "Chapter Rook tricks"]);
@@ -449,6 +452,18 @@ El.prototype.scrollIntoView = function (options) { scrolled.push([text(this), op
   await unfold(page);
   await press(page, entry(page, "Along the line"));
   assert.equal(next(page, 1), 1);
+}
+
+// Two books can have a chapter of the same name. Only the open one closes the menu, the other one is opened.
+{
+  const page = await open({ [at + "books"]: { done: 5, total: 24, books: [
+    { title: "Evening Tactics", chapters: [chapter(0, "Forks", 5, 12)] }, { title: "Rainy Day Puzzles", chapters: [chapter(3, "Forks", 0, 12)] },
+  ] } });
+  next(page);
+  await unfold(page);
+  assert.deepEqual(rows(page), ["H2 Evening Tactics", "* Forks | 5 of 12", "H2 Rainy Day Puzzles", "Forks | 0 of 12"]);
+  await press(page, list(page)[3]);
+  assert.deepEqual([next(page, 0), next(page, 3)], [0, 1]);
 }
 
 // When the list doesn't come, the menu says so, and the next time it is there again. A late answer of an earlier try changes nothing.
@@ -550,7 +565,7 @@ const lastCard = ({ $ }) => $("task-header").classList.contains("last-card");
 
 // The answer that finishes a chapter offers the next open one. The big button loads it on the same page.
 for (const [cards, count] of [[9, "9 cards"], [1, "1 card"]]) {
-  const page = await open(last({ next_chapter: { id: 2, title: "Loose pieces", cards } }));
+  const page = await open(last({ next_chapter: { id: ids[2], title: "Loose pieces", cards } }));
   const { $ } = page;
   await move(page, "d5c7");
   assert.deepEqual([header(page), mark(page, "pz-quiz-day"), cells(page)], [["Forks", "12 of 12"], 1, "xxxxxxxxxxxx"]);
@@ -560,7 +575,7 @@ for (const [cards, count] of [[9, "9 cards"], [1, "1 card"]]) {
   next(page);
   const { id } = page.history.state;
   page.changes[at + "next"] = { ...card, id: "books-def", chapter: chapter(2, "Loose pieces", 9 - cards, 9) };
-  const arrive = page.hold("/api/puzzle/next?source=books&chapter=2");
+  const arrive = page.hold(nextIn(2));
   await press(page, "pz-next");
   assert.deepEqual([header(page), cells(page)], [["Loose pieces", ""], ""], "its count comes with the card");
   assert.equal(summary(page).getAttribute("aria-label"), "Chapter Loose pieces");
@@ -693,7 +708,7 @@ for (const reload of [false, true]) {
 
 // A look back shows the last card with its chapter and its count. While another card is open the button leads to that one, not to a new
 // one, whatever it said before. After a reload it is the same.
-for (const [onward, label] of [[{ next_chapter: { id: 2, title: "Loose pieces", cards: 9 } }, "Loose pieces"], [{ next_chapter: null }, "Today"], [{}, "Next card"]]) {
+for (const [onward, label] of [[{ next_chapter: { id: ids[2], title: "Loose pieces", cards: 9 } }, "Loose pieces"], [{ next_chapter: null }, "Today"], [{}, "Next card"]]) {
   for (const reload of [false, true]) {
     const session = { chessAppSession: "1" }, loose = chapter(2, "Loose pieces", 0, 9);
     const changes = last(onward);
@@ -720,7 +735,7 @@ for (const [onward, label] of [[{ next_chapter: { id: 2, title: "Loose pieces", 
 }
 
 // A reload on a finished card keeps the way to the next chapter, or the chapter the next card comes from.
-for (const [onward, label, id] of [[{ next_chapter: { id: 2, title: "Loose pieces", cards: 9 } }, "Loose pieces", 2], [{}, "Next card", 0]]) {
+for (const [onward, label, id] of [[{ next_chapter: { id: ids[2], title: "Loose pieces", cards: 9 } }, "Loose pieces", 2], [{}, "Next card", 0]]) {
   const session = { chessAppSession: "1" };
   const before = await open(last(onward), { session });
   await move(before, "d5f6", 6000);

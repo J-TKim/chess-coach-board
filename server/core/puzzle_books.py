@@ -82,7 +82,8 @@ def _load(path: str, key: tuple[int, int] | None) -> tuple[dict[str, dict], list
             cards[card["id"]] = card
             books.setdefault(book, {}).setdefault(chapter, []).append(card["id"])
     chapters = [
-        {"book": book, "title": title, "cards": ids} for book, found in books.items() for title, ids in found.items()
+        {"id": f"{book}: {title}", "book": book, "title": title, "cards": ids}
+        for book, found in books.items() for title, ids in found.items()
     ]
     return cards, chapters
 
@@ -125,10 +126,10 @@ def _solved(last: dict[str, dict], card_id: str) -> bool:
 def _statuses(chapters: list[dict], last: dict[str, dict]) -> list[dict]:
     return [
         {
-            "id": number, "title": chapter["title"],
+            "id": chapter["id"], "title": chapter["title"],
             "done": sum(_solved(last, card_id) for card_id in chapter["cards"]), "total": len(chapter["cards"]),
         }
-        for number, chapter in enumerate(chapters)
+        for chapter in chapters
     ]
 
 
@@ -150,18 +151,19 @@ def overview(state: dict) -> dict:
     return {**_totals(statuses), "books": [{"title": title, "chapters": found} for title, found in books.items()]}
 
 
-def next_card(state: dict, chosen: int | None, prog) -> dict | None:
+def next_card(state: dict, chosen: str | None, prog) -> dict | None:
     cards, chapters = _shelf()
     last = _last_tries(state)
     served_last = state["books_open"]
     here = next((number for number, chapter in enumerate(chapters) if served_last in chapter["cards"]), 0)
-    if chosen is not None and 0 <= chosen < len(chapters):
-        here = chosen
+    numbers = {chapter["id"]: number for number, chapter in enumerate(chapters)}
+    if chosen in numbers:
+        here = numbers[chosen]
     elif all(_solved(last, card_id) for card_id in chapters[here]["cards"]):
         following = _next_open(_statuses(chapters, last), here)
         if following is None:
             return None
-        here = following["id"]
+        here = numbers[following["id"]]
     ids = chapters[here]["cards"]
     start = ids.index(served_last) if served_last in ids else 0
 
@@ -250,7 +252,7 @@ def apply_move(prog, uci: str) -> dict:
     if uci != expected:
         result["repeat"] = f"That works too. Main line: {chess.Board(fen).san(chess.Move.from_uci(expected))}."
     if chapter["done"] == chapter["total"] and not puzzle["again"]:
-        following = _next_open(statuses, chapter["id"])
+        following = _next_open(statuses, puzzle["chapter"])
         result["next_chapter"] = following and {
             "id": following["id"], "title": following["title"], "cards": following["total"] - following["done"],
         }

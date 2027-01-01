@@ -119,9 +119,9 @@ def test_the_chapters_stand_in_the_order_of_the_file_under_their_book(ask):
     assert ask("config")["books"] == {"done": 0, "total": 5}
     assert ask("books") == {"done": 0, "total": 5, "books": [
         {"title": "Evening Tactics", "chapters": [
-            {"id": 0, "title": "Forks", "done": 0, "total": 3}, {"id": 1, "title": "Loose pieces", "done": 0, "total": 1},
+            {"id": "Evening Tactics: Forks", "title": "Forks", "done": 0, "total": 3}, {"id": "Evening Tactics: Loose pieces", "title": "Loose pieces", "done": 0, "total": 1},
         ]},
-        {"title": "Short Endings", "chapters": [{"id": 2, "title": "Loose pieces", "done": 0, "total": 1}]},
+        {"title": "Short Endings", "chapters": [{"id": "Short Endings: Loose pieces", "title": "Loose pieces", "done": 0, "total": 1}]},
     ]}
 
 
@@ -267,7 +267,7 @@ def test_a_card_shows_the_position_and_its_chapter_and_tells_the_right_moves_to_
     write(problem("a1", LADDER), problem("a2"))
     assert ask("next", source="books") == {
         "id": "books-a1", "source": "books", "fen": LADDER["fen"], "solve_fen": LADDER["fen"], "side_to_move": "black",
-        "themes": [], "your_rating": 1500, "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 2}, "ahead": LADDER_AHEAD,
+        "themes": [], "your_rating": 1500, "chapter": {"id": "Evening Tactics: Forks", "title": "Forks", "done": 0, "total": 2}, "ahead": LADDER_AHEAD,
     }
 
 
@@ -277,7 +277,7 @@ def test_a_reload_finds_the_card_where_it_stood(ask, move):
     start = {
         "active": True, "finished": False, "source": "books", "id": "books-a1", "fen": LADDER["fen"], "setup_move": None,
         "setup_san": None, "side_to_move": "black", "themes": [], "your_rating": 1500, "failed": False, "hinted": False,
-        "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 1}, "ahead": LADDER_AHEAD,
+        "chapter": {"id": "Evening Tactics: Forks", "title": "Forks", "done": 0, "total": 1}, "ahead": LADDER_AHEAD,
     }
     assert ask("current") == start
     move("a7a2")
@@ -343,24 +343,34 @@ def test_an_open_card_of_another_exercise_is_no_skip(deal, monkeypatch):
 def test_a_chapter_can_be_chosen_and_stays_the_open_one(ask, deal, move, monkeypatch):
     write(problem("a1"), problem("a2"), problem("b1", chapter="Loose pieces"), problem("b2", chapter="Loose pieces"))
     assert deal() == "a1"
-    assert ask("next", source="books", chapter=1)["chapter"] == {"id": 1, "title": "Loose pieces", "done": 0, "total": 2}
+    assert ask("next", source="books", chapter="Evening Tactics: Loose pieces")["chapter"] == {"id": "Evening Tactics: Loose pieces", "title": "Loose pieces", "done": 0, "total": 2}
     move("a1a8")
     monkeypatch.setattr(puzzle_session, "_CURRENT", None)
     assert deal() == "b2"
-    assert deal(chapter=0) == "a1"
+    assert deal(chapter="Evening Tactics: Forks") == "a1"
 
 
-def test_a_number_that_is_no_chapter_goes_on_where_it_was(deal):
+def test_a_name_that_is_no_chapter_goes_on_where_it_was(deal):
     write(problem("a1"), problem("b1", chapter="Loose pieces"))
-    assert deal(chapter=1) == "b1"
-    assert deal(chapter=2) == "b1"
-    assert deal(chapter=0) == "a1"
-    assert deal(chapter=-1) == "a1"
+    assert deal(chapter="Evening Tactics: Loose pieces") == "b1"
+    assert deal(chapter="Evening Tactics: Mates") == "b1"
+    assert deal(chapter="Evening Tactics: Forks") == "a1"
+    assert deal(chapter="1") == "a1"
+
+
+def test_an_open_page_stays_in_its_chapter_when_a_new_one_comes_in_front(ask, deal, move):
+    forks, loose = problem("a1"), [problem("b1", chapter="Loose pieces"), problem("b2", chapter="Loose pieces")]
+    write(forks, *loose)
+    chapter = ask("next", source="books", chapter="Evening Tactics: Loose pieces")["chapter"]
+    move("a1a8")
+    # The night adds a chapter at the top of the shelf.
+    write(problem("n1", book="Made for You", chapter="Mates"), forks, *loose)
+    assert deal(chapter=chapter["id"]) == "b2"
 
 
 def test_a_finished_chapter_goes_over_to_the_next_open_one(deal, move):
     write(problem("a1"), problem("b1", chapter="Loose pieces"), problem("c1", chapter="Mates"))
-    assert deal(chapter=1) == "b1"
+    assert deal(chapter="Evening Tactics: Loose pieces") == "b1"
     move("a1a8")
     assert deal() == "c1"
     move("a1a8")
@@ -375,23 +385,23 @@ def test_a_finished_chapter_can_be_practised_again_the_oldest_answer_first(ask, 
         deal()
         move("a1a8")
     clock("2026-05-04T10:05")
-    assert deal(chapter=0) == "a1"
+    assert deal(chapter="Evening Tactics: Forks") == "a1"
     # Right again: the chapter was finished before, so this is no news.
     assert "next_chapter" not in move("a1a8")
     clock("2026-05-04T10:06")
-    assert deal(chapter=0) == "a2"
+    assert deal(chapter="Evening Tactics: Forks") == "a2"
     move(WRONG)
     assert ask("books")["books"][0]["chapters"][0]["done"] == 1
     # The miss opens the chapter again, and only that problem is left.
     move("a1a8")
     clock("2026-05-04T10:07")
-    assert deal(chapter=0) == "a2"
-    assert move("a1a8")["next_chapter"] == {"id": 1, "title": "Loose pieces", "cards": 1}
+    assert deal(chapter="Evening Tactics: Forks") == "a2"
+    assert move("a1a8")["next_chapter"] == {"id": "Evening Tactics: Loose pieces", "title": "Loose pieces", "cards": 1}
 
 
 def test_the_open_card_may_be_gone_from_a_new_file(deal):
     write(problem("a1"), problem("b1", chapter="Loose pieces"))
-    assert deal(chapter=1) == "b1"
+    assert deal(chapter="Evening Tactics: Loose pieces") == "b1"
     write(problem("a1"), problem("a2"))
     assert deal() == "a1"
 
@@ -407,7 +417,7 @@ def test_a_right_first_try_is_filed_and_leaves_the_rating_alone(clock, deal, mov
     assert "books" not in puzzle_rating.load_state()["quizzes"]
     puzzle_session.get_current().started_at -= 30
     assert move("c7a8") == {
-        "correct": True, "is_complete": True, "rating": None, "chapter": {"id": 0, "title": "Forks", "done": 1, "total": 2},
+        "correct": True, "is_complete": True, "rating": None, "chapter": {"id": "Evening Tactics: Forks", "title": "Forks", "done": 1, "total": 2},
         "books": {"done": 1, "total": 2},
     }
     attempt, = stored("a1")
@@ -476,7 +486,7 @@ def test_show_solution_gives_the_rest_of_the_line_and_counts_as_a_miss(line, tri
     # After a right move the board already stands behind their reply.
     ucis, sans = left if not tried else (left[0][1:], left[1][1:])
     assert post("giveup") == {
-        "solution_uci": ucis, "solution_san": sans, "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 1},
+        "solution_uci": ucis, "solution_san": sans, "chapter": {"id": "Evening Tactics: Forks", "title": "Forks", "done": 0, "total": 1},
         "books": {"done": 0, "total": 1},
     }
     attempt, = stored("a1")
@@ -591,14 +601,14 @@ def test_the_solution_of_a_normal_line(ask, client):  # noqa: F811
 
 def test_the_answer_that_finishes_a_chapter_names_the_next_open_one(deal, move):
     write(problem("a1"), problem("b1", chapter="Loose pieces"), problem("b2", chapter="Loose pieces"), problem("c1", chapter="Mates"))
-    deal(chapter=2)
-    move("a1a8")
-    deal(chapter=1)
+    deal(chapter="Evening Tactics: Mates")
+    assert move("a1a8")["next_chapter"] == {"id": "Evening Tactics: Forks", "title": "Forks", "cards": 1}
+    deal(chapter="Evening Tactics: Loose pieces")
     assert "next_chapter" not in move("a1a8")
-    deal(chapter=0)
+    deal(chapter="Evening Tactics: Forks")
     # One problem of Loose pieces is solved already.
-    assert move("a1a8")["next_chapter"] == {"id": 1, "title": "Loose pieces", "cards": 1}
-    deal(chapter=1)
+    assert move("a1a8")["next_chapter"] == {"id": "Evening Tactics: Loose pieces", "title": "Loose pieces", "cards": 1}
+    deal(chapter="Evening Tactics: Loose pieces")
     assert move("a1a8")["next_chapter"] is None
 
 

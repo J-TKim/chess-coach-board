@@ -225,7 +225,7 @@ def puzzle_next(
     source: str = "lichess",
     side: str | None = None,
     moves: str | None = None,
-    chapter: int | None = None,
+    chapter: str | None = None,
 ) -> JSONResponse:
     """Select a puzzle a little below the user's rating; auto-play the setup move.
 
@@ -303,7 +303,7 @@ def puzzle_next(
     })
 
 
-def _books_puzzle_response(state: dict, chapter: int | None) -> JSONResponse:
+def _books_puzzle_response(state: dict, chapter: str | None) -> JSONResponse:
     if not puzzle_books.overview(state)["total"]:
         return JSONResponse({"error": puzzle_books.MISSING}, status_code=404)
     puzzle = puzzle_books.next_card(state, chapter, puzzle_session.get_current())
