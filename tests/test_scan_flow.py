@@ -496,7 +496,11 @@ def test_a_move_that_is_worth_as_much_as_the_stored_one_ends_the_card_as_right(b
     pytest.param(Cp(-2000), Cp(-1500), False, id="a-rook-less-in-a-won-position"),
     pytest.param(Cp(-500), Mate(-9), True, id="a-mate-instead-of-a-piece"),
     pytest.param(Mate(-9), Cp(-900), False, id="a-piece-instead-of-a-mate"),
+    # The review saw no mate at all after the stored move.
+    pytest.param(Mate(-8), Mate(-9), True, id="a-mate-that-takes-a-move-longer"),
     pytest.param(Cp(-500), Mate(9), False, id="gets-mated"),
+    # After the stored move the user is mated as well, only later.
+    pytest.param(Mate(3), Mate(1), False, id="gets-mated-sooner"),
 ])
 @pytest.mark.parametrize(("uci", "verdict"), [("e1e2", "slower"), ("b5d6", "wrong")])
 def test_the_score_after_the_move_is_compared_with_the_score_after_the_stored_one(
@@ -519,11 +523,12 @@ def test_a_safe_move_is_never_the_tactic_whatever_it_is_worth(board, monkeypatch
     assert _move(client, FORK["id"], "e1f1").json()["verdict"] == "safe" and len(searches) == 1
 
 
-def test_a_stored_move_that_ends_the_game_with_mate_is_worth_more_than_any_win(board, monkeypatch):
+@pytest.mark.parametrize("score", [Cp(-900), Mate(-9)])
+def test_a_stored_move_that_ends_the_game_with_mate_is_worth_more_than_any_win(board, monkeypatch, score):
     client, _, searches = board
     # A review without a word about the mate; 2.h3 h6 3.g3 g6 4.f3 Kg7 5.Qxc3+ wins the knight late.
     card = dict(MATE_IN_ONE, mate=None)
-    _judged(monkeypatch, card["fen"], "h2h3", ["h7h6", "g2g3", "g7g6", "f2f3", "g8g7", "d2c3"], Cp(-900))
+    _judged(monkeypatch, card["fen"], "h2h3", ["h7h6", "g2g3", "g7g6", "f2f3", "g8g7", "d2c3"], score)
     _serve(board, card)
     _call(client, card["id"], TACTIC)
     assert _move(client, card["id"], "h2h3").json()["verdict"] == "slower" and len(searches) == 1

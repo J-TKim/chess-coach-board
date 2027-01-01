@@ -445,6 +445,8 @@ def _as_good(puzzle: dict, ply_index: int, played: engine.EngineLine) -> bool:
     if puzzle["mate"]:
         return False
     stored = best_after(puzzles_mod.position_fen(puzzle, ply_index), puzzle["moves"][ply_index])
+    if stored.mate is not None and stored.mate >= 0:
+        return False
     return _signed_cp(played.cp, played.mate) <= _signed_cp(stored.cp, stored.mate) + AS_GOOD_CP
 
 
