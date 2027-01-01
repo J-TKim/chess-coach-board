@@ -9,7 +9,7 @@ import json
 import os
 import threading
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 from queue import Empty
@@ -18,6 +18,7 @@ from unittest.mock import Mock, patch
 
 import chess
 import chess.engine
+import httpx
 import pytest
 
 from server import config
@@ -35,6 +36,7 @@ from test_engine_stop import PATIENCE, Search, Thinker, assert_full_pool, engine
 from test_engine_sweep import ELSEWHERE, answer as stand_ins_answer, fresh_pool
 from test_safety_flow import _answer, italian_game, scholar_game
 from test_scan_flow import DECOY, FORK, MATE_IN_ONE, ODDS, _call
+from test_tablebase import Watched
 
 ENGINE_LINE, SEARCH_AHEAD, ANALYSE = lines.engine_line, puzzle_flow.search_ahead, Thinker.analyse
 RIGHT, WRONG = "d2d4", "b1c3"  # as the stand-ins judge them in the starting position
@@ -837,11 +839,79 @@ def test_a_safety_card_without_a_question_for_the_reply_is_not_looked_at(client,
     assert _over() and engines.asked() == []
 
 
-def test_the_looks_of_an_endgame_never_ask_the_tablebase_server(client, engines, monkeypatch):
-    probe = Mock(return_value=None)
-    monkeypatch.setattr(tablebase, "probe", probe)
-    drill = DRILLS["endgame-promotions"]
+def _tables(monkeypatch, drill, classes, during=lambda fen: None):
+    # A stand-in for the tablebase server. Like the real one it says how a position ends for the side to move, and with it
+    # how the position after each move ends for the other side.
+    after, asked = {_after(drill.fen, uci): category for uci, category in classes.items()}, []
+
+    def get(url, params, **options):
+        fen = params["fen"]
+        asked.append(fen)
+        during(fen)
+        moves = classes.items() if fen == drill.fen else ()
+        named = [{"uci": uci, "category": category} for uci, category in moves]
+        return Mock(json=lambda: {"category": after.get(fen, "unknown"), "moves": named})
+
+    monkeypatch.setattr(config, "TABLEBASE_ENABLED", True)
+    monkeypatch.setattr(tablebase, "_cache", {})
+    monkeypatch.setattr(tablebase, "_client", lambda: Mock(get=get))
     _deck(monkeypatch, drill)
+    return asked
+
+
+def test_one_question_to_the_tablebase_while_the_user_thinks_answers_for_every_move(client, engines, monkeypatch):
+    drill, clean = DRILLS["endgame-promotions"], _state()
+    classes = dict(zip(drill.moves, ("loss", "draw", "win", "blessed-loss", "unknown", "cursed-win"), strict=True))
+    for uci, category in classes.items():
+        seen = []
+        for ahead in (False, True):
+            monkeypatch.setattr(puzzle_flow, "search_ahead", SEARCH_AHEAD if ahead else lambda *args, **options: None)
+            asked = _tables(monkeypatch, drill, classes)
+            puzzle_rating.save_state(copy.deepcopy(clean))
+            card_id = drill.deal(client)
+            assert _over() and asked == [drill.fen] * ahead
+            seen.append((drill.play(client, card_id, uci).json(), _state()))
+            assert asked[:1] == [drill.fen] and asked.count(drill.fen) == 1 and _after(drill.fen, uci) not in asked
+            puzzle_session.clear_current()
+            assert _over()
+        assert seen[0] == seen[1], uci
+        exact = {"loss": "win", "win": "loss", "unknown": None}.get(category, "draw")
+        assert exact in (None, seen[0][0]["class_after"]), uci
+
+
+def test_the_tablebase_is_asked_again_after_each_reply(client, engines, monkeypatch):
+    drill = DRILLS["endgame-promotions"]
+    asked = _tables(monkeypatch, drill, {"b6c6": "loss"})
     card_id = drill.deal(client)
-    assert _over() and not probe.called
-    assert drill.play(client, card_id, "b6c6").status_code == 200 and probe.called
+    assert _over()
+    assert drill.play(client, card_id, "b6c6").json()["move_index"] == 2 and _over()
+    assert asked == [drill.fen, puzzle_session.get_current().puzzle["board"].fen()]
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_a_move_waits_for_the_answer_that_is_on_its_way_and_the_engine_does_not(client, engines, monkeypatch, answered):
+    drill, arrives, asking = DRILLS["endgame-promotions"], threading.Event(), defaultdict(Watched)
+
+    def during(fen):
+        arrives.wait(2 * PATIENCE)
+        if not answered:
+            raise httpx.ReadTimeout("no answer")
+
+    asked = _tables(monkeypatch, drill, {"b6c6": "win"}, during)
+    monkeypatch.setattr(tablebase, "_asking", asking)
+    card_id = drill.deal(client)
+    until(lambda: asked == [drill.fen] and set(drill.searches()) <= set(_searches(engines)))
+    assert _threads() and all(thread.daemon for thread in _threads())  # the app can quit as well
+    move = in_background(lambda: drill.play(client, card_id, "b6c6"))
+    until(lambda: asking[drill.fen].refused)
+    arrives.set()
+    # Without an answer the engine judges, as ever. In both cases nobody asks a second time.
+    assert (move.result(PATIENCE).json()["class_after"] == "loss") == answered
+    assert asked[:1] == [drill.fen] and asked.count(drill.fen) == 1 and _after(drill.fen, "b6c6") not in asked
+
+
+def test_a_position_that_is_too_large_for_the_tablebase_is_not_asked_for(client, engines, monkeypatch):
+    drill = DRILLS["endgame"]
+    asked = _tables(monkeypatch, drill, {})
+    drill.deal(client)
+    assert _over() and asked == []

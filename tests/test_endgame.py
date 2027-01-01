@@ -327,7 +327,7 @@ def test_reply_search_sets_next_baseline_and_supplies_pv_second_move(play, monke
     cards.append(_card(SEVEN))
     _next(client)
     if exact_first:
-        verdicts = iter([{"category": "draw"}, None, None])
+        verdicts = iter([{"moves": {"a2a3": "draw"}}, None, None])
         monkeypatch.setattr(tablebase, "probe", lambda fen: next(verdicts))
     lines.extend([("b2b3", 1000), ("h7h6 a3a4", 260), ("g7g6 b3b4", 310), (None, 600)])
     first = _move(client, "a2a3").json()
@@ -739,15 +739,33 @@ def test_seven_men_override_from_opponents_perspective(play, monkeypatch, catego
     board = chess.Board(SEVEN)
     board.push_uci("a2a3")
     probes = []
-    monkeypatch.setattr(tablebase, "probe", lambda fen: probes.append(fen) or {"category": category})
+    monkeypatch.setattr(
+        tablebase, "probe", lambda fen: probes.append(fen) or {"category": "unknown", "moves": {"a2a3": category}})
     lines.extend([("b2b3", -500), ("h7h6", 800)])
     response = _move(client, "a2a3").json()
-    assert probes == [board.fen()] and response["class_after"] == after
+    assert probes == [SEVEN] and response["class_after"] == after
     assert response["correct"] == (after != "loss")
     assert searches == [SEVEN, board.fen()]
     if after == "loss":
         assert response["result"]["slip"]["better_uci"] == "b2b3"
     assert bool(_attempts()) == (after == "loss")
+
+
+@pytest.mark.parametrize("pawns, probed", [("1p6", True), ("pp6", False)], ids=["seven-men-left", "eight-men-left"])
+def test_a_capture_is_judged_by_the_tablebase_as_soon_as_seven_men_are_left(play, monkeypatch, pawns, probed):
+    client, cards, searches, lines, _ = play
+    fen = SEVEN.replace("8/PP6", f"{pawns}/PP6")
+    cards.append(_card(fen, accept_swing=100))
+    _next(client)
+    after = chess.Board(fen)
+    after.push_uci("a2b3")
+    probes = []
+    monkeypatch.setattr(
+        tablebase, "probe", lambda fen: probes.append(fen) or {"category": "loss", "moves": {"a2b3": "win"}})
+    lines.extend([("a2b3", 0), ("h7h6", 0)])
+    response = _move(client, "a2b3").json()
+    assert probes == [after.fen()] * probed and response["class_after"] == ("win" if probed else "draw")
+    assert searches == [fen, after.fen()]
 
 
 @pytest.mark.parametrize("exact", [False, True], ids=["eval", "tablebase"])
@@ -762,7 +780,7 @@ def test_slip_shows_three_plies_from_the_position_after_it_and_files_no_line(pla
     cards.append(_card(fen))
     _next(client)
     if exact:
-        monkeypatch.setattr(tablebase, "probe", lambda fen: {"category": "win"})
+        monkeypatch.setattr(tablebase, "probe", lambda fen: {"moves": {uci: "win"}})
     lines.extend([(better, 0), (pv, 600)])
     result = _move(client, uci).json()["result"]
     after = chess.Board(fen)
@@ -847,7 +865,7 @@ def test_engine_error_during_the_line_search_still_files_the_slip(play, monkeypa
         return analyse(fen, **options)
 
     monkeypatch.setattr(engine, "analyse", fail_after_opening)
-    monkeypatch.setattr(tablebase, "probe", lambda fen: {"category": "win"})
+    monkeypatch.setattr(tablebase, "probe", lambda fen: {"moves": {"a2a3": "win"}})
     lines.append(("b2b3", 0))
     response = _move(client, "a2a3")
     assert response.status_code == 200
@@ -862,7 +880,9 @@ def test_probe_unavailable_uses_single_reply_search_for_black_and_abandonment_fi
     assert _next(client).json()["side_to_move"] == "black"
     lines.extend([("g7g6", 0), ("a2a3", -500)])
     response = _move(client, "h7h6").json()
-    assert searches == [fen, *probes] and len(probes) == 1
+    after = chess.Board(fen)
+    after.push_uci("h7h6")
+    assert searches == [fen, after.fen()] and probes == [fen]
     assert response["class_after"] == "win" and response["opponent_reply_san"] == "a3"
     assert _next(client).json()["fen"] == fen
     assert _attempts() == []
@@ -944,7 +964,7 @@ def test_analysis_starting_during_move_prevents_filing(play, monkeypatch):
 
     def probe(fen):
         monkeypatch.setattr(jobs, "status", lambda: {"status": "pending"})
-        return {"category": "win"}
+        return {"moves": {"a2a3": "win"}}
 
     monkeypatch.setattr(tablebase, "probe", probe)
     lines.append(("b2b3", 0))
@@ -964,7 +984,7 @@ def test_analysis_starting_during_the_line_search_prevents_filing(play, monkeypa
         return analyse(fen, **options)
 
     monkeypatch.setattr(engine, "analyse", start_job_after_opening)
-    monkeypatch.setattr(tablebase, "probe", lambda fen: {"category": "win"})
+    monkeypatch.setattr(tablebase, "probe", lambda fen: {"moves": {"a2a3": "win"}})
     lines.extend([("b2b3", 0), ("h7h6", 0)])
     assert _move(client, "a2a3").status_code == 409
     assert not _attempts() and len(searches) == 2

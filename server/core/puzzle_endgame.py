@@ -135,6 +135,7 @@ def places(prog) -> list[puzzle_ahead.Place]:
     puzzle = prog.puzzle
     with puzzle["lock"]:
         board, known = puzzle["board"].copy(), puzzle.get("best_uci")
+    threading.Thread(target=tablebase.probe, args=(board.fen(),), name=puzzle_ahead.THREAD_NAME, daemon=True).start()
     moves = []
     for move in list(board.legal_moves):
         board.push(move)
@@ -193,7 +194,10 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     final = history._player_result(board.result(claim_draw=True), puzzle["color"])
     after = final
     if after is None and tablebase.count_men(board) <= tablebase.PIECE_LIMIT:
-        after = tablebase.exact_result(tablebase.flip(tablebase.probe(board.fen())))
+        if tablebase.count_men(before) <= tablebase.PIECE_LIMIT:
+            after = tablebase.result_after(tablebase.probe(before.fen()), uci)
+        else:
+            after = tablebase.exact_result(tablebase.flip(tablebase.probe(board.fen())))
         if guard and (error := guard(prog)):
             return {"error": error, "conflict": True}
 
