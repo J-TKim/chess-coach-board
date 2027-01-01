@@ -208,7 +208,8 @@ quiet move that makes a threat. A half-move is one move by one side.
 | **Books** | Solve problems from your own books or courses, chapter by chapter | A file you add yourself, see below | Every move, without a wrong try or a hint |
 
 **From your games** and **Endgames** need Stockfish. **Tactic or not?** needs it only for a move that is not in the stored
-solution. The exercises from your own games need reviewed games first.
+solution. Stockfish checks the possible moves while you think, so the answer to your move is usually there at once. The
+exercises from your own games need reviewed games first.
 **Tactic or not?** shows only cards *with* a tactic until you prepare cards without one, with `prepare --mode scan` from the
 [Command-line tools](#command-line-tools).
 

@@ -29,6 +29,7 @@ from server.insights.tagger import (
 
 from . import engine
 from . import lines
+from . import puzzle_ahead
 from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
@@ -387,6 +388,30 @@ def refutation_words(
     }
 
 
+def _checked_place(fen: str, known: list[str]) -> puzzle_ahead.Place:
+    board = chess.Board(fen)
+    moves = [
+        move.uci() for move in board.legal_moves
+        if move.uci() not in known and not play(board, [move]).is_game_over()
+    ]
+    return puzzle_ahead.Place(fen, moves, {"depth": config.SWEEP_DEPTH, "seconds": CHECK_SECONDS}, itself=False)
+
+
+def places(prog) -> list[puzzle_ahead.Place]:
+    puzzle, moves = prog.puzzle, prog.puzzle["moves"]
+    if puzzle["expected"] == TACTIC:
+        return [
+            _checked_place(puzzles_mod.position_fen(puzzle, ply), [moves[ply]])
+            for ply in range(prog.ply_index, len(moves), 2)
+        ]
+    found = []
+    if puzzle["phase"] != LINE and _asks_quiet_move(puzzle):
+        found.append(puzzle_flow.judged_place(_quiet_card(puzzle), puzzle["best"]))
+    if puzzle["phase"] != PROVE:
+        found.append(_checked_place(puzzle["solve_fen"], [puzzle["best"], *(t.get("uci") for t in puzzle["tries"])]))
+    return found
+
+
 def line_after(fen: str, uci: str, engine_ok: bool) -> Optional[list[str]]:
     after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
     if after.is_game_over():
@@ -511,11 +536,19 @@ def _proof_note(puzzle: dict, uci: str, verdict: dict, found: bool) -> str:
     return f"{text}. {puzzle['proof_note']}"
 
 
+def _asks_quiet_move(puzzle: dict) -> bool:
+    return (puzzle["loss"] or 0.0) >= puzzle["accept_swing"]
+
+
+def _quiet_card(puzzle: dict) -> dict:
+    return {"fen": puzzle["solve_fen"], "moves": [puzzle["best"]], "accept_swing": puzzle["accept_swing"]}
+
+
 def _quiet_move(prog, uci: str, engine_ok: bool) -> dict:
     puzzle = prog.puzzle
     puzzle["phase"] = DONE
     secs = round(time.time() - puzzle["proof_started_at"], 1)
-    card = {"fen": puzzle["solve_fen"], "moves": [puzzle["best"]], "accept_swing": puzzle["accept_swing"]}
+    card = _quiet_card(puzzle)
     verdict = puzzle_flow.reply_verdict(card, uci, engine_ok=engine_ok)
     if verdict:
         found = puzzle_mistakes.is_solved(card, verdict)
@@ -626,7 +659,7 @@ def finish(prog, *, prove: bool = False) -> dict:
         puzzle["attempt"] = attempt
         puzzle_rating.update_state(lambda state: _file(state, SOURCE, puzzle["id"], attempt))
         prog.scored = True
-        if prove and attempt["ok"] and (puzzle["loss"] or 0.0) >= puzzle["accept_swing"]:
+        if prove and attempt["ok"] and _asks_quiet_move(puzzle):
             puzzle["proof_note"] = f"The engine plays {puzzle['best_san']}."
             puzzle["proof_started_at"] = time.time()
             puzzle["phase"] = PROVE
@@ -636,6 +669,7 @@ def finish(prog, *, prove: bool = False) -> dict:
                 "prompt": "Right, no tactic. So what do you play?",
             }
     prog.finished = True
+    prog.stop.set()
     return result(prog)
 
 

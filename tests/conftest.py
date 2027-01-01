@@ -51,9 +51,9 @@ def _no_tablebase(monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_search_ahead(monkeypatch):
-    # A served From-your-games card starts a search in a thread of its own. It would reach the faked engine of a test in
-    # the middle of its other calls. `test_deck_ahead` puts it back.
-    monkeypatch.setattr(puzzle_flow, "search_ahead", lambda prog: None)
+    # A served card starts searches in threads of their own. They would reach the faked engine of a test in the middle of
+    # its other calls. `test_deck_ahead` puts them back.
+    monkeypatch.setattr(puzzle_flow, "search_ahead", lambda prog, places, *, free: None)
 
 
 @pytest.fixture(autouse=True)
