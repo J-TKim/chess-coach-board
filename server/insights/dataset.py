@@ -46,7 +46,7 @@ TIME_TROUBLE = "time_trouble"
 PHASES = ("opening", "middlegame", "endgame")
 TIME_BUCKETS = ("<5s", "5-10s", "10-30s", "30s+")
 _DERIVED: dict[tuple, Any] = {}
-_DERIVED_MAX = 10_000
+_DERIVED_MAX = 20_000
 _LOCK = threading.RLock()
 
 
@@ -205,6 +205,10 @@ def load_games(records=None):
 
 
 def _cached(store, limit, key, build):
+    try:
+        return store[key]
+    except KeyError:
+        pass
     with _LOCK:
         if key not in store:
             found = build()

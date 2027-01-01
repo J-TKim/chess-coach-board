@@ -1163,9 +1163,8 @@ def _themes(records: list[dict], window: dict) -> dict:
     key = (tuple(sorted(window.items())), tuple(_theme_inputs(r) for r in records))
     with _THEMES_LOCK:
         themes = _THEMES_CACHE.get(key)
-    if themes is None:
-        themes = _rank_themes(records, window)
-        with _THEMES_LOCK:
+        if themes is None:
+            themes = _rank_themes(records, window)
             if len(_THEMES_CACHE) >= _THEMES_CACHE_MAX:
                 _THEMES_CACHE.pop(next(iter(_THEMES_CACHE)))
             _THEMES_CACHE[key] = themes

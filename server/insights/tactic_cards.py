@@ -191,20 +191,29 @@ def tactic_card(game, rows, user_move, chips):
     }
 
 
+def game_cards(game):
+    cards, odds = [], [[0, 0] for _ in range(ODDS_TOP + 1)]
+    rows = [dataset.review_row(game, review) for review in game.session.all_moves]
+    by_ply = {row["ply"]: row for row in rows}
+    for user_move in principles.user_moves(game, rows):
+        chips = chip_conditions(user_move.board)
+        won = principles.forcing_win(user_move) or quiet_win(user_move)
+        band = odds[min(condition_count(chips), ODDS_TOP)]
+        band[0] += 1
+        band[1] += won
+        if won:
+            cards.append(tactic_card(game, by_ply, user_move, chips))
+    return cards, odds
+
+
 def tactic_pool(games):
     cards, odds = {}, [[0, 0] for _ in range(ODDS_TOP + 1)]
     for game in games:
-        rows = [dataset.review_row(game, review) for review in game.session.all_moves]
-        by_ply = {row["ply"]: row for row in rows}
-        for user_move in principles.user_moves(game, rows):
-            chips = chip_conditions(user_move.board)
-            won = principles.forcing_win(user_move) or quiet_win(user_move)
-            band = odds[min(condition_count(chips), ODDS_TOP)]
-            band[0] += 1
-            band[1] += won
-            if not won:
-                continue
-            card = tactic_card(game, by_ply, user_move, chips)
+        found, game_odds = dataset.derived(game, ("tactics", game.url, game.speed), lambda: game_cards(game))
+        for band, (total, wins) in zip(odds, game_odds):
+            band[0] += total
+            band[1] += wins
+        for card in found:
             key = position_key(card["fen"])
             if key not in cards or pool_rank(card) < pool_rank(cards[key]):
                 cards[key] = card

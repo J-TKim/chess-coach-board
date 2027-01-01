@@ -13,6 +13,7 @@ minus the browser-open (the board is already open).
 """
 from __future__ import annotations
 
+import datetime
 import sys
 import threading
 import time
@@ -28,6 +29,7 @@ from server.core import puzzle_endgame, puzzle_safety, puzzle_scan
 from server.core import session as session_mod
 from server.core.game_analysis import analyze_game as _analyze_game
 from server.core.game_analysis import resolve_player
+from server.insights import dataset
 
 _lock = threading.Lock()
 _NO_GAME = {"white": None, "black": None, "side": None}
@@ -286,17 +288,37 @@ def start_batch(
 _pool_modes = {mode.SOURCE: mode for mode in (puzzle_scan, puzzle_safety, puzzle_endgame)}
 _pool_lock = threading.Lock()
 _refreshing: set[str] = set()
+_REPORTS = "reports"
+_PAUSE_SECONDS = 0.5
+_reports_key: tuple | None = None
+
+
+def first_reports(*, refresh: bool = False) -> None:
+    global _reports_key
+    if refresh:
+        time.sleep(_PAUSE_SECONDS)
+    paths = (history._history_path(), analysis_cache._cache_dir())
+    key = (datetime.date.today(), *map(dataset._file_key, paths))
+    if key == _reports_key:
+        return
+    if refresh:
+        from server.web import routes_insights
+
+        routes_insights.build_first_reports()
+        _reports_key = key
+    elif puzzle_scan.pool_refresher is not None:
+        puzzle_scan.pool_refresher(_REPORTS)
 
 
 def _run_pool(source: str) -> None:
-    mode = _pool_modes[source]
+    pool = _pool_modes[source].pool if source in _pool_modes else first_reports
     try:
         try:
-            mode.pool(refresh=True)
+            pool(refresh=True)
         finally:
             with _pool_lock:
                 _refreshing.remove(source)
-        mode.pool()
+        pool()
     except Exception as exc:
         print(f"[chess-pool] could not refresh {source}: {exc}", file=sys.stderr, flush=True)
 
@@ -326,4 +348,4 @@ def _start_pool(source: str) -> None:
 def warm_pools() -> None:
     with _pool_lock:
         puzzle_scan.pool_refresher = _start_pool
-        _start_pool_thread(tuple(_pool_modes), "warmup")
+        _start_pool_thread((*_pool_modes, _REPORTS), "warmup")

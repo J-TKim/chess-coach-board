@@ -6,7 +6,7 @@ import json
 import os
 import threading
 import time
-from collections import Counter
+from collections import Counter, defaultdict
 from itertools import islice
 from typing import Optional
 
@@ -542,9 +542,13 @@ def game_cards(game, replies=None) -> tuple[list[dict], list[dict], Counter]:
 
 
 def safety_pool(games, replies=None) -> tuple[list[dict], Counter]:
-    cards, added, held = [], [], Counter()
+    cards, added, held, own = [], [], Counter(), defaultdict(dict)
+    for key, reply in (replies or {}).items():
+        own[key[:2]][key] = reply
     for game in games:
-        unsafe, safe, game_held = game_cards(game, replies)
+        stored = own.get((game.game_id, game.session.player), {})
+        kind = ("safety", game.url, game.speed, tuple(sorted((key, tuple(reply)) for key, reply in stored.items())))
+        unsafe, safe, game_held = dataset.derived(game, kind, lambda: game_cards(game, stored))
         held.update(game_held)
         partners = {card["pair"]: card for card in safe if card["pair"]}
         for found in unsafe:
