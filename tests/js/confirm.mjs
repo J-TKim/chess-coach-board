@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { Chess, read, tag, training, trainingGlobals, validateFen } from "./dom.mjs";
+import { Chess, read, tag, training, trainingGlobals, unnumbered, validateFen } from "./dom.mjs";
 
 const helpers = read("main.js").match(/const COARSE_MQ = .+|export const isCoarsePointer = .+|(?:export )?function (?:computeDests|turnColor|isPromotion|arrowShape|boardShapes|drawArrows|shortGameDate)\([^]*?\n\}/g);
 const chess = new Chess();
@@ -101,7 +101,7 @@ const ctx = {
     if (url === "/api/puzzle/day" && days.length) return days.shift();
     if (url === "/api/puzzle/current") return { json: () => card };
     if (!options) return { json: () => ({}) };
-    posts.push([url, options.method, JSON.parse(options.body)]);
+    posts.push([url, options.method, unnumbered(JSON.parse(options.body))]);
     return { json: () => response };
   },
 };
@@ -166,12 +166,15 @@ async function asked(question) {
   assert.equal(confirm.disabled, true);
   assert.equal(surface.inert, true);
 }
+// Without an answer the same is sent six times before the page gives up.
+const offline = { then: (_, reject) => reject(new Error("offline")) };
+const sentFor = (result, expected) => Array(result === offline ? 6 : 1).fill(expected);
 async function submit(result, expected, yes = "pz-confirm") {
   response = result;
   click(yes);
   click(yes);
   await tick();
-  assert.deepEqual(posts.splice(0), [expected]);
+  assert.deepEqual(posts.splice(0), sentFor(result, expected));
   assert.equal(confirm.disabled, true);
   assert.equal($("board").inert, false);
   assert.equal(surface.style.visibility, "");
@@ -514,7 +517,6 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
 {
   const status = $("pz-status"), result = $("pz-quiz-result"), question = "Right, no tactic. So what do you play?";
   const showIt = ["/api/puzzle/giveup", "POST", { id: "scan" }], escapeHtml = ctx.escapeHtml;
-  const offline = { then: (_, reject) => reject(new Error("offline")) };
   ctx.escapeHtml = text => String(text).replaceAll("<", "&lt;");
   for (const { side, sans, setup, last, played: [from, to, san], engine: [orig, dest, engineSan], bad, best, tries } of [
     {
@@ -550,7 +552,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
         click("pz-confirm");
       }
       await tick();
-      assert.deepEqual(posts.splice(0), [[answer, "POST", { id: "scan", call: "no_tactic" }]]);
+      assert.deepEqual(posts.splice(0), sentFor(response_, [answer, "POST", { id: "scan", call: "no_tactic" }]));
     }
     function asking(text = "") {
       assert.equal(board.fen, fields.solve_fen);
@@ -587,7 +589,7 @@ await submit({ result: { ok: false, tries: [], chips: [] } }, ["/api/puzzle/give
       }
       response = response_;
       await tick();
-      assert.deepEqual(posts.splice(0), [expected]);
+      assert.deepEqual(posts.splice(0), sentFor(response_, expected));
     }
 
     for (const touching of [false, true]) {
@@ -853,7 +855,7 @@ for (const ready of [
     ...miss, repeat: "You tried this on 9 Dec too.", phase: "prove", fen: game.fen(),
     legal_moves: game.moves({ verbose: true }).map(m => m.lan), prompt: "You are the opponent now: punish it.",
   };
-  const again = " Try another move.", offline = { then: (_, reject) => reject(new Error("offline")) };
+  const again = " Try another move.";
   const buttons = () => ["pz-hint", "pz-solution", "pz-skip"].filter(id => !$(id).hidden);
 
   function fresh(text, shapes) {
@@ -890,7 +892,7 @@ for (const ready of [
     }
     response = result;
     await tick();
-    assert.deepEqual(posts.splice(0), [expected]);
+    assert.deepEqual(posts.splice(0), sentFor(result, expected));
   }
   const punish = result => play("d8", "h4", "Qh4", result, { reply: true });
   async function wrongTry(result = ask, source = "your_games") {

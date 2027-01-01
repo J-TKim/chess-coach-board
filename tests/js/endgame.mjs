@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { Chess, html, read, tag, training, trainingGlobals } from "./dom.mjs";
+import { Chess, html, read, tag, training, trainingGlobals, unnumbered } from "./dom.mjs";
 
 const main = read("main.js");
 const start = main.match(/function startSource\(e\) \{[^]*?\n  \}/)[0];
@@ -73,7 +73,7 @@ const ctx = {
     if (url === "/api/puzzle/next?source=endgame") return Promise.resolve(json({ ...card }));
     assert.equal(url, "/api/puzzle/move");
     assert.equal(options.method, "POST");
-    return new Promise((resolve, reject) => pending.push({ body: JSON.parse(options.body), resolve, reject }));
+    return new Promise((resolve, reject) => pending.push({ body: unnumbered(JSON.parse(options.body)), resolve, reject }));
   },
 };
 const app = runInNewContext([training, chat, start, autoload, helpers].join("\n") + `
@@ -226,7 +226,11 @@ for (const failure of [null, { error: "Busy" }, { ...reply, move_index: 4 }, { .
   { correct: true, is_complete: true, result: { ok: true, counted: true, goal: "win", moves: [{ secs: 3 }, { secs: 3 }], median_secs: 3 } }]) {
   const request = await submit("h7h6", 3);
   if (failure) request.resolve(json(failure));
-  else request.reject(new Error("offline"));
+  // The page sends it again until it gives up.
+  else for (let sent = request; sent; sent = pending.shift()) {
+    sent.reject(new Error("offline"));
+    await tick();
+  }
   await request.done;
   assert.equal(board.fen, card.fen);
   assert.equal(board.movable.color, "black");
@@ -529,7 +533,7 @@ for (const [username, url, loading, offline, empty, side] of [
 // Resume a puzzle, then check the server errors and the two kinds of drill calls.
 ctx.fetch = async (url, options) => {
   if (url === "/api/puzzle/state") return json({});
-  requests.push([url, options?.method || "GET", options?.body]);
+  requests.push([url, options?.method || "GET", options?.body && JSON.stringify(unnumbered(JSON.parse(options.body)))]);
   if (options?.method === "POST") assert.equal(options.headers["Content-Type"], "application/json");
   if (!url.startsWith("/api/puzzle/next?")) assert.equal(options?.signal, undefined);
   if (url === "/api/puzzle/current") return json({ ...card, source: "lichess", active: true });

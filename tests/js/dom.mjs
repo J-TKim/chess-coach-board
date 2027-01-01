@@ -286,9 +286,12 @@ function browser(html, { phone = false, still = false, before = [], entry = null
   return { document, window, history, widths };
 }
 
+// What a move or a call says. The number that it is sent with is a new one every time.
+export const unnumbered = ({ sent, ...body }) => body;
+
 // An answer of the server with an error status. It can say something like any other answer.
 export class Failure {
-  constructor(body) { this.body = body; }
+  constructor(body, status = 400) { Object.assign(this, { body, status }); }
 }
 
 // Runs the code of the page on its html. The server answers at once unless a test keeps an answer back, and the clock only
@@ -323,7 +326,7 @@ export function load(html, code, server, globals, { saved = {}, session = { ches
     const arrive = () => {
       signal?.removeEventListener("abort", abort);
       if (answer instanceof Error) reject(answer);
-      else resolve({ ok, json: async () => answer });
+      else resolve({ ok, status: ok ? 200 : sent.status, json: async () => answer });
     };
     const keep = held.get(url);
     held.delete(url);

@@ -45,7 +45,7 @@ export let puzzleMode = false;
 let deckStatus = null; // {due, new, cards, retired, next_due} for the "N due · M new" readout
 let deckStats = null;
 let puzzleConfigCache = null; // /api/puzzle/config result (rating, has_engine, has_llm)
-let puzzleData = null; // current puzzle {id, fen, moves(not sent), side_to_move, ...}
+let puzzleData = null; // current puzzle {id, fen, ahead (the answers to its right moves, kept nowhere else), side_to_move, ...}
 let puzzleSolveColor = "white";
 let puzzleDone = false; // true once solved/failed/given-up (board locked, result shown)
 let puzzleFailed = false; // user played a wrong move
@@ -66,14 +66,17 @@ let puzzleBestDaily = 0;
 // Last few puzzle outcomes THIS session (true = solved clean/green, false = missed/red), shown as
 // colour-coded pips beside the streak. Mirrored to sessionStorage so a reload keeps them.
 let puzzleResults = [];
-// Bumped every time a new puzzle is loaded/resumed. An in-flight move/solution handler captures it
-// and bails after each await if it changed, so a stale callback from the PREVIOUS puzzle can never
-// leak its result (or a forced reply) onto the puzzle now on the board.
+// Bumped every time a new puzzle is loaded/resumed, and when moves that were shown go back because they are not
+// on record. An in-flight move/solution handler captures it and bails after each await if it changed, so a stale
+// callback from before can never leak its result (or a forced reply) onto the puzzle now on the board.
 export let puzzleGen = 0;
 let statGen = 0;
 let quizDayGen = 0;
 let chapterGen = 0;
 let cardQueue = Promise.resolve();
+let droppedGen = null;
+let lastSent = 0;
+let unrecorded = [];
 let stormStarting = false;
 
 function queueCard(request, fresh = () => true) {
@@ -82,15 +85,65 @@ function queueCard(request, fresh = () => true) {
   return result;
 }
 
-function cardRequest(url, data) {
+function cardRequest(url, data, fresh) {
   const gen = puzzleGen;
   return queueCard(async () => await fetch(url, data ? {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify(data()),
+    body: JSON.stringify(data),
   } : url.startsWith("/api/puzzle/next?") ? {
     signal: AbortSignal.timeout(15000),
-  } : undefined).then((r) => r.json()), () => gen === puzzleGen);
+  } : undefined).then((r) => r.json()), fresh ?? (() => gen === puzzleGen));
+}
+
+function sending(url, data, fresh, shown = false) {
+  const card = puzzleData;
+  const body = { ...data, sent: card._unanswered ?? Math.max(Date.now(), lastSent + 1) };
+  const trying = "No connection. Trying again…";
+  lastSent = Math.max(lastSent, body.sent);
+  delete card._unanswered;
+  if (shown) unrecorded.push(body);
+  return async () => {
+    const status = $("pz-status").textContent;
+    for (const wait of [200, 1000, 2000, 4000, 8000, 0]) {
+      try {
+        const r = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+          keepalive: shown,
+        });
+        if (!(r.status >= 500)) {
+          const res = await r.json();
+          if (!r.ok) card._unanswered = body.sent;
+          if ($("pz-status").textContent === trying) pzStatus(status);
+          return r.ok || !shown ? res : { error: res.error };
+        }
+      } catch (_) {}
+      if (!wait) break;
+      if (!shown && wait > 200 && fresh()) pzStatus(trying);
+      await sleep(wait);
+      if (!fresh()) return null;
+    }
+    card._unanswered = body.sent;
+    throw new Error("No answer");
+  };
+}
+
+function sendMove(url, data) {
+  const gen = puzzleGen;
+  const fresh = () => gen === puzzleGen;
+  return queueCard(sending(url, data, fresh), fresh);
+}
+
+function sendUnrecorded() {
+  if (!unrecorded.length) return;
+  fetch("/api/puzzle/moves", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ moves: unrecorded }),
+    keepalive: true,
+  }).catch(() => {});
 }
 
 function stormRequest(request) {
@@ -594,6 +647,7 @@ async function resumeCurrentPuzzle(expectedId, reloaded) {
     setup_san: cur.setup_san,
     played_uci: cur.played_uci,
     played_san: cur.played_san,
+    ahead: cur.ahead,
   };
   puzzleDone = false;
   puzzleFailed = !!cur.failed;
@@ -639,6 +693,7 @@ async function loadNextPuzzle(open) {
   // finished (a solve or a shown solution is worth revisiting; a skipped, unsolved one isn't, and
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
   if (puzzleDone || (puzzleData && !isQuizSource())) window.scrollTo(0, 0);
+  $("route-message").textContent = "";
   if (puzzleDone) capturePrevPuzzle();
   else if (puzzleData) clearPrevPuzzle();
   clearCard();
@@ -1025,7 +1080,9 @@ function goOn() {
 }
 
 function showOutcome(kind, line, word = kind === "bad" ? "Wrong" : "Right") {
+  finishConfirmation();
   puzzleDone = true;
+  delete puzzleData.ahead;
   for (const id of ["pz-prompt", "pz-ghosts", "pz-scan", "pz-safety", "pz-lines", "pz-endgame-help", "pz-retry",
     "pz-endgame-retry", "pz-endgame-show", "pz-lesson", "pz-quiz-result", "pz-replay", "pz-explain"]) $(id).hidden = true;
   $("pz-theme").textContent = "";
@@ -1090,7 +1147,7 @@ async function scanCall(call) {
   puzzleBusy = true;
   let res;
   try {
-    res = await cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call }));
+    res = await sendMove("/api/puzzle/answer", { id: puzzleData.id, call });
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -1105,6 +1162,7 @@ async function scanCall(call) {
   }
   if (res.phase === "line") {
     scanPhase = "line";
+    puzzleData.ahead = res.ahead;
     $("pz-scan").hidden = true;
     setQuizPrompt("Play it. Every move until it wins.");
     setGhosts("line");
@@ -1151,9 +1209,14 @@ async function scanMoveResult(res, dest, myGen) {
     return;
   }
   if (res.correct) {
-    const kind = res.result.ok ? "ok" : "part";
+    const kind = res.recorded ? solvedKind() : res.result.ok ? "ok" : "part";
     blinkSquare(dest, kind);
     renderPuzzleBoard(false);
+    if (res.recorded) {
+      pzStatus("Right");
+      res = await res.recorded;
+      if (!res) return;
+    }
     puzzleBusy = false;
     finishScan(res.result, { found: true });
     return;
@@ -1166,6 +1229,7 @@ async function scanMoveResult(res, dest, myGen) {
   const { san } = chess.undo();
   puzzleLastMove = null;
   if (res.can_retry) {
+    puzzleData._spoiled = true;
     puzzleShapes = refutationShapes(res.refutation_uci);
     renderPuzzleBoard(true);
     puzzleBusy = false;
@@ -1405,7 +1469,7 @@ async function sendAnswer(call, square = null) {
   puzzleBusy = true;
   let res;
   try {
-    res = await cardRequest("/api/puzzle/answer", () =>
+    res = await sendMove("/api/puzzle/answer",
       call === "reply" ? { id: puzzleData.id, call, uci: puzzleData._from + square } : { id: puzzleData.id, call, square });
     if (myGen !== puzzleGen) return;
     if (res?.phase === "prove" && isSafety() && !res.error) {
@@ -1700,7 +1764,63 @@ function takeBackTry(res, lead) {
   puzzleBusy = false;
 }
 
-export async function onPuzzleMove(orig, dest) {
+function solvedKind() {
+  return puzzleFailed || puzzleHinted || puzzleData._spoiled ? "part" : "ok";
+}
+
+function boardPlace() {
+  return {
+    fen: chess.fen(), last: chess.history().at(-1) ?? puzzleData.setup_san, lastMove: puzzleLastMove, shapes: puzzleShapes,
+    ahead: puzzleData.ahead, tries: puzzleData._try ?? 1,
+  };
+}
+
+function returnTo({ fen, last, lastMove, shapes, ahead, tries }) {
+  while (chess.fen() !== fen && chess.undo());
+  renderLastMove(last);
+  puzzleLastMove = lastMove;
+  puzzleShapes = shapes;
+  puzzleData.ahead = ahead;
+  showTry(tries);
+  puzzleBusy = false;
+  renderPuzzleBoard(true);
+}
+
+function knownAnswer(uci, place, judge) {
+  const step = answerPhase !== "prove" && puzzleData.ahead?.[0];
+  const answer = step && (step.moves[uci] ?? step.others);
+  return answer && { ...answer, recorded: recordMove(uci, answer, place, judge) };
+}
+
+function recordMove(uci, shown, place, judge) {
+  const gen = puzzleGen;
+  const fresh = () => gen !== droppedGen;
+  const send = sending("/api/puzzle/move", { id: puzzleData.id, uci }, fresh, true);
+  return queueCard(async () => {
+    const res = await send().catch(() => ({}));
+    const left = gen !== puzzleGen;
+    if (["correct", "is_complete", "opponent_reply_uci", "still_wins"].every((key) => res[key] == shown[key])) {
+      unrecorded.shift();
+      return left ? null : res;
+    }
+    droppedGen = gen;
+    unrecorded = [];
+    if (left) {
+      if (shown.correct && !res.correct) $("route-message").textContent = "Your last move was not recorded as right.";
+      return null;
+    }
+    finishConfirmation();
+    puzzleGen++;
+    returnTo(place);
+    if (typeof res.correct === "boolean") {
+      delete puzzleData.ahead;
+      judge(res);
+    } else pzStatus(res.error || "Move check failed — try again.");
+    return null;
+  }, fresh);
+}
+
+export async function onPuzzleMove(orig, dest, judged) {
   if (!puzzleData || puzzleDone || puzzleBusy || isLines()) {
     renderPuzzleBoard(false); // snap the piece back; chessground already moved it visually
     return;
@@ -1715,6 +1835,7 @@ export async function onPuzzleMove(orig, dest) {
     renderPuzzleBoard(proving);
     return;
   }
+  const place = boardPlace();
   const mv = chess.move({ from: orig, to: dest, promotion: promo });
   if (!mv) {
     renderPuzzleBoard(true);
@@ -1727,7 +1848,7 @@ export async function onPuzzleMove(orig, dest) {
   puzzleBusy = true;
   const myGen = puzzleGen;
   renderPuzzleBoard(false);
-  if (isCoarsePointer()) {
+  if (!judged && isCoarsePointer()) {
     const movableAt = puzzleData.movableAt;
     const status = endgame && $("pz-status").textContent;
     if (endgame) pzStatus("");
@@ -1752,9 +1873,9 @@ export async function onPuzzleMove(orig, dest) {
   if (endgame) pzStatus("Thinking…");
   else if (proving) pzStatus("Checking…");
 
-  let res;
+  let res = judged || knownAnswer(uci, place, (answer) => onPuzzleMove(orig, dest, answer));
   try {
-    res = await cardRequest("/api/puzzle/move", () =>
+    res ||= await sendMove("/api/puzzle/move",
       proving && !isQuizSource() ? { id: puzzleData.id, uci, reply: true } : { id: puzzleData.id, uci, secs });
     if (myGen !== puzzleGen) return;
     if (endgame && !res.error) return await endgameMoveResult(res, before, myGen);
@@ -1808,6 +1929,7 @@ export async function onPuzzleMove(orig, dest) {
     return takeBackTry(puzzleData._wrongTry, res.headline);
   }
 
+  if (res.correct && !res.is_complete) puzzleData.ahead = res.recorded ? puzzleData.ahead.slice(1) : res.ahead;
   if (isScan()) return scanMoveResult(res, dest, myGen);
 
   if (res.still_wins) {
@@ -1827,12 +1949,15 @@ export async function onPuzzleMove(orig, dest) {
     // The first miss already cost the rating server-side; reflect that, but keep the board live.
     const curated = puzzleData.source !== "your_games";
     const tapped = nextTap();
-    const refutation = curated && Promise.race([fetchRefutation(uci), sleep(1000)]);
     if (curated) pzStatus("Not quite.");
     else pzStatus(res.phase === "prove" ? res.repeat || "Still drops too much." : missText(res));
     blinkSquare(dest, "bad");
     shakeBoard();
-    await sleep(440);
+    const marked = sleep(440);
+    if (res.recorded) res = await res.recorded;
+    if (!res) return;
+    const refutation = curated && Promise.race([fetchRefutation(uci), sleep(1000)]);
+    await marked;
     if (myGen !== puzzleGen) return;
     puzzleFailed = true;
     if (res.rating && !isUnratedSource()) {
@@ -1852,12 +1977,17 @@ export async function onPuzzleMove(orig, dest) {
 
   if (res.is_complete) {
     pzStatus("");
-    const kind = puzzleFailed || puzzleHinted ? "part" : "ok";
-    blinkSquare(dest, kind);
+    blinkSquare(dest, solvedKind());
+    if (res.recorded) pzStatus("Right");
     if (res.opponent_reply_uci) {
       await pauseBeforeReply();
       if (myGen !== puzzleGen) return;
       playReply(res.opponent_reply_uci);
+    }
+    if (res.recorded) {
+      renderPuzzleBoard(false);
+      res = await res.recorded;
+      if (!res) return;
     }
     settleChapter(res);
     puzzleDone = true;
@@ -1869,7 +1999,7 @@ export async function onPuzzleMove(orig, dest) {
       turned: res.turned,
       story: res.story,
     } : null;
-    finishPuzzle(kind, res.rating, null, revealedLine, res.repeat);
+    finishPuzzle(solvedKind(), res.rating, null, revealedLine, res.repeat);
     offerLesson(res.lesson);
     puzzleBusy = false;
     return;
@@ -2980,7 +3110,7 @@ async function puzzleShowSolution() {
   renderPuzzleBoard(false);
   let res;
   try {
-    res = await cardRequest("/api/puzzle/giveup", () => ({ id: puzzleData.id }));
+    res = await cardRequest("/api/puzzle/giveup", { id: puzzleData.id }, () => myGen !== droppedGen);
   } catch (_) {
     if (myGen !== puzzleGen) return;
     puzzleBusy = false;
@@ -3072,16 +3202,23 @@ async function puzzleHint() {
     const question = "Show a hint?" + (counted ? "" : unrated ? " This card will count as a miss." : " This card will be unrated.");
     if (!await waitForConfirm({ button: $("pz-hint"), question }) || gen !== puzzleGen || puzzleDone || puzzleBusy) return;
   }
+  const card = puzzleData;
+  const fen = chess.fen();
+  const asked = { id: card.id };
+  card._spoiled = true;
+  unrecorded.push(asked);
   let res;
   try {
-    res = await cardRequest("/api/puzzle/hint", () => ({ id: puzzleData.id }));
+    res = await cardRequest("/api/puzzle/hint", asked, () => gen !== droppedGen);
   } catch (_) {
     res = null;
   }
+  card._spoiled = false;
+  unrecorded = unrecorded.filter((one) => one !== asked);
   if (gen !== puzzleGen || puzzleDone) return;
   if (res?.from_square) {
     puzzleHinted = true;
-    if (puzzleBusy) return;
+    if (puzzleBusy || fen !== chess.fen()) return;
     puzzleShapes = [{ orig: res.from_square, brush: "blue" }];
     drawArrows();
     pzStatus(`Move the piece on ${res.from_square}.` + (counted || unrated ? "" : " This card is now unrated."));
@@ -3368,6 +3505,7 @@ export function initTraining() {
     (e.detail ? $("pz-next") : tab).focus({ preventScroll: true });
   });
   window.addEventListener("pagehide", saveResult);
+  window.addEventListener("pagehide", sendUnrecorded);
 }
 
 export function setPuzzleSettings(s) {
