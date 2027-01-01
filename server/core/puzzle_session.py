@@ -29,6 +29,8 @@ class PuzzleProgress:
         self.started_at: float = time.time()
         self.stop = threading.Event()
         self.search: Optional[threading.Thread] = None
+        self.judging = threading.Lock()
+        self.answers: dict[float, tuple[dict, bytes]] = {}
 
     @property
     def id(self) -> str:

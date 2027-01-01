@@ -14,7 +14,7 @@ import shutil
 
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from server import config
@@ -402,6 +402,38 @@ class MoveBody(BaseModel):
     uci: str
     secs: float | None = None
     reply: bool = False
+    sent: float | None = None
+
+
+class AnswerBody(BaseModel):
+    id: str
+    call: str
+    square: str | None = None
+    uci: str | None = None
+    sent: float | None = None
+
+
+def _already_sent(asked: dict) -> str:
+    if uci := asked["uci"]:
+        return f"Your move {uci[:2]}–{uci[2:]} was already sent. Play it again to see the answer."
+    answer = ", ".join(filter(None, (asked["call"].replace("_", " ").capitalize(), asked["square"])))
+    return f"Your answer “{answer}” was already sent. Give it again to see the result."
+
+
+def _once(prog, body: MoveBody | AnswerBody, judge) -> Response:
+    if body.sent is None:
+        return judge(prog, body)
+    asked = body.model_dump(exclude={"secs"})
+    with prog.judging:
+        if body.sent in prog.answers:
+            earlier, answer = prog.answers[body.sent]
+            if earlier != asked:
+                return JSONResponse({"error": _already_sent(earlier)}, status_code=409)
+            return Response(answer, media_type="application/json")
+        response = judge(prog, body)
+        if response.status_code == 200:
+            prog.answers[body.sent] = asked, response.body
+        return response
 
 
 def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
@@ -418,14 +450,17 @@ def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
 
 
 @router.post("/puzzle/move")
-def puzzle_move(body: MoveBody) -> JSONResponse:
+def puzzle_move(body: MoveBody) -> Response:
     """Validate the solver's move at the current step; advance, fail, or complete the puzzle."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
     if prog is None or prog.id != body.id:
         return JSONResponse({"error": "No active puzzle (load one first)."}, status_code=409)
+    return _once(prog, body, _judge_move)
 
+
+def _judge_move(prog, body: MoveBody) -> JSONResponse:
     if prog.puzzle.get("source") == "your_games":
         return _mistake_move(prog, body.uci, body.reply)
     if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
@@ -496,11 +531,21 @@ class PuzzleIdBody(BaseModel):
     id: str
 
 
-class AnswerBody(BaseModel):
-    id: str
-    call: str
-    square: str | None = None
-    uci: str | None = None
+class WaitingBody(BaseModel):
+    moves: list[MoveBody | PuzzleIdBody]
+
+
+@router.post("/puzzle/moves")
+def puzzle_moves(body: WaitingBody) -> Response:
+    answer: Response = JSONResponse({})
+    for asked in body.moves:
+        if isinstance(asked, PuzzleIdBody):
+            puzzle_hint(asked)
+            continue
+        answer = puzzle_move(asked)
+        if answer.status_code != 200:
+            break
+    return answer
 
 
 @router.get("/puzzle/refutation")
@@ -513,23 +558,27 @@ def puzzle_refutation(id: str, uci: str) -> JSONResponse:
     return JSONResponse(puzzle_flow.refutation(prog, uci))
 
 
+def _judge_call(prog, body: AnswerBody) -> JSONResponse:
+    if prog.puzzle["source"] == puzzle_scan.SOURCE:
+        result = puzzle_scan.answer(prog, body.call, engine_ok=_engine_free())
+    elif prog.puzzle["source"] == puzzle_safety.SOURCE:
+        result = puzzle_safety.answer(prog, body.call, body.square, engine_ok=_engine_free())
+    else:
+        result = puzzle_lines.answer(prog, body.call, body.uci)
+    return JSONResponse(result, status_code=400 if result.get("error") else 200)
+
+
 @router.post("/puzzle/answer")
-def puzzle_answer(body: AnswerBody) -> JSONResponse:
+def puzzle_answer(body: AnswerBody) -> Response:
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
-    source = prog.puzzle.get("source") if prog is not None and prog.id == body.id else None
-    if source == puzzle_scan.SOURCE:
-        result = puzzle_scan.answer(prog, body.call, engine_ok=_engine_free())
-    elif source == puzzle_safety.SOURCE:
-        result = puzzle_safety.answer(prog, body.call, body.square, engine_ok=_engine_free())
-    elif source == puzzle_lines.SOURCE:
-        result = puzzle_lines.answer(prog, body.call, body.uci)
-    else:
+    calls = (puzzle_scan.SOURCE, puzzle_safety.SOURCE, puzzle_lines.SOURCE)
+    if prog is None or prog.id != body.id or prog.puzzle.get("source") not in calls:
         return JSONResponse(
             {"error": "No active Tactic or not?, Safety or Line vision card (load one first)."}, status_code=409,
         )
-    return JSONResponse(result, status_code=400 if result.get("error") else 200)
+    return _once(prog, body, _judge_call)
 
 
 @router.post("/puzzle/hint")
