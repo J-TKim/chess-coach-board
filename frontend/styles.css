@@ -3257,6 +3257,10 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
 #pz-moves, #pz-prompt-sub, .question :is(#pz-status, button) { grid-column: 1 / -1; }
 #pz-prompt-sub, #pz-status { font: var(--prose); text-wrap: pretty; }
 .question button { margin-top: 8px; }
+.pz-ghosts:not([hidden]):has(> :not([hidden])) ~ .question { grid-template-rows: auto minmax(2.75rem, auto); }
+.question:has(~ .pz-call:not([hidden])) { row-gap: 0; }
+.question:has(~ .pz-call:not([hidden])) #pz-status { margin-bottom: -1.1875rem; }
+:is([data-source="endgame"], .question:has(~ .pz-call:not([hidden]))) #pz-status { line-height: 1.1875rem; }
 .pz-ghosts { display: flex; justify-content: space-between; }
 .pz-ghosts:not(:has(> :not([hidden]))) { display: none; }
 .pz-ghosts button {
@@ -3314,6 +3318,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   [data-source="lines"] :is(#pz-prompt-line, #pz-prompt-sub) { display: inline; font: inherit; letter-spacing: normal; }
   [data-source="lines"] #pz-prompt-line { font-weight: 700; }
   #pz-ask:has(#pz-prompt[hidden]) .question { padding-block: 20px; }
+  .question:has(~ #pz-safety:not([hidden])) #pz-status { margin-bottom: 0; }
   #pz-lines:has(:nth-child(5)) li { min-height: 26px; }
   #pz-lines:has(:nth-child(7)) li { min-height: 22px; }
   #pz-lines:has(:nth-child(7)) b { font: var(--title); }
@@ -3332,6 +3337,8 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   #pz-prompt-sub, #pz-status, [data-source="lines"] .question { font: 430 .9375rem/1.1875rem system-ui, sans-serif; }
   .pz-ghosts:not([hidden]):has(#pz-hint:not([hidden])) ~ .question:has(#pz-status:not(:empty)) #pz-prompt-line { display: none; }
   .pz-ghosts:not([hidden]):has(#pz-hint:not([hidden])) ~ .question #pz-status { grid-area: 1 / 1; }
+  .pz-ghosts:not([hidden]):has(#pz-hint:not([hidden])) ~ .question { grid-template-rows: none; }
+  .question:has(~ #pz-scan:not([hidden])) #pz-status { margin-bottom: 0; }
   #pz-lines li { min-height: 28px; }
   #pz-lines:has(:nth-child(5)) li { min-height: 22px; }
   #pz-lines:has(:nth-child(5)) b { font: var(--title); }
@@ -3358,7 +3365,7 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   #pz-ask { margin-top: 40px; }
   .question { flex: none; }
   #pz-prompt-line { font: var(--display); }
-  .pz-ghosts:not(:has(#pz-hint[hidden])) { order: 1; justify-content: start; gap: 28px; margin-top: 20px; }
+  .pz-ghosts:not(:has(#pz-hint[hidden])) { order: 1; justify-content: start; gap: 28px; }
   .pz-call { grid-template-columns: 1fr; gap: 16px; margin-top: 30px; }
   .pz-call button { justify-content: space-between; min-height: 68px; padding: 0 20px 0 24px; font: var(--heading); }
   .pz-call button::after {

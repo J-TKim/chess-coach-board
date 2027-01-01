@@ -48,7 +48,7 @@ const context = {
   ground: { set(value) { board = value; }, stop() {}, cancelMove() {}, setShapes() {}, setAutoShapes() {} },
   setTimeout: callback => callback(), sleep: tick, requestAnimationFrame() {}, drawArrows() {},
   arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }),
-  window: { scrollTo() {} },
+  window: { scrollTo() {}, addEventListener() {} }, document: {},
   async fetch(url, options) {
     if (url === "/api/puzzle/next?source=safety") return { json: () => ({ ...card }) };
     if (url === "/api/puzzle/state") return { json: () => null };

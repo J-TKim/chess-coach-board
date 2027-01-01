@@ -48,6 +48,7 @@ _PLACES = {
     "your_games": puzzle_flow.mistake_places,
     **{drill.SOURCE: drill.places for drill in (puzzle_scan, puzzle_safety, puzzle_endgame)},
 }
+_ELSEWHERE = "Your card went on elsewhere. Go on from here."
 
 
 def _has_engine() -> bool:
@@ -418,6 +419,7 @@ class MoveBody(BaseModel):
     secs: float | None = None
     reply: bool = False
     sent: float | None = None
+    fen: str | None = None
 
 
 class AnswerBody(BaseModel):
@@ -478,7 +480,35 @@ def puzzle_move(body: MoveBody) -> Response:
     return _once(prog, body, _judge_move)
 
 
+def _place_fen(prog, reply: bool) -> str:
+    puzzle, source = prog.puzzle, prog.puzzle.get("source")
+    if source == "your_games":
+        return puzzle.get("reply", {"fen": ""})["fen"] if reply else puzzle["fen"]
+    if source == puzzle_endgame.SOURCE:
+        return puzzle["board"].fen()
+    if source == puzzle_safety.SOURCE:
+        return puzzle["proof_fen"] if puzzle["phase"] == puzzle_safety.PROVE else ""
+    if source == puzzle_scan.SOURCE and puzzle["phase"] not in (puzzle_scan.LINE, puzzle_scan.PROVE):
+        return ""
+    return puzzles_mod.position_fen(puzzle, prog.ply_index)
+
+
+def _played_elsewhere(prog, body: MoveBody) -> JSONResponse | None:
+    if body.fen is None:
+        return None
+    puzzle, played_from = prog.puzzle, body.fen.split()[:2]
+    if _place_fen(prog, body.reply).split()[:2] == played_from:
+        return None
+    for ply in range(puzzle.get("start", 1), prog.ply_index, 2):
+        recorded = puzzles_mod.right_answers(puzzle, ply).get(body.uci)
+        if recorded and puzzles_mod.position_fen(puzzle, ply).split()[:2] == played_from:
+            return JSONResponse(recorded)
+    return JSONResponse({"error": _ELSEWHERE, "elsewhere": True}, status_code=409)
+
+
 def _judge_move(prog, body: MoveBody) -> JSONResponse:
+    if answer := _played_elsewhere(prog, body):
+        return answer
     if prog.puzzle.get("source") == "your_games":
         return _mistake_move(prog, body.uci, body.reply)
     if prog.puzzle.get("source") == puzzle_endgame.SOURCE:

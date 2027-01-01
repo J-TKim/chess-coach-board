@@ -286,8 +286,8 @@ function browser(html, { phone = false, still = false, before = [], entry = null
   return { document, window, history, widths };
 }
 
-// What a move or a call says. The number that it is sent with is a new one every time.
-export const unnumbered = ({ sent, ...body }) => body;
+// What a move or a call says. The number that it is sent with is a new one every time, and ahead.mjs looks at the place of a move.
+export const unnumbered = ({ sent, fen, ...body }) => body;
 
 // An answer of the server with an error status. It can say something like any other answer.
 export class Failure {
