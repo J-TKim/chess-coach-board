@@ -6,6 +6,7 @@ import io
 import json
 import threading
 import time
+from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -17,6 +18,7 @@ import pytest
 from server import claude_bridge
 from server.core import game_analysis, session, tablebase
 from server.web import routes_board
+from test_engine_ahead import until
 
 # KQ vs K, White to move — a textbook tablebase win.
 _FEN_KQK = "8/8/8/4k3/8/8/3Q4/4K3 w - - 0 1"
@@ -113,6 +115,53 @@ def test_a_strange_answer_counts_as_no_answer(monkeypatch, answer):
     assert tablebase.probe(_FEN_KQK) is None
     assert tablebase.keeps_result(_FEN_KQK, "d2d3") is False
     assert _FEN_KQK not in tablebase._cache
+
+
+class Watched:
+    # A lock that counts who found it taken.
+    def __init__(self):
+        self._lock, self.refused = threading.Lock(), 0
+
+    def acquire(self, blocking=True):
+        taken = self._lock.acquire(blocking)
+        self.refused += not taken
+        return taken
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
+
+    def __exit__(self, *error):
+        self.release()
+
+
+@pytest.mark.parametrize("answer", [{"category": "win"}, None], ids=["answer", "no answer"])
+def test_a_question_that_is_on_its_way_is_not_asked_a_second_time(monkeypatch, answer):
+    another = _FEN_KQK.replace(" w ", " b ")
+    asked, arrives, asking = [], threading.Event(), defaultdict(Watched)
+
+    def get(url, params, **options):
+        asked.append(params["fen"])
+        assert params["fen"] == another or len(asked) > 1 or arrives.wait(10)
+        return _FakeResponse(answer)
+
+    _ask(monkeypatch, get)
+    monkeypatch.setattr(tablebase, "_asking", asking)
+    with ThreadPoolExecutor() as pool:
+        answers = [pool.submit(tablebase.probe, _FEN_KQK) for _ in range(3)]
+        try:
+            until(lambda: asking[_FEN_KQK].refused == 2)
+            pool.submit(tablebase.probe, another).result(10)  # a question about another position waits for nobody
+        finally:
+            arrives.set()
+        found = [item.result(10) for item in answers]
+    assert asked == [_FEN_KQK, another]
+    assert found == 3 * [tablebase._cache.get(_FEN_KQK)] and (found[0] is None) == (answer is None)
+    # A question that stayed without an answer is asked again by the next one who needs it.
+    tablebase.probe(_FEN_KQK)
+    assert len(asked) == (3 if answer is None else 2)
 
 
 # Most of the time of a request goes into the connection, and a review may ask several questions in a row.

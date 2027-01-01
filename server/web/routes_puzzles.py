@@ -42,6 +42,10 @@ router = APIRouter()
 _ANALYSIS_BUSY = "A game is being analysed. Try again when it finishes."
 _ENDGAME_ENGINE = "Endgames need the chess engine (Stockfish)."
 _DRILLS = {drill.SOURCE: drill for drill in (puzzle_scan, puzzle_safety, puzzle_endgame, puzzle_lines)}
+_PLACES = {
+    "your_games": puzzle_flow.mistake_places,
+    **{drill.SOURCE: drill.places for drill in (puzzle_scan, puzzle_safety, puzzle_endgame)},
+}
 
 
 def _has_engine() -> bool:
@@ -58,6 +62,11 @@ def _has_engine() -> bool:
 
 def _engine_free() -> bool:
     return _has_engine() and jobs.status()["status"] != "pending"
+
+
+def _search_ahead(prog) -> None:
+    if _engine_free():
+        puzzle_flow.search_ahead(prog, _PLACES[prog.puzzle["source"]], free=_engine_free)
 
 
 def _has_llm() -> bool:
@@ -130,8 +139,7 @@ def _serve_mistake(state: dict, puzzle: dict) -> JSONResponse:
     # Remember it so the next pick/skip serves a different position, then persist.
     puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
     puzzle_rating.save_state(state)
-    if _engine_free():
-        puzzle_flow.search_ahead(prog)
+    _search_ahead(prog)
     # Play in the opponent's preceding move (when we could reconstruct it) so the solver sees the
     # move that created the position, exactly like a curated puzzle's setup move. `solve_fen` stays
     # the mistake position (the engine validates from `puzzle["fen"]`, which is unchanged).
@@ -182,7 +190,7 @@ def _scan_puzzle_response(state: dict) -> JSONResponse:
         )
     total = len(puzzle_scan.today_cards(state, today))
     puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, puzzle_scan.QUEUE, today, total))
-    puzzle_session.set_current(puzzle)
+    _search_ahead(puzzle_session.set_current(puzzle))
     return JSONResponse(puzzle_scan.served(puzzle, state))
 
 
@@ -195,7 +203,7 @@ def _safety_puzzle_response(state: dict) -> JSONResponse:
         )
     goal = puzzle_safety.daily_goal()
     puzzle_rating.update_state(lambda fresh: puzzle_scan._queue(fresh, puzzle_safety.QUEUE, today, goal))
-    puzzle_session.set_current(puzzle)
+    _search_ahead(puzzle_session.set_current(puzzle))
     return JSONResponse(puzzle_safety.served(puzzle, state))
 
 
@@ -240,7 +248,7 @@ def puzzle_next(
         puzzle = puzzle_endgame.next_card(state)
         if puzzle is None:
             return JSONResponse({"empty": "No endgames due. Analyse more rapid games or try again later."})
-        puzzle_session.set_current(puzzle)
+        _search_ahead(puzzle_session.set_current(puzzle))
         return JSONResponse(puzzle_endgame.served(puzzle, state))
     state = puzzle_rating.load_state()
     if source == "your_games":
@@ -447,12 +455,17 @@ def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
     """Validate a move for a 'from your games' deck card (multi-solution, unrated)."""
     if reply:
         result = puzzle_flow.apply_reply(prog, uci, engine_ok=_engine_free())
-        return JSONResponse(result, status_code=400 if result.get("error") else 200)
+        if result.get("error"):
+            return JSONResponse(result, status_code=400)
+        _search_ahead(prog)
+        return JSONResponse(result)
     result = puzzle_flow.apply_mistake_move(prog, uci, engine_ok=_has_engine())
     if result["is_complete"]:
         result["lesson"] = note_store.coach_title(prog.puzzle["key"])
     if _engine_free():
         result.update(puzzle_flow.offer_reply(prog, result))
+    if result.get("phase") == "prove":
+        _search_ahead(prog)
     return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
 
 
@@ -478,9 +491,13 @@ def _judge_move(prog, body: MoveBody) -> JSONResponse:
                 result = puzzle_endgame.apply_move(prog, body.uci, body.secs, guard=_endgame_error)
             except (OSError, RuntimeError):
                 return JSONResponse({"error": _ENDGAME_ENGINE}, status_code=409)
-            return JSONResponse(result, status_code=409 if result.get("conflict") else 200)
+        if "move_index" in result:
+            _search_ahead(prog)
+        return JSONResponse(result, status_code=409 if result.get("conflict") else 200)
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
         result = puzzle_scan.apply_move(prog, body.uci, engine_ok=_has_engine())
+        if "opponent_reply_uci" in result:
+            _search_ahead(prog)
         return JSONResponse(result, status_code=409 if result.get("needs_engine") else 200)
     if prog.puzzle.get("source") == puzzle_lines.SOURCE:
         return JSONResponse({"error": "Answer by tapping squares."}, status_code=400)
@@ -534,6 +551,22 @@ def _judge_move(prog, body: MoveBody) -> JSONResponse:
     })
 
 
+class DroppedBody(BaseModel):
+    id: str
+    uci: str
+
+
+@router.post("/puzzle/dropped")
+def puzzle_dropped(body: DroppedBody) -> JSONResponse:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    prog = puzzle_session.get_current()
+    search = prog.search if prog is not None and prog.id == body.id else None
+    if search is not None:
+        search.first(body.uci)
+    return JSONResponse({})
+
+
 class PuzzleIdBody(BaseModel):
     id: str
     sent: float | None = None
@@ -569,6 +602,8 @@ def puzzle_refutation(id: str, uci: str) -> JSONResponse:
 def _judge_call(prog, body: AnswerBody) -> JSONResponse:
     if prog.puzzle["source"] == puzzle_scan.SOURCE:
         result = puzzle_scan.answer(prog, body.call, engine_ok=_engine_free())
+        if prog.puzzle["expected"] == puzzle_scan.NO_TACTIC and not result.get("error"):
+            _search_ahead(prog)
     elif prog.puzzle["source"] == puzzle_safety.SOURCE:
         result = puzzle_safety.answer(prog, body.call, body.square, engine_ok=_engine_free())
     else:

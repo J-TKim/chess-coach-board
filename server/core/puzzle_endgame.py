@@ -9,12 +9,15 @@ import chess
 from server import config
 from server.insights import dataset, explainer, filters, tactic_cards
 
-from . import engine, history, lines, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles, tablebase
+from . import (
+    engine, history, lines, puzzle_ahead, puzzle_mistakes, puzzle_rating, puzzle_safety, puzzle_scan, puzzles, tablebase,
+)
 
 SOURCE = "endgame"
 MOVE_LIMIT = 5
 PAWNS_EACH = 3
 CLASSES = ("loss", "draw", "win")
+SEARCH_LIMITS = {"multipv": 1, "seconds": 0.3, "threads": 1}
 _POOL: dict = {}
 _POOL_LOCK = threading.Condition()
 
@@ -106,7 +109,7 @@ def next_card(state: dict, today: datetime.date | None = None) -> dict | None:
     card = cards[ready[0]]
     return {
         **card, "source": SOURCE, "phase": "play", "board": chess.Board(card["fen"]),
-        "steps": [], "lock": threading.Lock(),
+        "steps": [], "lock": threading.Lock(), "looked": {},
     }
 
 
@@ -128,15 +131,29 @@ def served(puzzle: dict, state: dict) -> dict:
     }
 
 
-def _search(board: chess.Board) -> engine.EngineLine:
-    result = engine.analyse(board.fen(), multipv=1, seconds=0.3, threads=1)
+def places(prog) -> list[puzzle_ahead.Place]:
+    puzzle = prog.puzzle
+    with puzzle["lock"]:
+        board, known = puzzle["board"].copy(), puzzle.get("best_uci")
+    threading.Thread(target=tablebase.probe, args=(board.fen(),), name=puzzle_ahead.THREAD_NAME, daemon=True).start()
+    moves = []
+    for move in list(board.legal_moves):
+        board.push(move)
+        if not board.is_game_over(claim_draw=True):
+            moves.append(move.uci())
+        board.pop()
+    return [puzzle_ahead.Place(board.fen(), moves, SEARCH_LIMITS, itself=not known, found=puzzle["looked"])]
+
+
+def _search(puzzle: dict, board: chess.Board) -> engine.EngineLine:
+    result = puzzle["looked"].get(board.fen()) or engine.analyse(board.fen(), **SEARCH_LIMITS)
     if not result.lines:
         raise RuntimeError("Missing engine evaluation")
     return result.best
 
 
-def _engine_move(board: chess.Board, line: engine.EngineLine | None = None) -> chess.Move:
-    pv = (line or _search(board)).pv_uci
+def _engine_move(board: chess.Board, line: engine.EngineLine) -> chess.Move:
+    pv = line.pv_uci
     uci = puzzles.to_uci(board.fen(), pv[0]) if pv else None
     if not uci:
         raise RuntimeError("Missing engine move")
@@ -147,7 +164,7 @@ def _best_move(puzzle: dict) -> str:
     before = puzzle["board"]
     best = puzzles.to_uci(before.fen(), puzzle["best_uci"] or "")
     if not best:
-        best = puzzle["best_uci"] = _engine_move(before).uci()
+        best = puzzle["best_uci"] = _engine_move(before, _search(puzzle, before)).uci()
     return best
 
 
@@ -164,7 +181,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         return {**invalid, "error": "Invalid move time."}
 
     if "baseline" not in puzzle:
-        opening = _search(before)
+        opening = _search(puzzle, before)
         if guard and (error := guard(prog)):
             return {"error": error, "conflict": True}
         puzzle.update(baseline=opening.win_percent, best_uci=opening.pv_uci[0] if opening.pv_uci else None)
@@ -177,14 +194,17 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     final = history._player_result(board.result(claim_draw=True), puzzle["color"])
     after = final
     if after is None and tablebase.count_men(board) <= tablebase.PIECE_LIMIT:
-        after = tablebase.exact_result(tablebase.flip(tablebase.probe(board.fen())))
+        if tablebase.count_men(before) <= tablebase.PIECE_LIMIT:
+            after = tablebase.result_after(tablebase.probe(before.fen()), uci)
+        else:
+            after = tablebase.exact_result(tablebase.flip(tablebase.probe(board.fen())))
         if guard and (error := guard(prog)):
             return {"error": error, "conflict": True}
 
     line = None
     within_margin = False
     if after is None:
-        line = _search(board)
+        line = _search(puzzle, board)
         win = 100 - line.win_percent
         after = result_class(win)
         within_margin = puzzle_mistakes.is_solved(puzzle, {"win_swing": puzzle["baseline"] - win})
@@ -193,7 +213,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     reply = {}
     continuation = None
     if ok and final is None and len(moves) < MOVE_LIMIT:
-        line = line or _search(board)
+        line = line or _search(puzzle, board)
         move = _engine_move(board, line)
         reply = {"opponent_reply_uci": move.uci(), "opponent_reply_san": board.san_and_push(move)}
         final = history._player_result(board.result(claim_draw=True), puzzle["color"])
@@ -208,7 +228,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         better = chess.Move.from_uci(_best_move(puzzle))
         if final is None:
             try:
-                shown = (line or _search(board)).pv_uci
+                shown = (line or _search(puzzle, board)).pv_uci
             except (OSError, RuntimeError):
                 pass
     if guard and (error := guard(prog)):
@@ -243,6 +263,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
         prog.failed = not ok
     if ok:
         puzzle["phase"] = "done"
+        prog.stop.set()
     else:
         response["can_retry"] = True
     result = {

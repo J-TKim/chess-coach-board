@@ -20,6 +20,7 @@ from server.insights.tagger import MINOR_PIECE, NET_LOSS_MIN, legal_prefix, play
 from . import engine
 from . import history
 from . import lines
+from . import puzzle_ahead
 from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
@@ -761,6 +762,18 @@ def _attempt(prog, at: str) -> dict:
     }
 
 
+def _reply_card(puzzle: dict, fen: str) -> dict:
+    return {"fen": fen, "moves": puzzle["line"][:1], "accept_swing": puzzle["accept_swing"]}
+
+
+def places(prog) -> list[puzzle_ahead.Place]:
+    puzzle = prog.puzzle
+    if puzzle["expected"] != UNSAFE or not puzzle.get("line") or puzzle.get("held"):
+        return []
+    after = play(chess.Board(puzzle["fen"]), [chess.Move.from_uci(puzzle["move"])])
+    return [puzzle_flow.judged_place(_reply_card(puzzle, after.fen()), puzzle["line"][0])]
+
+
 def finish(prog, *, prove: bool = False) -> dict:
     puzzle = prog.puzzle
     puzzle["phase"] = DONE
@@ -782,6 +795,7 @@ def finish(prog, *, prove: bool = False) -> dict:
                 "prompt": f"{lead} You are the opponent now: play the move that punishes it.",
             }
     prog.finished = True
+    prog.stop.set()
     return result(prog)
 
 
@@ -793,7 +807,7 @@ def apply_move(prog, uci: str, *, engine_ok: bool) -> dict:
         return {"error": "Illegal or unparseable move."}
     puzzle["phase"] = DONE
     secs = round(time.time() - puzzle["proof_started_at"], 1)
-    card = {"fen": puzzle["proof_fen"], "moves": puzzle["line"][:1], "accept_swing": puzzle["accept_swing"]}
+    card = _reply_card(puzzle, puzzle["proof_fen"])
     proof = {"found": puzzle_flow.judge_reply(card, uci, engine_ok=engine_ok), "proof_uci": uci, "proof_secs": secs}
     puzzle_flow.store_proof(puzzle, proof)
     return finish(prog)

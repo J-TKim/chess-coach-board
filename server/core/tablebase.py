@@ -14,6 +14,8 @@ Game reviews check marked player moves and the board timeline checks marked oppo
 from __future__ import annotations
 
 import functools
+import threading
+from collections import defaultdict
 
 import chess
 import httpx
@@ -50,6 +52,7 @@ _FLIP = {
 
 # Successful probes only (a transient failure must NOT be cached as a permanent "no data").
 _cache: dict[str, dict] = {}
+_asking: defaultdict[str, threading.Lock] = defaultdict(threading.Lock)
 
 
 @functools.lru_cache(maxsize=1)
@@ -96,6 +99,10 @@ def probe(fen: str) -> dict | None:
     men = count_men(board)
     if men > PIECE_LIMIT:
         return None
+    asking = _asking[fen]
+    if not asking.acquire(blocking=False):
+        with asking:
+            return _cache.get(fen)
     try:
         resp = _client().get(
             f"{config.TABLEBASE_API_BASE}/standard",
@@ -105,9 +112,11 @@ def probe(fen: str) -> dict | None:
         )
         resp.raise_for_status()
         result = _normalize(resp.json(), men)
+        _cache[fen] = result
     except (httpx.HTTPError, ValueError, AttributeError, TypeError):
         return None
-    _cache[fen] = result
+    finally:
+        asking.release()
     return result
 
 
@@ -129,9 +138,12 @@ def exact_result(verdict: dict | None) -> str | None:
     return category if category in ("win", "draw", "loss") else None
 
 
+def result_after(verdict: dict | None, uci: str) -> str | None:
+    return exact_result(flip({"category": (verdict or {}).get("moves", {}).get(uci)}))
+
+
 def exact_results(verdict: dict | None, uci: str) -> tuple[str, str] | None:
-    before = exact_result(verdict)
-    after = exact_result(flip({"category": (verdict or {}).get("moves", {}).get(uci)}))
+    before, after = exact_result(verdict), result_after(verdict, uci)
     return (before, after) if before and after else None
 
 

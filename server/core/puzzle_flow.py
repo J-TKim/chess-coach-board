@@ -17,7 +17,7 @@ import sys
 import threading
 import time
 from datetime import date
-from typing import Optional
+from typing import Callable, Optional
 
 import chess
 import chess.engine
@@ -27,6 +27,7 @@ from ..insights import explainer, principles, tactic_cards
 from ..insights.tagger import NET_LOSS_MIN, legal_prefix, play
 from . import engine
 from . import lines
+from . import puzzle_ahead
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzle_session
@@ -285,25 +286,30 @@ def _record_attempt(prog, *, solved: bool, played: Optional[str]) -> None:
     prog.scored = True
 
 
-def _search_position(prog) -> None:
+def search_ahead(prog, places: Callable[..., list[puzzle_ahead.Place]], *, free: Callable[[], bool]) -> None:
     with _AHEAD_LOCK:
-        if engine.any_free():
-            try:
-                lines.engine_line(prog.puzzle["fen"], stop=prog.stop)
-            except engine.SearchStopped:
-                pass
-            except Exception as exc:
-                print(f"[chess-engine] could not search ahead: {exc!r}", file=sys.stderr, flush=True)
+        if prog.search is not None:
+            prog.search.leave()
+            prog.search = None
+        if prog.stop.is_set():
+            return
+        search = puzzle_ahead.SearchAhead(lambda: places(prog), prog.stop, free)
+        try:
+            search.start()
+        except RuntimeError as exc:
+            print(f"[chess-engine] could not search ahead: {exc!r}", file=sys.stderr, flush=True)
+        else:
+            prog.search = search
 
 
-def search_ahead(prog) -> None:
-    search = threading.Thread(target=_search_position, args=(prog,), name="chess-ahead", daemon=True)
-    try:
-        search.start()
-    except RuntimeError as exc:
-        print(f"[chess-engine] could not search ahead: {exc!r}", file=sys.stderr, flush=True)
-    else:
-        prog.search = search
+def judged_place(card: dict, best_uci: Optional[str]) -> puzzle_ahead.Place:
+    board, state = chess.Board(card["fen"]), puzzle_rating.load_state(read_only=True)
+    asked = [
+        move for move in board.legal_moves
+        if move.uci() != best_uci and puzzle_mistakes.cached_verdict(state, card, move.uci()) is None
+    ]
+    moves = [move.uci() for move in asked if not play(board, [move]).is_game_over(claim_draw=True)]
+    return puzzle_ahead.Place(card["fen"], moves, itself=bool(asked))
 
 
 def _mistake_answers(puzzle: dict) -> dict[str, dict]:
@@ -315,9 +321,13 @@ def mistake_ahead(puzzle: dict) -> list[dict]:
     return [{"moves": _mistake_answers(puzzle), "others": None}]
 
 
-def _mistake_verdict(
-    puzzle: dict, uci: str, *, engine_ok: bool, search: Optional[threading.Thread] = None,
-) -> Optional[dict]:
+def mistake_places(prog) -> list[puzzle_ahead.Place]:
+    puzzle, step = prog.puzzle, prog.puzzle.get("reply")
+    reply = [judged_place(step, step["moves"][0])] if step else []
+    return [*reply, judged_place(puzzle, puzzle.get("best_uci"))]
+
+
+def _mistake_verdict(puzzle: dict, uci: str, *, engine_ok: bool) -> Optional[dict]:
     if uci in _mistake_answers(puzzle):
         return puzzle_mistakes._verdict({
             "win_swing": 0.0, "better_move_san": puzzle.get("best_san"), "is_engine_best": True,
@@ -328,8 +338,6 @@ def _mistake_verdict(
         return verdict
     if not engine_ok:
         return None
-    if search is not None:
-        search.join()
     move = lines.engine_line(puzzle["fen"], move=uci).get("move")
     if not move:
         return {}
@@ -435,7 +443,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         return {"correct": False, "is_complete": False, "can_retry": True,
                 "source": "your_games", "error": "Illegal or unparseable move."}
 
-    verdict = _mistake_verdict(puzzle, uci, engine_ok=engine_ok, search=prog.search)
+    verdict = _mistake_verdict(puzzle, uci, engine_ok=engine_ok)
     if verdict is None:
         return {"correct": False, "is_complete": False, "can_retry": True, "source": "your_games",
                 "needs_engine": True, "error": "This card needs the chess engine (Stockfish) to check your move."}

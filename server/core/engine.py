@@ -12,7 +12,9 @@ import json
 import os
 import sys
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
 from queue import Empty, Queue
@@ -63,6 +65,19 @@ class SearchStopped(Exception):
     pass
 
 
+@dataclass(eq=False)
+class _Request:
+    asked: tuple[str, int, int, float | None, int | None] | None
+    aside: threading.Event | None
+    has_engine: bool = False
+    waiting: int = 0
+    over: threading.Event = field(default_factory=threading.Event)
+    result: AnalysisResult | None = None
+
+    def can_step_aside(self) -> bool:
+        return self.aside is not None and self.has_engine and not self.waiting and not self.aside.is_set()
+
+
 class _EnginePool:
     """A tiny bounded pool of reusable SimpleEngine processes."""
 
@@ -70,6 +85,8 @@ class _EnginePool:
         self._pool: Queue[chess.engine.SimpleEngine] = Queue()
         self._lock = threading.Lock()
         self._started = False
+        self._closed = False
+        self._requests: list[_Request] = []
         self._cache: dict[tuple[str, int, int], AnalysisResult] = {}
         self._identity: tuple[str, int, int] | None = None
         self._store_lock = threading.Lock()
@@ -91,12 +108,14 @@ class _EnginePool:
             raise
         return eng
 
-    def _ensure_started(self) -> None:
+    def _ensure_started(self, *, ahead: bool = False) -> None:
         if self._started:
             return
         with self._lock:
             if self._started:
                 return
+            if ahead and self._closed:
+                raise SearchStopped
             size = max(1, config.ENGINE_POOL_SIZE)
             engines: list[chess.engine.SimpleEngine] = []
             try:
@@ -109,34 +128,106 @@ class _EnginePool:
                 raise
             for eng in engines:
                 self._pool.put(eng)
-            self._started = True
+            self._started, self._closed = True, False
 
-    def _take(self, stop: threading.Event | None) -> tuple[Queue[chess.engine.SimpleEngine], chess.engine.SimpleEngine]:
+    def _take(
+        self, request: _Request, stop: threading.Event | None,
+    ) -> tuple[Queue[chess.engine.SimpleEngine], chess.engine.SimpleEngine]:
         while stop is None or not stop.is_set():
             self._ensure_started()
+            self._make_room()
             pool = self._pool
             try:
-                return pool, pool.get(timeout=_TAKE_POLL_SECONDS if stop is None else _STOPPABLE_POLL_SECONDS)
+                eng = pool.get(timeout=_TAKE_POLL_SECONDS if stop is None else _STOPPABLE_POLL_SECONDS)
             except Empty:
                 continue
+            request.has_engine = True
+            return pool, eng
         raise SearchStopped
 
-    def any_free(self) -> bool:
-        return not self._started or not self._pool.empty()
-
-    def _give_back(self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine) -> None:
+    def _make_room(self) -> None:
         with self._lock:
+            ahead = [request for request in reversed(self._requests) if request.can_step_aside()]
+            if not ahead:
+                return
+            asking = sum(request.aside is None and not request.has_engine for request in self._requests)
+            leaving = sum(request.has_engine and _any_set(request.aside) for request in self._requests)
+            for request in ahead[: max(0, asking - leaving - self._pool.qsize())]:
+                assert request.aside is not None
+                request.aside.set()
+
+    @contextmanager
+    def _before_searches_ahead(self, engines: int) -> Iterator[None]:
+        asking = [_Request(None, None) for _ in range(engines)]
+        with self._lock:
+            self._requests += asking
+        try:
+            self._make_room()
+            for request in tuple(self._requests):
+                if request.has_engine and _any_set(request.aside):
+                    request.over.wait()
+            yield
+        finally:
+            with self._lock:
+                self._requests = [request for request in self._requests if request not in asking]
+
+    def _take_spare(
+        self, request: _Request, aside: threading.Event, stop: threading.Event | None,
+    ) -> tuple[Queue[chess.engine.SimpleEngine], chess.engine.SimpleEngine]:
+        while not _any_set(stop, aside):
+            self._ensure_started(ahead=True)
+            with self._lock:
+                others = [other for other in self._requests if other.aside is None]
+                if any(other.asked == request.asked for other in others):
+                    break
+                if self._pool.qsize() > sum(not other.has_engine for other in others):
+                    request.has_engine = True
+                    return self._pool, self._pool.get_nowait()
+            aside.wait(_STOPPABLE_POLL_SECONDS)
+        raise SearchStopped
+
+    def _found_ahead(self, asked: tuple, stop: threading.Event | None) -> AnalysisResult | None:
+        request = next((request for request in tuple(self._requests) if request.aside and request.asked == asked), None)
+        if request is None:
+            return None
+        with self._lock:
+            if not request.has_engine or _any_set(request.aside):
+                return None
+            request.waiting += 1
+        try:
+            while not request.over.wait(_STOPPABLE_POLL_SECONDS):
+                if _any_set(stop):
+                    raise SearchStopped
+        finally:
+            with self._lock:
+                request.waiting -= 1
+        return request.result
+
+    def any_free(self) -> bool:
+        return (
+            not self._started or not self._pool.empty()
+            or any(request.can_step_aside() for request in tuple(self._requests))
+        )
+
+    def _give_back(
+        self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine, request: _Request | None = None,
+    ) -> None:
+        with self._lock:
+            if request is not None:
+                request.has_engine = False
             if pool is self._pool:
                 pool.put(eng)
                 return
         _quit(eng)
 
-    def _replace(self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine) -> None:
+    def _replace(
+        self, pool: Queue[chess.engine.SimpleEngine], eng: chess.engine.SimpleEngine, request: _Request | None = None,
+    ) -> None:
         try:
             _quit(eng)
             eng = self._spawn_one()
         finally:
-            self._give_back(pool, eng)
+            self._give_back(pool, eng, request)
 
     def _load_store(self) -> None:
         path = store_path()
@@ -211,10 +302,10 @@ class _EnginePool:
             for old_key in list(self._cache)[: _CACHE_MAX // 10]:
                 self._cache.pop(old_key, None)
 
-    def _known(self, key: tuple[str, int, int]) -> AnalysisResult | None:
+    def _known(self, key: tuple[str, int, int], *, ahead: bool = False) -> AnalysisResult | None:
         result = self._cache.get(key)
         if result is None:
-            self._ensure_started()
+            self._ensure_started(ahead=ahead)
             result = self._stored(*key)
             if result is not None:
                 self._remember(key, result)
@@ -230,18 +321,39 @@ class _EnginePool:
         seconds: float | None = None,
         threads: int | None = None,
         stop: threading.Event | None = None,
+        aside: threading.Event | None = None,
     ) -> AnalysisResult:
         multipv = max(1, multipv)
         # Normalise FEN for stable cache keys (en passant / move counters matter to
         # the engine, so keep the full FEN as-is).
         key = (fen, depth, multipv)
-        cached = self._known(key)
+        asked = (*key, seconds, threads)
+        request = _Request(asked, aside)
+        if aside is None:
+            found = self._found_ahead(asked, stop)
+            if found is not None and found.depth < depth:
+                return found
+        cached = self._known(key, ahead=aside is not None)
         if cached is not None:
             if persist:
                 self._persist(cached, multipv)
             return cached
 
-        board = chess.Board(fen)
+        with self._lock:
+            self._requests.append(request)
+        try:
+            request.result = self._run(request, stop, chess.Board(fen))
+        finally:
+            with self._lock:
+                self._requests.remove(request)
+            request.over.set()
+        if persist and request.result.depth == depth:
+            self._persist(request.result, multipv)
+        return request.result
+
+    def _run(self, request: _Request, stop: threading.Event | None, board: chess.Board) -> AnalysisResult:
+        assert request.asked is not None
+        fen, depth, multipv, seconds, threads = request.asked
         # A pooled engine whose process has died (crash, OOM, a stray `pkill stockfish`)
         # raises EngineTerminatedError on use. If we just put it back, it poisons every
         # later call. So on an engine-level failure we discard the broken process, spawn a
@@ -250,38 +362,43 @@ class _EnginePool:
         # process died at once (e.g. the whole pool was killed).
         last_exc: chess.engine.EngineError | None = None
         for attempt in range(max(1, config.ENGINE_POOL_SIZE) + 1):
-            pool, eng = self._take(stop)
+            pool, eng = (
+                self._take(request, stop) if request.aside is None else self._take_spare(request, request.aside, stop)
+            )
+            stops = [event for event in (request.aside, stop) if event is not None]
             try:
                 limit = chess.engine.Limit(depth=depth, time=seconds)
                 if threads is None:
-                    infos = _search(eng, stop, board, limit, multipv=multipv)
+                    infos = _search(eng, stops, board, limit, multipv=multipv)
                 else:
                     try:
-                        infos = _search(eng, stop, board, limit, multipv=multipv, options={"Threads": threads})
+                        infos = _search(eng, stops, board, limit, multipv=multipv, options={"Threads": threads})
                     finally:
                         eng.configure({"Threads": config.ENGINE_THREADS})
             except chess.engine.EngineError as exc:
                 last_exc = exc
-                self._replace(pool, eng)
+                self._replace(pool, eng, request)
                 continue
             except BaseException:
-                self._give_back(pool, eng)
+                self._give_back(pool, eng, request)
                 raise
             try:
                 result, reached = _result_from_infos(fen, depth, board.turn, infos)
             finally:
-                self._give_back(pool, eng)
+                self._give_back(pool, eng, request)
             if seconds is not None and reached < depth:
                 return AnalysisResult(fen=fen, depth=reached, lines=result.lines)
-            self._remember(key, result)
-            if persist:
-                self._persist(result, multipv)
+            self._remember((fen, depth, multipv), result)
             return result
 
         raise RuntimeError(f"Stockfish engine failed: {last_exc}") from last_exc
 
     def sweep(self, fens: list[str], *, depth: int, engines: int) -> None:
         missing = [fen for fen in dict.fromkeys(fens) if self._known((fen, depth, 1)) is None]
+        with self._before_searches_ahead(min(engines, len(missing))):
+            self._sweep(missing, depth, engines)
+
+    def _sweep(self, missing: list[str], depth: int, engines: int) -> None:
         pool = self._pool
         count = min(engines, len(missing), pool.qsize())
         if count < 1:
@@ -313,10 +430,13 @@ class _EnginePool:
             raise
         self._give_back(pool, eng)
 
-    def shutdown(self) -> None:
+    def shutdown(self, *, closed: bool = True) -> None:
         with self._lock:
             pool, self._pool = self._pool, Queue()
-            self._started = False
+            self._started, self._closed = False, closed
+            for request in self._requests:
+                if request.aside is not None:
+                    request.aside.set()
             while True:
                 try:
                     eng = pool.get_nowait()
@@ -325,15 +445,19 @@ class _EnginePool:
                 _quit(eng)
 
 
+def _any_set(*events: threading.Event | None) -> bool:
+    return any(event is not None and event.is_set() for event in events)
+
+
 def _search(
-    eng: chess.engine.SimpleEngine, stop: threading.Event | None, board: chess.Board, limit: chess.engine.Limit, **options,
+    eng: chess.engine.SimpleEngine, stops: list[threading.Event], board: chess.Board, limit: chess.engine.Limit, **options,
 ) -> chess.engine.InfoDict | list[chess.engine.InfoDict]:
-    if stop is None:
+    if not stops:
         return eng.analyse(board, limit, **options)
     with eng.analysis(board, limit, **options) as running:
-        while not stop.is_set():
+        while not _any_set(*stops):
             if running.would_block():
-                stop.wait(_STOPPABLE_POLL_SECONDS)
+                stops[0].wait(_STOPPABLE_POLL_SECONDS)
             elif running.next() is None:
                 return running.multipv
     raise SearchStopped
@@ -395,9 +519,12 @@ def analyse(
     seconds: float | None = None,
     threads: int | None = None,
     stop: threading.Event | None = None,
+    aside: threading.Event | None = None,
 ) -> AnalysisResult:
     """Analyse a FEN at fixed depth. Cached and reproducible."""
-    return _POOL.analyse(fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds, threads=threads, stop=stop)
+    return _POOL.analyse(
+        fen, depth=depth, multipv=multipv, persist=persist, seconds=seconds, threads=threads, stop=stop, aside=aside,
+    )
 
 
 def sweep(fens: list[str], *, depth: int, engines: int) -> None:
@@ -430,4 +557,4 @@ def restart() -> None:
     config.STOCKFISH_PATH. Used when the engine path is changed at runtime via Settings."""
     with _POOL._lock:
         _POOL._cache.clear()
-    _POOL.shutdown()
+    _POOL.shutdown(closed=False)

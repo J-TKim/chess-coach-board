@@ -11,6 +11,8 @@ import threading
 import time
 from typing import Optional
 
+from .puzzle_ahead import SearchAhead
+
 
 class PuzzleProgress:
     """The puzzle in front of the user right now + how the attempt is going."""
@@ -28,7 +30,7 @@ class PuzzleProgress:
         self.finished: bool = False  # solving is over (solved, or the solution was revealed)
         self.started_at: float = time.time()
         self.stop = threading.Event()
-        self.search: Optional[threading.Thread] = None
+        self.search: Optional[SearchAhead] = None
         self.judging = threading.Lock()
         self.answers: dict[float, tuple[dict, bytes]] = {}
 
