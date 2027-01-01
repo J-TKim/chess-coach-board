@@ -1838,7 +1838,7 @@ function unreachable() {
   return isLocalPage() ? "Couldn't load today's exercises." : "Can't reach the board on your Mac. Is it awake?";
 }
 
-async function refreshDrillProgress() {
+export async function refreshDrillProgress() {
   const gen = ++drillProgressGen;
   const link = $("week-link");
   if (!trainingEnabled) {
