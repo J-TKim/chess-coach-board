@@ -34,6 +34,7 @@ from . import puzzle_flow
 from . import puzzle_mistakes
 from . import puzzle_rating
 from . import puzzles as puzzles_mod
+from .game_analysis import _signed_cp
 
 SOURCE = "scan"
 QUEUE = "scan_queue"
@@ -46,6 +47,7 @@ RIGHT = (LINE_MOVE, MATE, KEEPS)
 TURN = (True, False)
 RETRIES = 1
 CHECK_SECONDS = 3.0
+AS_GOOD_CP = 50
 TRIES_SHOWN = 3
 SKIP_FIRST_MOVES = 6
 TEMPT_MIN = 3
@@ -287,6 +289,7 @@ def _puzzle(card: dict, odds: list) -> dict:
         "your_move": None,
         "your_line": [],
         "proof_note": None,
+        "repeat": None,
     }
 
 
@@ -401,7 +404,7 @@ def places(prog) -> list[puzzle_ahead.Place]:
     puzzle, moves = prog.puzzle, prog.puzzle["moves"]
     if puzzle["expected"] == TACTIC:
         return [
-            _checked_place(puzzles_mod.position_fen(puzzle, ply), [moves[ply]])
+            _checked_place(puzzles_mod.position_fen(puzzle, ply), [moves[ply]] if puzzle["mate"] else [])
             for ply in range(prog.ply_index, len(moves), 2)
         ]
     found = []
@@ -412,13 +415,11 @@ def places(prog) -> list[puzzle_ahead.Place]:
     return found
 
 
-def line_after(fen: str, uci: str, engine_ok: bool) -> Optional[list[str]]:
+def best_after(fen: str, uci: str) -> engine.EngineLine:
     after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
     if after.is_game_over():
-        return []
-    if not engine_ok:
-        return None
-    return engine.analyse(after.fen(), depth=config.SWEEP_DEPTH, persist=True, seconds=CHECK_SECONDS).best.pv_uci
+        return engine.EngineLine(cp=0, mate=0 if after.is_checkmate() else None)
+    return engine.analyse(after.fen(), depth=config.SWEEP_DEPTH, persist=True, seconds=CHECK_SECONDS).best
 
 
 def loses(board: chess.Board, move: chess.Move, answer_moves: list[chess.Move]) -> bool:
@@ -438,6 +439,15 @@ def judge(puzzle: dict, ply_index: int, uci: str, reply: list[str]) -> tuple[str
     board = chess.Board(puzzles_mod.position_fen(puzzle, ply_index))
     move = chess.Move.from_uci(uci)
     return (WRONG if loses(board, move, legal_prefix(play(board, [move]), reply)) else SAFE), line
+
+
+def _as_good(puzzle: dict, ply_index: int, played: engine.EngineLine) -> bool:
+    if puzzle["mate"]:
+        return False
+    stored = best_after(puzzles_mod.position_fen(puzzle, ply_index), puzzle["moves"][ply_index])
+    if stored.mate is not None and stored.mate >= 0:
+        return False
+    return _signed_cp(played.cp, played.mate) <= _signed_cp(stored.cp, stored.mate) + AS_GOOD_CP
 
 
 def _record(prog, uci: str, correct: bool, verdict: str) -> None:
@@ -481,6 +491,13 @@ def _keep_line(prog, uci: str, line: list[chess.Move]) -> dict:
     return answer if answer["is_complete"] else {**answer, "ahead": _ahead(prog)}
 
 
+def _end_line(prog, uci: str) -> dict:
+    prog.puzzle["repeat"] = puzzles_mod.works_too(prog.puzzle, prog.ply_index)
+    _record(prog, uci, True, KEEPS)
+    _settle_step(prog, uci, KEEPS)
+    return {"correct": True, "is_complete": True, "verdict": KEEPS, "result": finish(prog)}
+
+
 def _solution(prog) -> dict:
     puzzle = prog.puzzle
     board = chess.Board(puzzles_mod.position_fen(puzzle, prog.ply_index))
@@ -511,8 +528,8 @@ def _false_alarm(prog, uci: str, engine_ok: bool) -> dict:
     fen = puzzle["solve_fen"]
     tried = next((t for t in puzzle["tries"] if t.get("uci") == uci), None)
     reply = list(tried["refutation_uci"]) if tried else []
-    if not tried and uci != puzzle["best"]:
-        reply = line_after(fen, uci, engine_ok) or []
+    if engine_ok and not tried and uci != puzzle["best"]:
+        reply = best_after(fen, uci).pv_uci
     words = refutation_words(fen, uci, reply, puzzle["recapture"])
     if tried:
         words["why"] = try_reason(tried, words["why"])
@@ -571,18 +588,21 @@ def apply_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         return _quiet_move(prog, uci, engine_ok)
     if puzzle["expected"] == NO_TACTIC:
         return _false_alarm(prog, uci, engine_ok)
+    after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
     if right := _right_answers(puzzle, prog.ply_index).get(uci):
         if right["is_complete"]:
             puzzle["moves"] = puzzle["moves"][: prog.ply_index] + [uci]
-        after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
         return _advance(prog, uci, MATE if after.is_checkmate() else LINE_MOVE)
-    reply = line_after(fen, uci, engine_ok)
-    if reply is None:
+    if not engine_ok and not after.is_game_over():
         return {"correct": False, "is_complete": False, "needs_engine": True,
                 "error": "Checking this move needs the chess engine (Stockfish)."}
+    best = best_after(fen, uci)
+    reply = best.pv_uci
     kind, line = judge(puzzle, prog.ply_index, uci, reply)
     if kind == KEEPS:
         return _keep_line(prog, uci, line)
+    if kind != SAFE and _as_good(puzzle, prog.ply_index, best):
+        return _end_line(prog, uci)
     if kind == SLOWER:
         return _reveal_after(prog, uci, kind)
     words = None
@@ -617,7 +637,7 @@ def _attempt(prog, at: str) -> dict:
     puzzle = prog.puzzle
     steps = puzzle["steps"]
     called = puzzle["call"] == TACTIC
-    line_moves = _user_moves(puzzle)
+    line_moves = len(steps) if puzzle["repeat"] else _user_moves(puzzle)
     if puzzle["expected"] == TACTIC:
         ok = called and len(steps) == line_moves and all(step["ok"] for step in steps)
     else:
@@ -837,6 +857,7 @@ def result(prog) -> dict:
         "your_move": puzzle["your_move"],
         "note": puzzle["note"],
         "proof_note": puzzle["proof_note"],
+        "repeat": puzzle["repeat"],
         "best": {"ucis": [puzzle["best"]], "sans": [puzzle["best_san"]]} if puzzle["proof_note"] else None,
         "times": _times(attempt),
         "day": day_status(puzzle_rating.load_state(read_only=True)),

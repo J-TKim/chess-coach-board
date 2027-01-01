@@ -36,7 +36,7 @@ from test_engine_ahead import until
 from test_engine_stop import PATIENCE, Search, Thinker, assert_full_pool, engines, in_background, stored
 from test_engine_sweep import ELSEWHERE, answer as stand_ins_answer, fresh_pool
 from test_safety_flow import _answer, italian_game, scholar_game
-from test_scan_flow import DECOY, FORK, MATE_IN_ONE, ODDS, _call
+from test_scan_flow import DECOY, FORK, MATE_IN_ONE, MATE_IN_TWO, ODDS, _call
 from test_tablebase import Watched
 
 ENGINE_LINE, SEARCH_AHEAD, ANALYSE = lines.engine_line, puzzle_flow.search_ahead, Thinker.analyse
@@ -115,13 +115,14 @@ class Drill:
     itself: bool = True  # the position itself is asked as well
     fields: tuple = ()
     card: dict | None = None
+    compared: bool = False  # the known moves are looked at all the same: the other moves are compared with them
 
     @property
     def moves(self):
-        return [uci for uci in _legal(self.fen) if uci not in self.known + self.over]
+        return [uci for uci in _legal(self.fen) if uci not in self.over and (self.compared or uci not in self.known)]
 
     def asks(self, uci):
-        return uci in self.moves or (self.itself and uci in self.over)
+        return uci not in self.known and (uci in self.moves or (self.itself and uci in self.over))
 
     def play(self, client, card_id, uci):
         return _move(client, card_id, uci, **dict(self.fields))
@@ -144,7 +145,9 @@ DRILLS = {
         "your_games", _reply_step, _after(AFTER_F3, "d2d4"), ("e5d4",), fields=(("reply", True),),
         card=_mistake(3, "a2a3", fen=AFTER_F3)),
     "no-tactic": Drill("scan", _called(NO_TACTIC, dealt="pending"), DECOY["fen"], ("f1b5",), card=PROVED),
-    "tactic": Drill("scan", _called(TACTIC), FORK["fen"], ("b5c7",), limits=LINE, itself=False, card=FORK),
+    "tactic": Drill("scan", _called(TACTIC), FORK["fen"], ("b5c7",), limits=LINE, itself=False, card=FORK, compared=True),
+    "mate-in-two": Drill(
+        "scan", _called(TACTIC), MATE_IN_TWO["fen"], ("a2a7",), limits=LINE, itself=False, card=MATE_IN_TWO),
     "second-mate": Drill(
         "scan", _called(TACTIC), MATE_IN_ONE["fen"], ("a1a8",), ("d2d8",), limits=LINE, itself=False,
         card=MATE_IN_ONE),
@@ -253,7 +256,7 @@ def test_every_move_that_needs_the_engine_is_looked_at_once_while_the_user_think
     # Only a look that was broken off, when the reply step was offered, begins a second time.
     left = Counter(engines.left.queue)
     assert all(count <= 1 + left[search[0]] for search, count in Counter(_searches(engines)).items())
-    assert not {_after(drill.fen, uci) for uci in drill.known + drill.over} & set(engines.asked())
+    assert not {_after(drill.fen, uci) for uci in _legal(drill.fen) if uci not in drill.moves} & set(engines.asked())
     depth, seconds, threads = drill.limits
     asked = [search[1:] for search in engines.ahead if search[0] in {_after(drill.fen, uci) for uci in drill.moves}]
     assert all(search == (depth, seconds, threads and {"Threads": threads}) for search in asked) and engines.requested == []
@@ -678,7 +681,7 @@ def test_a_drop_of_a_move_that_waits_for_no_look_sends_nothing_away(client, engi
     _deck(monkeypatch, drill)
     engines.endless = AllBut(drill.fen)
     card_id = drill.deal(client)
-    for uci in [*_running_looks(engines, drill), *drill.known, *drill.over, "a1a1"]:
+    for uci in [*_running_looks(engines, drill), *(uci for uci in _legal(drill.fen) if uci not in drill.moves), "a1a1"]:
         assert _dropped(client, card_id, uci).json() == {} and _undisturbed(engines), uci
 
 
@@ -690,12 +693,14 @@ def test_a_drop_that_comes_later_than_the_next_move_sends_nothing_away(client, e
     _deck(monkeypatch, drill)
     engines.endless = AllBut(drill.fen)
     card_id = drill.deal(client)
-    *_, uci = _running_looks(engines, drill, size)
+    *_, uci = filter(drill.asks, _running_looks(engines, drill, size))
     answer = in_background(lambda: _move(client, card_id, uci, sent=1, **dict(drill.fields)))
     until(_waited_for)
     assert _dropped(client, card_id, _late_move(drill)).json() == {} and _undisturbed(engines)
     engines.endless.clear()
-    assert answer.result(PATIENCE).status_code == 200 and engines.requested == []
+    # Which looks run first changes, so the move to compare with can be without one.
+    compared = {_after(drill.fen, known) for known in drill.known} if drill.compared else set()
+    assert answer.result(PATIENCE).status_code == 200 and set(engines.requested) <= compared
 
 
 @pytest.mark.parametrize("why", ["no-card", "no-look", "switched-off"])

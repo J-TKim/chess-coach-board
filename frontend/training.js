@@ -1433,6 +1433,7 @@ function finishScan(result, extra = {}) {
   puzzleData._outcome = OUTCOMES[kind];
   puzzleData._yourMove = null;
   showOutcome(kind, { ok: firstTry(result.day), part: "after a miss", bad: failure }[kind]);
+  $("pz-repeat").textContent = result.repeat ?? "";
   tellAnswer(!tactic ? "No tactic" : result.motif ? "Tactic · " + result.motif : "Tactic", result.show?.story);
   renderScanResult(result, { ...extra, missed: kind === "part" });
   $("pz-replay").hidden = !puzzleData.game_id;

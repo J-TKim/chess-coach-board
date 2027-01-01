@@ -462,6 +462,11 @@ def position_fen(puzzle: dict, ply_index: int) -> str:
         return puzzle.get("fen", "")
 
 
+def works_too(puzzle: dict, ply_index: int) -> str:
+    board = chess.Board(position_fen(puzzle, ply_index))
+    return f"That works too. Main line: {board.san(chess.Move.from_uci(puzzle['moves'][ply_index]))}."
+
+
 def tried_moves(puzzle: dict, ply_index: int, uci: str) -> list[dict]:
     moves = [*puzzle.get("moves", [])[:ply_index], uci]
     return [
