@@ -999,8 +999,19 @@ def test_a_finished_chapter_has_the_check_mark_of_a_finished_exercise():
 
 
 def test_the_name_of_a_long_chapter_ends_in_dots_and_its_list_shows_all_of_it():
-    # One line in the header, on the phone in the middle and on the laptop beside the title, which stays whole.
+    # On the laptop it has one line beside the title, which stays whole. On the phone it stands in the middle below the title and has two.
     assert "text-overflow: ellipsis; white-space: nowrap;" in _declared("#book-chapter") and "overflow: hidden;" in _declared("#book-chapter")
+    name = _declared("#book-chapter", PHONE)
+    assert "display: -webkit-box;" in name and "-webkit-box-orient: vertical;" in name and "-webkit-line-clamp: 2;" in name
+    assert "white-space: normal;" in name and "text-align: center;" in name
+    assert "line-clamp" not in _declared("#book-chapter") + _declared("#book-chapter", LAPTOP)
+    # The header is no higher for it: the title, two lines and the 2px below them fill its first line. One line is still enough for a finger.
+    title = _line(f"font: {_of(_declared(':root'), '--heading')};")
+    line = 16 * float(_of(name, "line-height").removesuffix("rem"))
+    assert title + 2 * line + 2 <= _px(_of(_declared('body[data-view="solve"]:not([data-source="endgame"])', PHONE), "--top-line"))
+    assert 28 + line + 2 >= 44
+    # Lines this close cut off the feet of the last letters without a pixel of room, which the header does not notice.
+    assert "margin-bottom: -1px;" in name and "padding-bottom: 1px;" in name
     assert "max-width: 100%;" in _declared("#book-chapters")
     assert "grid-template-columns: auto minmax(0, 1fr);" in _declared('[data-source="books"] .task-name', LAPTOP)
     assert "justify-self: end;" in _declared("#book-chapters", LAPTOP)
@@ -2123,8 +2134,8 @@ def test_cards_from_your_games_have_their_own_prompt_and_retry_and_solve_texts()
     assert 'mine ? "Find a better move than you played" : "Find the best move";' in ask
     assert "askForMove(puzzleData);" in _body(js, "async function resumeCurrentPuzzle(")
     assert "askForMove(p);" in _body(js, "function applyPuzzle(")
-    retry = _body(js, "function takeBackTry(")
-    assert 'res.source === "your_games"\n      ? "Still drops too much' in retry
+    retry = _body(js, "function missText(")
+    assert 'res.source === "your_games"\n    ? "Still drops too much' in retry
     assert ': "Not quite — try again."' in retry
 
 
@@ -2308,8 +2319,8 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     moves = _body(training_js, "async function scanMoveResult(")
     assert "res.opponent_reply_uci" in moves and 'res.verdict === "keeps"' in moves
     assert "puzzleShapes = refutationShapes(res.refutation_uci);" in moves
-    retry = moves.split("if (res.can_retry) {", 1)[1].split("\n  }", 1)[0]
-    assert 'pzStatus(scanMissText(res) + " One more try.");' in retry
+    # The text comes with the red mark, before the piece goes back.
+    assert 'pzStatus(scanMissText(res) + (res.can_retry ? " One more try." : ""));' in moves.split("await sleep(440);", 1)[0]
     assert "await playLine(res.solution_uci || [], myGen);" in moves
     assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation, tried });" in moves
     shown = _body(training_js, "async function puzzleShowSolution(")

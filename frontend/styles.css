@@ -3425,6 +3425,16 @@ body:has(#pz-solve[hidden]) :is(#pz-position, #pz-quiz-day, #solve-difficulty) {
   .task-name { justify-items: center; }
   [data-source="books"] .top-line { position: relative; }
   #book-chapters { position: static; }
+  #book-chapter {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    margin-bottom: -1px;
+    padding-bottom: 1px;
+    line-height: .875rem;
+    text-align: center;
+    white-space: normal;
+  }
   [data-view="review"] .task-header > .top-line { grid-template-columns: 38px minmax(0, 1fr) auto; column-gap: 0; }
   [data-view="review"] .task-name { justify-items: start; }
   [data-view="review"] #task-back span { display: none; }

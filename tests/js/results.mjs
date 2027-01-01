@@ -1579,11 +1579,103 @@ for (const ms of [200, 500, 2000]) {
 // A card from the user's own games shows what the server says there, and nothing else is asked.
 {
   const page = await open("lichess", { [done + "next"]: cards.your_games, [done + "move"]: { correct: false, source: "your_games", refutation_uci: ["f6e4"] } });
-  await move(page, "d2", "d3", 0);
-  assert.equal(page.$("pz-status").textContent, "");
-  await page.pass(playedOut);
+  await move(page, "d2", "d3", playedOut);
   assert.deepEqual(looks(page), [opened, [arrow("f6e4", "red")], "Still drops too much — try another move.", "white"]);
   assert.deepEqual(page.asked(`${refuted}?id=own-1&uci=d2d3`), []);
+}
+
+// --- the text of a wrong move comes together with the red mark ---
+const marked = ({ $ }) => [$("board-overlay").querySelectorAll(".sq-blink.bad").length, $("board").classList.contains("shake")];
+const miss = { correct: false, can_retry: true, source: "your_games", repeat: null, refutation_uci: ["f6e4"] };
+const question = { ...miss, phase: "prove", prompt: "You are the opponent now: punish it.", fen: after(opened, "d2d3"), legal_moves: ["f6e4", "h7h6"] };
+const slower = ends(unfinished, { verdict: "slower", headline: "Good, but the tactic was Nc7+." });
+const refusals = [
+  ["your_games", "d2d3", miss, "Still drops too much — try another move.", [opened, [arrow("f6e4", "red")], "white"]],
+  ["your_games", "d2d3", { ...miss, repeat: "You tried this on Jan 2 too." }, "You tried this on Jan 2 too. Try another move.",
+    [opened, [arrow("f6e4", "red")], "white"]],
+  ["your_games", "d2d3", question, "Still drops too much.", [question.fen, [], "black"]],
+  ["your_games", "d2d3", { ...question, repeat: "You tried this on Jan 2 too." }, "You tried this on Jan 2 too.", [question.fen, [], "black"]],
+  ["scan", "d5b4", { ...tryAgain, refutation_uci: ["a7a5"], refutation: { san: "Nb4", why: "the pawn attacks it", words: [] } },
+    "Not the tactic. Nb4: the pawn attacks it. One more try.", [fork, [arrow("a7a5", "red")], "white"]],
+  ["scan", "d5b4", slower, slower.headline, [fork, [], null]],
+  ["lichess", "d5b4", { correct: false, clue: "a quiet move" }, "Not quite.", [fork, [], "white"]],
+];
+// A page on which one move of an exercise was just answered like this, on the phone after Confirm.
+async function played([source, uci, answer], { phone, ...options } = {}) {
+  const page = await open(source, {
+    [done + "next"]: url => /source=scan/.test(url) ? { ...cards.scan, fen: fork, solve_fen: fork } : answers[done + "next"](url),
+    [done + "answer"]: { phase: "line" }, [done + "move"]: answer,
+  }, { phone, ...options });
+  const confirm = () => phone && press(page, "pz-confirm");
+  if (source === "scan") {
+    await press(page, "pz-scan-yes");
+    await confirm();
+  }
+  await move(page, uci.slice(0, 2), uci.slice(2), 0);
+  await confirm();
+  return page;
+}
+// Only the piece waits before it goes back, and until then nothing can be moved. Without motion there is no mark, but every word.
+for (const options of [{}, { phone: true }, { still: true }]) {
+  for (const refusal of refusals) {
+    const [source, uci, , words, [fen, arrows, movable]] = refusal;
+    const page = await played(refusal, options);
+    const stands = [after(source === "your_games" ? opened : fork, uci), source === "your_games" ? [arrow("d2d4", "played")] : [], words, null];
+    assert.deepEqual([looks(page), marked(page)], [stands, options.still ? [0, false] : [1, true]]);
+    await page.pass(430);
+    assert.deepEqual(looks(page), stands);
+    assert.equal(text(page.$("pz-prompt-line")).startsWith("You are the opponent"), false);
+    await page.pass(20);
+    assert.deepEqual(looks(page), [fen, arrows, source === "lichess" ? clue : words, movable]);
+  }
+  // A move where there was no tactic says nothing below the board: the verdict comes when it has gone back.
+  const page = await played(["scan", "d5b4", ends(noLine.result, { false_alarm: true, headline: undefined })], options);
+  assert.deepEqual([looks(page), marked(page)], [[wrong, [], "", null], options.still ? [0, false] : [1, true]]);
+  await page.pass(450);
+  assert.deepEqual([looks(page)[2], text(page.$("pz-verdict"))], ["", "Wrong You chose Tactic"]);
+}
+// The line of the card follows its text as before.
+{
+  const page = await played(["scan", "d5b4", slower]);
+  const drawn = page.board.drawn.length;
+  await page.pass(1130);
+  assert.deepEqual(page.board.drawn.slice(drawn).map(([, fen]) => fen), [fork]);
+  await page.pass(20);
+  assert.deepEqual([page.board.fen, page.$("pz-status").textContent, page.$("pz-result").shown], [after(fork, "d5c7"), slower.headline, false]);
+  await page.pass(playedOut);
+  assert.deepEqual([page.board.fen, text(page.$("pz-verdict"))], [after(fork, ...forked.ucis), "Wrong You played Nb4"]);
+}
+// Who leaves the card in that moment sees nothing of it in the next exercise.
+for (const refusal of refusals) {
+  const page = await played(refusal);
+  await page.pass(200);
+  page.history.back();
+  await page.pass(0);
+  await press(page, page.document.querySelector('#today-train [data-source="safety"]'), 100);
+  assert.deepEqual([page.board.fen, page.$("pz-status").textContent], [hanging, ""]);
+  await page.pass(playedOut);
+  assert.deepEqual([looks(page), text(page.$("pz-prompt-line"))], [[hanging, [arrow("f3e5", "blue")], "", null], "Is Nxe5 safe?"]);
+}
+
+// --- their reply to a right move ---
+// On a touch screen the move has stood on the board until Confirm, so the reply comes at once. After a move with the mouse it waits a moment.
+const answered = { correct: true, is_complete: true };
+for (const [source, uci, reply, answer, result] of [
+  ["lichess", "d5c7", "e8d8", goesOn, false], ["lichess", "d5c7", "e8d8", { ...answered, opponent_reply_uci: "e8d8" }, true],
+  ["scan", "d5c7", "e8d8", goesOn, false],
+  ["endgame", "h2h3", "g8f7", { correct: true, is_complete: false, opponent_reply_uci: "g8f7", move_index: 2 }, false],
+  ["endgame", "h2h3", "g8f7", { ...answered, opponent_reply_uci: "g8f7", result: held }, true],
+]) {
+  const base = source === "endgame" ? rooks : fork, replied = [after(base, uci, reply), result];
+  const now = page => [page.board.fen, page.$("pz-result").shown];
+  const quick = await played([source, uci, answer], { phone: true });
+  assert.deepEqual(now(quick), replied, source);
+  const page = await played([source, uci, answer]);
+  assert.deepEqual(now(page), [after(base, uci), false], source);
+  await page.pass(110);
+  assert.deepEqual(now(page), source === "endgame" ? [replied[0], false] : replied, source);
+  await page.pass(100);
+  assert.deepEqual(now(page), replied, source);
 }
 
 // --- the review of one Storm puzzle ---

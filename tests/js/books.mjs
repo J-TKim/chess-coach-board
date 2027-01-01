@@ -602,13 +602,15 @@ const ending = {
   [at + "solution"]: { solve_fen: trapped, solution_uci: stale.ucis, solution_san: stale.sans, show: staleShow },
 };
 
-// Their move is played after the same short pause as every other reply. Then the card is finished, and the board rests on it.
-{
-  const page = await open(ending);
+// Their move is played as soon as every other reply: a moment after a move with the mouse, and at once after Confirm. Then the card is
+// finished, and the board rests on it.
+for (const phone of [false, true]) {
+  const page = await open(ending, { phone });
   const mated = after(trapped, ...stale.ucis);
-  await move(page, "c2a2", 270);
+  await move(page, "c2a2", 0);
   assert.deepEqual([page.board.fen, words(page, "pz-verdict-word")], [after(trapped, "c2a2"), ""]);
-  await page.pass(20);
+  if (phone) await press(page, "pz-confirm", 0);
+  else await page.pass(110);
   assert.deepEqual([page.board.fen, verdict(page), header(page)[1]], [mated, ["Right", "First try"], "6 of 12"]);
   const drawn = page.board.drawn.length;
   await page.pass(6000);
@@ -632,7 +634,7 @@ const ending = {
 // A card that is left while their move is on its way stays left.
 {
   const page = await open(ending);
-  await move(page, "c2a2", 100);
+  await move(page, "c2a2", 50);
   await press(page, "pz-skip");
   assert.deepEqual([page.board.fen, page.$("pz-result").shown], [trapped, false]);
 }

@@ -496,6 +496,7 @@ TABLEBASE_TIMEOUT: float = float(os.environ.get("CHESS_TABLEBASE_TIMEOUT", "6"))
 # (e.g. when driving the web server standalone via scripts/run_web.py).
 WEB_HOST: str = os.environ.get("CHESS_WEB_HOST", "127.0.0.1")
 WEB_PORT: int = int(os.environ.get("CHESS_WEB_PORT", "8765"))
+WEB_KEEP_ALIVE_SECONDS: int = 15 * 60
 WEB_AUTOSTART: bool = os.environ.get("CHESS_WEB_AUTOSTART", "1") != "0"
 # Auto-open the board in the default browser the first time a game is analysed, so a
 # first-time user never has to be told the URL. Set CHESS_WEB_OPEN=0 to disable.
