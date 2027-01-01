@@ -114,6 +114,12 @@ def test_what_comes_again_gets_the_same_answer_and_changes_nothing(drill):
     for number, step in enumerate(steps, 1):
         assert post(step, sent=number) == answers[number - 1]
     assert _stand() == stand
+    # And one that comes after the same card was dealt again, for example to a page that was loaded again.
+    puzzle_session.set_current({**puzzle_session.get_current().puzzle})
+    stand = _stand()
+    for number, step in enumerate(steps, 1):
+        assert post(step, sent=number) == answers[number - 1]
+    assert _stand() == stand
 
 
 NAMES = {"tactic": "“Tactic”", "no_tactic": "“No tactic”", "unsafe": "“Unsafe, f6”"}
@@ -155,11 +161,12 @@ def test_a_refusal_is_not_kept_so_the_number_is_free_again(own_games, monkeypatc
 
 
 def test_numbers_belong_to_one_card(client, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(puzzles, "_merged_pool", lambda: [_puzzle("made-up", *FORK)])
-    for _ in range(2):
+    for card_id in ("first", "second"):
+        monkeypatch.setattr(puzzles, "_merged_pool", lambda: [_puzzle(card_id, *FORK)])
         client.get("/api/puzzle/next")
         for number, uci in enumerate(("d5c7", "c7a8")):
-            assert client.post("/api/puzzle/move", json={"id": "made-up", "uci": uci, "sent": number}).json()["correct"]
+            assert client.post("/api/puzzle/move", json={"id": card_id, "uci": uci, "sent": number}).json()["correct"]
+    assert [entry["id"] for entry in puzzle_rating.load_state()["history"]] == ["first", "second"]
 
 
 class Door:
@@ -220,6 +227,27 @@ def test_the_moves_of_a_page_that_is_closed_are_recorded_in_their_order(client, 
     assert _stand() == stand
     assert [entry["result"] for entry in puzzle_rating.load_state()["history"]] == [1.0]
     assert [tried["uci"] for tried in puzzle_session.get_current().tried] == ["d5c7", "c7a8"]
+
+
+@pytest.mark.parametrize("dealt", [1, 2], ids=["the same showing", "dealt again"])
+def test_a_hint_that_comes_again_counts_once(client, monkeypatch, dealt):  # noqa: F811
+    monkeypatch.setattr(puzzles, "_merged_pool", lambda: [_puzzle("made-up", *FORK)])
+    client.get("/api/puzzle/next")
+    asked = {"id": "made-up", "sent": 1}
+    hint = client.post("/api/puzzle/hint", json=asked).json()
+    assert hint["from_square"] == "d5" and puzzle_session.get_current().hints_used == 1
+    for _ in range(1, dealt):
+        client.get("/api/puzzle/next")
+    first, last = ({"id": "made-up", "uci": uci, "sent": number} for number, uci in enumerate(("d5c7", "c7a8"), 2))
+    client.post("/api/puzzle/moves", json={"moves": [asked, first]})
+    assert client.post("/api/puzzle/hint", json=asked).json() == hint
+    assert client.post("/api/puzzle/move", json=last).json()["rating"]["rated"] is (dealt == 2)
+    assert puzzle_session.get_current().hints_used == 2 - dealt
+    # A new number is a new hint.
+    client.get("/api/puzzle/next")
+    for sent in (4, 5):
+        client.post("/api/puzzle/hint", json={**asked, "sent": sent})
+    assert puzzle_session.get_current().hints_used == 2
 
 
 def test_a_hint_that_waits_with_them_counts(client, monkeypatch):  # noqa: F811

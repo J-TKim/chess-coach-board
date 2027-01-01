@@ -62,6 +62,8 @@ def _change_to(prog: Optional[PuzzleProgress]) -> None:
 
 def set_current(puzzle: dict) -> PuzzleProgress:
     prog = PuzzleProgress(puzzle)
+    if _CURRENT is not None and _CURRENT.id == prog.id:
+        prog.answers = _CURRENT.answers
     _change_to(prog)
     return prog
 

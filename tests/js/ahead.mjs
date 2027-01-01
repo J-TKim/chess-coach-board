@@ -47,17 +47,14 @@ function server(source, { line = forked, also = {}, wins = {}, last, field = tru
       { ...RIGHT, ...(last && { opponent_reply_uci: last }) },
   });
   const ahead = at => field ? { ahead: own.filter(ply => ply >= at).map(ply => ({ moves: right(ply), others: asks ? null : WRONG })) } : {};
-  const game = { card, at: 0, missed: false, hinted: false, log: [], says: {}, lost: [], judged: [], record: [], numbers: [] };
+  const game = { card, at: 0, missed: false, hinted: false, log: [], says: {}, lost: [], judged: [], numbers: [] };
   const once = (body, answer) => {
     const lost = game.lost.shift(), what = body.uci ?? body.call, known = game.judged.find(({ sent }) => sent === body.sent);
     game.numbers.push(body.sent);
     if (lost === "request") return new Error("offline");
     if (known && known.what !== what) return new Failure({ error: `Your move ${known.what} was already sent.` }, 409);
     const says = known?.says ?? answer();
-    if (!known && !(says instanceof Error) && !(says instanceof Failure)) {
-      game.judged.push({ sent: body.sent, what, says });
-      game.record.push(what);
-    }
+    if (!known && !(says instanceof Error) && !(says instanceof Failure)) game.judged.push({ sent: body.sent, what, says });
     return lost === "answer" ? new Error("offline") : lost === "status 500" ? new Failure({ detail: "broken" }, 500) : says;
   };
   const rated = (before, now) => source === "lichess" ? { rated: true, rating_before: before, rating_after: now, delta: now - before, streak: 1 } : null;
@@ -100,7 +97,7 @@ function server(source, { line = forked, also = {}, wins = {}, last, field = tru
         failed: game.missed, hinted: game.hinted, ...ahead(game.at) };
     },
     [api + "next"]: () => {
-      Object.assign(game, { open: true, at: 0, missed: false, hinted: false, finished: false, judged: [] });
+      Object.assign(game, { open: true, at: 0, missed: false, hinted: false, finished: false });
       return { ...card, ...(source !== "scan" && ahead(0)) };
     },
     [api + "answer"]: (_, body) => once(body, () => ({ phase: "line", ...ahead(0) })),
@@ -128,7 +125,7 @@ function server(source, { line = forked, also = {}, wins = {}, last, field = tru
   return game;
 }
 
-async function open(game, { saved = {}, session = { chessAppSession: "1" }, first, ...options } = {}) {
+async function open(game, { saved = {}, session = { chessAppSession: "1" }, first, Date = globalThis.Date, ...options } = {}) {
   const board = { drawn: [], arrows: [] }, limits = [];
   const page = load(html, app, (url, body, request) => {
     if (body && url.startsWith(api)) game.log.push([url.slice(api.length), body.uci ?? body.call ?? "", !!request.keepalive]);
@@ -136,7 +133,7 @@ async function open(game, { saved = {}, session = { chessAppSession: "1" }, firs
     const answer = game.answers[url.split("?")[0]] ?? {};
     return typeof answer === "function" ? answer(url, body) : answer;
   }, ({ now }) => ({
-    Chess, validateFen,
+    Chess, validateFen, Date,
     AbortSignal: {
       timeout(ms) {
         const limit = new AbortController();
@@ -667,7 +664,7 @@ for (const options of everywhere) {
         if (silent(answer)) await giveUp(page, arrive);
         else await arrive();
         await page.pass(1000);
-        assert.deepEqual([said(page), page.game.record.includes(ucis[1])], [word, false], name);
+        assert.deepEqual([said(page), page.game.judged.some(({ what }) => what === ucis[1])], [word, false], name);
       }
     }
   }
@@ -895,12 +892,26 @@ for (const options of everywhere) {
   await giveUp(page, arrive);
   assert.deepEqual([status(page), closed()], ["Move check failed — try again.", []]);
 }
-// A hint that waits with them goes along. What has its answer does not go again.
+// No number comes twice, not even if the clock is set back.
+{
+  let now = 1e12;
+  const page = await open(server("lichess"), { Date: class extends Date { static now() { return --now; } } });
+  for (const uci of ["d5c7", "c7a8"]) {
+    await play(page, uci);
+    await page.pass(rest(page));
+  }
+  const [first, second] = page.game.numbers;
+  assert.ok(first < second);
+}
+// A hint that waits with them goes along, with the number that it is asked with. What has its answer does not go again.
 for (const options of everywhere) {
   const page = await open(server("lichess"), options);
+  let numbers;
   const arrive = late(page), waiting = () => {
     page.window.fire("pagehide");
-    return page.asked(api + "moves").flatMap(({ moves }) => moves).map(({ uci }) => uci ?? "hint");
+    const moves = page.asked(api + "moves").flatMap(({ moves }) => moves);
+    numbers = moves.map(({ sent }) => sent);
+    return moves.map(({ uci }) => uci ?? "hint");
   };
   const hint = async () => {
     await press(page, "pz-hint");
@@ -912,7 +923,10 @@ for (const options of everywhere) {
   await play(page, "c7a8");
   await page.pass(rest(page));
   assert.deepEqual(waiting(), ["d5c7", "hint", "c7a8"]);
+  assert.ok(numbers[0] < numbers[1] && numbers[1] < numbers[2]);
+  const [, number] = numbers;
   await arrive();
+  assert.deepEqual(page.asked(api + "hint").map(({ sent }) => sent), [number]);
   assert.deepEqual(waiting(), ["c7a8"]);
   await arrive();
   assert.deepEqual(waiting(), []);
@@ -932,7 +946,7 @@ for (const options of everywhere) {
     for (const arrived of [true, false]) {
       const game = server(source, { line: forked.slice(0, 3) }), answers = { ...game.answers };
       let page = await open(game, options);
-      game.record.length = 0;
+      game.judged.length = 0;
       late(page);
       for (const uci of ["d5c7", "c7a8"]) {
         if (!arrived) game.says[uci] = new Error("offline");
@@ -942,7 +956,7 @@ for (const options of everywhere) {
       assert.equal(status(page), "Right");
       if (!arrived) for (const url of ["moves", "current", "next"]) game.answers[api + url] = new Error("offline");
       page.window.fire("pagehide");
-      assert.equal(game.record.length, arrived ? 2 : 0);
+      assert.equal(game.judged.length, arrived ? 2 : 0);
       game.says = {};
       game.log.length = 0;
       page = await open(game, { ...options, session: plain(page.session), entry: plain(page.history.state) });
@@ -955,8 +969,8 @@ for (const options of everywhere) {
         await press(page, "pz-retry", 1000);
       }
       assert.deepEqual(game.log.map(([url]) => url), source === "scan" ? ["moves", "next"] : ["moves", "current", "next"]);
-      assert.deepEqual(game.record, ["d5c7", "c7a8"]);
-      assert.deepEqual([page.game.at, page.session.pzMoves], [0, undefined], "the next card, and nothing is left to send");
+      assert.deepEqual(game.judged.map(({ what }) => what), ["d5c7", "c7a8"]);
+      assert.deepEqual([page.game.at, page.session.pzMoves, said(page)], [0, undefined, ""], "the next card, and nothing is left to send");
     }
   }
 }

@@ -427,7 +427,7 @@ def _already_sent(asked: dict) -> str:
     return f"Your answer “{answer}” was already sent. Give it again to see the result."
 
 
-def _once(prog, body: MoveBody | AnswerBody, judge) -> Response:
+def _once(prog, body: MoveBody | AnswerBody | PuzzleIdBody, judge) -> Response:
     if body.sent is None:
         return judge(prog, body)
     asked = body.model_dump(exclude={"secs"})
@@ -536,6 +536,7 @@ def _judge_move(prog, body: MoveBody) -> JSONResponse:
 
 class PuzzleIdBody(BaseModel):
     id: str
+    sent: float | None = None
 
 
 class WaitingBody(BaseModel):
@@ -589,13 +590,17 @@ def puzzle_answer(body: AnswerBody) -> Response:
 
 
 @router.post("/puzzle/hint")
-def puzzle_hint(body: PuzzleIdBody) -> JSONResponse:
+def puzzle_hint(body: PuzzleIdBody) -> Response:
     """Reveal the piece to move at the current step (and make the attempt unrated)."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
     if prog is None or prog.id != body.id:
         return JSONResponse({"error": "No active puzzle."}, status_code=409)
+    return _once(prog, body, _hint)
+
+
+def _hint(prog, body: PuzzleIdBody) -> JSONResponse:
     # "From your games" mistake puzzles have no forced `moves` line — hint the engine's best move
     # (from the original analysis) instead. They're already unrated, so no rating consequence.
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:

@@ -107,11 +107,15 @@ function awaitRecord(body, right) {
   return () => { unrecorded = unrecorded.filter((one) => one !== waiting); };
 }
 
+function numbered(data, sent = Math.max(Date.now(), lastSent + 1)) {
+  lastSent = Math.max(lastSent, sent);
+  return { ...data, sent };
+}
+
 function sending(url, data, fresh, shown) {
   const card = puzzleData;
-  const body = { ...data, sent: card._unanswered ?? Math.max(Date.now(), lastSent + 1) };
+  const body = numbered(data, card._unanswered);
   const trying = "No connection. Trying again…";
-  lastSent = Math.max(lastSent, body.sent);
   delete card._unanswered;
   const settled = awaitRecord(body, shown?.correct);
   return async () => {
@@ -3239,7 +3243,7 @@ async function puzzleHint() {
   }
   const card = puzzleData;
   const fen = chess.fen();
-  const asked = { id: card.id }, settled = awaitRecord(asked);
+  const asked = numbered({ id: card.id }), settled = awaitRecord(asked);
   card._spoiled = true;
   let res;
   try {
