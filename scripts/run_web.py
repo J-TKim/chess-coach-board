@@ -57,7 +57,13 @@ def _redact_pairing_key(record: logging.LogRecord) -> bool:
 
 def _serve(app: FastAPI) -> None:
     logging.getLogger("uvicorn.access").addFilter(_redact_pairing_key)
-    uvicorn.run(app, host=config.WEB_HOST, port=config.WEB_PORT, log_level="info")
+    uvicorn.run(
+        app,
+        host=config.WEB_HOST,
+        port=config.WEB_PORT,
+        log_level="info",
+        timeout_keep_alive=config.WEB_KEEP_ALIVE_SECONDS,
+    )
 
 
 def main() -> int:

@@ -93,6 +93,7 @@ def _serve() -> None:
             port=config.WEB_PORT,
             log_level="warning",
             access_log=False,
+            timeout_keep_alive=config.WEB_KEEP_ALIVE_SECONDS,
         )
         uvicorn.Server(cfg).run()
     except OSError as exc:
