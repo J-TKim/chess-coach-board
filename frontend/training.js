@@ -1980,7 +1980,7 @@ export async function onPuzzleMove(orig, dest, judged) {
   }
   let res = judged || knownAnswer(uci, place, (answer) => onPuzzleMove(orig, dest, answer));
   if (endgame) pzStatus("Thinking…");
-  else if (proving || (isScan() && !res)) pzStatus("Checking…");
+  else if (!res) pzStatus("Checking…");
   try {
     res ||= await sendMove("/api/puzzle/move",
       { id: puzzleData.id, uci, fen: place.fen, ...(proving && !isQuizSource() ? { reply: true } : { secs }) });
