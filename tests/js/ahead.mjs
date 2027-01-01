@@ -381,7 +381,7 @@ for (const [source, fields] of [["lichess"], ["lichess", { source: undefined }],
 
 // --- where only the stored move is known ---
 
-// In From your games the better move shows at once. Any other move has to be asked, and nothing says so before the answer.
+// In From your games the better move shows at once. Any other move has to be asked, and the page says so until the answer is there.
 for (const options of everywhere) {
   let page = await open(server("your_games", { line: ["f3g5"] }), options);
   let arrive = late(page);
@@ -395,7 +395,7 @@ for (const options of everywhere) {
   arrive = late(page);
   await play(page, "d2d3");
   await page.pass(1000);
-  assert.deepEqual([looks(page), marks(page)], [[after(opened, "d2d3"), "", null], []]);
+  assert.deepEqual([looks(page), marks(page)], [[after(opened, "d2d3"), "Checking…", null], []]);
   await arrive();
   assert.deepEqual([status(page), marks(page)], ["Still drops too much — try another move.", ["bad"]]);
   await page.pass(1000);
@@ -465,13 +465,13 @@ for (const options of everywhere) {
 
 // --- without the field ---
 for (const options of everywhere) {
-  for (const [source, waiting] of [["lichess", ""], ["books", ""], ["scan", "Checking…"]]) {
+  for (const source of ["lichess", "books", "scan"]) {
     for (const [uci, shown] of [["d5c7", after(fork, "d5c7", "e8d8")], ["d5b4", after(fork, "d5b4")]]) {
       const page = await open(server(source, { field: false }), options);
       const arrive = late(page);
       await play(page, uci);
       await page.pass(1000);
-      assert.deepEqual([looks(page), marks(page)], [[after(fork, uci), waiting, null], []], "nothing before the answer");
+      assert.deepEqual([looks(page), marks(page)], [[after(fork, uci), "Checking…", null], []], "nothing else before the answer");
       assert.deepEqual(plain(page.game.log), [["move", uci, false]]);
       await arrive();
       await page.pass(rest(page));
@@ -501,7 +501,7 @@ for (const options of everywhere) {
     assert.deepEqual(looks(page), [fork, "Not quite. Clue: a quiet move.", "white"]);
     assert.deepEqual(sent(page), ["move d5c7"]);
     await play(page, "d5b4");
-    assert.deepEqual([status(page), marks(page)], ["Not quite. Clue: a quiet move.", []], "the next move is asked");
+    assert.deepEqual([status(page), marks(page)], ["Checking…", []], "the next move is asked");
     await arrive();
     assert.deepEqual([status(page), marks(page)], ["Not quite.", ["bad"]]);
   }
@@ -797,7 +797,7 @@ async function refusedBehind(leave, source, line, options) {
 for (const options of everywhere) {
   for (const [source, line, uci, next] of [
     ["lichess", forked, "d5c7", ""], ["lichess", forked, "d5b4", "Not quite."], ["books", forked.slice(0, 1), "d5c7", "Right"],
-    ["your_games", ["f3g5"], "d2d3", ""],
+    ["your_games", ["f3g5"], "d2d3", "Checking…"],
   ]) {
     const page = await refusedBehind(ways.skip, source, line, options);
     const arrive = late(page);
@@ -965,7 +965,7 @@ for (const options of everywhere) {
 // A move that is shown already says nothing meanwhile. One that is not says so if it fails a second time, and it says what was wrong the
 // last time: no answer came, or the server had one but could not keep the move.
 for (const [uci, words] of [
-  ["f3g5", ["Right", "Right", "Right", "Right", ""]], ["d2d3", ["", OFFLINE, UNSAVED, OFFLINE, "Still drops too much — try another move."]],
+  ["f3g5", ["Right", "Right", "Right", "Right", ""]], ["d2d3", ["Checking…", OFFLINE, UNSAVED, OFFLINE, "Still drops too much — try another move."]],
 ]) {
   const page = await open(server("your_games", { line: ["f3g5"] }), {});
   page.game.lost = ["status 500", "answer", "status 500", "request"];
@@ -985,7 +985,7 @@ for (const [lost, words] of [["request", OFFLINE], ["status 500", UNSAVED]]) {
   await page.pass(200);
   assert.equal(status(page), words);
   await page.pass(1000);
-  assert.deepEqual(looks(page), [after(fork, "d5c7"), "", null]);
+  assert.deepEqual(looks(page), [after(fork, "d5c7"), "Checking…", null]);
   await page.pass(100);
   assert.deepEqual(looks(page), [after(fork, "d5c7", "e8d8"), "", "white"]);
 }

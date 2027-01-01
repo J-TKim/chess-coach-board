@@ -644,8 +644,8 @@ for (const missing of [{ prompt: "" }, { legal_moves: undefined }, { legal_moves
 for (const options of [touch, {}]) {
   for (const [source, answer, words] of [
     ["scan", page => page.press("pz-scan-yes")], ["safety", page => page.press("pz-safety-safe")], ["safety", page => page.press("pz-safety-unsafe")],
-    ["lines", async page => { await page.tap("b5"); await page.tap("c6"); }], ["lichess", page => page.play("c4f7")],
-    ["your_games", page => page.play("c4f7")], ["endgame", page => page.play("a1a3"), "Thinking…"],
+    ["lines", async page => { await page.tap("b5"); await page.tap("c6"); }], ["lichess", page => page.play("c4f7"), "Checking…"],
+    ["your_games", page => page.play("c4f7"), "Checking…"], ["endgame", page => page.play("a1a3"), "Thinking…"],
   ]) {
     const session = { chessAppSession: "1", pzMoves: JSON.stringify([{ id: "card-0", uci: "a2a4", sent: 1 }]) };
     const refuses = { "/api/puzzle/moves": new Failure({ error: "Made up." }, 409) };
