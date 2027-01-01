@@ -1202,7 +1202,9 @@ for (const source of ["lichess", "books", "your_games", "scan"]) {
   const everything = () => {
     page.window.fire("pagehide");
     const { document, history, session, saved } = page;
-    return JSON.stringify([document.inside.map(el => [el.attributes, el.typed]), history.state, session, saved, game.log]) + text(document);
+    // The names of the history entries are a time and a random text, and "b6" can stand in them.
+    const { id, parent, ...entry } = history.state;
+    return JSON.stringify([document.inside.map(el => [el.attributes, el.typed]), entry, session, saved, game.log]) + text(document);
   };
   const silent = (from, when) => {
     for (const word of [...line.slice(from), ...sans.slice(from), "is_complete", "opponent_reply"]) {
