@@ -561,7 +561,7 @@ def puzzle_dropped(body: DroppedBody) -> JSONResponse:
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
-    search = prog.search if prog is not None and prog.id == body.id else None
+    search = prog.search if prog is not None and prog.id == body.id and not prog.judging.locked() else None
     if search is not None:
         search.first(body.uci)
     return JSONResponse({})

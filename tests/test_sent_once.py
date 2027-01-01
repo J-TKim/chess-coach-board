@@ -183,7 +183,8 @@ class Door:
         self.lock.release()
 
 
-def test_what_comes_again_while_the_first_is_still_judged_waits_for_its_answer(client, monkeypatch):  # noqa: F811
+@pytest.mark.parametrize("dealt", [1, 2], ids=["the same showing", "dealt again"])
+def test_what_comes_again_while_the_first_is_still_judged_waits_for_its_answer(client, monkeypatch, dealt):  # noqa: F811
     monkeypatch.setattr(puzzles, "_merged_pool", lambda: [_puzzle("made-up", *FORK)])
     client.get("/api/puzzle/next")
     prog = puzzle_session.get_current()
@@ -202,6 +203,9 @@ def test_what_comes_again_while_the_first_is_still_judged_waits_for_its_answer(c
     senders = [threading.Thread(target=lambda: answers.append(routes_puzzles.puzzle_move(body).body)) for _ in range(2)]
     senders[0].start()
     assert door.knocked.acquire(timeout=PATIENCE) and judging.wait(PATIENCE)
+    # Meanwhile another page asks for a card and gets the same one.
+    for _ in range(1, dealt):
+        client.get("/api/puzzle/next")
     senders[1].start()
     assert door.knocked.acquire(timeout=PATIENCE) and not answers
     go_on.set()

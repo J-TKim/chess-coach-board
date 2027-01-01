@@ -204,6 +204,35 @@ def test_a_search_ahead_takes_no_engine_that_somebody_else_is_about_to_take(engi
     assert engines.asked() == [ELSEWHERE, FEN]
 
 
+def test_a_request_whose_engine_died_gets_the_new_one_before_a_search_ahead(engines, monkeypatch):
+    pool, asks, dies, rounds = engine._POOL, threading.Event(), threading.Event(), []
+    ensure_started, take = pool._ensure_started, pool._take
+
+    def before_search(stand_in, fen):
+        if stand_in is engines[0]:
+            asks.set()
+            assert dies.wait(PATIENCE)
+            stand_in.die()
+
+    def take_late(request, stop):
+        # The search ahead gets the first look at the new engine.
+        seen = len(rounds)
+        until(lambda: len(engines) < 2 or len(rounds) > seen + 2 or FEN in engines.asked())
+        return take(request, stop)
+
+    monkeypatch.setattr(pool, "_ensure_started", lambda **options: (rounds.append(1), ensure_started(**options)))
+    monkeypatch.setattr(pool, "_take", take_late)
+    engines.before_search = before_search
+    request = _ask(ELSEWHERE)
+    assert asks.wait(PATIENCE)
+    search = _ahead(FEN)
+    until(lambda: len(rounds) > 3)
+    dies.set()
+    assert request.result(PATIENCE).fen == ELSEWHERE and search.result(PATIENCE).fen == FEN
+    assert engines.asked() == [ELSEWHERE, FEN]
+    assert_full_pool(engines, 1)
+
+
 def test_what_somebody_else_searches_already_is_not_searched_ahead_as_well(engines, monkeypatch):
     monkeypatch.setattr(config, "ENGINE_POOL_SIZE", 2)
     begun, go = threading.Event(), threading.Event()
