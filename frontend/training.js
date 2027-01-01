@@ -1128,6 +1128,10 @@ function scanMissText({ headline, refutation }) {
   return headline + (refutation?.why ? ` ${refutation.san}: ${refutation.why}.` : "");
 }
 
+function pauseBeforeReply() {
+  return isCoarsePointer() ? null : sleep(100);
+}
+
 function playReply(reply) {
   const move = chess.move({ from: reply.slice(0, 2), to: reply.slice(2, 4), promotion: reply.slice(4) || undefined });
   puzzleLastMove = [reply.slice(0, 2), reply.slice(2, 4)];
@@ -1137,7 +1141,7 @@ function playReply(reply) {
 
 async function scanMoveResult(res, dest, myGen) {
   if (res.correct && !res.is_complete) {
-    await sleep(280);
+    await pauseBeforeReply();
     if (myGen !== puzzleGen) return;
     const move = playReply(res.opponent_reply_uci);
     renderLastMove(move?.san);
@@ -1154,6 +1158,7 @@ async function scanMoveResult(res, dest, myGen) {
     finishScan(res.result, { found: true });
     return;
   }
+  if (!res.false_alarm) pzStatus(scanMissText(res) + (res.can_retry ? " One more try." : ""));
   blinkSquare(dest, "bad");
   shakeBoard();
   await sleep(440);
@@ -1163,14 +1168,12 @@ async function scanMoveResult(res, dest, myGen) {
   if (res.can_retry) {
     puzzleShapes = refutationShapes(res.refutation_uci);
     renderPuzzleBoard(true);
-    pzStatus(scanMissText(res) + " One more try.");
     puzzleBusy = false;
     return;
   }
   puzzleShapes = [];
   renderPuzzleBoard(false);
   if (!res.false_alarm) {
-    pzStatus(scanMissText(res));
     await sleep(700);
     if (myGen !== puzzleGen) return;
     await playLine(res.solution_uci || [], myGen);
@@ -1626,12 +1629,12 @@ async function endgameMoveResult(res, before, myGen) {
     throw new Error();
   }
   if (res.opponent_reply_uci) {
-    await sleep(280);
+    await pauseBeforeReply();
     if (myGen !== puzzleGen) return;
     if (!playReply(res.opponent_reply_uci)) throw new Error();
     if (res.is_complete) {
       renderPuzzleBoard(false);
-      await sleep(280);
+      await pauseBeforeReply();
       if (myGen !== puzzleGen) return;
     }
   }
@@ -1668,7 +1671,17 @@ async function showRefutation({ uci, text }, tapped, myGen) {
   puzzleShapes = shapes;
 }
 
-function takeBackTry(res, lead = res.repeat) {
+function missText(res, lead = res.repeat) {
+  return lead
+    ? `${lead} Try another move.`
+    : res.source === "your_games"
+    ? "Still drops too much — try another move."
+    : res.clue
+    ? `Not quite. Clue: ${res.clue}.`
+    : "Not quite — try again.";
+}
+
+function takeBackTry(res, lead) {
   if (answerPhase === "prove") {
     answerPhase = null;
     askForMove(puzzleData);
@@ -1683,15 +1696,7 @@ function takeBackTry(res, lead = res.repeat) {
     puzzleShapes = refutationShapes(res.refutation_uci);
   }
   renderPuzzleBoard(true);
-  pzStatus(
-    lead
-      ? `${lead} Try another move.`
-      : res.source === "your_games"
-      ? "Still drops too much — try another move."
-      : res.clue
-      ? `Not quite. Clue: ${res.clue}.`
-      : "Not quite — try again."
-  );
+  pzStatus(missText(res, lead));
   puzzleBusy = false;
 }
 
@@ -1824,6 +1829,7 @@ export async function onPuzzleMove(orig, dest) {
     const tapped = nextTap();
     const refutation = curated && Promise.race([fetchRefutation(uci), sleep(1000)]);
     if (curated) pzStatus("Not quite.");
+    else pzStatus(res.phase === "prove" ? res.repeat || "Still drops too much." : missText(res));
     blinkSquare(dest, "bad");
     shakeBoard();
     await sleep(440);
@@ -1840,7 +1846,6 @@ export async function onPuzzleMove(orig, dest) {
     puzzleData._wrongTry = res;
     setQuizPrompt(res.prompt);
     askForReply(res, mv.san);
-    pzStatus(res.repeat || "Still drops too much.");
     puzzleBusy = false;
     return;
   }
@@ -1850,7 +1855,7 @@ export async function onPuzzleMove(orig, dest) {
     const kind = puzzleFailed || puzzleHinted ? "part" : "ok";
     blinkSquare(dest, kind);
     if (res.opponent_reply_uci) {
-      await sleep(280);
+      await pauseBeforeReply();
       if (myGen !== puzzleGen) return;
       playReply(res.opponent_reply_uci);
     }
@@ -1871,7 +1876,7 @@ export async function onPuzzleMove(orig, dest) {
   }
 
   // Correct, more to come: play the forced reply, then hand the move back.
-  await sleep(280);
+  await pauseBeforeReply();
   if (myGen !== puzzleGen) return;
   const reply = res.opponent_reply_uci;
   if (reply) {

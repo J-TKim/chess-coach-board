@@ -2123,8 +2123,8 @@ def test_cards_from_your_games_have_their_own_prompt_and_retry_and_solve_texts()
     assert 'mine ? "Find a better move than you played" : "Find the best move";' in ask
     assert "askForMove(puzzleData);" in _body(js, "async function resumeCurrentPuzzle(")
     assert "askForMove(p);" in _body(js, "function applyPuzzle(")
-    retry = _body(js, "function takeBackTry(")
-    assert 'res.source === "your_games"\n      ? "Still drops too much' in retry
+    retry = _body(js, "function missText(")
+    assert 'res.source === "your_games"\n    ? "Still drops too much' in retry
     assert ': "Not quite — try again."' in retry
 
 
@@ -2308,8 +2308,8 @@ def test_a_scan_move_plays_the_reply_retries_once_and_reveals_the_line():
     moves = _body(training_js, "async function scanMoveResult(")
     assert "res.opponent_reply_uci" in moves and 'res.verdict === "keeps"' in moves
     assert "puzzleShapes = refutationShapes(res.refutation_uci);" in moves
-    retry = moves.split("if (res.can_retry) {", 1)[1].split("\n  }", 1)[0]
-    assert 'pzStatus(scanMissText(res) + " One more try.");' in retry
+    # The text comes with the red mark, before the piece goes back.
+    assert 'pzStatus(scanMissText(res) + (res.can_retry ? " One more try." : ""));' in moves.split("await sleep(440);", 1)[0]
     assert "await playLine(res.solution_uci || [], myGen);" in moves
     assert "finishScan(res.result, { headline: res.headline, refutation: res.refutation, tried });" in moves
     shown = _body(training_js, "async function puzzleShowSolution(")
