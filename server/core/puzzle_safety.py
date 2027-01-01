@@ -884,7 +884,7 @@ def result(prog) -> dict:
             "pick_ok": attempt["ok"],
         },
         "times": puzzle_scan._times(attempt),
-        "day": day_status(puzzle_rating.load_state()),
+        "day": day_status(puzzle_rating.load_state(read_only=True)),
     }
     if "found" in attempt:
         reveal.update(puzzle_flow.reply_result(attempt["found"], puzzle["line"][0], puzzle["line_san"][0]))

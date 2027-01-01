@@ -6,8 +6,9 @@ opponent at its stored `Rating`/`RatingDeviation`, and we update after every sol
 (a rating period of one game), exactly as Lichess effectively does.
 
 State lives in `<DATA_DIR>/puzzles/state.json`, written with the same atomic `.tmp` -> os.replace
-+ version-header + best-effort idiom as `analysis_cache.py`, so a corrupt/old file just resets to
-defaults rather than breaking the board.
++ version-header idiom as `analysis_cache.py`, so a corrupt/old file just resets to defaults rather
+than breaking the board. Unlike that cache it can't be made again, so a failed read or save raises
+`StateError`, and nobody is told that an answer is kept when it is not.
 """
 
 from __future__ import annotations
@@ -173,13 +174,18 @@ def _default_state() -> dict:
     }
 
 
+class StateError(Exception):
+    pass
+
+
 def load_state(data_dir: Optional[str] = None, *, read_only: bool = False) -> dict:
     """Load the puzzle state, generating + persisting a fresh one (with a user_seed) on first run.
 
-    Best-effort: a missing/corrupt/old-version file yields a fresh default state. An unreadable
-    file is moved aside (`<name>.bak-<timestamp>`) before the fresh state replaces it, so a rating
-    history is never silently destroyed; a transient read error (e.g. the file briefly locked on
-    Windows) returns a default for this call WITHOUT overwriting the real file.
+    A missing/corrupt/old-version file yields a fresh default state. A corrupt or old file is moved
+    aside (`<name>.bak-<timestamp>`) before the fresh state replaces it, so a rating history is never
+    silently destroyed; if that fails, or on a transient read error (e.g. the file briefly locked on
+    Windows), it raises `StateError` and the real file stays. With `read_only` nothing is written, and
+    a file that can't be read yields a default for this call.
     """
     path = _state_path(data_dir)
     try:
@@ -203,17 +209,19 @@ def load_state(data_dir: Optional[str] = None, *, read_only: bool = False) -> di
             return _default_state()
         try:
             os.replace(path, f"{path}.bak-{time.strftime('%Y%m%d-%H%M%S')}")
-        except OSError:
-            return _default_state()  # couldn't keep a backup: don't overwrite the original
+        except OSError as exc:  # couldn't keep a backup: don't overwrite the original
+            raise StateError("The puzzle records are broken and could not be moved aside.") from exc
         state = _default_state()
         save_state(state, data_dir)
         return state
-    except OSError:
-        return _default_state()
+    except OSError as exc:
+        if read_only:
+            return _default_state()
+        raise StateError("The puzzle records could not be read.") from exc
 
 
 def save_state(state: dict, data_dir: Optional[str] = None) -> None:
-    """Atomically persist the state. Best-effort: never raises (puzzles must not break the board)."""
+    """Atomically persist the state. Raises `StateError` when that fails; the file before it stays."""
     path = _state_path(data_dir)
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -222,6 +230,8 @@ def save_state(state: dict, data_dir: Optional[str] = None) -> None:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as fh:
                 fh.write(json.dumps(state))
+                fh.flush()
+                os.fsync(fh.fileno())
             os.replace(tmp, path)
         except BaseException:
             try:
@@ -229,8 +239,8 @@ def save_state(state: dict, data_dir: Optional[str] = None) -> None:
             except OSError:
                 pass
             raise
-    except OSError:  # pragma: no cover - persistence must never break a solve
-        pass
+    except OSError as exc:
+        raise StateError("The puzzle records could not be saved.") from exc
 
 
 _STATE_LOCK = threading.Lock()

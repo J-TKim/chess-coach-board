@@ -333,15 +333,13 @@ def next_puzzle(
 
     if source == "your_games":
         puzzle = puzzle_mistakes.next_mistake_puzzle(state)
+        state = puzzle_flow.store_served(state, puzzle)
         if not puzzle:
-            puzzle_rating.save_state(state)
             status = puzzle_mistakes.deck_status(state)
             if not status["cards"]:
                 return {"error": "No mistake puzzles yet - analyse some of your games first."}
             return {"error": "Nothing is due today.", "deck": status}
         puzzle_session.set_current(puzzle)
-        puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
-        puzzle_rating.save_state(state)
         opp = puzzle.get("black") if puzzle.get("reviewed_side") == "white" else puzzle.get("white")
         return {
             "id": puzzle["id"],
@@ -425,11 +423,12 @@ def solve_puzzle(moves: str, explain: bool = True) -> dict:
         return {"error": "No move given."}
 
     is_mistake = prog.puzzle.get("source") == "your_games"
-    if is_mistake:
-        # Mistake puzzles are single-move, eval-threshold, unrated.
-        out = puzzle_flow.apply_mistake_move(prog, tokens[0], engine_ok=_has_engine())
-    else:
-        out = puzzle_flow.apply_solver_moves(prog, tokens)
+    with prog.all_or_nothing():
+        if is_mistake:
+            # Mistake puzzles are single-move, eval-threshold, unrated.
+            out = puzzle_flow.apply_mistake_move(prog, tokens[0], engine_ok=_has_engine())
+        else:
+            out = puzzle_flow.apply_solver_moves(prog, tokens)
 
     result: dict = dict(out)
     solved = bool(out.get("is_complete")) and not out.get("failed")

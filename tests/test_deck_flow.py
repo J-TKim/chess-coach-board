@@ -896,7 +896,7 @@ def test_interleave_with_only_a_decoy_and_retired_or_later_tactics_changes_no_de
     puzzle_rating.save_state(state)
     normal = client.get("/api/puzzle/next").json()
     assert "rating" in normal and "empty" not in normal
-    assert puzzle_rating.load_state() == {**state, "seen_ids": [normal["id"]], "aliases": {"copy:white:3": "plain:white:3"}}
+    assert puzzle_rating.load_state() == {**state, "seen_ids": [normal["id"]]}
 
 
 def test_day_counts_a_card_without_a_record(board, monkeypatch):

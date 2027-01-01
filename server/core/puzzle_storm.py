@@ -12,7 +12,8 @@ Mechanics (Lichess-storm-inspired, tuned by the constants below):
   - Difficulty ramps up as you go (`_RAMP_PER_SOLVE`), starting a little below your rating.
   - The run ends when the clock hits zero or the player ends it; the highscore is persisted then.
 
-Best-effort throughout: a storm bug must never break the board. `now` is injectable on every entry
+Best-effort: a storm bug must never break the board. Only bests that can't be read or saved raise
+(`puzzle_rating.StateError`), and the run stays open then. `now` is injectable on every entry
 point so the whole thing is unit-testable with a fake clock (no sleeping, no wall-time flakiness).
 """
 from __future__ import annotations
@@ -92,19 +93,23 @@ def get_run() -> Optional[StormRun]:
     return _RUN
 
 
-def start(state: dict, *, now: Optional[float] = None) -> dict:
+def start(*, now: Optional[float] = None) -> dict:
     """Begin a fresh storm run and serve the first puzzle. Counts as a day of practice."""
     global _RUN
     t = _now(now)
     if _RUN is not None and not _RUN.ended:
-        _finish(_RUN, state, now=t)
+        _finish(_RUN, now=t)
+
+    def practise(state: dict) -> dict:
+        puzzle_rating.touch_daily_streak(state)
+        return state
+
+    state = puzzle_rating.update_state(practise)
     seed = (int(state.get("user_seed", 0)) ^ int(t)) & 0x7FFFFFFF
     _RUN = StormRun(
         state.get("rating", 1500.0), seed, t, config.PUZZLE_STORM_DURATION,
         previous_high=int(state.get("storm_high", 0) or 0),
     )
-    puzzle_rating.touch_daily_streak(state)
-    puzzle_rating.save_state(state)
     first = _serve(_RUN, now=t)
     view = state_view(now=t)
     view["puzzle"] = first
@@ -132,23 +137,23 @@ def _serve(run: StormRun, *, now: float) -> Optional[dict]:
     }
 
 
-def next_puzzle(state: dict, *, now: Optional[float] = None) -> dict:
+def next_puzzle(*, now: Optional[float] = None) -> dict:
     """Serve the next puzzle after the current one resolved. Ends the run if the clock is up."""
     t = _now(now)
     run = _RUN
     if run is None:
         return {"ended": True, "active": False}
     if run.remaining(t) <= 0:
-        return _finish(run, state, now=t)
+        return _finish(run, now=t)
     puzzle = _serve(run, now=t)
     view = state_view(now=t)
     view["puzzle"] = puzzle
     if puzzle is None:  # exhausted the pool (very unlikely) - end gracefully
-        return _finish(run, state, now=t)
+        return _finish(run, now=t)
     return view
 
 
-def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
+def submit_move(uci: str, *, now: Optional[float] = None) -> dict:
     """Validate one solver move in the current storm puzzle and apply storm scoring.
 
     Returns per-move progress plus the live storm state. `puzzle_done` marks that the current puzzle
@@ -160,7 +165,7 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
     if run is None or run.ended:
         return {"error": "No active storm.", "ended": True}
     if run.remaining(t) <= 0:
-        return _finish(run, state, now=t)
+        return _finish(run, now=t)
 
     prog = puzzle_session.get_current()
     if prog is None:
@@ -178,7 +183,7 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
         out = {"correct": False, "puzzle_done": True, "solved": False}
         out.update(state_view(now=t))
         if run.remaining(t) <= 0:
-            return _finish(run, state, now=t, extra=out)
+            return _finish(run, now=t, extra=out)
         return out
 
     if result["is_complete"]:
@@ -208,11 +213,11 @@ def submit_move(state: dict, uci: str, *, now: Optional[float] = None) -> dict:
     return out
 
 
-def end(state: dict, *, now: Optional[float] = None) -> dict:
+def end(*, now: Optional[float] = None) -> dict:
     run = _RUN
     if run is None:
         return {"ended": True}
-    return _finish(run, state, now=_now(now))
+    return _finish(run, now=_now(now))
 
 
 def state_view(*, now: Optional[float] = None) -> dict:
@@ -234,16 +239,19 @@ def state_view(*, now: Optional[float] = None) -> dict:
     }
 
 
-def _finish(run: StormRun, state: dict, *, now: float, extra: Optional[dict] = None) -> dict:
+def _finish(run: StormRun, *, now: float, extra: Optional[dict] = None) -> dict:
     """End the run, persist the highscore + best combo, and return the final scoreboard."""
+    def keep_bests(state: dict) -> int:
+        state["storm_high"] = max(int(state.get("storm_high", 0) or 0), run.score)
+        state["storm_best_combo"] = max(int(state.get("storm_best_combo", 0) or 0), run.best_combo)
+        return state["storm_high"]
+
+    high = puzzle_rating.update_state(keep_bests)
     prog = puzzle_session.get_current()
     if not run.ended and prog is not None and prog.id in run.run_seen:
         puzzle_session.clear_current()
     run.ended = True
     run.deadline = min(run.deadline, now)
-    state["storm_high"] = max(int(state.get("storm_high", 0) or 0), run.score)
-    state["storm_best_combo"] = max(int(state.get("storm_best_combo", 0) or 0), run.best_combo)
-    puzzle_rating.save_state(state)
     view = {
         "active": False,
         "ended": True,
@@ -252,7 +260,7 @@ def _finish(run: StormRun, state: dict, *, now: float, extra: Optional[dict] = N
         "best_combo": run.best_combo,
         "misses": run.misses,
         "remaining": 0.0,
-        "high": state["storm_high"],
+        "high": high,
         "new_high": run.score > run.previous_high,
         "previous_high": run.previous_high,
         "results": run.results[-30:],

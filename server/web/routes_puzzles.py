@@ -2,8 +2,10 @@
 
 Sync handlers, like the board routes: selection/validation is pure-Python (engine-free) and the
 optional coach spawns `claude -p` in the threadpool. Everything is wrapped so a puzzle bug can
-never break the analysis board — a failure returns `{error}` rather than raising. The request
-middleware already calls `lifecycle.touch()`, so handlers don't.
+never break the analysis board — a failure returns `{error}` rather than raising. Only records that
+can't be read or saved raise (`puzzle_rating.StateError`): the request gets a 500 then, and when it is
+sent again it is judged as if it came for the first time. The request middleware already calls
+`lifecycle.touch()`, so handlers don't.
 """
 from __future__ import annotations
 
@@ -125,7 +127,7 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
     """Serve the next card of the 'from your games' deck (P3): due cards, then new ones."""
     puzzle = puzzle_mistakes.next_mistake_puzzle(state, branch=branch)
     if not puzzle:
-        puzzle_rating.save_state(state)
+        state = puzzle_flow.store_served(state, None)
         if branch:
             return JSONResponse(
                 {"empty": "No positions left in this branch today.", "deck": puzzle_mistakes.deck_status(state)}
@@ -135,11 +137,9 @@ def _mistake_puzzle_response(state: dict, branch: tuple[str | None, list[str]] |
 
 
 def _serve_mistake(state: dict, puzzle: dict) -> JSONResponse:
-    prog = puzzle_session.set_current(puzzle)
-    # Remember it so the next pick/skip serves a different position, then persist.
-    puzzle_mistakes.mark_mistake_served(state, puzzle["key"])
-    puzzle_rating.save_state(state)
-    _search_ahead(prog)
+    # Remember it so the next pick/skip serves a different position.
+    state = puzzle_flow.store_served(state, puzzle)
+    _search_ahead(puzzle_session.set_current(puzzle))
     # Play in the opponent's preceding move (when we could reconstruct it) so the solver sees the
     # move that created the position, exactly like a curated puzzle's setup move. `solve_fen` stays
     # the mistake position (the engine validates from `puzzle["fen"]`, which is unchanged).
@@ -309,8 +309,8 @@ def _books_puzzle_response(state: dict, chapter: str | None) -> JSONResponse:
     puzzle = puzzle_books.next_card(state, chapter, puzzle_session.get_current())
     if puzzle is None:
         return JSONResponse({"empty": puzzle_books.ALL_SOLVED})
-    puzzle_session.set_current(puzzle)
     puzzle_rating.update_state(lambda state: state.update(books_open=puzzle["id"]))
+    puzzle_session.set_current(puzzle)
     return JSONResponse({
         **puzzle_books.served(puzzle, state), "fen": puzzle["fen"], "solve_fen": puzzle["fen"],
         "ahead": puzzle_books.ahead(puzzle, 0),
@@ -436,17 +436,15 @@ def _already_sent(asked: dict) -> str:
 
 
 def _once(prog, body: MoveBody | AnswerBody | PuzzleIdBody, judge) -> Response:
-    if body.sent is None:
-        return judge(prog, body)
     asked = body.model_dump(exclude={"secs"})
-    with prog.judging:
+    with prog.all_or_nothing():
         if body.sent in prog.answers:
             earlier, answer = prog.answers[body.sent]
             if earlier != asked:
                 return JSONResponse({"error": _already_sent(earlier)}, status_code=409)
             return Response(answer, media_type="application/json")
         response = judge(prog, body)
-        if response.status_code == 200:
+        if body.sent is not None and response.status_code == 200:
             prog.answers[body.sent] = asked, response.body
         return response
 
@@ -517,10 +515,11 @@ def _judge_move(prog, body: MoveBody) -> JSONResponse:
         summary = None
         # The first wrong move costs the rating (Lichess-style), but we do NOT reveal the solution:
         # the user can keep trying, or press "Show solution". So no expected/solution in the response.
-        if not prog.scored:
+        if prog.scored:
+            puzzle_flow.store_tries(prog)
+        else:
             prog.failed = True
-            summary = puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=False)
-        puzzle_flow.store_tries(prog)
+            summary = puzzle_flow.score_attempt(prog, score=0.0, hinted_or_given=False, tries=prog.attempts)
         return JSONResponse({
             "correct": False, "is_complete": False, "can_retry": True, "rating": summary,
             "clue": puzzle_flow.clue(prog.puzzle, prog.ply_index),
@@ -661,14 +660,17 @@ def _hint(prog, body: PuzzleIdBody) -> JSONResponse:
 
 
 @router.post("/puzzle/giveup")
-def puzzle_giveup(body: PuzzleIdBody) -> JSONResponse:
+def puzzle_giveup(body: PuzzleIdBody) -> Response:
     """Reveal the full remaining solution and score the puzzle 0 (unrated)."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
     if prog is None or prog.id != body.id:
         return JSONResponse({"error": "No active puzzle."}, status_code=409)
+    return _once(prog, body, _give_up)
 
+
+def _give_up(prog, body: PuzzleIdBody) -> JSONResponse:
     if prog.puzzle.get("source") == "your_games":
         return JSONResponse({**puzzle_flow.reveal_mistake(prog), "lesson": note_store.coach_title(prog.puzzle["key"])})
     if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
@@ -889,7 +891,7 @@ def puzzle_explain(body: ExplainBody) -> JSONResponse:
 
 
 # --- Puzzle storm (timed rush, P4) --------------------------------------------------------------
-# Unrated: reuses the tactic selection + shared session but never touches Glicko. All best-effort.
+# Unrated: reuses the tactic selection + shared session but never touches Glicko.
 
 
 @router.post("/puzzle/storm/start")
@@ -899,8 +901,7 @@ def storm_start() -> JSONResponse:
         return _disabled()
     if not puzzles_mod._baseline():
         return JSONResponse({"error": "No puzzles available."}, status_code=404)
-    state = puzzle_rating.load_state()
-    return JSONResponse(puzzle_storm.start(state))
+    return JSONResponse(puzzle_storm.start())
 
 
 class StormMoveBody(BaseModel):
@@ -912,8 +913,7 @@ def storm_move(body: StormMoveBody) -> JSONResponse:
     """Submit one move in the current storm puzzle (storm scoring; never rated)."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    state = puzzle_rating.load_state()
-    return JSONResponse(puzzle_storm.submit_move(state, body.uci))
+    return JSONResponse(puzzle_storm.submit_move(body.uci))
 
 
 @router.get("/puzzle/storm/next")
@@ -921,8 +921,7 @@ def storm_next() -> JSONResponse:
     """Serve the next storm puzzle once the current one has resolved."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    state = puzzle_rating.load_state()
-    return JSONResponse(puzzle_storm.next_puzzle(state))
+    return JSONResponse(puzzle_storm.next_puzzle())
 
 
 @router.get("/puzzle/storm/state")
@@ -1001,5 +1000,4 @@ def storm_end() -> JSONResponse:
     """End the current run (also on leaving storm mode). Persists the highscore, returns the final scoreboard."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
-    state = puzzle_rating.load_state()
-    return JSONResponse(puzzle_storm.end(state))
+    return JSONResponse(puzzle_storm.end())

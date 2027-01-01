@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import threading
 import time
-from typing import Optional
+from contextlib import contextmanager
+from typing import Iterator, Optional
 
+from . import puzzle_rating
 from .puzzle_ahead import SearchAhead
 
 
@@ -50,6 +52,17 @@ class PuzzleProgress:
             "ply_index": self.ply_index,
             "secs": round(time.time() - self.started_at, 1),
         })
+
+    @contextmanager
+    def all_or_nothing(self) -> Iterator[None]:
+        with self.judging:
+            puzzle = {key: value.copy() if isinstance(value, list) else value for key, value in self.puzzle.items()}
+            before = {**vars(self), "puzzle": puzzle, "tried": self.tried.copy()}
+            try:
+                yield
+            except puzzle_rating.StateError:
+                vars(self).update(before)
+                raise
 
 
 _CURRENT: Optional[PuzzleProgress] = None

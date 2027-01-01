@@ -269,7 +269,7 @@ def apply_move(prog, token: str, secs: float | None, *, guard=None) -> dict:
     result = {
         **attempt, "phase": "done", "outcome": final or after, "counted": counted,
         "median_secs": puzzle_scan._median([move["secs"] for move in moves]),
-        "day": day_status(puzzle_rating.load_state()),
+        "day": day_status(puzzle_rating.load_state(read_only=True)),
     }
     if not ok:
         sans = lines.pv_to_san(board, shown, max_plies=explainer.LINE_PLIES)
