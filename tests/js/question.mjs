@@ -1,7 +1,7 @@
 // The six exercises up to the answer: what the header and the question say, the second tap of a touch screen, the ways back, the
 // two keys, and the page without a card. The whole page runs on the real index.html, with made-up cards.
 import assert from "node:assert/strict";
-import { Chess, html, load, unnumbered, validateFen, wholePage } from "./dom.mjs";
+import { Chess, Failure, html, load, unnumbered, validateFen, wholePage } from "./dom.mjs";
 
 const app = wholePage("({ navigate, onUserMove, onPuzzleSquare })");
 const noop = () => {};
@@ -639,6 +639,29 @@ for (const missing of [{ prompt: "" }, { legal_moves: undefined }, { legal_moves
   await page.press("pz-undo");
   assert.equal(page.shows("pz-prompt-sub"), "Where does the best move go?");
 }
+// What the page has to say about the card before stands in the same line on every kind of card, and the question stays as it is. It is
+// gone as soon as the user answers.
+for (const options of [touch, {}]) {
+  for (const [source, answer, words] of [
+    ["scan", page => page.press("pz-scan-yes")], ["safety", page => page.press("pz-safety-safe")], ["safety", page => page.press("pz-safety-unsafe")],
+    ["lines", async page => { await page.tap("b5"); await page.tap("c6"); }], ["lichess", page => page.play("c4f7")],
+    ["your_games", page => page.play("c4f7")], ["endgame", page => page.play("a1a3"), "Thinking…"],
+  ]) {
+    const session = { chessAppSession: "1", pzMoves: JSON.stringify([{ id: "card-0", uci: "a2a4", sent: 1 }]) };
+    const refuses = { "/api/puzzle/moves": new Failure({ error: "Made up." }, 409) };
+    const page = await start(refuses, { ...options, session, late: "/api/puzzle/moves" });
+    await page.open(source);
+    await page.arrive();
+    await page.pass(1000);
+    assert.deepEqual([page.shows("pz-status"), text(page.$("route-message"))], ["Your last move may not be on record.", ""], source);
+    assert.deepEqual(question(page), question(await opened(source, {}, options)));
+    for (const url of ["/api/puzzle/answer", "/api/puzzle/move"]) page.hold(url);
+    await answer(page);
+    if (page.shows("pz-confirm") && !page.$("pz-confirm").disabled) await page.press("pz-confirm");
+    assert.equal(page.shows("pz-status"), words ?? "", source);
+  }
+}
+
 // An answer that the server does not take leaves the question, and Retry asks for the next card.
 {
   const page = await opened("lines", { "/api/puzzle/answer": { error: "Made up." } });
