@@ -15,10 +15,18 @@ import ipaddress
 import os
 import struct
 import subprocess
+import tempfile
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 
 import chess.engine
 import pytest
+
+# A thread that outlives its test finds the data folder from before the test. So that is a folder of this run from the start,
+# and never the user's own one.
+_RUN_DATA = tempfile.TemporaryDirectory(prefix="chess-tests-", ignore_cleanup_errors=True)
+os.environ["CHESS_DATA_DIR"] = _RUN_DATA.name
 
 from server import config
 from server.core import puzzle_flow, puzzle_rating
@@ -37,6 +45,23 @@ def streak_clock(monkeypatch):
 @pytest.fixture(autouse=True)
 def _temporary_data_dir(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DATA_DIR", str(tmp_path))
+
+
+@pytest.fixture(autouse=True)
+def _no_thread_outlives_its_test(monkeypatch):
+    # It would go on without the data folder and the fakes of its test. With `monkeypatch` as an argument they are still there
+    # while the test waits for its threads. Only the idle workers of the board's own pool stay (`routes_board`).
+    before = threading.enumerate()
+    yield
+    own = [
+        thread for thread in threading.enumerate()
+        if thread not in before and not thread.name.startswith("ThreadPoolExecutor-")
+    ]
+    end = time.monotonic() + 20
+    for thread in own:
+        thread.join(max(0, end - time.monotonic()))
+    left = [thread.name for thread in own if thread.is_alive()]
+    assert left == [], f"threads outlived the test: {left}"
 
 
 @pytest.fixture(autouse=True)
