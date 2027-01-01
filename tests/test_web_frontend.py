@@ -1003,7 +1003,7 @@ def test_the_name_of_a_long_chapter_ends_in_dots_and_its_list_shows_all_of_it():
     assert "text-overflow: ellipsis; white-space: nowrap;" in _declared("#book-chapter") and "overflow: hidden;" in _declared("#book-chapter")
     name = _declared("#book-chapter", PHONE)
     assert "display: -webkit-box;" in name and "-webkit-box-orient: vertical;" in name and "-webkit-line-clamp: 2;" in name
-    assert "white-space: normal;" in name and "text-align: center;" in name
+    assert "white-space: normal;" in name and "text-align: center;" in name and "text-wrap: balance;" in name
     assert "line-clamp" not in _declared("#book-chapter") + _declared("#book-chapter", LAPTOP)
     # The header is no higher for it: the title, two lines and the 2px below them fill its first line. One line is still enough for a finger.
     title = _line(f"font: {_of(_declared(':root'), '--heading')};")
@@ -1100,6 +1100,11 @@ def test_the_result_of_every_exercise():
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_books_from_its_row_on_today_to_the_last_chapter():
     subprocess.run(["node", Path(__file__).parent / "js/books.mjs"], check=True, timeout=30)
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
+def test_a_move_of_the_line_shows_at_once_and_its_request_keeps_the_record():
+    subprocess.run(["node", Path(__file__).parent / "js/ahead.mjs"], check=True, timeout=30)
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
@@ -2309,7 +2314,7 @@ def test_the_scan_card_starts_locked_and_posts_only_the_call_and_id():
     assert "if (scan) applyScan(p);" in apply and '(!scan || scanPhase === "line")' in apply
     assert "odds" not in _body(training_js, "function applyScan(")
     call = _body(training_js, "async function scanCall(")
-    assert 'cardRequest("/api/puzzle/answer", () => ({ id: puzzleData.id, call }))' in call
+    assert 'sendMove("/api/puzzle/answer", { id: puzzleData.id, call })' in call
     assert "renderPuzzleBoard(true);" in call and "finishScan(res);" in call
 
 
@@ -2409,8 +2414,8 @@ def test_unsafe_then_a_tapped_square_posts_the_answer():
     tap = _body(training_js, "export function onPuzzleSquare(")
     assert 'if (answerPhase === "pick") sendAnswer("unsafe", square);' in tap
     answer = _body(training_js, "async function sendAnswer(")
-    assert 'cardRequest("/api/puzzle/answer"' in answer and "{ id: puzzleData.id, call, square }" in answer
-    assert 'method: "POST"' in _body(training_js, "function cardRequest(")
+    assert 'sendMove("/api/puzzle/answer"' in answer and "{ id: puzzleData.id, call, square }" in answer
+    assert 'method: "POST"' in _body(training_js, "function sending(")
     assert "pzStatus(res.error);" in answer and "finishAnswer(res);" in answer
 
 
@@ -2418,7 +2423,7 @@ def test_unsafe_opens_the_pick_and_change_answer_leads_back():
     # Only the piece that is sent counts, so until then both answers stay open.
     training_js = _served_js("training.js")
     pick = _body(training_js, "function safetyUnsafe(")
-    assert 'answerPhase = "pick";' in pick and "cardRequest" not in pick and "disabled" not in pick
+    assert 'answerPhase = "pick";' in pick and "sendMove" not in pick and "disabled" not in pick
     wiring = _body(training_js, "export function initTraining(")
     assert '$("pz-change").addEventListener("click", () => { if (!puzzleBusy) askSafety(); });' in wiring
     answer = _body(training_js, "async function sendAnswer(")

@@ -256,11 +256,18 @@ def test_attempts_without_problems_write_nothing(tmp_path, empty_file):
 
 
 # --- the card ------------------------------------------------------------------------------------
-def test_a_card_shows_the_position_and_its_chapter_but_no_solution(ask):
+NOT_RIGHT = {"correct": False, "is_complete": False}
+LADDER_AHEAD = [
+    {"moves": {"a7a2": {"correct": True, "is_complete": False, "opponent_reply_uci": "h1g1"}}, "others": NOT_RIGHT},
+    {"moves": {"b8b1": {"correct": True, "is_complete": True}}, "others": NOT_RIGHT},
+]
+
+
+def test_a_card_shows_the_position_and_its_chapter_and_tells_the_right_moves_to_the_page(ask):
     write(problem("a1", LADDER), problem("a2"))
     assert ask("next", source="books") == {
         "id": "books-a1", "source": "books", "fen": LADDER["fen"], "solve_fen": LADDER["fen"], "side_to_move": "black",
-        "themes": [], "your_rating": 1500, "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 2},
+        "themes": [], "your_rating": 1500, "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 2}, "ahead": LADDER_AHEAD,
     }
 
 
@@ -270,12 +277,12 @@ def test_a_reload_finds_the_card_where_it_stood(ask, move):
     start = {
         "active": True, "finished": False, "source": "books", "id": "books-a1", "fen": LADDER["fen"], "setup_move": None,
         "setup_san": None, "side_to_move": "black", "themes": [], "your_rating": 1500, "failed": False, "hinted": False,
-        "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 1},
+        "chapter": {"id": 0, "title": "Forks", "done": 0, "total": 1}, "ahead": LADDER_AHEAD,
     }
     assert ask("current") == start
     move("a7a2")
     assert ask("current") == {
-        **start, "fen": "1r4k1/8/8/8/8/8/r7/6K1 b - - 2 2", "setup_move": "h1g1", "setup_san": "Kg1",
+        **start, "fen": "1r4k1/8/8/8/8/8/r7/6K1 b - - 2 2", "setup_move": "h1g1", "setup_san": "Kg1", "ahead": LADDER_AHEAD[1:],
     }
     move("b8b1")
     assert ask("current")["finished"] is True

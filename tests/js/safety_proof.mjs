@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { Chess, read, tag, training, trainingGlobals } from "./dom.mjs";
+import { Chess, read, tag, training, trainingGlobals, unnumbered } from "./dom.mjs";
 
 const helpers = read("main.js").match(/export function (?:computeDests|turnColor|isPromotion|addChatMsg)\([^]*?\n\}/g).join("\n");
 const tick = () => new Promise(resolve => setImmediate(resolve));
@@ -52,7 +52,7 @@ const context = {
   async fetch(url, options) {
     if (url === "/api/puzzle/next?source=safety") return { json: () => ({ ...card }) };
     if (url === "/api/puzzle/state") return { json: () => null };
-    posts.push([url, options.method, JSON.parse(options.body)]);
+    posts.push([url, options.method, unnumbered(JSON.parse(options.body))]);
     return { json: url === "/api/puzzle/answer" ? () => prove : reply };
   },
 };
@@ -101,9 +101,12 @@ await startProof("safe");
 await startProof();
 await api.onPuzzleMove("f6", "g8");
 assert.equal(posts.length, 0);
-for (reply of [
-  () => { throw new Error("offline"); }, () => ({ error: "Stale card" }), () => ({}), () => ({ found: true }), () => ({ phase: "done" }),
+// Without an answer the same is sent six times before the page gives up.
+for (const [answer, times] of [
+  [() => { throw new Error("offline"); }, 6], [() => ({ error: "Stale card" }), 1], [() => ({}), 1], [() => ({ found: true }), 1],
+  [() => ({ phase: "done" }), 1],
 ]) {
+  reply = answer;
   await api.onPuzzleMove("h5", "f3");
   assert.equal(board.fen, prove.fen);
   assert.deepEqual([...board.lastMove], ["g8", "f6"]);
@@ -111,7 +114,7 @@ for (reply of [
   assert.equal($("pz-result").hidden, true);
   assert.equal($("pz-solution").hidden, false);
   assert.notEqual($("pz-status").textContent, "Checking…");
-  assert.deepEqual(posts.pop(), ["/api/puzzle/move", "POST", { id: card.id, uci: "h5f3" }]);
+  assert.deepEqual(posts.splice(0), Array(times).fill(["/api/puzzle/move", "POST", { id: card.id, uci: "h5f3" }]));
 }
 reply = () => reveal;
 await api.onPuzzleMove("h5", "f3");

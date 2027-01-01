@@ -27,11 +27,14 @@ import chess
 
 from .. import config
 from ..insights.report import TOP
+from ..insights.tagger import play
 from . import puzzle_shards
 from .lines import parse_move
 
 _BASELINE = Path(__file__).resolve().parent.parent / "data" / "puzzles" / "baseline.jsonl.gz"
 DAILY_GOAL = 10
+RIGHT = {"correct": True, "is_complete": True}
+WRONG = {"correct": False, "is_complete": False}
 
 # Selection: start with a tight band around the user's rating and widen until we have enough.
 _BAND = 100
@@ -407,6 +410,31 @@ def to_uci(fen: str, token: str) -> Optional[str]:
         return None
 
 
+def right_answers(puzzle: dict, ply_index: int, *, any_mate: bool = False) -> dict[str, dict]:
+    moves = puzzle.get("moves", [])
+    if ply_index < 0 or ply_index >= len(moves):
+        return {}
+    board = chess.Board(puzzle["fen"])
+    try:
+        for m in moves[:ply_index]:
+            board.push_uci(m)
+    except ValueError:
+        return {}
+    reply = moves[ply_index + 1:ply_index + 2]
+    stored = {"correct": True, "is_complete": not reply, **({"opponent_reply_uci": reply[0]} if reply else {})}
+    # Branch tolerance: at a mate leaf any legal mating move counts.
+    mates = [move.uci() for move in board.legal_moves if play(board, [move]).is_checkmate()] if any_mate or not reply else []
+    return {moves[ply_index]: stored, **dict.fromkeys(mates, RIGHT)}
+
+
+def answers_ahead(
+    puzzle: dict, ply_index: int, answers: Callable[[dict, int], dict] = right_answers, others: Optional[dict] = WRONG,
+) -> list[dict]:
+    return [
+        {"moves": answers(puzzle, ply), "others": others} for ply in range(ply_index, len(puzzle.get("moves", [])), 2)
+    ]
+
+
 def validate_step(puzzle: dict, ply_index: int, uci: str) -> dict:
     """Is `uci` the expected solution move at `ply_index` (into `puzzle['moves']`)?
 
@@ -414,45 +442,9 @@ def validate_step(puzzle: dict, ply_index: int, uci: str) -> dict:
     final solver move, any legal move that delivers checkmate is accepted (mate-leaf tolerance).
     Returns `{correct, is_complete, expected_uci, opponent_reply_uci}`.
     """
-    moves = puzzle.get("moves", [])
-    if ply_index < 0 or ply_index >= len(moves):
-        return {"correct": False, "is_complete": False, "expected_uci": None, "opponent_reply_uci": None}
-
-    board = chess.Board(puzzle["fen"])
-    try:
-        for m in moves[:ply_index]:
-            board.push_uci(m)
-    except ValueError:
-        return {"correct": False, "is_complete": False, "expected_uci": None, "opponent_reply_uci": None}
-
-    expected = moves[ply_index]
-    is_last = ply_index == len(moves) - 1
-    correct = uci == expected
-
-    if not correct and is_last:
-        # Branch tolerance: at a mate leaf any legal mating move counts.
-        try:
-            mv = chess.Move.from_uci(uci)
-            if mv in board.legal_moves:
-                test = board.copy(stack=False)
-                test.push(mv)
-                if test.is_checkmate():
-                    correct = True
-        except ValueError:
-            pass
-
-    if not correct:
-        return {"correct": False, "is_complete": False, "expected_uci": expected, "opponent_reply_uci": None}
-
-    next_index = ply_index + 1
-    if next_index >= len(moves):
-        return {"correct": True, "is_complete": True, "expected_uci": expected, "opponent_reply_uci": None}
-    return {
-        "correct": True,
-        "is_complete": False,
-        "expected_uci": expected,
-        "opponent_reply_uci": moves[next_index],
-    }
+    right = right_answers(puzzle, ply_index)
+    expected = puzzle["moves"][ply_index] if right else None
+    return {"opponent_reply_uci": None, **right.get(uci, WRONG), "expected_uci": expected}
 
 
 def position_fen(puzzle: dict, ply_index: int) -> str:

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { Chess, tag, training, trainingGlobals, validateFen } from "./dom.mjs";
+import { Chess, tag, training, trainingGlobals, unnumbered, validateFen } from "./dom.mjs";
 
 const chess = new Chess();
 const start = chess.fen();
@@ -61,7 +61,7 @@ let context = {
       assert.equal(opts.method, "POST");
       assert.equal(opts.signal, undefined);
     }
-    requests.push(opts?.body ? JSON.parse(opts.body) : "next");
+    requests.push(opts?.body ? unnumbered(JSON.parse(opts.body)) : "next");
     if (requests.length === 1) {
       return new Promise((_, reject) => opts?.signal?.addEventListener("abort", () => reject(opts.signal.reason)));
     }
@@ -271,7 +271,11 @@ await retry;
 for (const failure of [new Error("offline"), { error: "Try again" }, null, { ...result, line: { base: "stale" } }]) {
   tap("e5");
   const failed = tap("f7");
-  await respond(failure);
+  // Without an answer the same is sent six times before the page gives up.
+  for (let i = 0; i < (failure instanceof Error ? 6 : 1); i++) {
+    await respond(failure);
+    await tick();
+  }
   await failed;
   ready();
   assert.ok($("pz-status").textContent && !snapshot().done);

@@ -14,7 +14,7 @@ import shutil
 
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel
 
 from server import config
@@ -157,6 +157,7 @@ def _serve_mistake(state: dict, puzzle: dict) -> JSONResponse:
         "win_drop": round(float(puzzle.get("win_drop", 0.0) or 0.0), 1),
         "games": puzzle.get("games", 1),
         "dates": puzzle.get("dates", []),
+        "ahead": puzzle_flow.mistake_ahead(puzzle),
         "deck": puzzle.get("deck"),
         "badge": {
             "white": puzzle.get("white"),
@@ -218,8 +219,10 @@ def puzzle_next(
     moves: str | None = None,
     chapter: int | None = None,
 ) -> JSONResponse:
-    """Select a puzzle a little below the user's rating; auto-play the setup move; never reveal the solution.
+    """Select a puzzle a little below the user's rating; auto-play the setup move.
 
+    The solution stands only in `ahead`: the answers to the right moves at every own place, so that the page can show
+    one at once. The page shows nothing of it before the move.
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
     of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
@@ -288,6 +291,7 @@ def puzzle_next(
         "your_rating": int(round(state["rating"])),
         "game_url": puzzle.get("game_url"),
         "trained_themes": themes or [],
+        "ahead": puzzles_mod.answers_ahead(puzzle, 1),
     })
 
 
@@ -299,7 +303,10 @@ def _books_puzzle_response(state: dict, chapter: int | None) -> JSONResponse:
         return JSONResponse({"empty": puzzle_books.ALL_SOLVED})
     puzzle_session.set_current(puzzle)
     puzzle_rating.update_state(lambda state: state.update(books_open=puzzle["id"]))
-    return JSONResponse({**puzzle_books.served(puzzle, state), "fen": puzzle["fen"], "solve_fen": puzzle["fen"]})
+    return JSONResponse({
+        **puzzle_books.served(puzzle, state), "fen": puzzle["fen"], "solve_fen": puzzle["fen"],
+        "ahead": puzzle_books.ahead(puzzle, 0),
+    })
 
 
 @router.get("/puzzle/books")
@@ -402,6 +409,38 @@ class MoveBody(BaseModel):
     uci: str
     secs: float | None = None
     reply: bool = False
+    sent: float | None = None
+
+
+class AnswerBody(BaseModel):
+    id: str
+    call: str
+    square: str | None = None
+    uci: str | None = None
+    sent: float | None = None
+
+
+def _already_sent(asked: dict) -> str:
+    if uci := asked["uci"]:
+        return f"Your move {uci[:2]}–{uci[2:]} was already sent. Play it again to see the answer."
+    answer = ", ".join(filter(None, (asked["call"].replace("_", " ").capitalize(), asked["square"])))
+    return f"Your answer “{answer}” was already sent. Give it again to see the result."
+
+
+def _once(prog, body: MoveBody | AnswerBody | PuzzleIdBody, judge) -> Response:
+    if body.sent is None:
+        return judge(prog, body)
+    asked = body.model_dump(exclude={"secs"})
+    with prog.judging:
+        if body.sent in prog.answers:
+            earlier, answer = prog.answers[body.sent]
+            if earlier != asked:
+                return JSONResponse({"error": _already_sent(earlier)}, status_code=409)
+            return Response(answer, media_type="application/json")
+        response = judge(prog, body)
+        if response.status_code == 200:
+            prog.answers[body.sent] = asked, response.body
+        return response
 
 
 def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
@@ -418,14 +457,17 @@ def _mistake_move(prog, uci: str, reply: bool = False) -> JSONResponse:
 
 
 @router.post("/puzzle/move")
-def puzzle_move(body: MoveBody) -> JSONResponse:
+def puzzle_move(body: MoveBody) -> Response:
     """Validate the solver's move at the current step; advance, fail, or complete the puzzle."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
     if prog is None or prog.id != body.id:
         return JSONResponse({"error": "No active puzzle (load one first)."}, status_code=409)
+    return _once(prog, body, _judge_move)
 
+
+def _judge_move(prog, body: MoveBody) -> JSONResponse:
     if prog.puzzle.get("source") == "your_games":
         return _mistake_move(prog, body.uci, body.reply)
     if prog.puzzle.get("source") == puzzle_endgame.SOURCE:
@@ -494,13 +536,24 @@ def puzzle_move(body: MoveBody) -> JSONResponse:
 
 class PuzzleIdBody(BaseModel):
     id: str
+    sent: float | None = None
 
 
-class AnswerBody(BaseModel):
-    id: str
-    call: str
-    square: str | None = None
-    uci: str | None = None
+class WaitingBody(BaseModel):
+    moves: list[MoveBody | PuzzleIdBody]
+
+
+@router.post("/puzzle/moves")
+def puzzle_moves(body: WaitingBody) -> Response:
+    answer: Response = JSONResponse({})
+    for asked in body.moves:
+        if isinstance(asked, PuzzleIdBody):
+            puzzle_hint(asked)
+            continue
+        answer = puzzle_move(asked)
+        if answer.status_code != 200:
+            break
+    return answer
 
 
 @router.get("/puzzle/refutation")
@@ -513,33 +566,41 @@ def puzzle_refutation(id: str, uci: str) -> JSONResponse:
     return JSONResponse(puzzle_flow.refutation(prog, uci))
 
 
-@router.post("/puzzle/answer")
-def puzzle_answer(body: AnswerBody) -> JSONResponse:
-    if not config.PUZZLES_ENABLED:
-        return _disabled()
-    prog = puzzle_session.get_current()
-    source = prog.puzzle.get("source") if prog is not None and prog.id == body.id else None
-    if source == puzzle_scan.SOURCE:
+def _judge_call(prog, body: AnswerBody) -> JSONResponse:
+    if prog.puzzle["source"] == puzzle_scan.SOURCE:
         result = puzzle_scan.answer(prog, body.call, engine_ok=_engine_free())
-    elif source == puzzle_safety.SOURCE:
+    elif prog.puzzle["source"] == puzzle_safety.SOURCE:
         result = puzzle_safety.answer(prog, body.call, body.square, engine_ok=_engine_free())
-    elif source == puzzle_lines.SOURCE:
-        result = puzzle_lines.answer(prog, body.call, body.uci)
     else:
-        return JSONResponse(
-            {"error": "No active Tactic or not?, Safety or Line vision card (load one first)."}, status_code=409,
-        )
+        result = puzzle_lines.answer(prog, body.call, body.uci)
     return JSONResponse(result, status_code=400 if result.get("error") else 200)
 
 
+@router.post("/puzzle/answer")
+def puzzle_answer(body: AnswerBody) -> Response:
+    if not config.PUZZLES_ENABLED:
+        return _disabled()
+    prog = puzzle_session.get_current()
+    calls = (puzzle_scan.SOURCE, puzzle_safety.SOURCE, puzzle_lines.SOURCE)
+    if prog is None or prog.id != body.id or prog.puzzle.get("source") not in calls:
+        return JSONResponse(
+            {"error": "No active Tactic or not?, Safety or Line vision card (load one first)."}, status_code=409,
+        )
+    return _once(prog, body, _judge_call)
+
+
 @router.post("/puzzle/hint")
-def puzzle_hint(body: PuzzleIdBody) -> JSONResponse:
+def puzzle_hint(body: PuzzleIdBody) -> Response:
     """Reveal the piece to move at the current step (and make the attempt unrated)."""
     if not config.PUZZLES_ENABLED:
         return _disabled()
     prog = puzzle_session.get_current()
     if prog is None or prog.id != body.id:
         return JSONResponse({"error": "No active puzzle."}, status_code=409)
+    return _once(prog, body, _hint)
+
+
+def _hint(prog, body: PuzzleIdBody) -> JSONResponse:
     # "From your games" mistake puzzles have no forced `moves` line — hint the engine's best move
     # (from the original analysis) instead. They're already unrated, so no rating consequence.
     if prog.puzzle.get("source") == puzzle_scan.SOURCE:
@@ -677,7 +738,8 @@ def puzzle_current() -> JSONResponse:
     """The in-progress puzzle, so a browser reload can resume the same puzzle at the same spot.
 
     Returns the position the solver is currently facing (the forced line replayed up to the current
-    ply), the opponent's move that led to it and the solving colour, never the solution.
+    ply), the opponent's move that led to it and the solving colour. `ahead` has the answers to the right
+    moves from here on, as in `/puzzle/next`.
     `{active: false}` if nothing is in progress (e.g. the server restarted) -> the frontend just loads
     a fresh puzzle.
     """
@@ -713,6 +775,7 @@ def puzzle_current() -> JSONResponse:
             "win_drop": round(float(p.get("win_drop", 0.0) or 0.0), 1),
             "games": p.get("games", 1),
             "dates": p.get("dates", []),
+            "ahead": puzzle_flow.mistake_ahead(p),
             "badge": {
                 "white": p.get("white"), "black": p.get("black"),
                 "speed": p.get("speed"), "date": p.get("date"),
@@ -730,6 +793,7 @@ def puzzle_current() -> JSONResponse:
             "setup_san": puzzle_flow._reply_san(p, prog.ply_index - 1, reply),
             "failed": prog.failed,
             "hinted": prog.hints_used > 0,
+            "ahead": puzzle_books.ahead(p, prog.ply_index),
         })
 
     enriched = puzzles_mod._with_side(p)  # gives the solver's colour
@@ -748,6 +812,7 @@ def puzzle_current() -> JSONResponse:
         "failed": prog.failed,
         "hinted": prog.hints_used > 0,
         "game_url": p.get("game_url"),
+        "ahead": puzzles_mod.answers_ahead(p, prog.ply_index),
     })
 
 
@@ -855,7 +920,7 @@ def puzzle_solution(id: str) -> JSONResponse:
     """A curated puzzle's solver line, so a FINISHED puzzle can be stepped through on the board.
 
     Reveal-on-demand: only fetched once a puzzle is resolved (a solve/Show-solution in the Solve
-    trainer, or a post-run Storm review), so a live puzzle never carries its solution.
+    trainer, or a post-run Storm review). Until then the page has only `ahead` of `/puzzle/next`.
     `solution_uci`/`solution_san` start at the solver's first move (the setup move that reaches
     `solve_fen` is omitted). Unknown id (e.g. a "from your games" mistake puzzle) -> 404.
     """

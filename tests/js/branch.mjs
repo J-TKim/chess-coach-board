@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { runInNewContext } from "node:vm";
-import { Chess, html, read, script, tag, training, trainingGlobals, validateFen } from "./dom.mjs";
+import { Chess, html, read, script, tag, training, trainingGlobals, unnumbered, validateFen } from "./dom.mjs";
 
 const insights = script("insights.js");
 const main = read("main.js")
@@ -113,7 +113,7 @@ function load(entry = null, saved = {}, address = "http://localhost/") {
     escapeHtml: String, renderMarkdown: String, drawArrows: noop,
     arrowShape: (uci, brush) => ({ orig: uci.slice(0, 2), dest: uci.slice(2, 4), brush }), shapesOn: (fen, side, shapes) => shapes,
     fetch: async (url, options) => {
-      const body = options?.body && JSON.parse(options.body);
+      const body = options?.body && unnumbered(JSON.parse(options.body));
       if (url.startsWith("/api/puzzle/next?") || url === "/api/puzzle/day" || body) requests.push(body ? [url, body] : url);
       return { ok: true, json: () => structuredClone(answers[url.split("?")[0]]?.(body, url) ?? {}) };
     },

@@ -29,6 +29,8 @@ class PuzzleProgress:
         self.started_at: float = time.time()
         self.stop = threading.Event()
         self.search: Optional[threading.Thread] = None
+        self.judging = threading.Lock()
+        self.answers: dict[float, tuple[dict, bytes]] = {}
 
     @property
     def id(self) -> str:
@@ -60,6 +62,8 @@ def _change_to(prog: Optional[PuzzleProgress]) -> None:
 
 def set_current(puzzle: dict) -> PuzzleProgress:
     prog = PuzzleProgress(puzzle)
+    if _CURRENT is not None and _CURRENT.id == prog.id:
+        prog.answers = _CURRENT.answers
     _change_to(prog)
     return prog
 

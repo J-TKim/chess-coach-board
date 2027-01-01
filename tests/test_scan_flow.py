@@ -28,6 +28,7 @@ from server.core import puzzle_mistakes
 from server.core import puzzle_rating
 from server.core import puzzle_scan as ps
 from server.core import puzzle_session
+from server.core import puzzles
 from server.insights import __main__ as insights_cli
 from server.insights import tactic_cards
 from server.insights.tactic_cards import NO_TACTIC, TACTIC
@@ -231,7 +232,13 @@ def test_calling_tactic_unlocks_the_line_and_shows_the_detectors_count(board):
     client, _, _ = board
     _serve(board, FORK)
     res = _call(client, FORK["id"], TACTIC).json()
-    assert res == {"phase": "line", "count": FORK["count"], "odds": tactic_cards.odds_line(ODDS, FORK["count"])}
+    assert res == {
+        "phase": "line", "count": FORK["count"], "odds": tactic_cards.odds_line(ODDS, FORK["count"]),
+        "ahead": [
+            {"moves": {"b5c7": {"correct": True, "is_complete": False, "opponent_reply_uci": "e8d7"}}, "others": None},
+            {"moves": {"c7a8": {"correct": True, "is_complete": True}}, "others": None},
+        ],
+    }
     assert _call(client, FORK["id"], TACTIC).status_code == 400
     prog = puzzle_session.get_current()
     assert prog is not None and "chips" not in prog.puzzle
@@ -286,8 +293,16 @@ def test_another_move_that_keeps_the_win_counts_and_the_line_follows_the_engine(
     _serve(board, FORK)
     _call(client, FORK["id"], TACTIC)
     first = _move(client, FORK["id"], "e1d2").json()
-    assert first == {"correct": True, "is_complete": False, "verdict": "keeps", "opponent_reply_uci": "e8d8"}
-    assert _move(client, FORK["id"], "b5c7").json()["opponent_reply_uci"] == "d8d7"
+    # The list that came with the call no longer fits, so the answer brings the rest of the new line.
+    assert first == {
+        "correct": True, "is_complete": False, "verdict": "keeps", "opponent_reply_uci": "e8d8", "ahead": [
+            {"moves": {"b5c7": {"correct": True, "is_complete": False, "opponent_reply_uci": "d8d7"}}, "others": None},
+            {"moves": {"c7a8": {"correct": True, "is_complete": True}}, "others": None},
+        ],
+    }
+    assert _move(client, FORK["id"], "b5c7").json() == {
+        "correct": True, "is_complete": False, "verdict": "line", "opponent_reply_uci": "d8d7",
+    }
     done = _move(client, FORK["id"], "c7a8").json()
     assert done["result"]["ok"] is True and done["result"]["credit"]["text"] == "Line: 3 of 3 moves right first time"
     assert done["result"]["line"]["sans"] == ["Kd2", "Kd8", "Nc7", "Kd7", "Nxa8"]
@@ -316,6 +331,37 @@ def test_a_repeat_check_comes_from_the_engine_cache_even_after_a_restart(board, 
     prog = puzzle_session.set_current(ps._puzzle(FORK, ODDS))
     ps.answer(prog, TACTIC)
     assert ps.apply_move(prog, "e1d2")["verdict"] == "keeps" and len(searches) == 1
+
+
+@pytest.mark.parametrize("card, right", [
+    pytest.param(FORK, [["b5c7"], ["c7a8"]], id="two-moves"),
+    # Here a mate counts at every move.
+    pytest.param(MATE, [["d2d4", "a1a8"]], id="a-mate-instead-of-the-last-move"),
+    pytest.param(dict(_card("scn-h-mates", "6k1/1p3ppp/8/1n6/8/8/3Q1PPP/R5K1 b - - 0 1", "b5d4", ["d2d4", "b7b6", "d4d8"]), plies=3),
+                 [["d2d4", "a1a8"], ["d4d8", "a1a8"]], id="a-mate-instead-of-any-move"),
+    pytest.param(MATE_IN_ONE, [["a1a8", "d2d8"]], id="two-mates"),
+    pytest.param(MATE_IN_TWO, [["a2a7"], ["b1b8"]], id="a-mate-in-two"),
+    pytest.param(DECOY, [], id="no-tactic"),
+])
+def test_the_list_that_comes_with_the_call_agrees_with_every_answer(board, monkeypatch, card, right):
+    client, _, searches = board
+    monkeypatch.setattr(rp, "_has_engine", lambda: False)
+    served = _serve(board, card)
+    assert "ahead" not in served and "ahead" not in client.get("/api/puzzle/current").json()
+    ahead = _call(client, card["id"], TACTIC).json()["ahead"]
+    assert [sorted(step["moves"]) for step in ahead] == [sorted(ucis) for ucis in right]
+    for number, step in enumerate(ahead):
+        ply = 1 + 2 * number
+        fen = puzzles.position_fen({"fen": card["prev_fen"], "moves": [card["setup"], *card["line"]]}, ply)
+        for move in chess.Board(fen).legal_moves:
+            prog = puzzle_session.set_current(ps._puzzle(card, ODDS))
+            ps.answer(prog, TACTIC)
+            prog.ply_index = ply
+            answer = _move(client, card["id"], move.uci()).json()
+            known = step["moves"].get(move.uci(), step["others"])
+            # Only the engine could say whether another move is as good.
+            assert known.items() <= answer.items() if known else answer["needs_engine"], move.uci()
+    assert searches == []
 
 
 def test_a_slower_win_is_good_but_not_first_time_right(board):
@@ -530,7 +576,8 @@ def test_a_decoy_called_tactic_looks_like_a_tactic_card_until_the_first_move(boa
     client, _, searches = board
     _serve(board, DECOY)
     unlocked = _call(client, DECOY["id"], TACTIC).json()
-    assert set(unlocked) == {"phase", "count", "odds"} and unlocked["phase"] == "line"
+    assert set(unlocked) == {"phase", "count", "odds", "ahead"} and unlocked["phase"] == "line"
+    assert unlocked["ahead"] == []
     res = _move(client, DECOY["id"], "f3e5").json()
     assert (res["correct"], res["is_complete"], res["false_alarm"]) == (False, True, True)
     result = res["result"]

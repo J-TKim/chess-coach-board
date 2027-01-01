@@ -1214,11 +1214,12 @@ def test_a_wrong_try_says_when_it_was_played_before(board, monkeypatch, tries, m
         assert (answer["correct"], answer["repeat"]) == (False, repeat)
 
 
-# The fields of a card before it is answered. Nothing about the list of a card or the line may join them.
+# The fields of a card before it is answered. Nothing about the list of a card may join them. `ahead` has the better move for the
+# page, which shows that move as right before the server has judged it. The chat tool gets none of it.
 NEXT_FIELDS = {
     "id", "source", "fen", "solve_fen", "setup_move", "setup_san", "side_to_move", "themes", "your_rating",
     "game_url", "played_uci", "played_san", "game_id", "reviewed_side", "ply", "win_drop", "games", "dates",
-    "deck", "badge",
+    "deck", "badge", "ahead",
 }
 CURRENT_FIELDS = NEXT_FIELDS - {"solve_fen", "deck"} | {"active", "finished", "failed", "hinted"}
 TOOL_FIELDS = {

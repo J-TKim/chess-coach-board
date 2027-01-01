@@ -1838,7 +1838,7 @@ function unreachable() {
   return isLocalPage() ? "Couldn't load today's exercises." : "Can't reach the board on your Mac. Is it awake?";
 }
 
-async function refreshDrillProgress() {
+export async function refreshDrillProgress() {
   const gen = ++drillProgressGen;
   const link = $("week-link");
   if (!trainingEnabled) {
@@ -2224,7 +2224,7 @@ async function boot() {
     } else if (subPage(entry) === pages.progress && (!trainingEnabled || !$("today-training-retry").hidden)) {
       navigate("home", { replace: true, resume: true });
     } else {
-      navigate(entry.kind, { entry, replace: true, resume: true });
+      navigate(entry.kind, { entry, replace: true, resume: true, message: $("route-message").textContent });
     }
     return;
   }

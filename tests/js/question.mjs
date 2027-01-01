@@ -1,7 +1,7 @@
 // The six exercises up to the answer: what the header and the question say, the second tap of a touch screen, the ways back, the
 // two keys, and the page without a card. The whole page runs on the real index.html, with made-up cards.
 import assert from "node:assert/strict";
-import { Chess, html, load, validateFen, wholePage } from "./dom.mjs";
+import { Chess, html, load, unnumbered, validateFen, wholePage } from "./dom.mjs";
 
 const app = wholePage("({ navigate, onUserMove, onPuzzleSquare })");
 const noop = () => {};
@@ -248,7 +248,7 @@ for (const [source, id, sent] of [
 ]) {
   const page = await opened(source, { "/api/puzzle/answer": { error: "Made up." } });
   await page.press(id);
-  assert.deepEqual(plain(page.asked("/api/puzzle/answer")), [sent]);
+  assert.deepEqual(plain(page.asked("/api/puzzle/answer").map(unnumbered)), [sent]);
   assert.equal(page.shows("pz-status"), "Made up.");
 }
 for (const [id, url] of [["pz-hint", "/api/puzzle/hint"], ["pz-solution", "/api/puzzle/giveup"], ["pz-skip", "/api/puzzle/next?"]]) {
@@ -277,7 +277,7 @@ for (const [source, id, sent] of [
   assert.deepEqual(page.asked("/api/puzzle/answer"), []);
   await page.press(id);
   await page.press("pz-confirm");
-  assert.deepEqual(plain(page.asked("/api/puzzle/answer")), [sent]);
+  assert.deepEqual(plain(page.asked("/api/puzzle/answer").map(unnumbered)), [sent]);
 }
 
 // Hint, Show solution and Skip ask in their own place, away from Confirm. The second sentence is only there when it is true.
@@ -352,7 +352,7 @@ for (const [source, id, url, sentence, missed] of [
   await page.play("h5f7");
   await page.press("pz-confirm");
   assert.equal(page.shows("pz-undo"), null);
-  assert.deepEqual(plain(page.asked("/api/puzzle/move")), [{ id: "tactics-1", uci: "h5f7" }]);
+  assert.deepEqual(plain(page.asked("/api/puzzle/move").map(unnumbered)), [{ id: "tactics-1", uci: "h5f7" }]);
 }
 
 // After a miss the clue stands below the question and the number of the try beside it. Both go when the line goes on.
@@ -494,7 +494,7 @@ for (const [options, change, before] of [
   assert.deepEqual(page.asked("/api/puzzle/answer"), []);
   await page.tap("f6");
   if (options.phone) await page.press("pz-confirm");
-  assert.deepEqual(plain(page.asked("/api/puzzle/answer")), [{ id: "safety-1", call: "unsafe", square: "f6" }]);
+  assert.deepEqual(plain(page.asked("/api/puzzle/answer").map(unnumbered)), [{ id: "safety-1", call: "unsafe", square: "f6" }]);
   // Now the user is the opponent and plays the punishing move.
   assert.deepEqual(question(page), ["Not that piece.", "You are the opponent now: play the move that punishes it."]);
   assert.deepEqual(answers(), [null, null]);
