@@ -313,7 +313,7 @@ def result(puzzle: dict) -> dict:
             "story": best["story"],
         },
         "marks": {"move": expected, "squares": []},
-        "day": day_status(puzzle_rating.load_state()),
+        "day": day_status(puzzle_rating.load_state(read_only=True)),
     }
 
 

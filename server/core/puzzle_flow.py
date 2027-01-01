@@ -9,7 +9,8 @@ in `JSONResponse`; the MCP tools return them straight to Claude Code. Keep the l
 `score_attempt` is the single source of truth for the "does this attempt move the rating?" rule (the
 RD-gate + no-hints rule); `apply_solver_moves` runs the per-ply validation loop for a curated
 (Lichess) puzzle; `apply_mistake_move` does the engine-threshold check for a "from your games"
-position. All best-effort — a puzzle bug must never break the board.
+position. All best-effort — a puzzle bug must never break the board. Only records that can't be read or
+saved raise (`puzzle_rating.StateError`).
 """
 from __future__ import annotations
 
@@ -67,7 +68,6 @@ def returning_puzzle(state: dict) -> Optional[dict]:
     _, chosen = puzzle_mistakes.next_place(TACTICS, (TACTICS,), missed, histories, today)
     if not chosen:
         return None
-    state["tactics_returned"] = {today: [*dealt, chosen]}
     return {**puzzles_mod._with_side(known[chosen]), "returning": missed_on[chosen]}
 
 
@@ -84,8 +84,14 @@ def next_tactic(
     )
     if not puzzle:
         return None
-    puzzle_rating.mark_seen(state, puzzle["id"])
-    puzzle_rating.save_state(state)
+
+    def deal(fresh: dict) -> None:
+        puzzle_rating.mark_seen(fresh, puzzle["id"])
+        if puzzle.get("returning"):
+            today = puzzle_rating._training_day()
+            fresh["tactics_returned"] = {today: [*fresh["tactics_returned"].get(today, []), puzzle["id"]]}
+
+    puzzle_rating.update_state(deal)
     if themes and not weakness:
         puzzle["theme"] = theme
     puzzle_session.set_current(puzzle)
@@ -99,7 +105,18 @@ def returning_note(puzzle: dict) -> dict:
     return {"repeat": f"You missed this one on {day:%b} {day.day}."}
 
 
-def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
+def store_served(state: dict, puzzle: Optional[dict]) -> dict:
+    def deal(fresh: dict) -> dict:
+        fresh["aliases"].update(state["aliases"])
+        fresh[puzzle_mistakes.QUEUE] = {**state[puzzle_mistakes.QUEUE], **fresh[puzzle_mistakes.QUEUE]}
+        if puzzle:
+            puzzle_mistakes.mark_mistake_served(fresh, puzzle["key"])
+        return fresh
+
+    return puzzle_rating.update_state(deal)
+
+
+def score_attempt(prog, *, score: float, hinted_or_given: bool, tries: Optional[int] = None) -> dict:
     """Apply one terminal outcome to the Glicko state at most once. Returns a rating summary.
 
     The single rule for whether an attempt is *rated*: the puzzle's RD is established
@@ -108,22 +125,27 @@ def score_attempt(prog, *, score: float, hinted_or_given: bool) -> dict:
     """
     puzzle = prog.puzzle
     returning = bool(puzzle.get("returning"))
-    state = puzzle_rating.load_state()
     rd_ok = float(puzzle.get("rd", 999)) < config.PUZZLE_MAX_RD
     rated = rd_ok and not returning and prog.hints_used == 0 and not hinted_or_given
-    summary = puzzle_rating.record_result(
-        state,
-        puzzle_id=puzzle.get("id", ""),
-        puzzle_rating=float(puzzle.get("rating", 1500)),
-        puzzle_rd=float(puzzle.get("rd", 60)),
-        themes=[] if returning else puzzle.get("themes", []),
-        theme=puzzle.get("theme"),
-        returning=returning,
-        score=score,
-        rated=rated,
-        tried=prog.tried,
-    )
-    puzzle_rating.save_state(state)
+
+    def record(state: dict) -> dict:
+        summary = puzzle_rating.record_result(
+            state,
+            puzzle_id=puzzle.get("id", ""),
+            puzzle_rating=float(puzzle.get("rating", 1500)),
+            puzzle_rd=float(puzzle.get("rd", 60)),
+            themes=[] if returning else puzzle.get("themes", []),
+            theme=puzzle.get("theme"),
+            returning=returning,
+            score=score,
+            rated=rated,
+            tried=prog.tried,
+        )
+        if tries is not None:
+            puzzle_rating.record_tries(state, prog.id, tries, prog.tried)
+        return summary
+
+    summary = puzzle_rating.update_state(record)
     prog.scored = True
     return summary
 
@@ -455,8 +477,8 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
 
     if solved:
         prog.finished = True
-        prog.stop.set()
         _record_attempt(prog, solved=prog.first_try, played=uci)
+        prog.stop.set()
         return {
             "correct": True, "is_complete": True, "source": "your_games",
             "win_swing": round(verdict["win_swing"], 1), "better_move_san": verdict["better_move_san"],
@@ -472,7 +494,7 @@ def apply_mistake_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         "win_swing": round(verdict["win_swing"], 1),
         "refutation_san": verdict["refutation_san"],
         "refutation_uci": verdict["refutation_uci"],
-        "repeat": puzzle_mistakes.repeat_note(puzzle_rating.load_state(), puzzle, uci),
+        "repeat": puzzle_mistakes.repeat_note(puzzle_rating.load_state(read_only=True), puzzle, uci),
     }
 
 

@@ -4,6 +4,7 @@ not?, the reply of Safety, Endgames. Nothing else waits for these searches, and 
 stand-ins without a process, and the positions are made up."""
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import os
@@ -659,8 +660,42 @@ def test_a_drop_on_a_card_that_is_not_the_current_one_moves_nothing_up(client, e
     engines.endless = AllBut(START)
     _deal(client, "your_games")
     until(lambda: len(_looks(engines, drill)) == 2)
-    assert _dropped(client, "another-card", _late_move(drill)).json() == {}
-    assert engines.left.empty() and not any(request.aside.is_set() for request in engine._POOL._requests)
+    assert _dropped(client, "another-card", _late_move(drill)).json() == {} and _undisturbed(engines)
+
+
+def _running_looks(engines, drill, size=2):
+    until(lambda: len(_looks(engines, drill)) == size)
+    engines.left.queue.clear()  # the looks at the step before this one were broken off
+    return _looks(engines, drill)
+
+
+def _undisturbed(engines):
+    return engines.left.empty() and not any(request.aside.is_set() for request in engine._POOL._requests)
+
+
+@_drills()
+def test_a_drop_of_a_move_that_waits_for_no_look_sends_nothing_away(client, engines, monkeypatch, drill):
+    _deck(monkeypatch, drill)
+    engines.endless = AllBut(drill.fen)
+    card_id = drill.deal(client)
+    for uci in [*_running_looks(engines, drill), *drill.known, *drill.over, "a1a1"]:
+        assert _dropped(client, card_id, uci).json() == {} and _undisturbed(engines), uci
+
+
+# The page does not wait until a drop has arrived, so it can come later than the move that was sent after it.
+@pytest.mark.parametrize("size", [1, 2])
+@_drills()
+def test_a_drop_that_comes_later_than_the_next_move_sends_nothing_away(client, engines, monkeypatch, drill, size):
+    monkeypatch.setattr(config, "ENGINE_POOL_SIZE", size)
+    _deck(monkeypatch, drill)
+    engines.endless = AllBut(drill.fen)
+    card_id = drill.deal(client)
+    *_, uci = _running_looks(engines, drill, size)
+    answer = in_background(lambda: _move(client, card_id, uci, sent=1, **dict(drill.fields)))
+    until(_waited_for)
+    assert _dropped(client, card_id, _late_move(drill)).json() == {} and _undisturbed(engines)
+    engines.endless.clear()
+    assert answer.result(PATIENCE).status_code == 200 and engines.requested == []
 
 
 @pytest.mark.parametrize("why", ["no-card", "no-look", "switched-off"])
@@ -722,6 +757,40 @@ def test_everything_stops_when_the_card_is_finished(client, engines, monkeypatch
     assert_full_pool(engines, 2)
 
 
+@pytest.mark.parametrize("size", [1, 2])
+@_drills("your-games")
+def test_no_look_begins_after_the_end_of_the_card(client, engines, monkeypatch, drill, size):
+    monkeypatch.setattr(config, "ENGINE_POOL_SIZE", size)
+    engines.endless = AllBut(START)
+    card_id = drill.deal(client)
+    until(lambda: len(_looks(engines, drill)) == size)
+    analyse, asked = engine.analyse, []
+    monkeypatch.setattr(engine, "analyse", lambda fen, **options: (asked.append(fen), analyse(fen, **options))[1])
+    assert _move(client, card_id, "e2e4").json()["is_complete"] and _over()
+    assert asked == []
+
+
+def test_two_answers_at_once_leave_one_search_ahead(client, engines, monkeypatch):
+    both, start, begun = threading.Barrier(2), puzzle_ahead.SearchAhead.start, []
+
+    def start_together(search):
+        begun.append(search)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both.wait(0.2)
+        start(search)
+
+    def answer():
+        SEARCH_AHEAD(prog, puzzle_flow.mistake_places, free=engine.any_free)
+
+    engines.endless = AllBut(START)
+    _deal(client, "your_games")
+    monkeypatch.setattr(puzzle_ahead.SearchAhead, "start", start_together)
+    prog = puzzle_session.get_current()
+    for given in [in_background(answer) for _ in range(2)]:
+        given.result(PATIENCE)
+    assert len(begun) == 2 and [search for search in begun if not search._over] == [prog.search]
+
+
 def test_a_card_that_is_called_wrong_stops_everything(client, engines, monkeypatch):
     drill = DRILLS["tactic"]
     _deck(monkeypatch, drill)
@@ -737,7 +806,7 @@ def test_the_call_of_a_tactic_card_leaves_the_running_looks_alone(client, engine
     engines.endless = AllBut(drill.fen)
     drill.deal(client)
     until(lambda: len(_looks(engines, drill)) == 2)
-    assert engines.left.empty() and not any(request.aside.is_set() for request in engine._POOL._requests)
+    assert _undisturbed(engines)
 
 
 @pytest.mark.parametrize(("call", "depth"), [(NO_TACTIC, config.DEFAULT_DEPTH), (TACTIC, config.SWEEP_DEPTH)])

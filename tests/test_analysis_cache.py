@@ -5,6 +5,10 @@ The cache lets the board reopen a previously-analysed game instantly instead of 
 before analysis), that it round-trips a session, and that disabling/capping behave."""
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+
 import pytest
 
 from server import config
@@ -99,7 +103,31 @@ def test_prune_keeps_cap(cache_dir, monkeypatch):
         # Distinct move lists -> distinct game_ids -> distinct files.
         sess.timeline = [{"move_uci": f"e2e{(i % 7) + 1}"}, {"move_uci": f"a7a{(i % 6) + 1}"}, {}]
         analysis_cache.store(sess)
-    import os
-
     files = [n for n in os.listdir(analysis_cache._cache_dir()) if n.endswith(".json")]
     assert len(files) <= 2
+
+
+@pytest.fixture
+def default_max(tmp_path):
+    """The limit without an own setting, as the app finds it when it starts."""
+    env = {name: value for name, value in os.environ.items() if name != "CHESS_ANALYSIS_CACHE_MAX"}
+    probe = "from server import config; print(config.ANALYSIS_CACHE_MAX)"
+    found = subprocess.run(
+        [sys.executable, "-c", probe], env={**env, "CHESS_DATA_DIR": str(tmp_path)}, capture_output=True, text=True, check=True,
+    )
+    return int(found.stdout)
+
+
+def test_saved_reviews_have_no_limit_by_default(default_max):
+    assert default_max == 0
+
+
+def test_without_a_setting_no_saved_review_is_deleted(default_max, cache_dir, monkeypatch):
+    monkeypatch.setattr(config, "ANALYSIS_CACHE_MAX", default_max)
+    analysis_cache.store(_session("white"))
+    # One more than the limit that there was once.
+    for number in range(1001):
+        with open(analysis_cache._path(str(number), "white"), "w", encoding="utf-8"):
+            pass
+    analysis_cache.store(_session("black"))
+    assert len(os.listdir(analysis_cache._cache_dir())) == 1003

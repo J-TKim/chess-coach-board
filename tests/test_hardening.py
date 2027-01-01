@@ -119,7 +119,8 @@ def test_transient_read_error_does_not_overwrite_puzzle_state(tmp_path, monkeypa
         return real_open(file, *a, **k)
 
     monkeypatch.setattr(builtins, "open", locked)
-    puzzle_rating.load_state(data_dir=str(tmp_path))
+    with pytest.raises(puzzle_rating.StateError):
+        puzzle_rating.load_state(data_dir=str(tmp_path))
     monkeypatch.setattr(builtins, "open", real_open)
     assert puzzle_rating.load_state(data_dir=str(tmp_path))["rating"] == 1873.0
 

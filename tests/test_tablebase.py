@@ -77,6 +77,18 @@ def test_a_category_that_nobody_knows_is_unknown(monkeypatch):
     assert res["moves"] == {"d2d3": "unknown", "d2d4": "loss", "d2d5": "unknown"}
 
 
+# The tablebase names castling by the square of the rook.
+@pytest.mark.parametrize(("fen", "named", "moves"), [
+    ("4k3/8/8/8/8/8/4P3/R3K2R w KQ - 0 1", ["e1h1", "e1a1", "e1d1"], ["e1g1", "e1c1", "e1d1"]),
+    ("r3k2r/4p3/8/8/8/8/8/4K3 b kq - 0 1", ["e8h8", "e8a8", "e8d8"], ["e8g8", "e8c8", "e8d8"]),
+    ("4k3/8/8/8/8/8/4P3/K3R3 w - - 0 1", ["e1h1", "e1b1"], ["e1h1", "e1b1"]),
+], ids=["white", "black", "a move of the rook"])
+def test_castling_has_the_name_that_the_board_gives_it(monkeypatch, fen, named, moves):
+    _mock_response(monkeypatch, {"category": "win", "moves": [{"uci": uci, "category": "loss"} for uci in named]})
+    assert list(tablebase.probe(fen)["moves"]) == moves
+    assert all(tablebase.keeps_result(fen, uci) for uci in moves)
+
+
 def test_probe_skips_when_too_many_men(monkeypatch):
     called = {"n": 0}
 

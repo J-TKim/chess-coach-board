@@ -839,7 +839,7 @@ def result(prog) -> dict:
         "proof_note": puzzle["proof_note"],
         "best": {"ucis": [puzzle["best"]], "sans": [puzzle["best_san"]]} if puzzle["proof_note"] else None,
         "times": _times(attempt),
-        "day": day_status(puzzle_rating.load_state()),
+        "day": day_status(puzzle_rating.load_state(read_only=True)),
     }
 
 

@@ -10,6 +10,7 @@ import {
   chosenRow,
   coachNoteOpen,
   cur,
+  currentPgn,
   escapeHtml,
   exploreLine,
   exploreVerdict,
@@ -19,6 +20,7 @@ import {
   mistakes,
   moveDirection,
   orient,
+  player,
   playerChance,
   renderMarkdown,
   reviewKey,
@@ -476,7 +478,7 @@ async function storeNote(node, version) {
   const res = await fetch("/api/note", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ply: nd.ply, note: $("note-text").value }),
+    body: JSON.stringify({ pgn: currentPgn, player, ply: nd.ply, note: $("note-text").value }),
   }).then((r) => r.json());
   if (res.error) throw new Error(res.error);
   if (version !== noteVersion) return;
@@ -520,7 +522,7 @@ async function checkNote() {
     res = await fetch("/api/note/check", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ply: nd.ply, tried: triedLines.get(nd.fen) || [] }),
+      body: JSON.stringify({ pgn: currentPgn, player, ply: nd.ply, tried: triedLines.get(nd.fen) || [] }),
     }).then((r) => r.json());
     if (res.error) failure = res.error;
   } catch (err) {
