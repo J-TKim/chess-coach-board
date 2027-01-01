@@ -66,6 +66,7 @@ def get_history(time_class: str = ALL) -> dict:
         games = progress.rated_games(history.my_records(records=records), time_class)
     except Exception as exc:  # pragma: no cover - history must never break the board
         return {"games": [], "error": str(exc)}
+    jobs.first_reports()
     return {"player_id": history.my_player_id(), "games": rows, "day": progress.day_block(games)}
 
 

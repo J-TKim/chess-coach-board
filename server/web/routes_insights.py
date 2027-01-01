@@ -286,6 +286,13 @@ def _progress(time_class: str) -> dict:
     return progress.with_drills(found)
 
 
+def build_first_reports() -> None:
+    history.insights(30)
+    _report(ALL, 30)
+    _progress(ALL)
+    _report(dataset.RAPID, 0)
+
+
 @router.get("/insights")
 def get_insights(days: int = 0, time_class: str = ALL) -> JSONResponse:
     refused = _refusal(time_class)
