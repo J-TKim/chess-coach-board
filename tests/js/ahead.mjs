@@ -1134,6 +1134,20 @@ for (const options of everywhere) {
   await page.pass(6000);
   assert.equal(verdict(page), "Wrong Solution shown");
 }
+// The server can be a move further than the board, if the answer never came. The card ends with its solution all the same.
+for (const options of everywhere) {
+  for (const source of ["lichess", "books"]) {
+    const page = await open(server(source, { line: forked.slice(0, 3) }), options);
+    page.game.lost = [...waits, 0].map(() => "answer");
+    await play(page, "d5c7");
+    await giveUp(page);
+    assert.deepEqual([looks(page), page.game.at], [[fork, "Move check failed — try again.", "white"], 2]);
+    await press(page, "pz-solution");
+    if (page.phone) await press(page, "pz-sure-yes");
+    await page.pass(6000);
+    assert.deepEqual([verdict(page), page.$("pz-next").shown, page.board.fen], ["Wrong Solution shown", true, after(fork, ...forked.slice(0, 3))]);
+  }
+}
 // The question whether to skip closes when the card is finished under it.
 {
   const page = await open(server("books", { line: forked.slice(0, 1) }), { phone: true });

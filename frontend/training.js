@@ -916,6 +916,7 @@ function refutationShapes(ucis) {
 
 async function playLine(ucis, myGen) {
   for (const uci of ucis) {
+    if (!chess.moves({ verbose: true }).some(({ lan }) => lan === uci)) return;
     chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined });
     puzzleLastMove = [uci.slice(0, 2), uci.slice(2, 4)];
     renderPuzzleBoard(false);
