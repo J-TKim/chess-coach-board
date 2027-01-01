@@ -1,6 +1,6 @@
 """'Tactic or not?' through the board's routes: serving a card without its answer, the call, the full line
-with automatic replies, a mate or another winning move accepted, a slower win, a safe or losing miss with one
-retry, tactics that start with a quiet move, decoys answered either way, the quiet move after a right No tactic,
+with automatic replies, a mate, another winning move or one that is worth as much accepted, a slower win, a safe or
+losing miss with one retry, tactics that start with a quiet move, decoys answered either way, the quiet move after a right No tactic,
 what was played in the game, the day's ten cards, the attempt history, the stats, the rating left alone, the
 `attempts` command and the night run that finds new decoys. The pool is hand-built from synthetic positions.
 Stockfish is a fake process behind the real engine pool, so the engine cache and the depth and time limits are
@@ -20,6 +20,7 @@ from unittest.mock import Mock, call
 import chess
 import chess.engine
 import pytest
+from chess.engine import Cp, Mate
 from fastapi.testclient import TestClient
 
 from server import config
@@ -94,6 +95,10 @@ MATE_IN_ONE = dict(_card("scn-e-mate-in-one", MATE_BEFORE, "b5c3", ["a1a8"], mot
 # Black's 1...Ng2 loses the knight to 2.Kxg2, but 2.Ra7 locks the king in for 3.Rb8#.
 MATE_IN_TWO = dict(
     _card("scn-f-mate-in-two", "7k/8/8/8/8/4n3/R7/1R4K1 b - - 0 1", "e3g2", ["a2a7", "h8g8", "b1b8"], motif="quiet"), mate=2)
+# Black's 1...h5 leaves the queen and the knight loose. 2.Bxc6+ takes the knight with check first.
+BETWEEN = _card("scn-i-between", "3rk3/5ppp/2n1P3/1B4b1/7q/2N5/5PP1/3QK2R b - - 0 1", "h7h5", ["b5c6"], motif="missed_capture_simple")
+# Black's 1...Ba6 lets a pawn through: 2.Ne8+ Kc5 3.h7 Kxb6 4.h8=Q.
+RACE = _card("scn-j-race", "5K2/6N1/1P1k3P/1b6/8/8/8/8 b - - 0 1", "b5a6", ["g7e8", "d6c5", "h6h7", "c5b6", "h7h8q"])
 
 
 def _after(fen, uci):
@@ -104,20 +109,43 @@ def _after(fen, uci):
 
 AFTER = {_after(card["fen"], uci): pv for card in (FORK, DECOY) for uci, pv in REPLIES.items()
          if chess.Move.from_uci(uci) in chess.Board(card["fen"]).legal_moves}
+# Its score for the side to move: after a card's own move White is five pawns up, after any other move it is even.
+SCORES: dict[str, chess.engine.Score] = {}
+
+
+def _own_moves(cards):
+    # The position after every move of the user in the lines of the cards, with the rest of the line.
+    found = {}
+    for card in cards:
+        position = chess.Board(card["fen"])
+        for number, uci in enumerate(card["line"][:card["plies"]], start=1):
+            position.push_uci(uci)
+            if number % 2:
+                found[position.fen()] = card["line"][number:card["plies"]]
+    return found
+
+
+def _judged(monkeypatch, fen, uci, reply, score):
+    monkeypatch.setitem(AFTER, _after(fen, uci), reply)
+    monkeypatch.setitem(SCORES, _after(fen, uci), score)
 
 
 class FakeStockfish:
-    def __init__(self, searches):
+    def __init__(self, searches, cards):
         self.id = {"name": "Fake"}
         self.searches = searches
+        self.cards = cards
 
     def configure(self, options):
         pass
 
     def analyse(self, board, limit, multipv=1):
-        self.searches.append({"fen": board.fen(), "depth": limit.depth, "time": limit.time})
-        pv = [chess.Move.from_uci(uci) for uci in AFTER[board.fen()]]
-        return [{"score": chess.engine.PovScore(chess.engine.Cp(0), board.turn), "pv": pv, "depth": limit.depth}]
+        fen = board.fen()
+        self.searches.append({"fen": fen, "depth": limit.depth, "time": limit.time})
+        found = {**_own_moves(self.cards), **AFTER}
+        score = SCORES.get(fen, Cp(0 if fen in AFTER else -500))
+        pv = [chess.Move.from_uci(uci) for uci in found[fen]]
+        return [{"score": chess.engine.PovScore(score, board.turn), "pv": pv, "depth": limit.depth}]
 
     def quit(self):
         pass
@@ -132,7 +160,7 @@ def board(tmp_path, monkeypatch):
     cards = [FORK, MATE, DECOY]
     monkeypatch.setattr(ps, "pool", lambda: {"cards": cards, "odds": ODDS})
     searches = []
-    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda path: FakeStockfish(searches))
+    monkeypatch.setattr(chess.engine.SimpleEngine, "popen_uci", lambda path: FakeStockfish(searches, cards))
     monkeypatch.setattr(engine, "_POOL", engine._EnginePool())
     puzzle_session.clear_current()
     yield TestClient(app_module.create_app()), cards, searches
@@ -271,7 +299,7 @@ def test_the_cached_line_plays_with_automatic_replies_and_files_a_clean_hit(boar
     assert (done["correct"], done["is_complete"], done["verdict"]) == (True, True, "line")
     res = done["result"]
     assert (res["outcome"], res["ok"], res["headline"]) == ("hit", True, "Tactic found · line right first time")
-    assert res["credit"] == {"right": 2, "of": 2, "text": "Line: 2 of 2 moves right first time"}
+    assert res["credit"] == {"right": 2, "of": 2, "text": "Line: 2 of 2 moves right first time"} and res["repeat"] is None
     assert res["day"]["done"] == 1 and res["day"]["clean"] == 1
     attempt = _history(FORK["id"])[0]
     assert attempt["ok"] is True and [step["verdict"] for step in attempt["moves"]] == ["line", "line"]
@@ -376,13 +404,13 @@ def test_a_slower_win_is_good_but_not_first_time_right(board):
     assert _history(FORK["id"])[0]["moves"] == [{"uci": "e1e2", "ok": False, "verdict": "slower"}]
 
 
-@pytest.mark.parametrize(("uci", "reply"), [
-    pytest.param("d2c3", ["h7h6", "a1a8", "g8h7"], id="takes-the-knight"),
-    pytest.param("d2f4", ["c3d5", "a1a8"], id="mates-a-move-later"),
+@pytest.mark.parametrize(("uci", "reply", "score"), [
+    pytest.param("d2c3", ["h7h6", "a1a8", "g8h7"], Cp(-2000), id="takes-the-knight"),
+    pytest.param("d2f4", ["c3d5", "a1a8"], Mate(-1), id="mates-a-move-later"),
 ])
-def test_on_a_mate_in_one_any_other_win_is_good_but_a_miss(board, monkeypatch, uci, reply):
-    client, _, _ = board
-    monkeypatch.setitem(AFTER, _after(MATE_IN_ONE["fen"], uci), reply)
+def test_on_a_mate_in_one_any_other_win_is_good_but_a_miss(board, monkeypatch, uci, reply, score):
+    client, _, searches = board
+    _judged(monkeypatch, MATE_IN_ONE["fen"], uci, reply, score)
     _serve(board, MATE_IN_ONE)
     _call(client, MATE_IN_ONE["id"], TACTIC)
     res = _move(client, MATE_IN_ONE["id"], uci).json()
@@ -391,6 +419,7 @@ def test_on_a_mate_in_one_any_other_win_is_good_but_a_miss(board, monkeypatch, u
     assert (res["result"]["ok"], res["result"]["credit"]["text"]) == (False, "Line: 0 of 1 move right first time")
     (attempt,) = _history(MATE_IN_ONE["id"])
     assert (attempt["ok"], attempt["moves"]) == (False, [{"uci": uci, "ok": False, "verdict": "slower"}])
+    assert len(searches) == 1
 
 
 @pytest.mark.parametrize(("uci", "san"), [("a1a8", "Ra8#"), ("d2d8", "Qd8#")])
@@ -411,6 +440,147 @@ def test_on_a_longer_mate_a_move_that_wins_material_is_still_right(board, monkey
     done = _move(client, MATE_IN_TWO["id"], "g1g2").json()
     assert (done["correct"], done["is_complete"], done["verdict"]) == (True, True, "keeps")
     assert done["result"]["ok"] is True and done["result"]["line"]["sans"] == ["Kxg2"]
+
+
+def test_on_a_mate_a_mate_that_comes_much_later_is_good_but_a_miss(board, monkeypatch):
+    client, _, searches = board
+    later = ["h8g8", "a2a7", "g8f8", "h1h2", "f8e8", "h2h1", "e8f8", "b1b8"]
+    _judged(monkeypatch, MATE_IN_TWO["fen"], "g1h1", later, Mate(-4))
+    _serve(board, MATE_IN_TWO)
+    _call(client, MATE_IN_TWO["id"], TACTIC)
+    res = _move(client, MATE_IN_TWO["id"], "g1h1").json()
+    assert (res["correct"], res["verdict"], res["headline"]) == (False, "slower", "Good, but the tactic was Ra7 Kg8 Rb8#.")
+    assert len(searches) == 1
+
+
+# --- a move that is worth as much as the stored one -------------------------------------------------
+
+# 2.Rxh4 wins the queen, and after the in-between check 2...Rxd1+ 3.Nxd1 Bxh4 4.exf7+ Kf8 5.Bxc6 the knight a move later.
+IN_BETWEEN = (BETWEEN, "h1h4", ["d8d1", "c3d1", "g5h4", "e6f7", "e8f8", "b5c6"])
+# 2.b7 Bxb7 3.h7 Ke5 4.Ke7 Ke4 5.h8=Q: the pawn queens a move later.
+A_MOVE_LATER = (RACE, "b6b7", ["a6b7", "h6h7", "d6e5", "f8e7", "e5e4", "h7h8q"])
+
+
+@pytest.mark.parametrize(("card", "uci", "reply", "main"), [
+    pytest.param(*IN_BETWEEN, "Bxc6+", id="an-in-between-check"),
+    pytest.param(*A_MOVE_LATER, "Ne8+", id="a-pawn-that-queens-later"),
+    pytest.param(FORK, "b5d6", REPLIES["b5d6"], "Nc7+", id="a-sacrifice"),
+])
+def test_a_move_that_is_worth_as_much_as_the_stored_one_ends_the_card_as_right(board, monkeypatch, card, uci, reply, main):
+    client, _, searches = board
+    _judged(monkeypatch, card["fen"], uci, reply, Cp(-460))
+    _serve(board, card)
+    _call(client, card["id"], TACTIC)
+    done = _move(client, card["id"], uci).json()
+    res = done.pop("result")
+    assert done == {"correct": True, "is_complete": True, "verdict": "keeps"}
+    assert (res["outcome"], res["ok"], res["repeat"]) == ("hit", True, f"That works too. Main line: {main}.")
+    assert res["credit"] == {"right": 1, "of": 1, "text": "Line: 1 of 1 move right first time"}
+    # What follows explains the stored tactic.
+    assert res["line"]["ucis"] == card["line"][:card["plies"]] and res["show"]["sans"] == res["line"]["sans"]
+    assert res["day"]["text"] == "Today 1/1 · right first try 1/1"
+    (attempt,) = _history(card["id"])
+    assert (attempt["ok"], attempt["line_moves"]) == (True, 1)
+    assert attempt["moves"] == [{"uci": uci, "ok": True, "verdict": "keeps"}]
+    assert [(tried["uci"], tried["correct"]) for tried in puzzle_session.get_current().tried] == [(uci, True)]
+    assert [search["fen"] for search in searches] == [_after(card["fen"], uci), _after(card["fen"], card["best"])]
+    assert client.post("/api/puzzle/giveup", json={"id": card["id"]}).json()["result"] == res
+
+
+@pytest.mark.parametrize(("stored", "played", "right"), [
+    pytest.param(Cp(-500), Cp(-450), True, id="half-a-pawn-less"),
+    pytest.param(Cp(-500), Cp(-449), False, id="more-than-half-a-pawn-less"),
+    pytest.param(Cp(-500), Cp(-400), False, id="a-pawn-less"),
+    pytest.param(Cp(-500), Cp(-700), True, id="better"),
+    # The win chance is the same after both, and still one of them misses a rook.
+    pytest.param(Cp(-2000), Cp(-1500), False, id="a-rook-less-in-a-won-position"),
+    pytest.param(Cp(-500), Mate(-9), True, id="a-mate-instead-of-a-piece"),
+    pytest.param(Mate(-9), Cp(-900), False, id="a-piece-instead-of-a-mate"),
+    pytest.param(Cp(-500), Mate(9), False, id="gets-mated"),
+])
+@pytest.mark.parametrize(("uci", "verdict"), [("e1e2", "slower"), ("b5d6", "wrong")])
+def test_the_score_after_the_move_is_compared_with_the_score_after_the_stored_one(
+    board, monkeypatch, uci, verdict, stored, played, right,
+):
+    client, _, _ = board
+    _judged(monkeypatch, FORK["fen"], uci, REPLIES[uci], played)
+    monkeypatch.setitem(SCORES, _after(FORK["fen"], "b5c7"), stored)
+    _serve(board, FORK)
+    _call(client, FORK["id"], TACTIC)
+    res = _move(client, FORK["id"], uci).json()
+    assert (res["correct"], res["verdict"]) == ((True, "keeps") if right else (False, verdict))
+
+
+def test_a_safe_move_is_never_the_tactic_whatever_it_is_worth(board, monkeypatch):
+    client, _, searches = board
+    _judged(monkeypatch, FORK["fen"], "e1f1", REPLIES["e1f1"], Cp(-500))
+    _serve(board, FORK)
+    _call(client, FORK["id"], TACTIC)
+    assert _move(client, FORK["id"], "e1f1").json()["verdict"] == "safe" and len(searches) == 1
+
+
+def test_a_stored_move_that_ends_the_game_with_mate_is_worth_more_than_any_win(board, monkeypatch):
+    client, _, searches = board
+    # A review without a word about the mate; 2.h3 h6 3.g3 g6 4.f3 Kg7 5.Qxc3+ wins the knight late.
+    card = dict(MATE_IN_ONE, mate=None)
+    _judged(monkeypatch, card["fen"], "h2h3", ["h7h6", "g2g3", "g7g6", "f2f3", "g8g7", "d2c3"], Cp(-900))
+    _serve(board, card)
+    _call(client, card["id"], TACTIC)
+    assert _move(client, card["id"], "h2h3").json()["verdict"] == "slower" and len(searches) == 1
+
+
+def test_the_second_move_of_a_line_is_compared_with_the_stored_one_of_that_place(board, monkeypatch):
+    client, _, searches = board
+    place = _after(_after(RACE["fen"], "g7e8"), "d6c5")
+    # 3.Ng7 Kxb6 4.h7 Kc5 5.h8=Q: the pawn queens a move later than with 3.h7.
+    _judged(monkeypatch, place, "e8g7", ["c5b6", "h6h7", "b6c5", "h7h8q"], Cp(-460))
+    _serve(board, RACE)
+    _call(client, RACE["id"], TACTIC)
+    assert _move(client, RACE["id"], "g7e8").json()["opponent_reply_uci"] == "d6c5"
+    done = _move(client, RACE["id"], "e8g7").json()
+    assert (done["correct"], done["is_complete"], done["verdict"]) == (True, True, "keeps")
+    res = done["result"]
+    assert (res["ok"], res["repeat"]) == (True, "That works too. Main line: h7.")
+    assert res["credit"]["text"] == "Line: 2 of 2 moves right first time" and res["line"]["ucis"] == RACE["line"]
+    assert [step["verdict"] for step in _history(RACE["id"])[0]["moves"]] == ["line", "keeps"]
+    assert [search["fen"] for search in searches] == [_after(place, "e8g7"), _after(place, "h6h7")]
+
+
+def test_a_stored_move_that_leaves_a_dead_draw_is_worth_no_more_than_a_draw(board, monkeypatch):
+    client, _, searches = board
+    place = _after(_after(FORK["fen"], "b5c7"), "e8d7")
+    # 3.Nxa8 leaves a knight against a bare king, and so does 3.Nd5 Kd6 4.Nb6 Kc6 5.Nxa8.
+    _judged(monkeypatch, place, "c7d5", ["d7d6", "d5b6", "d6c6", "b6a8"], Cp(0))
+    _serve(board, FORK)
+    _call(client, FORK["id"], TACTIC)
+    _move(client, FORK["id"], "b5c7")
+    done = _move(client, FORK["id"], "c7d5").json()
+    assert (done["correct"], done["result"]["repeat"]) == (True, "That works too. Main line: Nxa8.")
+    assert [search["fen"] for search in searches] == [_after(place, "c7d5")]
+
+
+def test_a_move_worth_as_much_after_a_miss_is_right_but_not_the_first_time(board, monkeypatch):
+    client, _, _ = board
+    _judged(monkeypatch, FORK["fen"], "e1e2", REPLIES["e1e2"], Cp(-500))
+    _serve(board, FORK)
+    _call(client, FORK["id"], TACTIC)
+    assert _move(client, FORK["id"], "e1f1").json()["can_retry"]
+    done = _move(client, FORK["id"], "e1e2").json()
+    assert (done["correct"], done["is_complete"], done["verdict"]) == (True, True, "keeps")
+    res = done["result"]
+    assert (res["ok"], res["headline"]) == (False, "Tactic found · 0/1 moves first time")
+    assert _history(FORK["id"])[0]["moves"] == [{"uci": "e1f1", "ok": False, "verdict": "keeps"}]
+
+
+def test_a_move_worth_as_much_gets_the_same_verdict_again_even_after_a_restart(board, monkeypatch):
+    client, _, searches = board
+    _judged(monkeypatch, FORK["fen"], "e1e2", REPLIES["e1e2"], Cp(-450))
+    for restarted in (False, False, True):
+        if restarted:
+            monkeypatch.setattr(engine, "_POOL", engine._EnginePool())
+        prog = puzzle_session.set_current(ps._puzzle(FORK, ODDS))
+        ps.answer(prog, TACTIC)
+        assert ps.apply_move(prog, "e1e2")["verdict"] == "keeps" and len(searches) == 2
 
 
 def test_a_safe_move_that_wins_nothing_is_a_gentle_miss_with_one_retry(board):
@@ -462,7 +632,7 @@ def test_a_wrong_tactic_move_settles_the_even_trade_after_losing_a_queen(board, 
     _serve(board, card)
     _call(client, card["id"], TACTIC)
     wrong = _move(client, card["id"], "e3d4").json()
-    assert wrong["verdict"] == "wrong" and len(searches) == 1
+    assert wrong["verdict"] == "wrong" and len(searches) == 2
     assert wrong["refutation"]["sans"] == ["Kd4", "Rxh8", "Kd3", "Rh7", "Ke3", "Bxc3"]
     assert wrong["refutation"]["why"] == "loses your queen"
 
@@ -489,6 +659,16 @@ def test_without_the_engine_an_unchecked_move_asks_for_it_and_keeps_the_try(boar
     _move(client, FORK["id"], "b5c7")
     done = _move(client, FORK["id"], "c7a8").json()
     assert done["result"]["ok"] is True and searches == []
+
+
+def test_a_move_that_ends_the_game_is_judged_without_the_engine(board, monkeypatch):
+    client, _, searches = board
+    monkeypatch.setattr(rp, "_has_engine", lambda: False)
+    # 2.Qc8 mates, 2.Qc7 stalemates.
+    card = dict(_card("scn-k-stalemate", "1k6/8/1K6/8/8/8/8/2Q5 b - - 0 1", "b8a8", ["c1c8"], motif="mate"), mate=1)
+    _serve(board, card)
+    _call(client, card["id"], TACTIC)
+    assert _move(client, card["id"], "c1c7").json()["verdict"] == "safe" and searches == []
 
 
 def test_show_line_reveals_the_rest_and_counts_the_unplayed_move_as_missed(board):

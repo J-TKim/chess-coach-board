@@ -250,7 +250,7 @@ def apply_move(prog, uci: str) -> dict:
     chapter = statuses[puzzle["chapter"]]
     result = {**answer, "rating": None, "chapter": chapter, "books": _totals(statuses)}
     if uci != expected:
-        result["repeat"] = f"That works too. Main line: {chess.Board(fen).san(chess.Move.from_uci(expected))}."
+        result["repeat"] = puzzles.works_too(puzzle, ply)
     if chapter["done"] == chapter["total"] and not puzzle["again"]:
         following = _next_open(statuses, puzzle["chapter"])
         result["next_chapter"] = following and {

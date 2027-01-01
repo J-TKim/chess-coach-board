@@ -266,6 +266,27 @@ for (const [tried, moves, solution, verdict, look, kept, opens] of [
   assert.deepEqual([outcome(page).verdict, kind(page), keptOutcome(page, session)], [verdict, look, kept]);
   if (opens) assert.equal(text(page.$("pz-quiz-result").firstElementChild), opens);
 }
+// A move that is worth as much as the stored one ends the card as right. The sentence that says so stands above the stored line, which
+// plays on the board. It is still there after a look back and after a reload, and not on the next card.
+for (const [ok, verdict] of [[true, ["Right", "First try 3/4"]], [false, ["Right", "after a miss"]]]) {
+  const note = "That works too. Main line: Nc7+.", session = { chessAppSession: "1" };
+  const asGood = { correct: true, is_complete: true, verdict: "keeps", result: tactic({ ok, repeat: note }) };
+  const changes = playing(ok ? [asGood] : [tryAgain, asGood]), said = page => text(page.$("pz-repeat"));
+  const page = await open("scan", changes, { session });
+  await press(page, "pz-scan-yes");
+  if (!ok) await move(page, "d5", "e7");
+  assert.doesNotMatch(text(page.document.body), /That works too/);
+  await move(page, "d5", "b4", answerNow);
+  assert.deepEqual([said(page), outcome(page).verdict], [note, verdict]);
+  await page.pass(playedOut);
+  assert.deepEqual([said(page), page.board.fen, outcome(page).tabs], [note, after(fork, ...forked.ucis), ["Before", "Knight to c7", "Knight takes"]]);
+  await press(page, "pz-next", 1000);
+  assert.equal(said(page), "");
+  await press(page, "pz-prev", 1000);
+  assert.equal(said(page), note);
+  page.window.fire("pagehide");
+  assert.equal(said(await start(changes, { session, entry: page.history.state })), note);
+}
 
 // Safety: the squares are red only before the move, and the reason of the server opens the rest.
 {

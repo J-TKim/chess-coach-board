@@ -210,6 +210,9 @@ quiet move that makes a threat. A half-move is one move by one side.
 **From your games** and **Endgames** need Stockfish. **Tactic or not?** needs it only for a move that is not in the stored
 solution. Stockfish checks the possible moves while you think, so the answer to your move is usually there at once. The
 exercises from your own games need reviewed games first.
+**Tactic or not?** also accepts another move that wins material or gives mate within six half-moves, or that Stockfish rates
+at most half a pawn below the stored one. The rating does not count on a card with a mate, and instead of a mate in one only
+another mate in one is right.
 **Tactic or not?** shows only cards *with* a tactic until you prepare cards without one, with `prepare --mode scan` from the
 [Command-line tools](#command-line-tools).
 
