@@ -676,6 +676,29 @@ def test_every_step_of_a_question_fills_the_same_space_under_the_board_of_a_phon
     assert "\n.question { flex: 1; display: grid;" in css
 
 
+def test_a_text_that_comes_or_goes_below_the_question_moves_nothing():
+    tokens = _declared(":root")
+    line = {name: float(re.search(rf"--{name}: [^;/]*/([\d.]+)rem", tokens)[1]) for name in ("prose", "small")}
+    # Where a move is played the room is there from the start, for the two lines that "Not quite." and their reply can take.
+    played = ".pz-ghosts:not([hidden]):has(> :not([hidden])) ~ .question"
+    assert f"grid-template-rows: auto minmax({2 * line['prose']}rem, auto);" in _declared(played)
+    assert "font: var(--prose);" in _declared("#pz-prompt-sub, #pz-status")
+    buttons, question, lines, confirm = 44 + 4, 30, 4 + 2 * 16 * line["prose"], 52
+    assert buttons + question + lines + confirm + 11 <= 193, "a phone has the room"
+    # On a laptop the second of them is the distance to Hint and the others.
+    assert "margin" not in _declared(".pz-ghosts:not(:has(#pz-hint[hidden]))", LAPTOP)
+    # A low phone has not. There the text takes the place of the question.
+    assert "grid-template-rows: none;" in _declared(".pz-ghosts:not([hidden]):has(#pz-hint:not([hidden])) ~ .question", LOW)
+    # A call has hardly ever a text. It hangs below the question without room of its own, as far as there is some above the buttons.
+    called = ".question:has(~ .pz-call:not([hidden]))"
+    assert f"line-height: {line['small']}rem;" in _declared(f':is([data-source="endgame"], {called}) #pz-status')
+    assert f"margin-bottom: -{line['small']}rem;" in _declared(called + " #pz-status") and "row-gap: 0;" in _declared(called)
+    for one, media in (("#pz-safety", PHONE), ("#pz-scan", LOW)):
+        assert "margin-bottom: 0;" in _declared(f".question:has(~ {one}:not([hidden])) #pz-status", media), one
+    # In Endgames it takes the place of the small line with the game.
+    assert "font: var(--small);" in _declared('[data-source="endgame"] #pz-prompt-sub')
+
+
 def test_undo_move_stands_where_the_last_move_was_and_only_a_laptop_has_room_for_the_track_of_the_day():
     css = _served_js("styles.css")
     assert "\n.position-info:has(#pz-undo:not([hidden])) :is(.last, #pz-endgame-help) { display: none; }\n" in css
