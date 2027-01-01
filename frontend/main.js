@@ -2224,7 +2224,7 @@ async function boot() {
     } else if (subPage(entry) === pages.progress && (!trainingEnabled || !$("today-training-retry").hidden)) {
       navigate("home", { replace: true, resume: true });
     } else {
-      navigate(entry.kind, { entry, replace: true, resume: true });
+      navigate(entry.kind, { entry, replace: true, resume: true, message: $("route-message").textContent });
     }
     return;
   }

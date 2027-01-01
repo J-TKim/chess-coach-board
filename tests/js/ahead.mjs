@@ -1034,16 +1034,28 @@ for (const options of everywhere) {
   await page.pass(50);
   assert.equal(verdict(page), "Right with a hint");
 }
-// A server that does not know them leaves the way to the card free.
-{
-  const game = server("lichess");
-  let page = await open(game, {});
-  late(page);
-  await play(page, "d5c7");
-  game.answers[api + "moves"] = new Failure({ detail: "Not Found" }, 404);
-  page.window.fire("pagehide");
-  page = await open(game, { session: plain(page.session), entry: plain(page.history.state) });
-  assert.deepEqual([status(page), page.session.pzMoves], ["Resumed your puzzle.", undefined]);
+// A server that does not take them leaves the way to the card free. It was started again, another card is open there, or it is from before
+// them. Then a line says that the last move may be missing, on the card and on Today, until the next card.
+for (const options of everywhere) {
+  for (const today of [false, true]) {
+    for (const [code, open_] of [[409, false], [404, true]]) {
+      const game = server("lichess");
+      let page = await open(game, options);
+      late(page);
+      await play(page, "d5c7");
+      if (today) await ways.today(page);
+      game.answers[api + "moves"] = new Failure({ error: "No active puzzle (load one first)." }, code);
+      page.window.fire("pagehide");
+      game.open = open_;
+      page = await open(game, { ...options, session: plain(page.session), entry: plain(page.history.state) });
+      assert.deepEqual([said(page), page.session.pzMoves], ["Your last move may not be on record.", undefined]);
+      if (today) continue;
+      assert.deepEqual(looks(page), open_ ? [after(fork, ...forked.slice(0, 2)), "Resumed your puzzle.", "white"] : [fork, "", "white"]);
+      await ways.skip(page);
+      await page.pass(1000);
+      assert.equal(said(page), "");
+    }
+  }
 }
 
 // --- a hint and the solution between a move and its answer ---

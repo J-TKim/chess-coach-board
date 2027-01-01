@@ -177,9 +177,10 @@ function sendUnrecorded() {
 
 async function sendSaved() {
   if (!savedMoves.length) return;
-  await sendTogether(savedMoves, { signal: AbortSignal.timeout(15000) });
+  const { ok } = await sendTogether(savedMoves, { signal: AbortSignal.timeout(15000) });
   savedMoves = [];
   saveMoves(savedMoves);
+  if (!ok) $("route-message").textContent = "Your last move may not be on record.";
   if (!puzzleMode) refreshDrillProgress();
 }
 
@@ -730,7 +731,7 @@ async function loadNextPuzzle(open) {
   // finished (a solve or a shown solution is worth revisiting; a skipped, unsolved one isn't, and
   // can't be re-rendered in review mode anyway, so leaving it just drops any stale snapshot).
   if (puzzleDone || (puzzleData && !isQuizSource())) window.scrollTo(0, 0);
-  $("route-message").textContent = "";
+  if (puzzleData) $("route-message").textContent = "";
   if (puzzleDone) capturePrevPuzzle();
   else if (puzzleData) clearPrevPuzzle();
   clearCard();
