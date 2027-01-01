@@ -1023,7 +1023,7 @@ for (const [title, words, long] of [[28, 102, false], [29, 102, true], [28, 103,
 
 // Only Save saves it. "Saved" stands where the button was, until something is typed or another move comes.
 {
-  const server = serve(game("white", WHITE, [9, 15]));
+  const white = game("white", WHITE, [9, 15]), server = serve(white);
   let saves = true;
   const page = await start((url, body) => url !== "/api/note" ? server(url, body) :
     saves ? { note: body.note && { ply: body.ply, note: body.note } } : { error: "The disk is full." });
@@ -1039,7 +1039,7 @@ for (const [title, words, long] of [[28, 102, false], [29, 102, true], [28, 103,
   await page.press("reset");
   assert.deepEqual(page.asked("/api/note"), []);
   await page.press("note-save");
-  assert.deepEqual(page.asked("/api/note"), [{ ply: 9, note: "I wanted luft." }]);
+  assert.deepEqual(page.asked("/api/note"), [{ pgn: white.pgn, player: "white", ply: 9, note: "I wanted luft." }]);
   assert.deepEqual(state(), ["✓ Saved", false]);
   type("I wanted luft!");
   assert.deepEqual(state(), ["", true]);
@@ -1057,6 +1057,17 @@ for (const [title, words, long] of [[28, 102, false], [29, 102, true], [28, 103,
   await page.press("next-mistake");
   assert.deepEqual(state(), ["", true]);
   assert.equal(page.$("note-text").value, "");
+}
+
+// The server can have another game open since, from another device. So a note and its check name the game of this page.
+{
+  const white = game("white", WHITE, [9, 15]), server = serve(white), own = { pgn: white.pgn, player: "white", ply: 9 };
+  const page = await start((url, body) => url.startsWith("/api/note/") || url === "/api/note" ? { note: { ply: 9, note: "I wanted luft." } } : server(url, body));
+  await page.open();
+  page.$("note-text").value = "I wanted luft.";
+  await page.press("note-check");
+  assert.deepEqual(page.asked("/api/note"), [{ ...own, note: "I wanted luft." }]);
+  assert.deepEqual(page.asked("/api/note/check"), [{ ...own, tried: [] }]);
 }
 
 // The chat asks about the position on the screen.

@@ -190,6 +190,33 @@ def test_a_note_saves_and_comes_back_after_a_restart():
     assert [(n["ply"], n["note"]) for n in notes] == [(1, NOTE)]
 
 
+def test_a_note_goes_to_the_game_of_its_page_when_another_one_was_opened_since():
+    first = _opening_game("white").model_copy(update={"pgn": "1. e4 a6 2. e5 d5 *"})
+    other_side, second = first.model_copy(update={"player": "black"}), _session()
+    for sess in (first, other_side, second):
+        analysis_cache.store(sess)
+    client = _client()
+    page = {"ply": 1, "pgn": first.pgn, "player": "white"}
+    # The phone has opened the second game, then the first one from the other side; then the board is started again.
+    for number, opened in enumerate((second, other_side, None)):
+        session_mod.set_session(opened) if opened else session_mod.clear_session()
+        assert client.post("/api/note", json={**page, "note": f"{NOTE} {number}"}).status_code == 200
+        assert note_store.get(second) == note_store.get(other_side) == []
+        assert [note["note"] for note in note_store.get(first)] == [f"{NOTE} {number}"]
+
+
+def test_a_note_for_a_game_without_a_saved_review_goes_nowhere():
+    answer = _client().post("/api/note", json={"ply": 1, "pgn": "1. d4 d5 *", "player": "white", "note": NOTE})
+    assert answer.status_code == 400 and answer.json()["error"]
+    assert note_store.load() == []
+
+
+def test_a_page_that_names_no_game_writes_to_the_open_one():
+    for page in ({}, {"pgn": None}, {"pgn": ""}):
+        assert _client().post("/api/note", json={**page, "ply": 1, "note": f"{NOTE} {page}"}).status_code == 200
+        assert [note["note"] for note in note_store.get(session_mod.get_session())] == [f"{NOTE} {page}"]
+
+
 @pytest.mark.parametrize("ply", [0, 2, 4, 99])
 def test_only_the_reviewed_players_own_moves_take_a_note(ply):
     r = _client().post("/api/note", json={"ply": ply, "note": NOTE})
@@ -237,6 +264,19 @@ def test_the_check_grounds_the_prompt_in_the_facts_and_saves_tagged_feedback(cla
     assert _lines_on_disk()[-1]["feedback"] == note["feedback"]
     (served,) = TestClient(app_module.create_app()).get("/api/notes").json()["notes"]
     assert served["covered"] == ["safe-move"]
+
+
+def test_the_check_reads_the_game_of_its_page_too(claude, catalog, engine_calls):
+    claude["answers"] = [GROUNDED]
+    sess = _session().model_copy(update={"pgn": f'[SetUp "1"]\n[FEN "{GAME2}"]\n\n12. Kf1 Qb6 13. d4 *\n'})
+    analysis_cache.store(sess)
+    other = _opening_game("white")
+    session_mod.set_session(other)
+    client, page = _client(), {"ply": 1, "pgn": sess.pgn, "player": "white"}
+    assert client.post("/api/note", json={**page, "note": NOTE}).status_code == 200
+    assert client.post("/api/note/check", json=page).json()["note"]["covered"] == ["safe-move"]
+    assert [note["covered"] for note in note_store.get(sess)] == [["safe-move"]]
+    assert note_store.get(other) == []
 
 
 def test_the_check_asks_for_a_few_phone_sized_lines_in_a_fixed_order(claude, catalog, engine_calls):

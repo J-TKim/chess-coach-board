@@ -60,11 +60,11 @@ export let ground = null;
 
 export let timeline = []; // nodes 0..N for the whole game
 export let mistakes = [];
-let player = "white"; // the reviewed side (drives the header label)
+export let player = "white"; // the reviewed side (drives the header label)
 export let orient = "white"; // board orientation; starts at `player` but the `f` hotkey flips it
 // Current game's PGN + player names, so "Review other side" can re-open the same game reviewing
 // the opponent without a refetch. Set when a game is opened (provisional) and on /session.
-let currentPgn = null;
+export let currentPgn = null;
 let gameWhite = "";
 let gameBlack = "";
 let currentGameUrl = null;

@@ -35,11 +35,15 @@ class CoachBody(BaseModel):
 class NoteBody(BaseModel):
     ply: int
     note: str
+    pgn: str | None = None
+    player: str = "auto"
 
 
 class NoteCheckBody(BaseModel):
     ply: int
     tried: list[list[str]] = []
+    pgn: str | None = None
+    player: str = "auto"
 
 
 @router.post("/chat")
@@ -120,6 +124,13 @@ def coach(body: CoachBody | None = None) -> JSONResponse:
     return JSONResponse({"summary": text})
 
 
+def _noted_game(body: NoteBody | NoteCheckBody) -> session_mod.ReviewSession | None:
+    sess = session_mod.get_session()
+    if body.pgn and (sess is None or (sess.pgn, sess.player) != (body.pgn, body.player)):
+        return analysis_cache.load(body.pgn, body.player)
+    return sess
+
+
 def _note_refusal(sess, ply: int) -> JSONResponse | None:
     if sess is None:
         return JSONResponse({"error": "No game analysed yet."}, status_code=400)
@@ -149,7 +160,7 @@ def get_notes() -> JSONResponse:
 
 @router.post("/note")
 def post_note(body: NoteBody) -> JSONResponse:
-    sess = session_mod.get_session()
+    sess = _noted_game(body)
     refused = _note_refusal(sess, body.ply)
     if refused is not None:
         return refused
@@ -162,7 +173,7 @@ def post_note(body: NoteBody) -> JSONResponse:
 
 @router.post("/note/check")
 def post_note_check(body: NoteCheckBody) -> JSONResponse:
-    sess = session_mod.get_session()
+    sess = _noted_game(body)
     refused = _note_refusal(sess, body.ply)
     if refused is not None:
         return refused
