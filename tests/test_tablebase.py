@@ -190,6 +190,8 @@ def test_requests_that_follow_one_another_share_one_connection(monkeypatch):
         monkeypatch.setattr(tablebase.config, "TABLEBASE_API_BASE", f"http://127.0.0.1:{server.server_port}")
         answers = [tablebase.probe(_FEN_KQK.replace(" 0 1", f" 0 {move}")) for move in (1, 2, 3)]
         server.shutdown()
+        tablebase._client().close()  # the server's thread waits for another question until then
+        tablebase._client.cache_clear()
     assert [answer and answer["category"] for answer in answers] == ["win"] * 3
     assert len(connections) == 1
 

@@ -6,6 +6,8 @@ from __future__ import annotations
 import importlib
 import os
 import re
+import tempfile
+import threading
 
 import pytest
 
@@ -14,6 +16,7 @@ import scripts.run_web as run_web
 import server.insights.__main__ as insights_cli
 from server import config
 from server import mcp_server
+from server.core import puzzle_rating
 from server.core import settings
 from server.insights import tactic_cards
 from server.web import runner
@@ -69,6 +72,24 @@ def _tree(root):
 def test_data_paths_use_the_tests_temp_folder(tmp_path):
     assert config.DATA_DIR == str(tmp_path)
     assert tactic_cards.refutations_path() == str(tmp_path / "puzzles" / "tactic-refutations.jsonl")
+
+
+def test_a_thread_that_outlives_its_test_writes_into_a_folder_of_this_run(monkeypatch):
+    ended = threading.Event()
+
+    def save():
+        if ended.wait(20):
+            puzzle_rating.save_state({**puzzle_rating._default_state(), "user_seed": 20270101})
+
+    late = threading.Thread(target=save)
+    late.start()
+    monkeypatch.undo()  # as at the end of a test
+    # Nothing is written before this is sure, so that a missing guard can't cost the user anything here either.
+    assert config.DATA_DIR == os.environ["CHESS_DATA_DIR"] != config._default_data_dir()
+    assert config.DATA_DIR.startswith(tempfile.gettempdir())
+    ended.set()
+    late.join(20)
+    assert puzzle_rating.load_state(config.DATA_DIR, read_only=True)["user_seed"] == 20270101
 
 
 @pytest.mark.parametrize(
