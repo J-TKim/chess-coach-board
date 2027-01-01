@@ -278,7 +278,7 @@ for (const options of everywhere) {
   await arrive();
   assert.equal(page.asked(`${refuted}?id=tac-1&uci=d5b4`).length, 1, "the server knows the move now");
   await page.pass(20);
-  assert.deepEqual([looks(page), marks(page)], [[after(fork, "d5b4", "e8d7"), "Not quite. Black brings the king out.", null], []]);
+  assert.deepEqual([looks(page), marks(page)], [[after(fork, "d5b4", "e8d7"), "Not quite. Black brings the king out. Tap to go on.", null], []]);
   await page.pass(6000);
   assert.deepEqual([looks(page), text(page.$("pz-step"))], [[fork, "Not quite. Clue: a check.", "white"], "Try 2"]);
   assert.equal(text(page.$("pz-rating").querySelector("b")), "1190");

@@ -298,7 +298,7 @@ for (const [id, question] of [["pz-hint", "Show a hint?"], ["pz-solution", "Show
 {
   const page = await open({ [at + "refutation"]: { uci: "a7a5", text: "Black's pawn goes to a5 and attacks your knight." } });
   await move(page, "d5b4", 500);
-  assert.deepEqual([page.board.fen, words(page, "pz-status")], [after(fork, "d5b4", "a7a5"), "Not quite. Black's pawn goes to a5 and attacks your knight."]);
+  assert.deepEqual([page.board.fen, words(page, "pz-status")], [after(fork, "d5b4", "a7a5"), "Not quite. Black's pawn goes to a5 and attacks your knight. Tap to go on."]);
   await page.pass(6000);
   assert.deepEqual(looks(page), [fork, null, "Not quite. Clue: a check.", "Try 2", "white"]);
 }

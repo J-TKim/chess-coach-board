@@ -883,7 +883,7 @@ function applyPuzzle(p) {
     renderPuzzleBoard(!safety && (!scan || scanPhase === "line"));
     puzzleBusy = false;
     lockCardInput(false);
-  }, endgame ? 0 : 430);
+  }, p.setup_move ? 150 : 0);
   updatePrevPuzzleButton(); // show "‹ Previous" if we just auto-advanced off a finished puzzle
 }
 
@@ -915,13 +915,13 @@ function refutationShapes(ucis) {
 }
 
 async function playLine(ucis, myGen) {
-  for (const uci of ucis) {
+  for (const [at, uci] of ucis.entries()) {
+    if (at) await sleep(480);
+    if (myGen !== puzzleGen) return;
     if (!chess.moves({ verbose: true }).some(({ lan }) => lan === uci)) return;
     chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.slice(4) || undefined });
     puzzleLastMove = [uci.slice(0, 2), uci.slice(2, 4)];
     renderPuzzleBoard(false);
-    await sleep(480);
-    if (myGen !== puzzleGen) return;
   }
 }
 
@@ -1767,7 +1767,11 @@ async function showRefutation({ uci, text }, tapped, myGen) {
     puzzleShapes = refutationShapes([uci]);
     renderPuzzleBoard(false);
   }
-  pzStatus("Not quite. " + text);
+  const sentence = "Not quite. " + text;
+  pzStatus(sentence);
+  const { offsetHeight } = $("pz-ask");
+  pzStatus(sentence + " Tap to go on.");
+  if ($("pz-ask").offsetHeight > offsetHeight) pzStatus(sentence);
   await Promise.race([tapped, sleep(1500 + 50 * text.length)]);
   if (!uci || myGen !== puzzleGen) return;
   chess.undo();

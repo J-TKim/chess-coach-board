@@ -448,6 +448,43 @@ for (const finish of [solve, page => press(page, "pz-solution", playedOut)]) {
   await finish(page);
   assert.equal(text(page.$("pz-rating-change")), "1200 → 1190 (-10)");
 }
+// Show solution rests between two moves of the line, and the result is there with the last one. The board stays where the line has ended.
+for (const [source, base, line] of [["lichess", fork, forked], ["scan", fork, forked], ["your_games", opened, { ucis: ["f3g5"], sans: ["Ng5"] }]]) {
+  for (const phone of [false, true]) {
+    const page = await open(source, {
+      [done + "next"]: { ...cards[source], fen: base, solve_fen: base },
+      [done + "answer"]: { phase: "line" },
+      [done + "giveup"]: { solution_uci: line.ucis, solution_san: line.sans, result: tactic({ ok: false }) },
+    }, { phone });
+    if (source === "scan") {
+      await press(page, "pz-scan-yes");
+      if (phone) await press(page, "pz-confirm");
+    }
+    await press(page, "pz-solution");
+    if (phone) await press(page, "pz-sure-yes");
+    const seen = () => [page.board.fen, page.$("pz-result").shown];
+    for (let plies = 1; plies < line.ucis.length; plies++) {
+      assert.deepEqual(seen(), [after(base, ...line.ucis.slice(0, plies)), false], source);
+      await page.pass(479);
+      assert.deepEqual(seen(), [after(base, ...line.ucis.slice(0, plies)), false], source);
+      await page.pass(1);
+    }
+    assert.deepEqual(seen(), [after(base, ...line.ucis), true], source);
+    await page.pass(playedOut);
+    assert.deepEqual(seen(), [after(base, ...line.ucis), true], source);
+  }
+}
+// Who goes on before its end sees nothing of it on the next card.
+{
+  const halfway = after(fork, "d5c7"), onward = { ...cards.lichess, id: "tac-2", side_to_move: "black", fen: halfway, solve_fen: halfway };
+  let served = 0;
+  const page = await open("lichess", { [done + "next"]: () => served++ ? onward : cards.lichess });
+  await press(page, "pz-solution", 100);
+  await press(page, "pz-skip");
+  const drawn = page.board.drawn.length;
+  await page.pass(playedOut);
+  assert.deepEqual([page.board.drawn.length, page.board.fen, page.$("pz-result").shown], [drawn, halfway, false]);
+}
 // A puzzle that came back after a miss moves no rating, so nothing stands there. The day of the miss stands above the solution, at
 // the end of the card only. It is still there after a look back and after a reload.
 {
@@ -1369,6 +1406,24 @@ for (const phone of [false, true]) {
   await page.pass(100);
   assert.deepEqual([page.document.activeElement.id, page.window.scrollY], ["pz-next", 40]);
 }
+// A new card can be answered as soon as their last move sets out, 150 ms after the card is there. Without such a move it can be at once.
+for (const [source, before, setup_move] of [
+  ["lichess", "r2k3r/pp3ppp/8/3N4/8/8/PPP2PPP/R3K2R b KQ - 0 19", "d8e8"],
+  ["your_games", "r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b KQkq - 3 3", "g8f6"],
+  ["scan", "r1bqkb1r/ppp1pppp/2n2n2/3p4/3P4/2N2N2/PPP1PPPP/R1BQKB1R b KQkq - 1 4", "e7e6"],
+  ["safety", "rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2", "b8c6"],
+  ["lichess"], ["your_games"], ["safety"], ["endgame"],
+]) {
+  const solve_fen = before ? after(before, setup_move) : cards[source].fen;
+  const page = await start({ [done + "next"]: { ...cards[source], fen: before ?? solve_fen, solve_fen, setup_move } });
+  const looks = () => [page.board.fen, page.$("board").inert, page.board.lastMove?.join("")];
+  await press(page, page.document.querySelector(`#today-train [data-source="${source}"]`) ?? "today-continue", before && 149);
+  if (before) {
+    assert.deepEqual(looks(), [before, true, undefined], source);
+    await page.pass(1);
+  }
+  assert.deepEqual(looks(), [solve_fen, false, setup_move], source);
+}
 // The next card starts at the top of the page, after an answer and after Skip.
 for (const [source, changes, finish, onward] of [
   ["safety", { [done + "answer"]: safety() }, page => press(page, "pz-safety-safe", playedOut), "pz-next"], ["lichess", {}, noop, "pz-skip"],
@@ -1456,6 +1511,7 @@ const tapped = async page => {
   page.document.fire("pointerup");
   await page.pass(0);
 };
+const goesOnByTap = " Tap to go on.";
 // "Not quite" comes at once. Then their move is played with a red arrow and one sentence, goes back, and the clue stands as before.
 for (const touch of [false, true]) {
   const page = await open("lichess", { ...clued, [refuted]: attacks }, { phone: touch });
@@ -1468,7 +1524,7 @@ for (const touch of [false, true]) {
   await page.pass(430);
   assert.deepEqual(looks(page), [wrong, [], "Not quite.", null]);
   await page.pass(20);
-  assert.deepEqual(looks(page), [punished, [arrow("a7a5", "red")], "Not quite. " + attacks.text, null]);
+  assert.deepEqual(looks(page), [punished, [arrow("a7a5", "red")], "Not quite. " + attacks.text + goesOnByTap, null]);
   await page.pass(3000);
   assert.equal(page.board.fen, punished);
   await page.pass(playedOut);
@@ -1499,6 +1555,16 @@ for (const [words, long] of [["Checkmate.", 2000], ["m".repeat(87), 5850]]) {
     assert.ok(!page.board.drawn.slice(drawn).some(([, fen]) => fen === punished));
   }
   assert.equal(page.asked(asking).length, 3);
+}
+// The words about the tap stand there only where the question and its buttons need no more height with them. The pause is as long as before.
+for (const [room, words] of [[200, goesOnByTap], [80, ""]]) {
+  const page = await open("lichess", { ...clued, [refuted]: attacks });
+  const height = () => 214 + Math.max(0, page.$("pz-status").textContent.length - room);
+  Object.defineProperty(page.$("pz-ask"), "offsetHeight", { get: height });
+  await move(page, "d5", "b4", 440 + 1500 + 50 * attacks.text.length - 10);
+  assert.deepEqual([page.board.fen, page.$("pz-status").textContent, height()], [punished, "Not quite. " + attacks.text + words, 214]);
+  await page.pass(20);
+  assert.deepEqual(looks(page), again);
 }
 // The end of the press that made the move is not a tap.
 {
@@ -1531,7 +1597,7 @@ for (const [waited, seen] of [[900, punished], [1100, fork]]) {
   const page = await open("lichess", { [refuted]: { text: "Stalemate: Black has no move left, so the game is a draw." } });
   await move(page, "d5", "c7");
   await move(page, "c7", "b5", 500);
-  assert.deepEqual(looks(page), [after(fork, "d5c7", "e8d8", "c7b5"), [], "Not quite. Stalemate: Black has no move left, so the game is a draw.", null]);
+  assert.deepEqual(looks(page), [after(fork, "d5c7", "e8d8", "c7b5"), [], "Not quite. Stalemate: Black has no move left, so the game is a draw." + goesOnByTap, null]);
   await page.pass(playedOut);
   assert.deepEqual(looks(page), [after(fork, "d5c7", "e8d8"), [], "Not quite — try again.", "white"]);
 }
