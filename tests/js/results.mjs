@@ -277,7 +277,7 @@ for (const [ok, verdict] of [[true, ["Right", "First try 3/4"]], [false, ["Right
   if (!ok) await move(page, "d5", "e7");
   assert.doesNotMatch(text(page.document.body), /That works too/);
   await move(page, "d5", "b4", answerNow);
-  assert.deepEqual([said(page), outcome(page).verdict], [note, verdict]);
+  assert.deepEqual([said(page), outcome(page).verdict, page.$("pz-status").textContent], [note, verdict, ""]);
   await page.pass(playedOut);
   assert.deepEqual([said(page), page.board.fen, outcome(page).tabs], [note, after(fork, ...forked.ucis), ["Before", "Knight to c7", "Knight takes"]]);
   await press(page, "pz-next", 1000);
