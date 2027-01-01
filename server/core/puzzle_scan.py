@@ -333,7 +333,18 @@ def answer(prog, call: str, *, engine_ok: bool = True) -> dict:
     if call == NO_TACTIC:
         return finish(prog, prove=engine_ok)
     puzzle["phase"] = LINE
-    return {"phase": LINE, "count": puzzle["count"], "odds": tactic_cards.odds_line(puzzle["odds"], puzzle["count"])}
+    return {
+        "phase": LINE, "count": puzzle["count"], "odds": tactic_cards.odds_line(puzzle["odds"], puzzle["count"]),
+        "ahead": _ahead(prog),
+    }
+
+
+def _right_answers(puzzle: dict, ply_index: int) -> dict[str, dict]:
+    return puzzles_mod.right_answers(puzzle, ply_index, any_mate=True)
+
+
+def _ahead(prog) -> list[dict]:
+    return puzzles_mod.answers_ahead(prog.puzzle, prog.ply_index, _right_answers, None)
 
 
 def _last_capture(puzzle: dict, ply_index: int) -> Optional[str]:
@@ -441,7 +452,8 @@ def _keep_line(prog, uci: str, line: list[chess.Move]) -> dict:
     plies = max(tactic_cards.tactic_plies(start, line), prog.ply_index)
     puzzle["moves"] = [puzzle["moves"][0]] + [m.uci() for m in line[:plies]]
     puzzle["plies"] = plies
-    return _advance(prog, uci, KEEPS)
+    answer = _advance(prog, uci, KEEPS)
+    return answer if answer["is_complete"] else {**answer, "ahead": _ahead(prog)}
 
 
 def _solution(prog) -> dict:
@@ -526,12 +538,11 @@ def apply_move(prog, token: str, *, engine_ok: bool = True) -> dict:
         return _quiet_move(prog, uci, engine_ok)
     if puzzle["expected"] == NO_TACTIC:
         return _false_alarm(prog, uci, engine_ok)
-    after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
-    if after.is_checkmate():
-        puzzle["moves"] = puzzle["moves"][: prog.ply_index] + [uci]
-        return _advance(prog, uci, MATE)
-    if puzzles_mod.validate_step(puzzle, prog.ply_index, uci)["correct"]:
-        return _advance(prog, uci, LINE_MOVE)
+    if right := _right_answers(puzzle, prog.ply_index).get(uci):
+        if right["is_complete"]:
+            puzzle["moves"] = puzzle["moves"][: prog.ply_index] + [uci]
+        after = play(chess.Board(fen), [chess.Move.from_uci(uci)])
+        return _advance(prog, uci, MATE if after.is_checkmate() else LINE_MOVE)
     reply = line_after(fen, uci, engine_ok)
     if reply is None:
         return {"correct": False, "is_complete": False, "needs_engine": True,

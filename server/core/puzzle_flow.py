@@ -306,10 +306,19 @@ def search_ahead(prog) -> None:
         prog.search = search
 
 
+def _mistake_answers(puzzle: dict) -> dict[str, dict]:
+    best = puzzle.get("best_uci")
+    return {best: puzzles_mod.RIGHT} if best else {}
+
+
+def mistake_ahead(puzzle: dict) -> list[dict]:
+    return [{"moves": _mistake_answers(puzzle), "others": None}]
+
+
 def _mistake_verdict(
     puzzle: dict, uci: str, *, engine_ok: bool, search: Optional[threading.Thread] = None,
 ) -> Optional[dict]:
-    if uci == puzzle.get("best_uci"):
+    if uci in _mistake_answers(puzzle):
         return puzzle_mistakes._verdict({
             "win_swing": 0.0, "better_move_san": puzzle.get("best_san"), "is_engine_best": True,
         })

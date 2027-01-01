@@ -66,10 +66,13 @@ def test_daily_streak_uses_the_training_day(client, streak_clock, route, last, e
     assert puzzle_rating.load_state() == state
 
 
-def test_next_returns_a_solvable_puzzle_without_the_solution(client):
+def test_next_returns_a_solvable_puzzle_and_tells_the_right_moves_to_the_page(client):
     nx = client.get("/api/puzzle/next").json()
     assert nx["id"] and nx["fen"] and nx["side_to_move"] in ("white", "black")
-    assert "moves" not in nx  # the solution is never sent to the client
+    # The page shows a right move before the server has judged it. It keeps the list to itself (tests/js/ahead.mjs).
+    own_moves = puzzles_mod.get_puzzle(nx["id"])["moves"][1::2]
+    assert all(uci in step["moves"] for uci, step in zip(own_moves, nx["ahead"], strict=True))
+    assert "moves" not in nx
 
 
 def test_a_page_that_still_has_the_removed_threats_drill(client, monkeypatch):
@@ -162,7 +165,7 @@ def test_tactics_follow_their_mix_and_a_theme_follows_its_tag_only(
     seed, seen = puzzle_rating.load_state()["user_seed"], set()
     for _ in range(5):
         served = _next(client, caller, params)
-        assert set(served) == fields
+        assert set(served) == fields | ({"ahead"} if caller == "web" else set())
         assert served["id"] == first_of_the_shuffle(band, seed, seen, group)
         seen.add(served["id"])
 
@@ -234,7 +237,7 @@ def test_an_answer_to_a_theme_is_in_the_history_and_does_not_count_for_tactics(
 
 
 @pytest.mark.parametrize("caller", ["web", "mcp"])
-def test_the_running_puzzle_tells_their_last_move_but_no_move_to_come(client, rating_bands, monkeypatch, caller):
+def test_the_running_puzzle_tells_a_move_to_come_only_in_its_list(client, rating_bands, monkeypatch, caller):
     # The knight checks, then takes the rook. The first move is the opponent's.
     puzzle = {
         "id": "fork", "fen": "r4k2/8/8/3N4/8/8/8/6K1 b - - 0 1", "moves": ["f8e8", "d5c7", "e8d7", "c7a8"],
@@ -243,6 +246,9 @@ def test_the_running_puzzle_tells_their_last_move_but_no_move_to_come(client, ra
     monkeypatch.setattr(puzzles_mod, "_merged_pool", lambda: [puzzle])
     assert _next(client, caller, {})["id"] == "fork"
     shown = client.get("/api/puzzle/current").json()
+    wrong, last = {"correct": False, "is_complete": False}, {"moves": {"c7a8": {"correct": True, "is_complete": True}}}
+    check = {"moves": {"d5c7": {"correct": True, "is_complete": False, "opponent_reply_uci": "e8d7"}}}
+    assert shown.pop("ahead") == [{**check, "others": wrong}, {**last, "others": wrong}]
     assert set(shown) == {
         "active", "finished", "id", "fen", "setup_move", "setup_san", "side_to_move", "themes", "rating", "your_rating",
         "failed", "hinted", "game_url",
@@ -253,6 +259,7 @@ def test_the_running_puzzle_tells_their_last_move_but_no_move_to_come(client, ra
         assert (shown["setup_move"], shown["setup_san"]) == ("f8e8", "Ke8")
         client.post("/api/puzzle/move", json={"id": "fork", "uci": uci})
         shown = client.get("/api/puzzle/current").json()
+    assert shown.pop("ahead") == [{**last, "others": wrong}]
     assert (shown["setup_move"], shown["setup_san"]) == ("e8d7", "Kd7")
     assert shown["fen"].startswith("r7/2Nk4/")
     assert not any(move in json.dumps(shown) for move in ("c7a8", "Nxa8"))
@@ -535,7 +542,7 @@ def test_current_resumes_in_progress_puzzle(client):
     assert cur["active"] is True and cur["finished"] is False
     assert cur["id"] == nx["id"]
     assert cur["side_to_move"] in ("white", "black")
-    assert "moves" not in cur  # never leaks the solution
+    assert cur["ahead"] == nx["ahead"] and "moves" not in cur
 
 
 def test_move_without_active_puzzle_is_a_conflict(client):
@@ -550,7 +557,7 @@ def test_storm_start_serves_a_puzzle_and_scoreboard(client):
     assert view["active"] is True and view["ended"] is False
     assert view["score"] == 0 and view["remaining"] > 0
     assert view["puzzle"]["id"] and view["puzzle"]["side_to_move"] in ("white", "black")
-    assert "moves" not in view["puzzle"]  # never leak the solution
+    assert "moves" not in view["puzzle"] and "ahead" not in view["puzzle"]  # never leak the solution
     st = client.get("/api/puzzle/storm/state").json()
     assert st["active"] is True and "high" in st
 

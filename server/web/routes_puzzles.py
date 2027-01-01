@@ -157,6 +157,7 @@ def _serve_mistake(state: dict, puzzle: dict) -> JSONResponse:
         "win_drop": round(float(puzzle.get("win_drop", 0.0) or 0.0), 1),
         "games": puzzle.get("games", 1),
         "dates": puzzle.get("dates", []),
+        "ahead": puzzle_flow.mistake_ahead(puzzle),
         "deck": puzzle.get("deck"),
         "badge": {
             "white": puzzle.get("white"),
@@ -218,8 +219,10 @@ def puzzle_next(
     moves: str | None = None,
     chapter: int | None = None,
 ) -> JSONResponse:
-    """Select a puzzle a little below the user's rating; auto-play the setup move; never reveal the solution.
+    """Select a puzzle a little below the user's rating; auto-play the setup move.
 
+    The solution stands only in `ahead`: the answers to the right moves at every own place, so that the page can show
+    one at once. The page shows nothing of it before the move.
     `weakness=1` biases selection toward the player's weak themes (game history + puzzle stats),
     overriding an explicit `theme`. `source=your_games` serves an engine-validated position from one
     of the player's own past games instead (unrated). With it, `side` and `moves` (uci, separated by
@@ -288,6 +291,7 @@ def puzzle_next(
         "your_rating": int(round(state["rating"])),
         "game_url": puzzle.get("game_url"),
         "trained_themes": themes or [],
+        "ahead": puzzles_mod.answers_ahead(puzzle, 1),
     })
 
 
@@ -299,7 +303,10 @@ def _books_puzzle_response(state: dict, chapter: int | None) -> JSONResponse:
         return JSONResponse({"empty": puzzle_books.ALL_SOLVED})
     puzzle_session.set_current(puzzle)
     puzzle_rating.update_state(lambda state: state.update(books_open=puzzle["id"]))
-    return JSONResponse({**puzzle_books.served(puzzle, state), "fen": puzzle["fen"], "solve_fen": puzzle["fen"]})
+    return JSONResponse({
+        **puzzle_books.served(puzzle, state), "fen": puzzle["fen"], "solve_fen": puzzle["fen"],
+        "ahead": puzzle_books.ahead(puzzle, 0),
+    })
 
 
 @router.get("/puzzle/books")
@@ -726,7 +733,8 @@ def puzzle_current() -> JSONResponse:
     """The in-progress puzzle, so a browser reload can resume the same puzzle at the same spot.
 
     Returns the position the solver is currently facing (the forced line replayed up to the current
-    ply), the opponent's move that led to it and the solving colour, never the solution.
+    ply), the opponent's move that led to it and the solving colour. `ahead` has the answers to the right
+    moves from here on, as in `/puzzle/next`.
     `{active: false}` if nothing is in progress (e.g. the server restarted) -> the frontend just loads
     a fresh puzzle.
     """
@@ -762,6 +770,7 @@ def puzzle_current() -> JSONResponse:
             "win_drop": round(float(p.get("win_drop", 0.0) or 0.0), 1),
             "games": p.get("games", 1),
             "dates": p.get("dates", []),
+            "ahead": puzzle_flow.mistake_ahead(p),
             "badge": {
                 "white": p.get("white"), "black": p.get("black"),
                 "speed": p.get("speed"), "date": p.get("date"),
@@ -779,6 +788,7 @@ def puzzle_current() -> JSONResponse:
             "setup_san": puzzle_flow._reply_san(p, prog.ply_index - 1, reply),
             "failed": prog.failed,
             "hinted": prog.hints_used > 0,
+            "ahead": puzzle_books.ahead(p, prog.ply_index),
         })
 
     enriched = puzzles_mod._with_side(p)  # gives the solver's colour
@@ -797,6 +807,7 @@ def puzzle_current() -> JSONResponse:
         "failed": prog.failed,
         "hinted": prog.hints_used > 0,
         "game_url": p.get("game_url"),
+        "ahead": puzzles_mod.answers_ahead(p, prog.ply_index),
     })
 
 
@@ -904,7 +915,7 @@ def puzzle_solution(id: str) -> JSONResponse:
     """A curated puzzle's solver line, so a FINISHED puzzle can be stepped through on the board.
 
     Reveal-on-demand: only fetched once a puzzle is resolved (a solve/Show-solution in the Solve
-    trainer, or a post-run Storm review), so a live puzzle never carries its solution.
+    trainer, or a post-run Storm review). Until then the page has only `ahead` of `/puzzle/next`.
     `solution_uci`/`solution_san` start at the solver's first move (the setup move that reaches
     `solve_fen` is omitted). Unknown id (e.g. a "from your games" mistake puzzle) -> 404.
     """

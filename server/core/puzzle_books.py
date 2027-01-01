@@ -211,33 +211,44 @@ def _finish(prog) -> list[dict]:
     return _statuses(prog.puzzle["chapters"], _last_tries(puzzle_rating.load_state(read_only=True)))
 
 
+def _answers(puzzle: dict, ply: int) -> dict[str, dict]:
+    right, expected = puzzles.right_answers(puzzle, ply), puzzle["moves"][ply]
+    if puzzle["last_reply"] and right[expected]["is_complete"]:
+        right[expected] = {**right[expected], "opponent_reply_uci": puzzle["last_reply"][0]}
+    return {
+        **dict.fromkeys(puzzle["wins"].get(ply, ()), {**puzzles.WRONG, "still_wins": STILL_WINS}),
+        **dict.fromkeys(puzzle["also"].get(ply, ()), puzzles.RIGHT),
+        **right,
+    }
+
+
+def ahead(puzzle: dict, ply: int) -> list[dict]:
+    return puzzles.answers_ahead(puzzle, ply, _answers)
+
+
 def apply_move(prog, uci: str) -> dict:
     puzzle, ply = prog.puzzle, prog.ply_index
     fen, expected = puzzles.position_fen(puzzle, ply), puzzle["moves"][ply]
-    step = puzzles.validate_step(puzzle, ply, uci)
-    as_good = not step["correct"] and uci in puzzle["also"].get(ply, ())
-    still_wins = not step["correct"] and uci in puzzle["wins"].get(ply, ())
-    prog.record_try(uci, fen, step["correct"] or as_good or still_wins)
-    retry = {"correct": False, "is_complete": False, "can_retry": True, "rating": None}
-    if not (step["correct"] or as_good or still_wins):
+    answer = _answers(puzzle, ply).get(uci)
+    prog.record_try(uci, fen, answer is not None)
+    retry = {"can_retry": True, "rating": None}
+    if answer is None:
         prog.failed = True
         _store(prog)
-        return {**retry, "clue": puzzle_flow.clue(puzzle, ply)}
-    if not (step["is_complete"] or as_good):
+        return {**puzzles.WRONG, **retry, "clue": puzzle_flow.clue(puzzle, ply)}
+    if not answer["is_complete"]:
         if prog.scored:
             _store(prog)
-        if still_wins:
-            return {**retry, "still_wins": STILL_WINS}
+        if not answer["correct"]:
+            return {**answer, **retry}
         prog.ply_index += 2
-        return {"correct": True, "is_complete": False, "opponent_reply_uci": step["opponent_reply_uci"]}
+        return answer
 
     statuses = _finish(prog)
     chapter = statuses[puzzle["chapter"]]
-    result = {"correct": True, "is_complete": True, "rating": None, "chapter": chapter, "books": _totals(statuses)}
+    result = {**answer, "rating": None, "chapter": chapter, "books": _totals(statuses)}
     if uci != expected:
         result["repeat"] = f"That works too. Main line: {chess.Board(fen).san(chess.Move.from_uci(expected))}."
-    elif puzzle["last_reply"]:
-        result["opponent_reply_uci"] = puzzle["last_reply"][0]
     if chapter["done"] == chapter["total"] and not puzzle["again"]:
         following = _next_open(statuses, chapter["id"])
         result["next_chapter"] = following and {
